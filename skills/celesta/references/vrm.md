@@ -25,7 +25,7 @@ import { Vrm } from '@celesta-plugin/vrm';
 
 - **`expressions`**: `Record<string, number>` (`0`–`1` weights for VRM 1.0 presets like `happy`, `angry`, `sad`, `relaxed`, `surprised`, `blink`, `aa`, or custom blendshapes). Overrides automatic `blink` and `mouth`/`lipSync` on matching keys.
 - **`mouth` / `lipSync`**: `mouth` accepts `'a' | 'i' | 'u' | 'e' | 'o' | 'closed'` or `Partial<Record<'aa' | 'ih' | 'ou' | 'ee' | 'oh', number>>`. When `mouth` is omitted, `lipSync` (`LipSyncTrack`) drives all five vowels smoothed over `mouthSmoothing` frames (default `2`; `0` snaps). Setting either overrides any vowel weights inside `.vrma` motions.
-- **`blink`**: `BlinkTiming` (`{ interval?, duration?, seed? }`, default `{}`) or `false` to disable blinking.
+- **`blink`**: `BlinkTiming` (`{ interval?, duration?, seed? }`, default `{}`). Set `false` to disable automatic blinks without overriding a clip's blinks.
 - **`lookAt`**: `'camera'`, `[x, y, z]` target in avatar meters, or `{ yaw, pitch }` in degrees (`yaw > 0` turns toward avatar's right, `pitch > 0` looks up).
 - **`lights`**: `{ directional?: [{ direction: [x, y, z], color?: '#ffffff', intensity?: 1 }], ambient?: '#000000' }` (at most 4 directional lights; values must fit finite `f32`).
 
