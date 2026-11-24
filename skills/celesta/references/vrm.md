@@ -31,7 +31,11 @@ import { Vrm } from '@celesta-plugin/vrm';
 
 ## VRMA motions and procedural humanoid bone tracks
 
-Keep `motions` and `tracks` arrays/objects **constant across frames** (spring-bone simulation caches state per static motion/track definition; computing them per frame forces re-simulation from `t = 0` on every frame!).
+Keep `motion`, `motions`, and `tracks` **constant across frames** (spring-bone simulation caches state per static motion/track definition; computing them per frame forces re-simulation from `t = 0` on every frame!).
+
+```tsx
+<Vrm src="./avatar.vrm" motion="./wave.vrma" />
+```
 
 ```tsx
 <Vrm
@@ -53,6 +57,7 @@ Keep `motions` and `tracks` arrays/objects **constant across frames** (spring-bo
 />
 ```
 
+- **`motion`:** One `.vrma` asset. Plays once from local frame 0 and holds the last pose. Equivalent to `motions={[{ src: './wave.vrma' }]}`; providing both props throws.
 - **`motions` (`VrmMotion[]`):** `{ src: './clip.vrma', from?: 0, loop?: false, fadeIn?: 0 }` (`VRMC_vrm_animation` 1.0, `from` and `fadeIn` in sequence frames). Retargets bone rotations and scales hip translation by avatar hip height.
 - **`tracks` (`Partial<Record<VrmHumanBone, VrmTrack>>`):** Additive keyframed bone rotations (`pitch`, `yaw`, `roll` in degrees) and `hips`-only translations (`x`, `y`, `z` in meters). Valid `VrmHumanBone` names: `hips`, `spine`, `chest`, `upperChest`, `neck`, `head`, `leftEye`, `rightEye`, `jaw`, `{left,right}{Shoulder,UpperArm,LowerArm,Hand,UpperLeg,LowerLeg,Foot,Toes}`, and finger bones `{left,right}{ThumbMetacarpal,ThumbProximal,ThumbDistal,{Index,Middle,Ring,Little}{Proximal,Intermediate,Distal}}` (note: `leftEye`/`rightEye` tracks throw if the avatar uses bone-driven `lookAt`).
 
