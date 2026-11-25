@@ -21,6 +21,10 @@ If generating tangents for an MToon normal map exceeds the loading limits,
 the avatar still opens with default tangents on the affected mesh primitive.
 The load warning names that primitive; its normal-map shading may differ.
 
+MToon keeps its shared base color UV transform when a resolved base image is
+skipped (for example, over the decode limit). A KTX2-only base texture does
+not supply a transform.
+
 ```tsx
 import { Vrm } from '@celesta-plugin/vrm';
 
