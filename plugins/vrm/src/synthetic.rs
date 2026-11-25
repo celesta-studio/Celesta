@@ -651,12 +651,14 @@ pub struct SyntheticVrma {
     pub happy: Vec<(f32, f32)>,
     /// The lookAt node's keys: (seconds, local rotation).
     pub gaze: Vec<(f32, Quat)>,
-    /// Every sampler's: `"LINEAR"`, `"STEP"`, or `"CUBICSPLINE"` (with zero
-    /// tangents).
+    /// Every sampler's: `"LINEAR"`, `"STEP"`, or `"CUBICSPLINE"` (with
+    /// every tangent component `tangent`).
     pub interpolation: &'static str,
     /// The `componentType` of the arm's rotations: 5126 (`FLOAT`), or 5120,
     /// 5121, 5122, or 5123, written normalized and rounded to the nearest.
     pub arm_component: u32,
+    /// Every `CUBICSPLINE` tangent's components (0 in the reference clip).
+    pub tangent: f32,
 }
 
 impl SyntheticVrma {
@@ -676,6 +678,7 @@ impl SyntheticVrma {
             gaze: Vec::new(),
             interpolation: "LINEAR",
             arm_component: 5126,
+            tangent: 0.0,
         }
     }
 
@@ -703,7 +706,7 @@ impl SyntheticVrma {
             let values: Vec<[f32; 4]> = if cubic {
                 values
                     .into_iter()
-                    .flat_map(|value| [[0.0; 4], value, [0.0; 4]])
+                    .flat_map(|value| [[self.tangent; 4], value, [self.tangent; 4]])
                     .collect()
             } else {
                 values
