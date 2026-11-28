@@ -117,3 +117,21 @@ Inochi2D's example models, kept in the git-ignored
   (its plugin inputs test now lists `inochi2d`).
 - The 0.9 findings above come from building Inochi2D 0.9 as a dynamic
   library with LDC 1.43 and reading its draw list for Aka.
+
+Midori, the other example model (updated for 0.8 in 2023-04), shows what
+the prototype cannot draw yet:
+
+- 81 Parts, 8 MeshGroups (the body, face, lips, and both eyes deform their
+  Parts through them), 3 composites, 20 SimplePhysics nodes, blends Normal
+  65, Multiply 8, LinearDodge 7, ClipToLower 4; no opacity or tint
+  bindings, no automation, no animations.
+- Drawn by the prototype, the eyes are wrong: with no MeshGroup deformation
+  one eye stays closed and the other shows its white without the iris
+  (two of the composites sit under MeshGroups). The hair's LinearDodge
+  highlights blow out to white: Inochi2D's LinearDodge is `ONE,
+  ONE_MINUS_SRC_COLOR`, closer to screen than to the additive blend the
+  plugin maps it to.
+- Its metadata strings are padded with NULs, which the plugin's credit
+  notice trims.
+- No example model uses opacity, tint, or screen tint bindings, or
+  animations; a puppet that does was not found to test with.
