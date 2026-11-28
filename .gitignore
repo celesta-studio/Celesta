@@ -11,6 +11,7 @@ node_modules/
 /plugins/*/target
 /plugins/*/dist
 /plugins/vrm/assets
+/plugins/inochi2d/assets
 *.celesta.json~
 
 *.mp3

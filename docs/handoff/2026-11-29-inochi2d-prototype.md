@@ -1,0 +1,119 @@
+# Inochi2D plugin prototype (2026-11-29)
+
+A prototype content plugin, `plugins/inochi2d`, that draws Inochi2D puppets
+(`.inp`, `.inx`) as 2D meshes. Inox2D, the Rust implementation of
+Inochi2D, poses the puppet; the plugin collects Inox2D's draw calls and
+answers them as `MeshModel` and `MeshFrame`. It is a prototype: it shows
+what works through today's mesh protocol and what Celesta and Inox2D still
+lack, and it is not offered in the Add menu's documentation, the user
+guide, or the skill.
+
+## Why Inox2D
+
+- The Inochi2D 0.8.7 reference runtime (D) renders with OpenGL only. Its
+  Overlay, Darken, ColorBurn, HardLight, SoftLight, and Difference blend
+  modes need `KHR_blend_equation_advanced` and fall back to Normal without
+  it (`inSetBlendMode` in `core/nodes/common.d`), so rendering through it
+  would differ per GPU. Celesta draws instead, as it does for every mesh
+  plugin.
+- Inochi2D 0.9 (unreleased) returns a renderer-agnostic draw list through a
+  C FFI (normal, defineMask, pushMask, popMask, compositeBegin,
+  compositeEnd, compositeBlit), which fits Celesta's drawing well. But no
+  0.9 commit animates an existing (0.8, INP1) puppet: on `main` and on the
+  last commit its CI passed (`9cd0be6`, 2026-10-03) loading bindings is
+  commented out, and on `79184e9` (2026-07-03) it reads the key `prop`
+  while 0.8 files write `param_name`. `main` has failed upstream CI since
+  2026-11-20. Worth checking again once 0.9 is released.
+- Inox2D reads INP1, applies transform, deform, and zSort bindings, and
+  steps SimplePhysics; its `InoxRenderer` trait lets a program collect
+  draw calls without a GPU.
+
+## The plugin
+
+- Package and binary `celesta-plugin-inochi2d`, plugin id `inochi2d`, a
+  member of the plugins workspace. Inox2D is a git dependency pinned to
+  `d4dd9dd` (its `main` is 0.3.0, unpublished; crates.io has 0.2.0 from
+  2024). Its BSD-2-Clause text ships as `LICENSE-inox2d`.
+- `<Inochi2D src parameters tracks>` (`js/src/index.ts`, a private pnpm
+  workspace package `celesta-plugin-inochi2d-js` for its tests, as the VRM
+  plugin's is): the puppet as asset
+  `model`; `parameters` held for the whole sequence and `tracks` keyframed
+  on the sequence's frames, linear between keyframes, both by parameter
+  name (`"Head:: Yaw-Pitch"`), a number or `[x, y]`. They become the data
+  `{ tracks: { name: [{ time, value }] } }`, in seconds.
+- **Canvas.** Puppets have no canvas size: the layer is the rest pose's
+  bounds with 15 % room on each side. A pose that leaves it is clipped.
+- **Clock.** A frame is the puppet after `round(time × 120)` steps of
+  1/120 s from 0 s, each step reading the tracks at its own time, so the
+  tracks are sampled on that grid. A model keeps the puppet its last
+  request ended on and steps on from it for a later time with the same
+  data; any other request reloads the puppet and steps from 0 (Inox2D's
+  `Puppet` cannot be cloned, so there are no checkpoints).
+- **Meshes.** Every Part drawn at rest is a mesh, in first-drawn order;
+  each frame lists the Parts drawn normally in Inox2D's draw order, then
+  the rest hidden. Positions are the node's absolute transform applied to
+  the vertices plus their deformation, moved onto the canvas.
+- **Textures** are decoded by Inox2D (premultiplied in the file),
+  unpremultiplied for Celesta, and padded (below).
+- **Notices.** The puppet's name, artist, rigger, copyright, and licence URL
+  as one `info` notice; a `warning` for what is drawn approximately.
+
+### What the plugin works around
+
+| Gap | Where | Workaround |
+| --- | --- | --- |
+| Inochi2D samples outside a texture as transparent (`CLAMP_TO_BORDER`, border 0) and its meshes' UVs reach past [0, 1] (Aka: −0.19 to 1.11); Celesta's mesh sampler clamps to the edge, which smeared edge texels into streaks and blocks. | Celesta | Each texture gets a clear border as wide as its meshes' UVs reach, and the UVs are moved onto it. |
+| Inox2D draws a Composite's children without their masks. | Inox2D | The plugin takes a child's masks from its own `Masks` component. |
+| Inox2D skips a parameter whose value is exactly (0, 0), so a parameter whose default is not (0, 0) cannot reach (0, 0) (Aka's `Mouth:: Shape` rests at (1, 1) and stayed open). | Inox2D | Exact (0, 0) is sent as (1e-6, 0). |
+| ClipToLower and SliceFromLower depend on what is drawn below (destination alpha), which mesh blending cannot read. | Celesta | Inside a composite, the part is masked by the composite's earlier parts (inverted for SliceFromLower); outside one it is drawn normally, with a warning. |
+| Composites draw their children on a canvas of their own, then blend it with their own mode and opacity. | Celesta | Flattened: children inherit a Multiply composite's blend and the composite's opacity, with a warning. |
+| Screen, ColorDodge: no such mesh blend. | Celesta | Drawn normally, with a warning. |
+| Mask sources with both Mask and DodgeMask. | Celesta | The Mask sources only, with a warning. |
+
+## Not done
+
+- Celesta: offscreen mesh groups (composites), mesh blend modes beyond
+  normal, additive, and multiplicative, destination-alpha clipping, and a
+  way to sample outside a mesh texture as transparent.
+- Inox2D, needing a fork: opacity, tint, and screen tint bindings (logged
+  through `tracing` and dropped), MeshGroup, the embedded animations,
+  automation, `enabled` on nodes, `mesh.origin`, a puppet state that can
+  be saved and restored (checkpoints, as the VRM plugin's spring bones
+  keep), and its `HashMap`s, whose order changes per process (harmless for
+  Aka, see Checks).
+- The masks' threshold: Inochi2D clips at mask alpha > 0.5 (hard edges);
+  Celesta's masks use the alpha as coverage.
+- Tint order: Inochi2D screens then multiplies; Celesta multiplies then
+  screens. They differ only when both are set.
+- Usage rights (`meta.rights`) as warnings, as the VRM plugin does for its
+  terms. Inox2D's reader of them was not tried on a puppet that has them.
+- No reference render was compared: the look is checked by eye only.
+- Rust tests (a puppet is not in the repository), the user guide, the
+  skill, and the editor were not touched.
+
+## Checks
+
+On macOS 26 on Apple silicon (Metal), with Aka (seagetch, CC BY 4.0) from
+Inochi2D's example models, kept in the git-ignored
+`plugins/inochi2d/assets/`:
+
+- Aka's bindings are transform, deform, and zSort only (259), all of which
+  Inox2D applies; it has 76 Parts, 22 Parts with masks, 3 composites, 4
+  ClipToLower Parts, and 19 SimplePhysics nodes. The model has 76 meshes,
+  26 of them masked (the 22 and the 4 ClipToLower).
+- `cargo run --release -p celesta-plugin-inochi2d --example check --
+  <Aka.inx>` (from `plugins/`): 60 frames asked in order and out of order
+  are equal bit for bit, the hair keeps moving after the head stops, and
+  two runs (two processes) print the same hash.
+- `celesta-exporter --react plugins/inochi2d/demo.tsx` with
+  `--plugin-dir plugins/dist`: stills, and a 180-frame 1920x1080 MP4 in
+  about 3.6 s through the `avfoundation` media plugin. Frame 100 exported in
+  six separate runs gave the same PNG.
+- `Mouth:: Shape` at (0, 0) draws a closed mouth, at (1, 1) an open one.
+- `cargo clippy -p celesta-plugin-inochi2d --all-targets -- -D warnings`
+  and `cargo fmt` in `plugins/`.
+- `pnpm --filter celesta-plugin-inochi2d-js test` (the data `<Inochi2D>`
+  sends, and the demo type-checked) and `pnpm --dir scripts/plugins test`
+  (its plugin inputs test now lists `inochi2d`).
+- The 0.9 findings above come from building Inochi2D 0.9 as a dynamic
+  library with LDC 1.43 and reading its draw list for Aka.

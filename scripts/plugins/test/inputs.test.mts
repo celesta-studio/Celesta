@@ -497,13 +497,14 @@ describe("the repository's plugins", () => {
       'code',
       'ffmpeg',
       'ffmpeg-x264',
+      'inochi2d',
       'lottie',
       'mediafoundation',
       'score',
       'voicevox',
       'vrm',
     ]);
-    const [aivis, avfoundation, code, ffmpeg, gpl, lottie, mediafoundation, score, voicevox, vrm] = plugins;
+    const [aivis, avfoundation, code, ffmpeg, gpl, inochi2d, lottie, mediafoundation, score, voicevox, vrm] = plugins;
 
     // The component-only plugins are made from the workspace packages their
     // modules are in.
@@ -545,6 +546,16 @@ describe("the repository's plugins", () => {
       ]),
     );
     for (const input of ['crates/exporter', 'crates/editor', 'plugins/ffmpeg']) expect(vrm.inputs).not.toContain(input);
+
+    expect(inochi2d).toMatchObject({
+      directory: 'plugins/inochi2d',
+      workspace: 'plugins',
+      cargoPackage: 'celesta-plugin-inochi2d',
+      jsPackage: 'celesta-plugin-inochi2d-js',
+    });
+    expect(inochi2d.inputs).toEqual(
+      expect.arrayContaining(['plugins/inochi2d', 'crates/plugin', 'packages/react', 'plugins/inochi2d/LICENSE-inox2d']),
+    );
 
     expect(ffmpeg).toMatchObject({
       directory: 'plugins/ffmpeg',
