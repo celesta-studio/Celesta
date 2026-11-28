@@ -180,8 +180,9 @@ pub enum MeshBlend {
 
 with `MeshBlend::NORMAL` and `Default` the normal blend. `MeshColorBlend`
 is its own enum (the 17 plus three), not `BlendMode`, so layers do not gain
-the three; `From<BlendMode>` converts. This is a breaking change to the
-crate's Rust API (0.x), not to the wire.
+the three; `celesta-plugin` depends on serde only, so there is no
+conversion from `BlendMode`. This is a breaking change to the crate's Rust
+API (0.x), not to the wire.
 
 ### Offscreen groups
 
