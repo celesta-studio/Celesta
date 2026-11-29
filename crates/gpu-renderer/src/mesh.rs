@@ -103,7 +103,9 @@ struct MeshCanvases {
 }
 
 /// A group canvas of at least `width` x `height` from the pool, the
-/// smallest that fits, or a new one.
+/// smallest that fits, or a new one. A new one replaces the largest in the
+/// pool and covers it too, so the pool never holds more canvases than a
+/// frame has groups open at once, however their bounds change.
 fn take_group_canvas(
     device: &wgpu::Device,
     pipelines: &Pipelines,
@@ -111,16 +113,23 @@ fn take_group_canvas(
     width: u32,
     height: u32,
 ) -> KeptTexture {
+    let area = |kept: &KeptTexture| u64::from(kept.width) * u64::from(kept.height);
     let fitting = canvases
         .groups
         .iter()
         .enumerate()
         .filter(|(_, kept)| kept.width >= width && kept.height >= height)
-        .min_by_key(|(_, kept)| u64::from(kept.width) * u64::from(kept.height))
+        .min_by_key(|(_, kept)| area(kept))
         .map(|(index, _)| index);
     let kept = match fitting {
         Some(index) => canvases.groups.swap_remove(index),
         None => {
+            let largest =
+                (0..canvases.groups.len()).max_by_key(|&index| area(&canvases.groups[index]));
+            let (width, height) = match largest.map(|index| canvases.groups.swap_remove(index)) {
+                Some(replaced) => (width.max(replaced.width), height.max(replaced.height)),
+                None => (width, height),
+            };
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Celesta mesh group canvas"),
                 size: wgpu::Extent3d {
@@ -191,6 +200,8 @@ thread_local! {
     pub(crate) static CANVAS_ALLOCATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// The most texels a group canvas used on this thread had.
     pub(crate) static LARGEST_GROUP_CANVAS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How many group canvases the last frame drawn left in the pool.
+    pub(crate) static POOLED_GROUP_CANVASES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A model's key: its plugin and asset paths.
@@ -1141,6 +1152,12 @@ impl FrameDraw<'_> {
         let (Some(target), Some(kept)) = (open.target, open.kept) else {
             return Ok(());
         };
+        // Nothing drew on it this frame: it still holds what it held last
+        // in the pool.
+        if !target.cleared {
+            canvases.groups.push(kept);
+            return Ok(());
+        }
         let group = open.group;
         let range = tables.ranges[group].clone();
         let mask = tables.mask_of.get(&group).copied();
@@ -1174,6 +1191,32 @@ impl FrameDraw<'_> {
         canvases.groups.push(kept);
         result
     }
+}
+
+/// Composites `open`, just taken off `stack`, onto the group below it on
+/// `stack` or onto `layer`. A group without a canvas (hidden, transparent,
+/// off the canvas, or in such a group) has nothing to composite, and only a
+/// group with a canvas opens groups with canvases inside it.
+fn close_group(
+    draw: &FrameDraw<'_>,
+    encoder: &mut wgpu::CommandEncoder,
+    stack: &mut [OpenGroup],
+    layer: &mut Target,
+    open: OpenGroup,
+    tables: &GroupTables<'_>,
+    canvases: &mut MeshCanvases,
+) -> Result<(), GpuRenderError> {
+    if open.target.is_none() {
+        return Ok(());
+    }
+    let parent = match stack.last_mut() {
+        Some(parent) => parent
+            .target
+            .as_mut()
+            .expect("a group with a canvas is in one"),
+        None => layer,
+    };
+    draw.close(encoder, parent, open, tables, canvases)
 }
 
 /// `mesh.wgsl`'s mask mode: 0 none, 1 inside the mask, 2 outside it.
@@ -2177,7 +2220,10 @@ impl GpuRenderer {
             let mut mask_groups = Vec::new();
             let mut slot = 0_u32;
             for set in &mask_sets {
-                let start = if set.iter().any(|step| step.mode == MaskMode::Mask) {
+                // An empty mask covers nothing, as the union of no meshes
+                // did before mask sources.
+                let start = if set.is_empty() || set.iter().any(|step| step.mode == MaskMode::Mask)
+                {
                     wgpu::Color::TRANSPARENT
                 } else {
                     wgpu::Color::WHITE
@@ -2281,11 +2327,15 @@ impl GpuRenderer {
                         .is_some_and(|open| chain[stack.len() - 1] != open.group)
                 {
                     let open = stack.pop().expect("not empty");
-                    let parent = match stack.last_mut() {
-                        Some(parent) => parent.target.as_mut().expect("a parent draws"),
-                        None => &mut layer,
-                    };
-                    draw.close(&mut encoder, parent, open, &tables, canvases)?;
+                    close_group(
+                        &draw,
+                        &mut encoder,
+                        &mut stack,
+                        &mut layer,
+                        open,
+                        &tables,
+                        canvases,
+                    )?;
                 }
                 for &group in &chain[stack.len()..] {
                     let hidden = stack.last().is_some_and(|open| open.target.is_none())
@@ -2363,15 +2413,21 @@ impl GpuRenderer {
                 index = end;
             }
             while let Some(open) = stack.pop() {
-                let parent = match stack.last_mut() {
-                    Some(parent) => parent.target.as_mut().expect("a parent draws"),
-                    None => &mut layer,
-                };
-                draw.close(&mut encoder, parent, open, &tables, canvases)?;
+                close_group(
+                    &draw,
+                    &mut encoder,
+                    &mut stack,
+                    &mut layer,
+                    open,
+                    &tables,
+                    canvases,
+                )?;
             }
             if !layer.cleared {
                 drop(draw.begin(&mut encoder, &mut layer));
             }
+            #[cfg(test)]
+            POOLED_GROUP_CANVASES.with(|pooled| pooled.set(canvases.groups.len()));
             self.queue.submit([encoder.finish()]);
         }
         Ok((self.plugin_layer_texture(output, width, height), canvas))

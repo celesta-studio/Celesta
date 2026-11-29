@@ -901,3 +901,167 @@ fn group_canvases_are_bounded_to_their_members() {
     assert!(largest > 0, "a group canvas was used");
     assert!(largest <= 64 * 16, "{largest} texels");
 }
+
+/// Answers `frames[time]` for plugin `fixed`'s one model.
+struct Frames {
+    model: MeshModel,
+    frames: Vec<MeshFrame>,
+}
+
+impl ContentProvider for Frames {
+    fn open(
+        &mut self,
+        plugin: &str,
+        _assets: &BTreeMap<String, PathBuf>,
+    ) -> Result<Opened, PluginError> {
+        Fixed {
+            model: self.model.clone(),
+            frame: MeshFrame::default(),
+        }
+        .open(plugin, _assets)
+    }
+
+    fn frame(
+        &mut self,
+        _model: ModelId,
+        time: f64,
+        _data: &serde_json::Value,
+    ) -> Result<ContentFrame, PluginError> {
+        Ok(self.frames[time as usize].clone().into())
+    }
+}
+
+/// Each of `frames` drawn in turn by one renderer, as `draw` draws one.
+fn draw_frames(model: MeshModel, frames: Vec<MeshFrame>) -> Option<Vec<GpuFrame>> {
+    let mut renderer = renderer(GpuRenderOptions {
+        background: Color::rgba(0, 0, 0, 0),
+        ..GpuRenderOptions::default()
+    })?;
+    let count = frames.len();
+    renderer.renderer = renderer
+        .renderer
+        .with_content_provider(Frames { model, frames });
+    let drawn = (0..count)
+        .map(|time| {
+            let mut scene = empty_scene(64, 64);
+            scene.layers.push(Layer {
+                id: "fixed".into(),
+                transform: EvaluatedTransform {
+                    anchor: Point { x: 0.0, y: 0.0 },
+                    ..EvaluatedTransform::default()
+                },
+                opacity: 1.0,
+                blend_mode: BlendMode::Normal,
+                effects: Default::default(),
+                content: LayerContent::Plugin {
+                    plugin: "fixed".into(),
+                    assets: BTreeMap::new(),
+                    time: time as f64,
+                    data: serde_json::Value::Null,
+                },
+            });
+            renderer.render(&scene).unwrap()
+        })
+        .collect();
+    Some(drawn)
+}
+
+/// Group 0, and group 1 in it.
+fn nested() -> Vec<MeshGroup> {
+    vec![
+        MeshGroup::default(),
+        MeshGroup {
+            parent: Some(0),
+            ..MeshGroup::default()
+        },
+    ]
+}
+
+#[test]
+fn a_hidden_or_transparent_parent_hides_the_groups_in_it() {
+    let whole = rect(0.0, 0.0, SIZE, SIZE);
+    let hidden = GroupState {
+        visible: false,
+        ..GroupState::default()
+    };
+    for parent in [hidden, group_state(0, 0.0)] {
+        let Some(drawn) = draw(
+            grouped(nested(), vec![member(1)]),
+            with_groups(vec![at(0, whole, [1.0; 3], 1.0)], vec![parent]),
+        ) else {
+            return;
+        };
+        expect_pixels(&drawn.unwrap(), &[(32, [0; 4])]);
+    }
+}
+
+#[test]
+fn nested_groups_off_the_canvas_draw_nothing() {
+    let off = rect(100.0, 100.0, 120.0, 120.0);
+    let Some(drawn) = draw(
+        grouped(nested(), vec![member(1)]),
+        with_groups(vec![at(0, off, [1.0; 3], 1.0)], vec![]),
+    ) else {
+        return;
+    };
+    expect_pixels(&drawn.unwrap(), &[(32, [0; 4])]);
+}
+
+#[test]
+fn a_group_left_empty_shows_nothing_of_an_earlier_frame() {
+    let whole = rect(0.0, 0.0, SIZE, SIZE);
+    let states = || vec![at(0, whole, [1.0, 0.0, 0.0], 1.0)];
+    let hidden_child = GroupState {
+        index: 1,
+        visible: false,
+        ..GroupState::default()
+    };
+    let Some(drawn) = draw_frames(
+        grouped(nested(), vec![member(1)]),
+        vec![
+            with_groups(states(), vec![]),
+            with_groups(states(), vec![hidden_child]),
+        ],
+    ) else {
+        return;
+    };
+    expect_pixels(&drawn[0], &[(32, [255, 0, 0, 255])]);
+    expect_pixels(&drawn[1], &[(32, [0; 4])]);
+}
+
+#[test]
+fn growing_groups_do_not_pile_up_canvases() {
+    let frames = (0..8)
+        .map(|row| {
+            let bottom = 16.0 + row as f32;
+            with_groups(
+                vec![at(0, rect(0.0, 0.0, 16.0, bottom), [1.0; 3], 1.0)],
+                vec![],
+            )
+        })
+        .collect();
+    let model = grouped(vec![MeshGroup::default()], vec![member(0)]);
+    let Some(_) = draw_frames(model, frames) else {
+        return;
+    };
+    let pooled = crate::mesh::POOLED_GROUP_CANVASES.with(|pooled| pooled.get());
+    assert_eq!(pooled, 1, "one group needs one canvas");
+}
+
+#[test]
+fn an_empty_mask_hides_its_mesh_as_before() {
+    let whole = rect(0.0, 0.0, SIZE, SIZE);
+    for (inverted, expected) in [(false, [0; 4]), (true, [255; 4])] {
+        let meshes = vec![MeshInfo {
+            mask: Some(MeshMask::meshes(vec![], inverted)),
+            ..quad(0, [0.0, 0.0, 1.0, 1.0])
+        }];
+        let Some(drawn) = draw(
+            model(vec![white(2, 2)], meshes),
+            frame(vec![at(0, whole, [1.0; 3], 1.0)]),
+        ) else {
+            return;
+        };
+        expect_pixels(&drawn.unwrap(), &[(32, expected)]);
+    }
+}
