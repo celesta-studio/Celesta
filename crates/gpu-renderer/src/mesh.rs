@@ -15,8 +15,9 @@ use crate::scene::{
 use crate::texture::{LayerTexture, TextureData};
 use celesta_composition::ResolvedAsset;
 use celesta_plugin::{
-    ContentFrame, ContentModel, ContentProvider, MaskMode, MaskTarget, MeshBlend, MeshInfo,
-    MeshMask, MeshModel, ModelId, Notice, NoticeLevel, PluginError, TextureOutside, TextureSource,
+    ContentFrame, ContentModel, ContentProvider, MaskMode, MaskTarget, MeshAlphaBlend, MeshBlend,
+    MeshColorBlend, MeshInfo, MeshMask, MeshModel, ModelId, Notice, NoticeLevel, PluginError,
+    TextureOutside, TextureSource,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -336,7 +337,9 @@ impl Pipelines {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Celesta mesh shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("mesh.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("blend.wgsl"), include_str!("mesh.wgsl")).into(),
+            ),
         });
         let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Celesta mesh texture layout"),
@@ -736,6 +739,53 @@ fn not_drawn_yet_in(model: &MeshModel) -> Option<String> {
         return Some(format!("texture {index}'s clear outside is not drawn yet"));
     }
     None
+}
+
+/// `blend.wgsl`'s `blend` index for `color`: layers' numbers
+/// (`layer::blend_mode_index`) for the modes they share, then the three
+/// meshes have besides.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the formula blends use it once they are drawn")
+)]
+pub(crate) fn color_blend_index(color: MeshColorBlend) -> u32 {
+    match color {
+        MeshColorBlend::Normal => 0,
+        MeshColorBlend::Multiply => 1,
+        MeshColorBlend::Screen => 2,
+        MeshColorBlend::Overlay => 3,
+        MeshColorBlend::Add => 4,
+        MeshColorBlend::Difference => 5,
+        MeshColorBlend::Darken => 6,
+        MeshColorBlend::Lighten => 7,
+        MeshColorBlend::ColorDodge => 8,
+        MeshColorBlend::ColorBurn => 9,
+        MeshColorBlend::HardLight => 10,
+        MeshColorBlend::SoftLight => 11,
+        MeshColorBlend::Exclusion => 12,
+        MeshColorBlend::Hue => 13,
+        MeshColorBlend::Saturation => 14,
+        MeshColorBlend::Color => 15,
+        MeshColorBlend::Luminosity => 16,
+        MeshColorBlend::AddGlow => 17,
+        MeshColorBlend::LinearBurn => 18,
+        MeshColorBlend::LinearLight => 19,
+    }
+}
+
+/// `mesh.wgsl`'s index for `alpha`.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the formula blends use it once they are drawn")
+)]
+pub(crate) fn alpha_blend_index(alpha: MeshAlphaBlend) -> u32 {
+    match alpha {
+        MeshAlphaBlend::Over => 0,
+        MeshAlphaBlend::Atop => 1,
+        MeshAlphaBlend::Out => 2,
+        MeshAlphaBlend::Conjoint => 3,
+        MeshAlphaBlend::Disjoint => 4,
+    }
 }
 
 /// How deep groups nest at most.
@@ -1527,6 +1577,46 @@ mod tests {
             target,
             mode: MaskMode::Mask,
             threshold,
+        }
+    }
+
+    #[test]
+    fn color_blend_indices_match_layers() {
+        use celesta_composition::BlendMode;
+        use celesta_plugin::MeshColorBlend as C;
+        let shared = [
+            (C::Normal, BlendMode::Normal),
+            (C::Multiply, BlendMode::Multiply),
+            (C::Screen, BlendMode::Screen),
+            (C::Overlay, BlendMode::Overlay),
+            (C::Darken, BlendMode::Darken),
+            (C::Lighten, BlendMode::Lighten),
+            (C::ColorDodge, BlendMode::ColorDodge),
+            (C::ColorBurn, BlendMode::ColorBurn),
+            (C::HardLight, BlendMode::HardLight),
+            (C::SoftLight, BlendMode::SoftLight),
+            (C::Difference, BlendMode::Difference),
+            (C::Exclusion, BlendMode::Exclusion),
+            (C::Hue, BlendMode::Hue),
+            (C::Saturation, BlendMode::Saturation),
+            (C::Color, BlendMode::Color),
+            (C::Luminosity, BlendMode::Luminosity),
+            (C::Add, BlendMode::Add),
+        ];
+        for (mesh, layer) in shared {
+            assert_eq!(
+                color_blend_index(mesh) as f32,
+                crate::layer::blend_mode_index(layer),
+                "{mesh:?}"
+            );
+        }
+        assert_eq!(color_blend_index(C::AddGlow), 17);
+        assert_eq!(color_blend_index(C::LinearBurn), 18);
+        assert_eq!(color_blend_index(C::LinearLight), 19);
+        use celesta_plugin::MeshAlphaBlend as A;
+        let alphas = [A::Over, A::Atop, A::Out, A::Conjoint, A::Disjoint];
+        for (index, alpha) in alphas.into_iter().enumerate() {
+            assert_eq!(alpha_blend_index(alpha), index as u32);
         }
     }
 

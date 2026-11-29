@@ -317,7 +317,12 @@ impl GpuRenderer {
                 ],
                 immediate_size: 0,
             });
-        let shader = device.create_shader_module(wgpu::include_wgsl!("layer.wgsl"));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Celesta layer shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("blend.wgsl"), include_str!("layer.wgsl")).into(),
+            ),
+        });
         let canvas_format = canvas_format(&adapter);
         let scene_target = scene_target(|format| adapter.get_texture_format_features(format));
         let effects = EffectProcessor::new(&device, &texture_bind_group_layout, canvas_format);
