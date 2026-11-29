@@ -15,9 +15,9 @@ use crate::scene::{
 use crate::texture::{LayerTexture, TextureData};
 use celesta_composition::ResolvedAsset;
 use celesta_plugin::{
-    ContentFrame, ContentModel, ContentProvider, MaskMode, MaskTarget, MeshAlphaBlend, MeshBlend,
-    MeshColorBlend, MeshInfo, MeshMask, MeshModel, ModelId, Notice, NoticeLevel, PluginError,
-    TextureOutside, TextureSource,
+    ContentFrame, ContentModel, ContentProvider, GroupState, MaskMode, MaskTarget, MeshAlphaBlend,
+    MeshBlend, MeshColorBlend, MeshInfo, MeshMask, MeshModel, ModelId, Notice, NoticeLevel,
+    PluginError, TextureOutside, TextureSource,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -97,6 +97,81 @@ pub(crate) struct MeshState {
 struct MeshCanvases {
     /// What formula-blended meshes read the canvas under them from.
     backdrop: Option<KeptTexture>,
+    /// Group canvases not in use; their bind groups read them as a mesh
+    /// texture (group 0).
+    groups: Vec<KeptTexture>,
+}
+
+/// A group canvas of at least `width` x `height` from the pool, the
+/// smallest that fits, or a new one.
+fn take_group_canvas(
+    device: &wgpu::Device,
+    pipelines: &Pipelines,
+    canvases: &mut MeshCanvases,
+    width: u32,
+    height: u32,
+) -> KeptTexture {
+    let fitting = canvases
+        .groups
+        .iter()
+        .enumerate()
+        .filter(|(_, kept)| kept.width >= width && kept.height >= height)
+        .min_by_key(|(_, kept)| u64::from(kept.width) * u64::from(kept.height))
+        .map(|(index, _)| index);
+    let kept = match fitting {
+        Some(index) => canvases.groups.swap_remove(index),
+        None => {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Celesta mesh group canvas"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: OUTPUT_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Celesta mesh group canvas"),
+                layout: &pipelines.texture_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(
+                            &texture.create_view(&Default::default()),
+                        ),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&pipelines.sampler),
+                    },
+                ],
+            });
+            #[cfg(test)]
+            CANVAS_ALLOCATIONS.with(|count| count.set(count.get() + 1));
+            KeptTexture {
+                width,
+                height,
+                texture,
+                bind_group,
+            }
+        }
+    };
+    #[cfg(test)]
+    LARGEST_GROUP_CANVAS.with(|largest| {
+        largest.set(
+            largest
+                .get()
+                .max(u64::from(kept.width) * u64::from(kept.height)),
+        );
+    });
+    kept
 }
 
 /// A texture kept for reuse, with the bind group that reads it.
@@ -114,6 +189,8 @@ thread_local! {
     pub(crate) static FORCE_FORMULA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Counts the kept canvases allocated on this thread.
     pub(crate) static CANVAS_ALLOCATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The most texels a group canvas used on this thread had.
+    pub(crate) static LARGEST_GROUP_CANVAS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// A model's key: its plugin and asset paths.
@@ -347,6 +424,10 @@ struct Pipelines {
     backdrop_layout: wgpu::BindGroupLayout,
     /// Formula blends, by whether back faces are culled.
     formula: [wgpu::RenderPipeline; 2],
+    /// Groups composited by a fixed-function blend.
+    group_draw: HashMap<FixedBlend, wgpu::RenderPipeline>,
+    /// Groups composited by a formula blend.
+    group_formula: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     /// Bound as the mask of meshes without one.
     no_mask: wgpu::BindGroup,
@@ -424,8 +505,22 @@ impl Pipelines {
         };
         let meshes_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Celesta mesh uniforms layout"),
-            // The meshes' uniforms, and mask sources' thresholds.
-            entries: &[storage(0), storage(1)],
+            // The meshes' and groups' uniforms, mask sources' thresholds,
+            // and the view of the canvas drawn on.
+            entries: &[
+                storage(0),
+                storage(1),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Celesta mesh pipeline layout"),
@@ -563,6 +658,7 @@ impl Pipelines {
             ),
         ];
         let mut draw = HashMap::new();
+        let mut group_draw = HashMap::new();
         for (blend, state) in blends {
             for cull in [false, true] {
                 draw.insert(
@@ -570,7 +666,25 @@ impl Pipelines {
                     pipeline("Celesta mesh draw", "fs_main", OUTPUT_FORMAT, state, cull),
                 );
             }
+            group_draw.insert(
+                blend,
+                pipeline(
+                    "Celesta mesh group",
+                    "fs_group",
+                    OUTPUT_FORMAT,
+                    state,
+                    false,
+                ),
+            );
         }
+        let group_formula = pipeline_in(
+            &formula_layout,
+            "Celesta mesh group formula",
+            "fs_group_formula",
+            OUTPUT_FORMAT,
+            None,
+            false,
+        );
         // Coverage: a masking source raises it, `c + a·(1 - c)`; a dodging
         // one lowers it, `c·(1 - a)`.
         let mask_blends = [component(One, OneMinusSrc), component(Zero, OneMinusSrc)];
@@ -635,6 +749,8 @@ impl Pipelines {
             mask,
             backdrop_layout,
             formula,
+            group_draw,
+            group_formula,
             sampler,
             no_mask,
         }
@@ -772,6 +888,322 @@ fn has_group_source(mask: &MeshMask) -> bool {
     mask.sources
         .iter()
         .any(|source| matches!(source.target, MaskTarget::Group(_)))
+}
+
+/// The buffers every draw of a frame binds as group 2, beside its view.
+#[derive(Clone, Copy)]
+struct MeshStorage<'a> {
+    uniforms: &'a wgpu::Buffer,
+    thresholds: &'a wgpu::Buffer,
+}
+
+impl MeshStorage<'_> {
+    /// Group 2 for drawing on a canvas of `texture_size` texels whose
+    /// origin is `origin` on a layer canvas of `layer_size`: positions in
+    /// the layer canvas's clip space land on it.
+    fn bind_group(
+        &self,
+        device: &wgpu::Device,
+        pipelines: &Pipelines,
+        layer_size: [u32; 2],
+        texture_size: [u32; 2],
+        origin: [u32; 2],
+    ) -> wgpu::BindGroup {
+        let [layer_width, layer_height] = layer_size.map(|side| side as f32);
+        let [width, height] = texture_size.map(|side| side as f32);
+        let [x, y] = origin.map(|side| side as f32);
+        let view: [f32; 8] = [
+            layer_width / width,
+            layer_height / height,
+            (layer_width - 2.0 * x) / width - 1.0,
+            1.0 - (layer_height - 2.0 * y) / height,
+            x,
+            y,
+            0.0,
+            0.0,
+        ];
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Celesta mesh view"),
+            contents: bytemuck::cast_slice(&view),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Celesta mesh uniforms"),
+            layout: &pipelines.meshes_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.thresholds.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: buffer.as_entire_binding(),
+                },
+            ],
+        })
+    }
+}
+
+/// A canvas a frame draws on: the layer's, or a group's.
+struct Target {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    /// Its top-left on the layer's canvas, in texels.
+    origin: [u32; 2],
+    /// Its texture's size.
+    size: [u32; 2],
+    /// Whether a pass has cleared it this frame.
+    cleared: bool,
+    /// Group 2 for drawing on it.
+    group: wgpu::BindGroup,
+}
+
+/// A group open around the meshes being drawn: its canvas, or none when it
+/// draws nothing (hidden, transparent, or inside such a group).
+struct OpenGroup {
+    group: usize,
+    target: Option<Target>,
+    /// The pooled canvas `target` draws on, given back when it closes.
+    kept: Option<KeptTexture>,
+}
+
+/// What a frame knows of its groups: the model's, their quads' index
+/// ranges, and their mask sets.
+struct GroupTables<'a> {
+    groups: &'a [celesta_plugin::MeshGroup],
+    ranges: &'a [std::ops::Range<u32>],
+    mask_of: &'a HashMap<usize, usize>,
+}
+
+/// A frame's buffers and bind groups, shared by every pass that draws it.
+struct FrameDraw<'a> {
+    device: &'a wgpu::Device,
+    pipelines: &'a Pipelines,
+    vertex_buffer: &'a wgpu::Buffer,
+    index_buffer: &'a wgpu::Buffer,
+    storage: MeshStorage<'a>,
+    /// Coverage canvases, by mask set.
+    mask_groups: &'a [wgpu::BindGroup],
+    layer_size: [u32; 2],
+}
+
+impl FrameDraw<'_> {
+    /// `kept`, a group's canvas, as a target whose origin is `origin`.
+    fn target(&self, kept: &KeptTexture, origin: [u32; 2]) -> Target {
+        let size = [kept.width, kept.height];
+        Target {
+            texture: kept.texture.clone(),
+            view: kept.texture.create_view(&Default::default()),
+            origin,
+            size,
+            cleared: false,
+            group: self.storage.bind_group(
+                self.device,
+                self.pipelines,
+                self.layer_size,
+                size,
+                origin,
+            ),
+        }
+    }
+
+    /// A pass drawing on `target`, clearing it the first time.
+    fn begin(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &mut Target,
+    ) -> wgpu::RenderPass<'static> {
+        let load = if std::mem::replace(&mut target.cleared, true) {
+            wgpu::LoadOp::Load
+        } else {
+            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+        };
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Celesta mesh draw"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            })
+            .forget_lifetime();
+        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+        pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_bind_group(2, &target.group, &[]);
+        pass
+    }
+
+    /// The coverage canvas of mask set `set`, or the blank one.
+    fn mask(&self, set: Option<usize>) -> &wgpu::BindGroup {
+        set.map_or(&self.pipelines.no_mask, |set| &self.mask_groups[set])
+    }
+
+    /// Draws `range` (a mesh, or a group's quad, `bounds` texels of the
+    /// layer's canvas) on `target` through the formula `pipeline`: copies
+    /// what is under it into the backdrop first. Draws nothing where it
+    /// leaves the target.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one draw's own state; the frame's is in self"
+    )]
+    fn formula(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &mut Target,
+        canvases: &mut MeshCanvases,
+        bounds: (u32, u32, u32, u32),
+        pipeline: &wgpu::RenderPipeline,
+        source: &wgpu::BindGroup,
+        mask: Option<usize>,
+        range: std::ops::Range<u32>,
+    ) -> Result<(), GpuRenderError> {
+        let (x, y, w, h) = bounds;
+        let [ox, oy] = target.origin;
+        let left = x.max(ox) - ox;
+        let top = y.max(oy) - oy;
+        let right = (x + w).min(ox + target.size[0]).saturating_sub(ox);
+        let bottom = (y + h).min(oy + target.size[1]).saturating_sub(oy);
+        if right <= left || bottom <= top {
+            return Ok(());
+        }
+        if !target.cleared {
+            drop(self.begin(encoder, target));
+        }
+        let backdrop = kept_backdrop(
+            self.device,
+            &self.pipelines.backdrop_layout,
+            canvases,
+            target.size[0],
+            target.size[1],
+        )?;
+        // Whole columns, as the compositor's backdrop copies are
+        // (`aligned_copy_columns`: a Metal fault).
+        let limit = target.size[0].min(backdrop.width);
+        let (copy_x, copy_width) =
+            crate::compositor::aligned_copy_columns(left, right - left, limit);
+        let at = wgpu::Origin3d {
+            x: copy_x,
+            y: top,
+            z: 0,
+        };
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &target.texture,
+                mip_level: 0,
+                origin: at,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &backdrop.texture,
+                mip_level: 0,
+                origin: at,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: copy_width,
+                height: bottom - top,
+                depth_or_array_layers: 1,
+            },
+        );
+        let mut pass = self.begin(encoder, target);
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, source, &[]);
+        pass.set_bind_group(1, self.mask(mask), &[]);
+        pass.set_bind_group(3, &backdrop.bind_group, &[]);
+        pass.set_scissor_rect(left, top, right - left, bottom - top);
+        pass.draw_indexed(range, 0, 0..1);
+        Ok(())
+    }
+
+    /// Composites `open`'s canvas onto `parent` through its blend, colors,
+    /// opacity, and mask, and gives the canvas back to the pool.
+    fn close(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        parent: &mut Target,
+        open: OpenGroup,
+        tables: &GroupTables<'_>,
+        canvases: &mut MeshCanvases,
+    ) -> Result<(), GpuRenderError> {
+        let (Some(target), Some(kept)) = (open.target, open.kept) else {
+            return Ok(());
+        };
+        let group = open.group;
+        let range = tables.ranges[group].clone();
+        let mask = tables.mask_of.get(&group).copied();
+        let blend = tables.groups[group].blend;
+        let result = match fixed_blend(blend).filter(|_| !reads_backdrop(blend)) {
+            Some(fixed) => {
+                if !range.is_empty() {
+                    let mut pass = self.begin(encoder, parent);
+                    pass.set_pipeline(&self.pipelines.group_draw[&fixed]);
+                    pass.set_bind_group(0, &kept.bind_group, &[]);
+                    pass.set_bind_group(1, self.mask(mask), &[]);
+                    pass.draw_indexed(range, 0, 0..1);
+                }
+                Ok(())
+            }
+            None => {
+                let [x, y] = target.origin;
+                let bounds = (x, y, target.size[0], target.size[1]);
+                self.formula(
+                    encoder,
+                    parent,
+                    canvases,
+                    bounds,
+                    &self.pipelines.group_formula,
+                    &kept.bind_group,
+                    mask,
+                    range,
+                )
+            }
+        };
+        canvases.groups.push(kept);
+        result
+    }
+}
+
+/// `mesh.wgsl`'s mask mode: 0 none, 1 inside the mask, 2 outside it.
+fn mask_mode(mask: Option<&MeshMask>) -> f32 {
+    match mask {
+        None => 0.0,
+        Some(mask) if mask.inverted => 2.0,
+        Some(_) => 1.0,
+    }
+}
+
+/// `mesh.wgsl`'s blend indices for `blend`: color, alpha, 0, 0. Additive
+/// and multiplicative blends only draw by fixed function.
+fn blend_indices(blend: MeshBlend) -> [f32; 4] {
+    match blend {
+        MeshBlend::Blend { color, alpha } => [
+            color_blend_index(color) as f32,
+            alpha_blend_index(alpha) as f32,
+            0.0,
+            0.0,
+        ],
+        MeshBlend::Additive | MeshBlend::Multiplicative => [0.0; 4],
+    }
+}
+
+/// The smallest texel rectangle `(x, y, w, h)` holding both.
+fn union_bounds(a: (u32, u32, u32, u32), b: (u32, u32, u32, u32)) -> (u32, u32, u32, u32) {
+    let (x, y) = (a.0.min(b.0), a.1.min(b.1));
+    let (right, bottom) = ((a.0 + a.2).max(b.0 + b.2), (a.1 + a.3).max(b.1 + b.3));
+    (x, y, right - x, bottom - y)
 }
 
 /// Whether a mesh with `blend` draws through the formula path, reading the
@@ -999,13 +1431,10 @@ fn invalid_model(model: &MeshModel) -> Option<String> {
 fn not_drawn_yet_in(model: &MeshModel) -> Option<String> {
     let group_masks = model.groups.iter().filter_map(|group| group.mask.as_ref());
     let mesh_masks = model.meshes.iter().filter_map(|mesh| mesh.mask.as_ref());
-    if mesh_masks.chain(group_masks).any(has_group_source) {
-        return Some("masks by groups are not drawn yet".to_owned());
-    }
-    if !model.groups.is_empty() {
-        return Some("groups are not drawn yet".to_owned());
-    }
-    None
+    mesh_masks
+        .chain(group_masks)
+        .any(has_group_source)
+        .then(|| "masks by groups are not drawn yet".to_owned())
 }
 
 /// `blend.wgsl`'s `blend` index for `color`: layers' numbers
@@ -1576,34 +2005,92 @@ impl GpuRenderer {
             let start = indices.len() as u32;
             indices.extend(info.indices.iter().map(|index| base + *index));
             ranges[mesh.index] = start..indices.len() as u32;
-            let mask = match &info.mask {
-                None => 0.0,
-                Some(mask) if mask.inverted => 2.0,
-                Some(_) => 1.0,
-            };
-            let blend = match info.blend {
-                MeshBlend::Blend { color, alpha } => [
-                    color_blend_index(color) as f32,
-                    alpha_blend_index(alpha) as f32,
-                    0.0,
-                    0.0,
-                ],
-                MeshBlend::Additive | MeshBlend::Multiplicative => [0.0; 4],
-            };
             uniforms[mesh.index] = MeshUniform {
                 multiply: [mesh.multiply[0], mesh.multiply[1], mesh.multiply[2], 1.0],
                 screen: [mesh.screen[0], mesh.screen[1], mesh.screen[2], 1.0],
-                opacity_mask: [mesh.opacity, mask, 0.0, 0.0],
-                blend,
+                opacity_mask: [mesh.opacity, mask_mode(info.mask.as_ref()), 0.0, 0.0],
+                blend: blend_indices(info.blend),
             };
         }
         let output = self.plugin_canvas(width, height);
-        let output_view = output.create_view(&Default::default());
         let drawn: Vec<_> = frame
             .meshes
             .iter()
-            .filter(|mesh| mesh.visible && mesh.opacity > 0.0 && !ranges[mesh.index].is_empty())
+            .filter(|mesh| is_drawn(&infos[mesh.index], mesh))
             .collect();
+
+        // Groups: each one's state, the texels its drawn meshes cover (on
+        // the layer's canvas), its uniforms after the meshes', and a quad
+        // over those texels that composites it.
+        let model = &loaded.model;
+        let group_states: Vec<GroupState> = (0..model.groups.len())
+            .map(|index| {
+                frame
+                    .groups
+                    .iter()
+                    .find(|state| state.index == index)
+                    .cloned()
+                    .unwrap_or(GroupState {
+                        index,
+                        ..GroupState::default()
+                    })
+            })
+            .collect();
+        let mut group_bounds: Vec<Option<(u32, u32, u32, u32)>> = vec![None; model.groups.len()];
+        for mesh in &drawn {
+            let Some(bounds) = texel_bounds(&mesh.positions, canvas, width, height) else {
+                continue;
+            };
+            for group in group_chain(model, mesh.index) {
+                group_bounds[group] = Some(match group_bounds[group] {
+                    None => bounds,
+                    Some(other) => union_bounds(other, bounds),
+                });
+            }
+        }
+        let mut group_ranges = vec![0..0; model.groups.len()];
+        for (index, group) in model.groups.iter().enumerate() {
+            let state = &group_states[index];
+            let origin = group_bounds[index].map_or([0, 0], |(x, y, w, _)| {
+                [crate::compositor::aligned_copy_columns(x, w, width).0, y]
+            });
+            uniforms.push(MeshUniform {
+                multiply: [state.multiply[0], state.multiply[1], state.multiply[2], 1.0],
+                screen: [state.screen[0], state.screen[1], state.screen[2], 1.0],
+                opacity_mask: [
+                    state.opacity,
+                    mask_mode(group.mask.as_ref()),
+                    origin[0] as f32,
+                    origin[1] as f32,
+                ],
+                blend: blend_indices(group.blend),
+            });
+            let Some((x, y, w, h)) = group_bounds[index] else {
+                continue;
+            };
+            let base = vertices.len() as u32;
+            let clip = |tx: u32, ty: u32| {
+                [
+                    tx as f32 / width as f32 * 2.0 - 1.0,
+                    1.0 - ty as f32 / height as f32 * 2.0,
+                ]
+            };
+            for position in [
+                clip(x, y),
+                clip(x + w, y),
+                clip(x + w, y + h),
+                clip(x, y + h),
+            ] {
+                vertices.push(Vertex {
+                    position,
+                    uv: [0.0, 0.0],
+                    mesh: (infos.len() + index) as u32,
+                });
+            }
+            let start = indices.len() as u32;
+            indices.extend([0, 2, 1, 0, 3, 2].map(|corner| base + corner));
+            group_ranges[index] = start..indices.len() as u32;
+        }
         if !indices.is_empty() {
             let vertex_buffer = self
                 .device
@@ -1630,20 +2117,30 @@ impl GpuRenderer {
             // source drawn as its own instance, whose threshold the shader
             // reads by instance.
             let mut mask_sets: Vec<Vec<MaskStep>> = Vec::new();
-            let mut mask_of = HashMap::new();
-            for mesh in &drawn {
-                let Some(mask) = &infos[mesh.index].mask else {
-                    continue;
-                };
+            let mut set_of = |mask: &MeshMask| {
                 let steps = mask_steps(mask);
-                let set = match mask_sets.iter().position(|set| *set == steps) {
+                match mask_sets.iter().position(|set| *set == steps) {
                     Some(set) => set,
                     None => {
                         mask_sets.push(steps);
                         mask_sets.len() - 1
                     }
-                };
-                mask_of.insert(mesh.index, set);
+                }
+            };
+            // By mesh index, and by group index.
+            let mut mask_of = HashMap::new();
+            let mut group_mask_of = HashMap::new();
+            for mesh in &drawn {
+                if let Some(mask) = &infos[mesh.index].mask {
+                    mask_of.insert(mesh.index, set_of(mask));
+                }
+            }
+            for (index, group) in model.groups.iter().enumerate() {
+                if let Some(mask) = &group.mask
+                    && group_bounds[index].is_some()
+                {
+                    group_mask_of.insert(index, set_of(mask));
+                }
             }
             let mut thresholds: Vec<f32> = mask_sets
                 .iter()
@@ -1660,20 +2157,18 @@ impl GpuRenderer {
                         contents: bytemuck::cast_slice(&thresholds),
                         usage: wgpu::BufferUsages::STORAGE,
                     });
-            let meshes_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Celesta mesh uniforms"),
-                layout: &pipelines.meshes_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: uniform_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: threshold_buffer.as_entire_binding(),
-                    },
-                ],
-            });
+            let storage = MeshStorage {
+                uniforms: &uniform_buffer,
+                thresholds: &threshold_buffer,
+            };
+            // The layer's canvas: masks draw on canvases its size.
+            let layer_group = storage.bind_group(
+                &self.device,
+                pipelines,
+                [width, height],
+                [width, height],
+                [0, 0],
+            );
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1723,7 +2218,7 @@ impl GpuRenderer {
                     pass.set_vertex_buffer(0, vertex_buffer.slice(..));
                     pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                     pass.set_bind_group(1, &pipelines.no_mask, &[]);
-                    pass.set_bind_group(2, &meshes_group, &[]);
+                    pass.set_bind_group(2, &layer_group, &[]);
                     // A mask's own visibility and opacity do not matter:
                     // a hidden mesh still clips the meshes it masks.
                     for step in set {
@@ -1749,112 +2244,133 @@ impl GpuRenderer {
                     }],
                 }));
             }
-            // The output canvas, cleared by the first pass that draws on it.
-            let cleared = std::cell::Cell::new(false);
-            let begin = |encoder: &mut wgpu::CommandEncoder| {
-                let load = if cleared.replace(true) {
-                    wgpu::LoadOp::Load
-                } else {
-                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                };
-                let mut pass = encoder
-                    .begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Celesta mesh draw"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &output_view,
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load,
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    })
-                    .forget_lifetime();
-                pass.set_vertex_buffer(0, vertex_buffer.slice(..));
-                pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                pass.set_bind_group(2, &meshes_group, &[]);
-                pass
+            let draw = FrameDraw {
+                device: &self.device,
+                pipelines,
+                vertex_buffer: &vertex_buffer,
+                index_buffer: &index_buffer,
+                storage,
+                mask_groups: &mask_groups,
+                layer_size: [width, height],
             };
-            let draw_mesh = |pass: &mut wgpu::RenderPass<'_>, mesh: &celesta_plugin::MeshState| {
-                let info = &infos[mesh.index];
-                pass.set_bind_group(0, &loaded.textures[info.texture], &[]);
-                let mask = mask_of
-                    .get(&mesh.index)
-                    .map_or(&pipelines.no_mask, |set| &mask_groups[*set]);
-                pass.set_bind_group(1, mask, &[]);
-                pass.draw_indexed(ranges[mesh.index].clone(), 0, 0..1);
+            let mut layer = Target {
+                texture: output.clone(),
+                view: output.create_view(&Default::default()),
+                origin: [0, 0],
+                size: [width, height],
+                cleared: false,
+                group: layer_group,
             };
+            let canvases = &mut self.meshes.canvases;
+            let tables = GroupTables {
+                groups: &model.groups,
+                ranges: &group_ranges,
+                mask_of: &group_mask_of,
+            };
+            // The groups open around the mesh being drawn, outermost first;
+            // a group without a canvas is hidden (or draws nothing), and so
+            // is everything in it.
+            let mut stack: Vec<OpenGroup> = Vec::new();
             let mut index = 0;
             while index < drawn.len() {
                 let mesh = drawn[index];
-                let info = &infos[mesh.index];
-                if !reads_backdrop(info.blend) {
-                    // A run of fixed-function meshes in one pass.
-                    let end = drawn[index..]
-                        .iter()
-                        .position(|mesh| reads_backdrop(infos[mesh.index].blend))
-                        .map_or(drawn.len(), |offset| index + offset);
-                    let mut pass = begin(&mut encoder);
-                    for mesh in &drawn[index..end] {
-                        let info = &infos[mesh.index];
-                        let fixed = fixed_blend(info.blend).expect("a fixed-function blend");
-                        pass.set_pipeline(&pipelines.draw[&(fixed, !info.double_sided)]);
-                        draw_mesh(&mut pass, mesh);
+                let chain: Vec<usize> = group_chain(model, mesh.index).into_iter().rev().collect();
+                while stack.len() > chain.len()
+                    || stack
+                        .last()
+                        .is_some_and(|open| chain[stack.len() - 1] != open.group)
+                {
+                    let open = stack.pop().expect("not empty");
+                    let parent = match stack.last_mut() {
+                        Some(parent) => parent.target.as_mut().expect("a parent draws"),
+                        None => &mut layer,
+                    };
+                    draw.close(&mut encoder, parent, open, &tables, canvases)?;
+                }
+                for &group in &chain[stack.len()..] {
+                    let hidden = stack.last().is_some_and(|open| open.target.is_none())
+                        || !group_states[group].visible
+                        || group_states[group].opacity <= 0.0;
+                    let open = match (hidden, group_bounds[group]) {
+                        (false, Some((x, y, w, h))) => {
+                            let (x, w) = crate::compositor::aligned_copy_columns(x, w, width);
+                            let kept = take_group_canvas(&self.device, pipelines, canvases, w, h);
+                            OpenGroup {
+                                group,
+                                target: Some(draw.target(&kept, [x, y])),
+                                kept: Some(kept),
+                            }
+                        }
+                        _ => OpenGroup {
+                            group,
+                            target: None,
+                            kept: None,
+                        },
+                    };
+                    stack.push(open);
+                }
+                let target = match stack.last_mut() {
+                    None => &mut layer,
+                    Some(OpenGroup {
+                        target: Some(target),
+                        ..
+                    }) => target,
+                    Some(OpenGroup { target: None, .. }) => {
+                        index += 1;
+                        continue;
                     }
-                    index = end;
-                    continue;
-                }
-                index += 1;
-                let Some((x, y, w, h)) = texel_bounds(&mesh.positions, canvas, width, height)
-                else {
-                    continue;
                 };
-                if !cleared.get() {
-                    drop(begin(&mut encoder));
+                let info = &infos[mesh.index];
+                let mask = mask_of.get(&mesh.index).copied();
+                if reads_backdrop(info.blend) {
+                    index += 1;
+                    let Some(bounds) = texel_bounds(&mesh.positions, canvas, width, height) else {
+                        continue;
+                    };
+                    let pipeline = &pipelines.formula[usize::from(!info.double_sided)];
+                    let source = &loaded.textures[info.texture];
+                    let range = ranges[mesh.index].clone();
+                    draw.formula(
+                        &mut encoder,
+                        target,
+                        canvases,
+                        bounds,
+                        pipeline,
+                        source,
+                        mask,
+                        range,
+                    )?;
+                    continue;
                 }
-                let backdrop = kept_backdrop(
-                    &self.device,
-                    &pipelines.backdrop_layout,
-                    &mut self.meshes.canvases,
-                    width,
-                    height,
-                )?;
-                // Whole columns, as the compositor's backdrop copies are
-                // (`aligned_copy_columns`: a Metal fault).
-                let (copy_x, copy_width) = crate::compositor::aligned_copy_columns(x, w, width);
-                let at = wgpu::Origin3d { x: copy_x, y, z: 0 };
-                encoder.copy_texture_to_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &output,
-                        mip_level: 0,
-                        origin: at,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &backdrop.texture,
-                        mip_level: 0,
-                        origin: at,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    wgpu::Extent3d {
-                        width: copy_width,
-                        height: h,
-                        depth_or_array_layers: 1,
-                    },
-                );
-                let mut pass = begin(&mut encoder);
-                pass.set_pipeline(&pipelines.formula[usize::from(!info.double_sided)]);
-                pass.set_bind_group(3, &backdrop.bind_group, &[]);
-                pass.set_scissor_rect(x, y, w, h);
-                draw_mesh(&mut pass, mesh);
+                // A run of fixed-function meshes in the same groups, in one
+                // pass.
+                let end = drawn[index..]
+                    .iter()
+                    .position(|other| {
+                        reads_backdrop(infos[other.index].blend)
+                            || infos[other.index].group != info.group
+                    })
+                    .map_or(drawn.len(), |offset| index + offset);
+                let mut pass = draw.begin(&mut encoder, target);
+                for mesh in &drawn[index..end] {
+                    let info = &infos[mesh.index];
+                    let fixed = fixed_blend(info.blend).expect("a fixed-function blend");
+                    pass.set_pipeline(&pipelines.draw[&(fixed, !info.double_sided)]);
+                    pass.set_bind_group(0, &loaded.textures[info.texture], &[]);
+                    pass.set_bind_group(1, draw.mask(mask_of.get(&mesh.index).copied()), &[]);
+                    pass.draw_indexed(ranges[mesh.index].clone(), 0, 0..1);
+                }
+                index = end;
             }
-            if !cleared.get() {
-                drop(begin(&mut encoder));
+            while let Some(open) = stack.pop() {
+                let parent = match stack.last_mut() {
+                    Some(parent) => parent.target.as_mut().expect("a parent draws"),
+                    None => &mut layer,
+                };
+                draw.close(&mut encoder, parent, open, &tables, canvases)?;
+            }
+            if !layer.cleared {
+                drop(draw.begin(&mut encoder, &mut layer));
             }
             self.queue.submit([encoder.finish()]);
         }

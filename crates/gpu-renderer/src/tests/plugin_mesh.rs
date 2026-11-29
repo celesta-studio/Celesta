@@ -3,9 +3,9 @@
 
 use super::*;
 use celesta_plugin::{
-    ContentFrame, ContentProvider, MaskMode, MaskSource, MaskTarget, MeshAlphaBlend, MeshBlend,
-    MeshColorBlend, MeshFrame, MeshInfo, MeshMask, MeshModel, MeshState, MeshTexture, ModelId,
-    Opened, PluginError, TextureOutside, TextureSource,
+    ContentFrame, ContentProvider, GroupState, MaskMode, MaskSource, MaskTarget, MeshAlphaBlend,
+    MeshBlend, MeshColorBlend, MeshFrame, MeshGroup, MeshInfo, MeshMask, MeshModel, MeshState,
+    MeshTexture, ModelId, Opened, PluginError, TextureOutside, TextureSource,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -703,4 +703,201 @@ fn canvases_are_reused_across_frames() {
     renderer.render(&scene).unwrap();
     let after = crate::mesh::CANVAS_ALLOCATIONS.with(|count| count.get());
     assert_eq!(after - before, 1, "the backdrop is allocated once");
+}
+
+/// A quad on texture 0 (white) in `group`.
+fn member(group: usize) -> MeshInfo {
+    MeshInfo {
+        group: Some(group),
+        ..quad(0, [0.0, 0.0, 1.0, 1.0])
+    }
+}
+
+fn grouped(groups: Vec<MeshGroup>, meshes: Vec<MeshInfo>) -> MeshModel {
+    MeshModel {
+        groups,
+        ..model(vec![white(2, 2)], meshes)
+    }
+}
+
+fn with_groups(meshes: Vec<MeshState>, groups: Vec<GroupState>) -> MeshFrame {
+    MeshFrame { meshes, groups }
+}
+
+fn group_state(index: usize, opacity: f32) -> GroupState {
+    GroupState {
+        index,
+        opacity,
+        ..GroupState::default()
+    }
+}
+
+fn expect_pixels(drawn: &GpuFrame, expected: &[(u32, [u8; 4])]) {
+    for (x, color) in expected {
+        assert!(
+            near(pixel(drawn, *x, 32), *color, 2),
+            "x {x}: {:?}, expected {color:?}",
+            pixel(drawn, *x, 32)
+        );
+    }
+}
+
+#[test]
+fn group_opacity_applies_to_the_group_as_one() {
+    let states = vec![
+        at(0, rect(0.0, 0.0, 40.0, SIZE), [1.0, 0.0, 0.0], 1.0),
+        at(1, rect(24.0, 0.0, SIZE, SIZE), [0.0, 1.0, 0.0], 1.0),
+    ];
+    let Some(drawn) = draw(
+        grouped(vec![MeshGroup::default()], vec![member(0), member(0)]),
+        with_groups(states, vec![group_state(0, 0.5)]),
+    ) else {
+        return;
+    };
+    // The overlap is the group's green at 0.5, not green over half red.
+    expect_pixels(
+        &drawn.unwrap(),
+        &[
+            (8, [128, 0, 0, 128]),
+            (32, [0, 128, 0, 128]),
+            (56, [0, 128, 0, 128]),
+        ],
+    );
+}
+
+#[test]
+fn nested_groups_composite_inside_out() {
+    let groups = vec![
+        MeshGroup::default(),
+        MeshGroup {
+            parent: Some(0),
+            blend: MeshBlend::Multiplicative,
+            mask: None,
+        },
+    ];
+    let whole = rect(0.0, 0.0, SIZE, SIZE);
+    let states = vec![
+        at(0, whole, [0.5; 3], 1.0),
+        at(1, whole, [0.5, 1.0, 1.0], 1.0),
+    ];
+    let Some(drawn) = draw(
+        grouped(groups, vec![member(0), member(1)]),
+        with_groups(states, vec![group_state(0, 0.5)]),
+    ) else {
+        return;
+    };
+    // Group 1 multiplies group 0's gray by [0.5, 1, 1]; group 0 is at 0.5.
+    expect_pixels(&drawn.unwrap(), &[(32, [32, 64, 64, 128])]);
+}
+
+#[test]
+fn a_group_is_clipped_by_its_mask() {
+    let groups = vec![MeshGroup {
+        mask: Some(MeshMask::meshes(vec![0], false)),
+        ..MeshGroup::default()
+    }];
+    let states = vec![
+        source_at(0, 0.0, 32.0),
+        at(1, rect(0.0, 0.0, SIZE, SIZE), [0.0, 1.0, 0.0], 1.0),
+    ];
+    let Some(drawn) = draw(
+        grouped(groups, vec![quad(0, [0.0, 0.0, 1.0, 1.0]), member(0)]),
+        with_groups(states, vec![]),
+    ) else {
+        return;
+    };
+    expect_pixels(&drawn.unwrap(), &[(16, [0, 255, 0, 255]), (48, [0; 4])]);
+}
+
+#[test]
+fn group_colors_tint_the_group() {
+    let states = vec![at(0, rect(0.0, 0.0, SIZE, SIZE), [1.0; 3], 1.0)];
+    let tint = GroupState {
+        multiply: [1.0, 0.0, 0.0],
+        screen: [0.0, 0.0, 1.0],
+        ..GroupState::default()
+    };
+    let Some(drawn) = draw(
+        grouped(vec![MeshGroup::default()], vec![member(0)]),
+        with_groups(states, vec![tint]),
+    ) else {
+        return;
+    };
+    expect_pixels(&drawn.unwrap(), &[(32, [255, 0, 255, 255])]);
+}
+
+#[test]
+fn a_hidden_group_draws_nothing_but_its_members_still_mask() {
+    let meshes = vec![
+        member(0),
+        MeshInfo {
+            mask: Some(MeshMask::meshes(vec![0], false)),
+            ..quad(0, [0.0, 0.0, 1.0, 1.0])
+        },
+    ];
+    let states = vec![
+        at(0, rect(0.0, 0.0, 32.0, SIZE), [1.0; 3], 1.0),
+        at(1, rect(0.0, 0.0, SIZE, SIZE), [0.0, 1.0, 0.0], 0.5),
+    ];
+    let hidden = GroupState {
+        visible: false,
+        ..GroupState::default()
+    };
+    let Some(drawn) = draw(
+        grouped(vec![MeshGroup::default()], meshes),
+        with_groups(states, vec![hidden]),
+    ) else {
+        return;
+    };
+    // Green at 0.5 where the hidden member is, with no white under it.
+    expect_pixels(&drawn.unwrap(), &[(16, [0, 128, 0, 128]), (48, [0; 4])]);
+}
+
+#[test]
+fn a_group_blend_reads_the_canvas_below() {
+    let overlay = MeshBlend::Blend {
+        color: MeshColorBlend::Overlay,
+        alpha: MeshAlphaBlend::Over,
+    };
+    let groups = vec![MeshGroup {
+        blend: overlay,
+        ..MeshGroup::default()
+    }];
+    let states = vec![
+        at(0, rect(0.0, 0.0, 32.0, SIZE), [0.25, 0.5, 0.75], 0.5),
+        at(1, rect(0.0, 0.0, SIZE, SIZE), [0.5; 3], 0.75),
+    ];
+    let Some(drawn) = draw(
+        grouped(groups, vec![quad(0, [0.0, 0.0, 1.0, 1.0]), member(0)]),
+        with_groups(states, vec![]),
+    ) else {
+        return;
+    };
+    let src = [0.375, 0.375, 0.375, 0.75];
+    let below = [0.125, 0.25, 0.375, 0.5];
+    let over = |dst| {
+        to_bytes(formula(
+            MeshColorBlend::Overlay,
+            MeshAlphaBlend::Over,
+            src,
+            dst,
+        ))
+    };
+    expect_pixels(&drawn.unwrap(), &[(16, over(below)), (48, over([0.0; 4]))]);
+}
+
+#[test]
+fn group_canvases_are_bounded_to_their_members() {
+    let states = vec![at(0, rect(0.0, 0.0, 16.0, 16.0), [1.0; 3], 1.0)];
+    crate::mesh::LARGEST_GROUP_CANVAS.with(|largest| largest.set(0));
+    let Some(drawn) = draw(
+        grouped(vec![MeshGroup::default()], vec![member(0)]),
+        with_groups(states, vec![]),
+    ) else {
+        return;
+    };
+    drawn.unwrap();
+    let largest = crate::mesh::LARGEST_GROUP_CANVAS.with(|largest| largest.get());
+    assert!(largest > 0, "a group canvas was used");
+    assert!(largest <= 64 * 16, "{largest} texels");
 }

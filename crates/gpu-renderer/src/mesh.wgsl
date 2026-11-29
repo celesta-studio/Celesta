@@ -1,19 +1,35 @@
 // Draws a plugin's meshes onto a transparent canvas the size of its own,
-// premultiplied (see `mesh.rs`). Each mesh samples a premultiplied texture,
-// multiplies its color, screens another over it, and scales by its opacity.
-// A mesh can be clipped by a mask: its sources are first drawn, in order,
-// onto a coverage canvas cleared to 0 (or to 1 when no source masks), each
-// raising the coverage toward 1 by its alpha (`c + a·(1 - c)`) or lowering
-// it toward 0 (`c·(1 - a)`), as the mask pipelines' blend states do.
+// premultiplied (see `mesh.rs`), or onto an offscreen group's canvas, a
+// region of it, which then composites onto its parent's.
+//
+// Each mesh samples a premultiplied texture, multiplies its color, screens
+// another over it, and scales by its opacity and its mask. A mask's sources
+// are first drawn, in order, onto a coverage canvas the layer's size,
+// cleared to 0 (or to 1 when no source masks), each raising the coverage
+// toward 1 by its alpha (`c + a·(1 - c)`) or lowering it toward 0
+// (`c·(1 - a)`), as the mask pipelines' blend states do.
+//
+// A mesh or group blends onto what is below either by a fixed-function
+// blend state, or by `formula`, reading a copy of the canvas under it.
 
 struct Mesh {
     multiply: vec4<f32>,
     screen: vec4<f32>,
-    // opacity, mask mode (0 none, 1 inside the mask, 2 outside it), unused, unused
+    // opacity, mask mode (0 none, 1 inside the mask, 2 outside it), and for
+    // a group, its canvas's origin on the layer's canvas (x, y), in texels
     opacity_mask: vec4<f32>,
     // color blend (`blend.wgsl`'s index), alpha blend (0 over, 1 atop,
-    // 2 out, 3 conjoint, 4 disjoint), unused, unused: read by `fs_formula`
+    // 2 out, 3 conjoint, 4 disjoint), unused, unused: read by `formula`
     blend: vec4<f32>,
+};
+
+// Where the canvas drawn on sits on the layer's: positions arrive in the
+// layer canvas's clip space and `clip` maps them onto this canvas's
+// (`xy` scale, `zw` offset); `pixel.xy` is this canvas's origin on the
+// layer's, in texels.
+struct View {
+    clip: vec4<f32>,
+    pixel: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -21,19 +37,27 @@ var mesh_texture: texture_2d<f32>;
 @group(0) @binding(1)
 var mesh_sampler: sampler;
 
-// Read with `textureLoad` at the fragment's own pixel.
+// Read with `textureLoad` at the fragment's pixel on the layer's canvas.
 @group(1) @binding(0)
 var mask_texture: texture_2d<f32>;
 
+// Meshes' uniforms, then groups'.
 @group(2) @binding(0)
 var<storage, read> meshes: array<Mesh>;
 // A mask source's threshold, by the instance it is drawn as; below 0 for
 // none.
 @group(2) @binding(1)
 var<storage, read> thresholds: array<f32>;
+@group(2) @binding(2)
+var<uniform> view: View;
+
+// The canvas as it was before a formula-blended mesh or group, copied
+// under it, read at the fragment's own pixel.
+@group(3) @binding(0)
+var backdrop_texture: texture_2d<f32>;
 
 struct VertexInput {
-    // Clip space, y up.
+    // The layer canvas's clip space, y up.
     @location(0) position: vec2<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) mesh: u32,
@@ -49,7 +73,7 @@ struct VertexOutput {
 @vertex
 fn vs_main(input: VertexInput, @builtin(instance_index) slot: u32) -> VertexOutput {
     var output: VertexOutput;
-    output.position = vec4<f32>(input.position, 0.0, 1.0);
+    output.position = vec4<f32>(input.position * view.clip.xy + view.clip.zw, 0.0, 1.0);
     // Plugins count `v` up from the texture's bottom row.
     output.uv = vec2<f32>(input.uv.x, 1.0 - input.uv.y);
     output.mesh = input.mesh;
@@ -57,22 +81,71 @@ fn vs_main(input: VertexInput, @builtin(instance_index) slot: u32) -> VertexOutp
     return output;
 }
 
-// The canvas as it was before a formula-blended mesh, copied under it.
-@group(3) @binding(0)
-var backdrop_texture: texture_2d<f32>;
-
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     return mesh_color(input);
 }
 
-// Blends the mesh with the backdrop under this fragment by its color and
-// alpha blends, `X·B(Cs, Cb) + Y·Cs + Z·Cb` on straight colors clamped to
-// 0-1, and replaces the canvas pixel with the result. Where the mesh has
-// no alpha, the backdrop stays as it is.
 @fragment
 fn fs_formula(input: VertexOutput) -> @location(0) vec4<f32> {
-    let color = mesh_color(input);
+    return formula(mesh_color(input), input);
+}
+
+@fragment
+fn fs_group(input: VertexOutput) -> @location(0) vec4<f32> {
+    return group_color(input);
+}
+
+@fragment
+fn fs_group_formula(input: VertexOutput) -> @location(0) vec4<f32> {
+    return formula(group_color(input), input);
+}
+
+// A mask source's alpha alone, without its opacity or colors; with a
+// threshold, 1 where it is above the threshold and 0 elsewhere.
+@fragment
+fn fs_mask(input: VertexOutput) -> @location(0) vec4<f32> {
+    let alpha = textureSample(mesh_texture, mesh_sampler, input.uv).a;
+    let threshold = thresholds[input.slot];
+    return vec4<f32>(select(alpha, f32(alpha > threshold), threshold >= 0.0));
+}
+
+// The mesh's premultiplied color at this fragment.
+fn mesh_color(input: VertexOutput) -> vec4<f32> {
+    return shade(textureSample(mesh_texture, mesh_sampler, input.uv), input);
+}
+
+// The group canvas's premultiplied color under this fragment.
+fn group_color(input: VertexOutput) -> vec4<f32> {
+    let origin = meshes[input.mesh].opacity_mask.zw;
+    let pixel = floor(input.position.xy) + view.pixel.xy - origin;
+    return shade(textureLoad(mesh_texture, vec2<i32>(pixel), 0), input);
+}
+
+// `color` multiplied, screened, and scaled by opacity and mask coverage.
+fn shade(texel: vec4<f32>, input: VertexOutput) -> vec4<f32> {
+    let mesh = meshes[input.mesh];
+    let multiplied = texel.rgb * mesh.multiply.rgb;
+    // Screen on premultiplied color: c + s·a - c·s.
+    var color = vec4<f32>(
+        multiplied + mesh.screen.rgb * texel.a - multiplied * mesh.screen.rgb,
+        texel.a,
+    );
+    color *= mesh.opacity_mask.x;
+    let mode = mesh.opacity_mask.y;
+    if mode > 0.5 {
+        let pixel = vec2<i32>(floor(input.position.xy) + view.pixel.xy);
+        let coverage = textureLoad(mask_texture, pixel, 0).r;
+        color *= select(coverage, 1.0 - coverage, mode > 1.5);
+    }
+    return color;
+}
+
+// Blends `color` with the backdrop under this fragment by the mesh's (or
+// group's) color and alpha blends, `X·B(Cs, Cb) + Y·Cs + Z·Cb` on straight
+// colors clamped to 0-1, as the pixel's new value. Where `color` has no
+// alpha, the backdrop stays as it is.
+fn formula(color: vec4<f32>, input: VertexOutput) -> vec4<f32> {
     let mesh = meshes[input.mesh];
     let dst = textureLoad(backdrop_texture, vec2<i32>(floor(input.position.xy)), 0);
     let a_s = color.a;
@@ -109,33 +182,4 @@ fn fs_formula(input: VertexOutput) -> @location(0) vec4<f32> {
         vec4<f32>(0.0),
         vec4<f32>(1.0),
     );
-}
-
-// The mesh's premultiplied color at this fragment: its texture, multiplied,
-// screened, by its opacity and mask.
-fn mesh_color(input: VertexOutput) -> vec4<f32> {
-    let mesh = meshes[input.mesh];
-    var color = textureSample(mesh_texture, mesh_sampler, input.uv);
-    let multiplied = color.rgb * mesh.multiply.rgb;
-    // Screen on premultiplied color: c + s·a - c·s.
-    color = vec4<f32>(
-        multiplied + mesh.screen.rgb * color.a - multiplied * mesh.screen.rgb,
-        color.a,
-    );
-    color *= mesh.opacity_mask.x;
-    let mode = mesh.opacity_mask.y;
-    if mode > 0.5 {
-        let coverage = textureLoad(mask_texture, vec2<i32>(floor(input.position.xy)), 0).r;
-        color *= select(coverage, 1.0 - coverage, mode > 1.5);
-    }
-    return color;
-}
-
-// A mask source's alpha alone, without its opacity or colors; with a
-// threshold, 1 where it is above the threshold and 0 elsewhere.
-@fragment
-fn fs_mask(input: VertexOutput) -> @location(0) vec4<f32> {
-    let alpha = textureSample(mesh_texture, mesh_sampler, input.uv).a;
-    let threshold = thresholds[input.slot];
-    return vec4<f32>(select(alpha, f32(alpha > threshold), threshold >= 0.0));
 }
