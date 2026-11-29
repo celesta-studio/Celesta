@@ -3,11 +3,139 @@
 
 use super::*;
 use celesta_plugin::{
-    ContentFrame, ContentProvider, MaskMode, MaskSource, MaskTarget, MeshFrame, MeshInfo, MeshMask,
-    MeshModel, MeshState, MeshTexture, ModelId, Opened, PluginError, TextureOutside, TextureSource,
+    ContentFrame, ContentProvider, MaskMode, MaskSource, MaskTarget, MeshAlphaBlend, MeshBlend,
+    MeshColorBlend, MeshFrame, MeshInfo, MeshMask, MeshModel, MeshState, MeshTexture, ModelId,
+    Opened, PluginError, TextureOutside, TextureSource,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+/// `B(Cb, Cs)` for `color`, on straight colors.
+fn color_blend(color: MeshColorBlend, backdrop: [f32; 3], source: [f32; 3]) -> [f32; 3] {
+    use MeshColorBlend as C;
+    let layer = match color {
+        C::Normal => BlendMode::Normal,
+        C::Multiply => BlendMode::Multiply,
+        C::Screen => BlendMode::Screen,
+        C::Overlay => BlendMode::Overlay,
+        C::Darken => BlendMode::Darken,
+        C::Lighten => BlendMode::Lighten,
+        C::ColorDodge => BlendMode::ColorDodge,
+        C::ColorBurn => BlendMode::ColorBurn,
+        C::HardLight => BlendMode::HardLight,
+        C::SoftLight => BlendMode::SoftLight,
+        C::Difference => BlendMode::Difference,
+        C::Exclusion => BlendMode::Exclusion,
+        C::Hue => BlendMode::Hue,
+        C::Saturation => BlendMode::Saturation,
+        C::Color => BlendMode::Color,
+        C::Luminosity => BlendMode::Luminosity,
+        C::Add => BlendMode::Add,
+        C::AddGlow => return [0, 1, 2].map(|i| source[i] + backdrop[i]),
+        C::LinearBurn => return [0, 1, 2].map(|i| (source[i] + backdrop[i] - 1.0).max(0.0)),
+        C::LinearLight => {
+            return [0, 1, 2].map(|i| (backdrop[i] + 2.0 * source[i] - 1.0).clamp(0.0, 1.0));
+        }
+    };
+    layer
+        .blend(backdrop.map(f64::from), source.map(f64::from))
+        .map(|channel| channel as f32)
+}
+
+/// The spec's formula on premultiplied `src` over premultiplied `dst`.
+fn formula(color: MeshColorBlend, alpha: MeshAlphaBlend, src: [f32; 4], dst: [f32; 4]) -> [f32; 4] {
+    let (a_s, a_b) = (src[3], dst[3]);
+    if a_s <= 0.0 {
+        return dst;
+    }
+    let straight = |c: [f32; 4]| {
+        if c[3] > 0.0 {
+            [0, 1, 2].map(|i| (c[i] / c[3]).clamp(0.0, 1.0))
+        } else {
+            [0.0; 3]
+        }
+    };
+    let (cs, cb) = (straight(src), straight(dst));
+    let b = color_blend(color, cb, cs);
+    let (x, y, z) = match alpha {
+        MeshAlphaBlend::Over => (a_s * a_b, a_s * (1.0 - a_b), a_b * (1.0 - a_s)),
+        MeshAlphaBlend::Atop => (a_s * a_b, 0.0, a_b * (1.0 - a_s)),
+        MeshAlphaBlend::Out => (0.0, 0.0, a_b * (1.0 - a_s)),
+        MeshAlphaBlend::Conjoint => (a_s.min(a_b), (a_s - a_b).max(0.0), (a_b - a_s).max(0.0)),
+        MeshAlphaBlend::Disjoint => (
+            (a_s + a_b - 1.0).max(0.0),
+            a_s.min(1.0 - a_b),
+            a_b.min(1.0 - a_s),
+        ),
+    };
+    let rgb = [0, 1, 2].map(|i| (x * b[i] + y * cs[i] + z * cb[i]).clamp(0.0, 1.0));
+    [rgb[0], rgb[1], rgb[2], (x + y + z).clamp(0.0, 1.0)]
+}
+
+fn to_bytes(color: [f32; 4]) -> [u8; 4] {
+    color.map(|channel| (channel * 255.0).round() as u8)
+}
+
+/// A backdrop of `[0.25, 0.5, 0.75]` at opacity 0.5 over the left half, none
+/// on the right, then a full quad of `[0.5, 0.5, 0.5]` at opacity 0.75
+/// blended by `blend`: the left and right pixels, and what `formula` gives
+/// for `color`, `alpha`.
+fn over_backdrop(
+    blend: MeshBlend,
+    color: MeshColorBlend,
+    alpha: MeshAlphaBlend,
+) -> Option<([[u8; 4]; 2], [[u8; 4]; 2])> {
+    let full = [0.0, 0.0, 1.0, 1.0];
+    let meshes = vec![
+        quad(0, full),
+        MeshInfo {
+            blend,
+            ..quad(0, full)
+        },
+    ];
+    let states = vec![
+        at(0, rect(0.0, 0.0, 32.0, SIZE), [0.25, 0.5, 0.75], 0.5),
+        at(1, rect(0.0, 0.0, SIZE, SIZE), [0.5; 3], 0.75),
+    ];
+    let drawn = draw(model(vec![white(2, 2)], meshes), frame(states))?.unwrap();
+    let src = [0.375, 0.375, 0.375, 0.75];
+    let backdrop = [0.125, 0.25, 0.375, 0.5];
+    let expected = [
+        to_bytes(formula(color, alpha, src, backdrop)),
+        to_bytes(formula(color, alpha, src, [0.0; 4])),
+    ];
+    Some(([pixel(&drawn, 16, 32), pixel(&drawn, 48, 32)], expected))
+}
+
+#[test]
+fn fixed_equivalents_match_the_formulas() {
+    use MeshAlphaBlend as A;
+    use MeshColorBlend as C;
+    let blend = |color, alpha| MeshBlend::Blend { color, alpha };
+    let cases = [
+        (blend(C::Normal, A::Over), C::Normal, A::Over),
+        (blend(C::Screen, A::Over), C::Screen, A::Over),
+        (blend(C::Exclusion, A::Over), C::Exclusion, A::Over),
+        (blend(C::Normal, A::Atop), C::Normal, A::Atop),
+        (blend(C::Screen, A::Atop), C::Screen, A::Atop),
+        (blend(C::Multiply, A::Out), C::Multiply, A::Out),
+        (blend(C::AddGlow, A::Over), C::AddGlow, A::Over),
+        (MeshBlend::Multiplicative, C::Multiply, A::Atop),
+    ];
+    for (mesh_blend, color, alpha) in cases {
+        let Some((actual, expected)) = over_backdrop(mesh_blend, color, alpha) else {
+            return;
+        };
+        for side in 0..2 {
+            assert!(
+                near(actual[side], expected[side], 2),
+                "{mesh_blend:?} side {side}: {:?}, expected {:?}",
+                actual[side],
+                expected[side]
+            );
+        }
+    }
+}
 
 /// Answers one model and one frame for plugin `fixed`.
 struct Fixed {

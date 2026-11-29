@@ -311,8 +311,8 @@ struct Pipelines {
     texture_layout: wgpu::BindGroupLayout,
     mask_layout: wgpu::BindGroupLayout,
     meshes_layout: wgpu::BindGroupLayout,
-    /// By blend and whether back faces are culled.
-    draw: HashMap<(MeshBlend, bool), wgpu::RenderPipeline>,
+    /// By fixed-function blend and whether back faces are culled.
+    draw: HashMap<(FixedBlend, bool), wgpu::RenderPipeline>,
     /// By mode (masking, dodging) and whether back faces are culled.
     mask: [[wgpu::RenderPipeline; 2]; 2],
     sampler: wgpu::Sampler,
@@ -446,29 +446,45 @@ impl Pipelines {
             dst_factor,
             operation: wgpu::BlendOperation::Add,
         };
-        use wgpu::BlendFactor::{Dst, One, OneMinusSrc, OneMinusSrcAlpha, Zero};
+        use wgpu::BlendFactor::{
+            Dst, DstAlpha, One, OneMinusDst, OneMinusSrc, OneMinusSrcAlpha, Zero,
+        };
         let keep_alpha = component(Zero, One);
+        let over_alpha = component(One, OneMinusSrcAlpha);
+        let state = |color, alpha| wgpu::BlendState { color, alpha };
         let blends = [
+            (FixedBlend::NormalOver, state(over_alpha, over_alpha)),
             (
-                MeshBlend::NORMAL,
-                wgpu::BlendState {
-                    color: component(One, OneMinusSrcAlpha),
-                    alpha: component(One, OneMinusSrcAlpha),
-                },
+                FixedBlend::ScreenOver,
+                state(component(One, OneMinusSrc), over_alpha),
             ),
             (
-                MeshBlend::Additive,
-                wgpu::BlendState {
-                    color: component(One, One),
-                    alpha: keep_alpha,
-                },
+                FixedBlend::ExclusionOver,
+                state(component(OneMinusDst, OneMinusSrc), over_alpha),
             ),
             (
-                MeshBlend::Multiplicative,
-                wgpu::BlendState {
-                    color: component(Dst, OneMinusSrcAlpha),
-                    alpha: keep_alpha,
-                },
+                FixedBlend::NormalAtop,
+                state(component(DstAlpha, OneMinusSrcAlpha), keep_alpha),
+            ),
+            (
+                FixedBlend::ScreenAtop,
+                state(component(DstAlpha, OneMinusSrc), keep_alpha),
+            ),
+            (
+                FixedBlend::Out,
+                state(
+                    component(Zero, OneMinusSrcAlpha),
+                    component(Zero, OneMinusSrcAlpha),
+                ),
+            ),
+            (
+                FixedBlend::AddGlowOver,
+                state(component(One, One), over_alpha),
+            ),
+            (FixedBlend::Additive, state(component(One, One), keep_alpha)),
+            (
+                FixedBlend::Multiplicative,
+                state(component(Dst, OneMinusSrcAlpha), keep_alpha),
             ),
         ];
         let mut draw = HashMap::new();
@@ -681,16 +697,48 @@ fn has_group_source(mask: &MeshMask) -> bool {
         .any(|source| matches!(source.target, MaskTarget::Group(_)))
 }
 
-/// What of `mesh` the renderer does not draw yet: a blend other than
-/// today's three.
+/// What of `mesh` the renderer does not draw yet: a blend without a
+/// fixed-function equivalent.
 fn not_drawn_yet(mesh: &MeshInfo) -> Option<&'static str> {
-    if !matches!(
-        mesh.blend,
-        MeshBlend::NORMAL | MeshBlend::Additive | MeshBlend::Multiplicative
-    ) {
-        return Some("blend");
-    }
-    None
+    fixed_blend(mesh.blend).is_none().then_some("blend")
+}
+
+/// A blend whose formula a GPU blend state gives exactly on premultiplied
+/// color, so it draws in a batch without reading the backdrop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum FixedBlend {
+    NormalOver,
+    ScreenOver,
+    ExclusionOver,
+    NormalAtop,
+    ScreenAtop,
+    /// Destination-out, whatever the color blend.
+    Out,
+    AddGlowOver,
+    Additive,
+    /// Also `multiply` with `atop`.
+    Multiplicative,
+}
+
+/// `blend`'s fixed-function equivalent, if it has one.
+pub(crate) fn fixed_blend(blend: MeshBlend) -> Option<FixedBlend> {
+    use MeshAlphaBlend as A;
+    use MeshColorBlend as C;
+    Some(match blend {
+        MeshBlend::Additive => FixedBlend::Additive,
+        MeshBlend::Multiplicative => FixedBlend::Multiplicative,
+        MeshBlend::Blend { alpha: A::Out, .. } => FixedBlend::Out,
+        MeshBlend::Blend { color, alpha } => match (color, alpha) {
+            (C::Normal, A::Over) => FixedBlend::NormalOver,
+            (C::Screen, A::Over) => FixedBlend::ScreenOver,
+            (C::Exclusion, A::Over) => FixedBlend::ExclusionOver,
+            (C::Normal, A::Atop) => FixedBlend::NormalAtop,
+            (C::Screen, A::Atop) => FixedBlend::ScreenAtop,
+            (C::AddGlow, A::Over) => FixedBlend::AddGlowOver,
+            (C::Multiply, A::Atop) => FixedBlend::Multiplicative,
+            _ => return None,
+        },
+    })
 }
 
 /// Why `model` cannot be drawn: it refers to a texture or mesh it lacks,
@@ -1558,7 +1606,9 @@ impl GpuRenderer {
                 pass.set_bind_group(2, &meshes_group, &[]);
                 for mesh in &drawn {
                     let info = &infos[mesh.index];
-                    pass.set_pipeline(&pipelines.draw[&(info.blend, !info.double_sided)]);
+                    // Blends without one are refused when the model loads.
+                    let fixed = fixed_blend(info.blend).expect("a fixed-function blend");
+                    pass.set_pipeline(&pipelines.draw[&(fixed, !info.double_sided)]);
                     pass.set_bind_group(0, &loaded.textures[info.texture], &[]);
                     let mask = mask_of
                         .get(&mesh.index)
