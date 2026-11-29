@@ -11,6 +11,9 @@ struct Mesh {
     screen: vec4<f32>,
     // opacity, mask mode (0 none, 1 inside the mask, 2 outside it), unused, unused
     opacity_mask: vec4<f32>,
+    // color blend (`blend.wgsl`'s index), alpha blend (0 over, 1 atop,
+    // 2 out, 3 conjoint, 4 disjoint), unused, unused: read by `fs_formula`
+    blend: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -54,8 +57,63 @@ fn vs_main(input: VertexInput, @builtin(instance_index) slot: u32) -> VertexOutp
     return output;
 }
 
+// The canvas as it was before a formula-blended mesh, copied under it.
+@group(3) @binding(0)
+var backdrop_texture: texture_2d<f32>;
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    return mesh_color(input);
+}
+
+// Blends the mesh with the backdrop under this fragment by its color and
+// alpha blends, `X·B(Cs, Cb) + Y·Cs + Z·Cb` on straight colors clamped to
+// 0-1, and replaces the canvas pixel with the result. Where the mesh has
+// no alpha, the backdrop stays as it is.
+@fragment
+fn fs_formula(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = mesh_color(input);
+    let mesh = meshes[input.mesh];
+    let dst = textureLoad(backdrop_texture, vec2<i32>(floor(input.position.xy)), 0);
+    let a_s = color.a;
+    let a_b = dst.a;
+    if a_s <= 0.0 {
+        return dst;
+    }
+    let cs = clamp(color.rgb / a_s, vec3<f32>(0.0), vec3<f32>(1.0));
+    var cb = vec3<f32>(0.0);
+    if a_b > 0.0 {
+        cb = clamp(dst.rgb / a_b, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    let b = blend(u32(mesh.blend.x + 0.5), cb, cs);
+    var w: vec3<f32>;
+    switch u32(mesh.blend.y + 0.5) {
+        case 0u: {
+            w = vec3<f32>(a_s * a_b, a_s * (1.0 - a_b), a_b * (1.0 - a_s));
+        }
+        case 1u: {
+            w = vec3<f32>(a_s * a_b, 0.0, a_b * (1.0 - a_s));
+        }
+        case 2u: {
+            w = vec3<f32>(0.0, 0.0, a_b * (1.0 - a_s));
+        }
+        case 3u: {
+            w = vec3<f32>(min(a_s, a_b), max(a_s - a_b, 0.0), max(a_b - a_s, 0.0));
+        }
+        default: {
+            w = vec3<f32>(max(a_s + a_b - 1.0, 0.0), min(a_s, 1.0 - a_b), min(a_b, 1.0 - a_s));
+        }
+    }
+    return clamp(
+        vec4<f32>(w.x * b + w.y * cs + w.z * cb, w.x + w.y + w.z),
+        vec4<f32>(0.0),
+        vec4<f32>(1.0),
+    );
+}
+
+// The mesh's premultiplied color at this fragment: its texture, multiplied,
+// screened, by its opacity and mask.
+fn mesh_color(input: VertexOutput) -> vec4<f32> {
     let mesh = meshes[input.mesh];
     var color = textureSample(mesh_texture, mesh_sampler, input.uv);
     let multiplied = color.rgb * mesh.multiply.rgb;

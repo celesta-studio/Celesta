@@ -469,3 +469,238 @@ fn mask_thresholds_cut_hard() {
         }
     }
 }
+
+#[test]
+fn color_blends_match_the_formulas() {
+    use MeshColorBlend as C;
+    let colors = [
+        C::Normal,
+        C::Multiply,
+        C::Screen,
+        C::Overlay,
+        C::Darken,
+        C::Lighten,
+        C::ColorDodge,
+        C::ColorBurn,
+        C::HardLight,
+        C::SoftLight,
+        C::Difference,
+        C::Exclusion,
+        C::Hue,
+        C::Saturation,
+        C::Color,
+        C::Luminosity,
+        C::Add,
+        C::AddGlow,
+        C::LinearBurn,
+        C::LinearLight,
+    ];
+    for color in colors {
+        let alpha = MeshAlphaBlend::Over;
+        let blend = MeshBlend::Blend { color, alpha };
+        let Some((actual, expected)) = over_backdrop(blend, color, alpha) else {
+            return;
+        };
+        for side in 0..2 {
+            assert!(
+                near(actual[side], expected[side], 2),
+                "{color:?} side {side}: {:?}, expected {:?}",
+                actual[side],
+                expected[side]
+            );
+        }
+    }
+}
+
+#[test]
+fn alpha_blends_match_the_table() {
+    use MeshAlphaBlend as A;
+    use MeshColorBlend as C;
+    for (color, alpha) in [
+        (C::Multiply, A::Conjoint),
+        (C::Multiply, A::Disjoint),
+        (C::Overlay, A::Atop),
+    ] {
+        let blend = MeshBlend::Blend { color, alpha };
+        let Some((actual, expected)) = over_backdrop(blend, color, alpha) else {
+            return;
+        };
+        for side in 0..2 {
+            assert!(
+                near(actual[side], expected[side], 2),
+                "{color:?} {alpha:?} side {side}: {:?}, expected {:?}",
+                actual[side],
+                expected[side]
+            );
+        }
+    }
+}
+
+#[test]
+fn fixed_and_formula_paths_agree() {
+    use MeshAlphaBlend as A;
+    use MeshColorBlend as C;
+    for (color, alpha) in [
+        (C::Screen, A::Over),
+        (C::Normal, A::Atop),
+        (C::AddGlow, A::Over),
+    ] {
+        let blend = MeshBlend::Blend { color, alpha };
+        let Some((fixed, _)) = over_backdrop(blend, color, alpha) else {
+            return;
+        };
+        crate::mesh::FORCE_FORMULA.with(|force| force.set(true));
+        let formula = over_backdrop(blend, color, alpha);
+        crate::mesh::FORCE_FORMULA.with(|force| force.set(false));
+        let (formula, _) = formula.unwrap();
+        for side in 0..2 {
+            assert!(
+                near(fixed[side], formula[side], 1),
+                "{color:?} {alpha:?} side {side}: fixed {:?}, formula {:?}",
+                fixed[side],
+                formula[side]
+            );
+        }
+    }
+}
+
+#[test]
+fn color_without_alpha_is_clamped_under_a_formula_mesh() {
+    // Mesh 0 adds red to the clear canvas (color, no alpha); mesh 1 overlays
+    // with a texture clear on its left and opaque on its right, at 0.5; mesh
+    // 2 draws gray at 0.5 over all, which shows what is below it.
+    let full = [0.0, 0.0, 1.0, 1.0];
+    let halves = texture(2, 1, |x, _| [255, 255, 255, if x == 0 { 0 } else { 255 }]);
+    let meshes = vec![
+        MeshInfo {
+            blend: MeshBlend::Additive,
+            ..quad(0, full)
+        },
+        MeshInfo {
+            blend: MeshBlend::Blend {
+                color: MeshColorBlend::Overlay,
+                alpha: MeshAlphaBlend::Over,
+            },
+            ..quad(1, full)
+        },
+        quad(0, full),
+    ];
+    let whole = rect(0.0, 0.0, SIZE, SIZE);
+    let states = vec![
+        at(0, whole, [1.0, 0.0, 0.0], 1.0),
+        at(1, whole, [0.5, 0.25, 0.75], 0.5),
+        at(2, whole, [0.5; 3], 0.5),
+    ];
+    let Some(drawn) = draw(model(vec![white(2, 2), halves], meshes), frame(states)) else {
+        return;
+    };
+    let drawn = drawn.unwrap();
+    let gray = [0.25, 0.25, 0.25, 0.5];
+    let over = |below: [f32; 4]| formula(MeshColorBlend::Normal, MeshAlphaBlend::Over, gray, below);
+    // Left: the red, kept under the clear texels, shows through the gray:
+    // 0.25 + 1·0.5 on the canvas, which the layer's composite clamps to its
+    // alpha (0.5). Without the red it would be 0.25.
+    let left = [0.5, 0.25, 0.25, 0.5];
+    assert!(
+        near(pixel(&drawn, 4, 32), to_bytes(left), 2),
+        "{:?}",
+        pixel(&drawn, 4, 32)
+    );
+    // Right: the overlay over a backdrop whose alpha is 0 reads it as black.
+    let overlaid = formula(
+        MeshColorBlend::Overlay,
+        MeshAlphaBlend::Over,
+        [0.25, 0.125, 0.375, 0.5],
+        [1.0, 0.0, 0.0, 0.0],
+    );
+    let right = to_bytes(over(overlaid));
+    assert!(
+        near(pixel(&drawn, 60, 32), right, 2),
+        "{:?} vs {right:?}",
+        pixel(&drawn, 60, 32)
+    );
+}
+
+#[test]
+fn formula_meshes_off_the_canvas_draw_nothing() {
+    let full = [0.0, 0.0, 1.0, 1.0];
+    let soft = MeshBlend::Blend {
+        color: MeshColorBlend::SoftLight,
+        alpha: MeshAlphaBlend::Over,
+    };
+    let meshes = vec![
+        MeshInfo {
+            blend: soft,
+            ..quad(0, full)
+        },
+        MeshInfo {
+            blend: soft,
+            ..quad(0, full)
+        },
+    ];
+    let states = vec![
+        at(0, rect(-200.0, 0.0, -100.0, SIZE), [1.0; 3], 1.0),
+        at(1, rect(48.0, 0.0, 96.0, SIZE), [0.5; 3], 0.5),
+    ];
+    let Some(drawn) = draw(model(vec![white(2, 2)], meshes), frame(states)) else {
+        return;
+    };
+    let drawn = drawn.unwrap();
+    assert_eq!(pixel(&drawn, 8, 32), [0; 4]);
+    let expected = to_bytes(formula(
+        MeshColorBlend::SoftLight,
+        MeshAlphaBlend::Over,
+        [0.25, 0.25, 0.25, 0.5],
+        [0.0; 4],
+    ));
+    assert!(
+        near(pixel(&drawn, 56, 32), expected, 2),
+        "{:?}",
+        pixel(&drawn, 56, 32)
+    );
+}
+
+#[test]
+fn canvases_are_reused_across_frames() {
+    let full = [0.0, 0.0, 1.0, 1.0];
+    let meshes = vec![MeshInfo {
+        blend: MeshBlend::Blend {
+            color: MeshColorBlend::Overlay,
+            alpha: MeshAlphaBlend::Over,
+        },
+        ..quad(0, full)
+    }];
+    let states = vec![at(0, rect(0.0, 0.0, SIZE, SIZE), [0.5; 3], 0.5)];
+    let Some(mut renderer) = renderer(GpuRenderOptions {
+        background: Color::rgba(0, 0, 0, 0),
+        ..GpuRenderOptions::default()
+    }) else {
+        return;
+    };
+    renderer.renderer = renderer.renderer.with_content_provider(Fixed {
+        model: model(vec![white(2, 2)], meshes),
+        frame: frame(states),
+    });
+    let mut scene = empty_scene(64, 64);
+    scene.layers.push(Layer {
+        id: "fixed".into(),
+        transform: EvaluatedTransform {
+            anchor: Point { x: 0.0, y: 0.0 },
+            ..EvaluatedTransform::default()
+        },
+        opacity: 1.0,
+        blend_mode: BlendMode::Normal,
+        effects: Default::default(),
+        content: LayerContent::Plugin {
+            plugin: "fixed".into(),
+            assets: BTreeMap::new(),
+            time: 0.0,
+            data: serde_json::Value::Null,
+        },
+    });
+    let before = crate::mesh::CANVAS_ALLOCATIONS.with(|count| count.get());
+    renderer.render(&scene).unwrap();
+    renderer.render(&scene).unwrap();
+    let after = crate::mesh::CANVAS_ALLOCATIONS.with(|count| count.get());
+    assert_eq!(after - before, 1, "the backdrop is allocated once");
+}

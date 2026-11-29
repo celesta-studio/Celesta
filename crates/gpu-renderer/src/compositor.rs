@@ -442,8 +442,9 @@ const BACKDROP_COPY_ALIGN: u32 = 64;
 
 /// Widens the columns `x..x + width` to whole `BACKDROP_COPY_ALIGN` columns,
 /// cut at `limit` (the narrower of the two textures). Extra columns copy
-/// pixels `fs_blend` does not read, so the output is the same.
-fn aligned_copy_columns(x: u32, width: u32, limit: u32) -> (u32, u32) {
+/// pixels `fs_blend` does not read, so the output is the same. Plugin
+/// meshes' backdrop copies use it too (`mesh.rs`).
+pub(crate) fn aligned_copy_columns(x: u32, width: u32, limit: u32) -> (u32, u32) {
     let start = x / BACKDROP_COPY_ALIGN * BACKDROP_COPY_ALIGN;
     let end = (x + width)
         .div_ceil(BACKDROP_COPY_ALIGN)

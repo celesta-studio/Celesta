@@ -86,6 +86,34 @@ pub(crate) struct MeshState {
     /// plane and drawing each of its bands draw the same answer. Cleared
     /// as a render begins and ends.
     pub(crate) asked: Vec<AskedFrame>,
+    /// The canvases meshes frames draw with besides their output, kept
+    /// between frames.
+    canvases: MeshCanvases,
+}
+
+/// The canvases a meshes frame draws with besides its output, kept between
+/// frames and grown when a frame needs larger ones.
+#[derive(Default)]
+struct MeshCanvases {
+    /// What formula-blended meshes read the canvas under them from.
+    backdrop: Option<KeptTexture>,
+}
+
+/// A texture kept for reuse, with the bind group that reads it.
+struct KeptTexture {
+    width: u32,
+    height: u32,
+    texture: wgpu::Texture,
+    bind_group: wgpu::BindGroup,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Draws every `Blend` mesh through the formula path, so tests can
+    /// compare it with the fixed-function one.
+    pub(crate) static FORCE_FORMULA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Counts the kept canvases allocated on this thread.
+    pub(crate) static CANVAS_ALLOCATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// A model's key: its plugin and asset paths.
@@ -315,6 +343,10 @@ struct Pipelines {
     draw: HashMap<(FixedBlend, bool), wgpu::RenderPipeline>,
     /// By mode (masking, dodging) and whether back faces are culled.
     mask: [[wgpu::RenderPipeline; 2]; 2],
+    /// Binds the backdrop a formula-blended mesh reads, as group 3.
+    backdrop_layout: wgpu::BindGroupLayout,
+    /// Formula blends, by whether back faces are culled.
+    formula: [wgpu::RenderPipeline; 2],
     sampler: wgpu::Sampler,
     /// Bound as the mask of meshes without one.
     no_mask: wgpu::BindGroup,
@@ -334,6 +366,8 @@ struct MeshUniform {
     multiply: [f32; 4],
     screen: [f32; 4],
     opacity_mask: [f32; 4],
+    /// Color blend index, alpha blend index, unused, unused.
+    blend: [f32; 4],
 }
 
 impl Pipelines {
@@ -402,15 +436,43 @@ impl Pipelines {
             ],
             immediate_size: 0,
         });
+        let backdrop_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Celesta mesh backdrop layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let formula_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Celesta mesh formula pipeline layout"),
+            bind_group_layouts: &[
+                Some(&texture_layout),
+                Some(&mask_layout),
+                Some(&meshes_layout),
+                Some(&backdrop_layout),
+            ],
+            immediate_size: 0,
+        });
         let vertex_buffers = [Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Uint32],
         })];
-        let pipeline = |label: &str, entry: &str, format, blend: wgpu::BlendState, cull: bool| {
+        let pipeline_in = |layout: &wgpu::PipelineLayout,
+                           label: &str,
+                           entry: &str,
+                           format,
+                           blend: Option<wgpu::BlendState>,
+                           cull: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(&layout),
+                layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some("vs_main"),
@@ -423,7 +485,7 @@ impl Pipelines {
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: Some(blend),
+                        blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -439,6 +501,19 @@ impl Pipelines {
                 cache: None,
             })
         };
+        let pipeline = |label: &str, entry: &str, format, blend: wgpu::BlendState, cull: bool| {
+            pipeline_in(&layout, label, entry, format, Some(blend), cull)
+        };
+        let formula = [false, true].map(|cull| {
+            pipeline_in(
+                &formula_layout,
+                "Celesta mesh formula",
+                "fs_formula",
+                OUTPUT_FORMAT,
+                None,
+                cull,
+            )
+        });
         // Blend states for premultiplied color. Additive and multiplicative
         // blends leave the canvas's alpha as it is.
         let component = |src_factor, dst_factor| wgpu::BlendComponent {
@@ -558,6 +633,8 @@ impl Pipelines {
             meshes_layout,
             draw,
             mask,
+            backdrop_layout,
+            formula,
             sampler,
             no_mask,
         }
@@ -697,10 +774,96 @@ fn has_group_source(mask: &MeshMask) -> bool {
         .any(|source| matches!(source.target, MaskTarget::Group(_)))
 }
 
-/// What of `mesh` the renderer does not draw yet: a blend without a
-/// fixed-function equivalent.
-fn not_drawn_yet(mesh: &MeshInfo) -> Option<&'static str> {
-    fixed_blend(mesh.blend).is_none().then_some("blend")
+/// Whether a mesh with `blend` draws through the formula path, reading the
+/// canvas under it.
+fn reads_backdrop(blend: MeshBlend) -> bool {
+    #[cfg(test)]
+    if FORCE_FORMULA.with(std::cell::Cell::get) && matches!(blend, MeshBlend::Blend { .. }) {
+        return true;
+    }
+    fixed_blend(blend).is_none()
+}
+
+/// The texels of a `width` x `height` canvas of `canvas` units that
+/// `positions` cover, rounded out and cut to the canvas: `(x, y, w, h)`, or
+/// none when that is empty.
+pub(crate) fn texel_bounds(
+    positions: &[[f32; 2]],
+    canvas: [f32; 2],
+    width: u32,
+    height: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    let scale = [width as f32 / canvas[0], height as f32 / canvas[1]];
+    let (low, high) = positions.iter().fold(
+        ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]),
+        |(low, high), position| {
+            (
+                [0, 1].map(|axis| low[axis].min(position[axis] * scale[axis])),
+                [0, 1].map(|axis| high[axis].max(position[axis] * scale[axis])),
+            )
+        },
+    );
+    let limit = [width as f32, height as f32];
+    let start = [0, 1].map(|axis| low[axis].floor().clamp(0.0, limit[axis]) as u32);
+    let end = [0, 1].map(|axis| high[axis].ceil().clamp(0.0, limit[axis]) as u32);
+    let (w, h) = (
+        end[0].saturating_sub(start[0]),
+        end[1].saturating_sub(start[1]),
+    );
+    (w > 0 && h > 0).then_some((start[0], start[1], w, h))
+}
+
+/// The kept backdrop texture, at least `width` x `height`, allocated or
+/// grown when it is smaller.
+fn kept_backdrop<'a>(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    canvases: &'a mut MeshCanvases,
+    width: u32,
+    height: u32,
+) -> Result<&'a KeptTexture, GpuRenderError> {
+    let fits = canvases
+        .backdrop
+        .as_ref()
+        .is_some_and(|kept| kept.width >= width && kept.height >= height);
+    if !fits {
+        let (width, height) = canvases.backdrop.as_ref().map_or((width, height), |kept| {
+            (kept.width.max(width), kept.height.max(height))
+        });
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Celesta mesh backdrop"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: OUTPUT_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Celesta mesh backdrop"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(
+                    &texture.create_view(&Default::default()),
+                ),
+            }],
+        });
+        #[cfg(test)]
+        CANVAS_ALLOCATIONS.with(|count| count.set(count.get() + 1));
+        canvases.backdrop = Some(KeptTexture {
+            width,
+            height,
+            texture,
+            bind_group,
+        });
+    }
+    Ok(canvases.backdrop.as_ref().expect("allocated above"))
 }
 
 /// A blend whose formula a GPU blend state gives exactly on premultiplied
@@ -839,11 +1002,6 @@ fn not_drawn_yet_in(model: &MeshModel) -> Option<String> {
     if mesh_masks.chain(group_masks).any(has_group_source) {
         return Some("masks by groups are not drawn yet".to_owned());
     }
-    for (index, mesh) in model.meshes.iter().enumerate() {
-        if let Some(message) = not_drawn_yet(mesh) {
-            return Some(format!("mesh {index}'s {message} is not drawn yet"));
-        }
-    }
     if !model.groups.is_empty() {
         return Some("groups are not drawn yet".to_owned());
     }
@@ -853,10 +1011,6 @@ fn not_drawn_yet_in(model: &MeshModel) -> Option<String> {
 /// `blend.wgsl`'s `blend` index for `color`: layers' numbers
 /// (`layer::blend_mode_index`) for the modes they share, then the three
 /// meshes have besides.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the formula blends use it once they are drawn")
-)]
 pub(crate) fn color_blend_index(color: MeshColorBlend) -> u32 {
     match color {
         MeshColorBlend::Normal => 0,
@@ -883,10 +1037,6 @@ pub(crate) fn color_blend_index(color: MeshColorBlend) -> u32 {
 }
 
 /// `mesh.wgsl`'s index for `alpha`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the formula blends use it once they are drawn")
-)]
 pub(crate) fn alpha_blend_index(alpha: MeshAlphaBlend) -> u32 {
     match alpha {
         MeshAlphaBlend::Over => 0,
@@ -1371,7 +1521,12 @@ impl GpuRenderer {
                 return Err(mismatch("the plugin sent a meshes frame for a scene"));
             }
         };
-        let pipelines = pipelines_ref(&self.meshes);
+        // The field alone, so the kept canvases can be borrowed beside it.
+        let pipelines = self
+            .meshes
+            .pipelines
+            .as_ref()
+            .expect("created before drawing");
         let infos = &loaded.model.meshes;
         for state in &frame.meshes {
             let Some(info) = infos.get(state.index) else {
@@ -1426,10 +1581,20 @@ impl GpuRenderer {
                 Some(mask) if mask.inverted => 2.0,
                 Some(_) => 1.0,
             };
+            let blend = match info.blend {
+                MeshBlend::Blend { color, alpha } => [
+                    color_blend_index(color) as f32,
+                    alpha_blend_index(alpha) as f32,
+                    0.0,
+                    0.0,
+                ],
+                MeshBlend::Additive | MeshBlend::Multiplicative => [0.0; 4],
+            };
             uniforms[mesh.index] = MeshUniform {
                 multiply: [mesh.multiply[0], mesh.multiply[1], mesh.multiply[2], 1.0],
                 screen: [mesh.screen[0], mesh.screen[1], mesh.screen[2], 1.0],
                 opacity_mask: [mesh.opacity, mask, 0.0, 0.0],
+                blend,
             };
         }
         let output = self.plugin_canvas(width, height);
@@ -1584,38 +1749,112 @@ impl GpuRenderer {
                     }],
                 }));
             }
-            {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Celesta mesh draw"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &output_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
+            // The output canvas, cleared by the first pass that draws on it.
+            let cleared = std::cell::Cell::new(false);
+            let begin = |encoder: &mut wgpu::CommandEncoder| {
+                let load = if cleared.replace(true) {
+                    wgpu::LoadOp::Load
+                } else {
+                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                };
+                let mut pass = encoder
+                    .begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("Celesta mesh draw"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &output_view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    })
+                    .forget_lifetime();
                 pass.set_vertex_buffer(0, vertex_buffer.slice(..));
                 pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 pass.set_bind_group(2, &meshes_group, &[]);
-                for mesh in &drawn {
-                    let info = &infos[mesh.index];
-                    // Blends without one are refused when the model loads.
-                    let fixed = fixed_blend(info.blend).expect("a fixed-function blend");
-                    pass.set_pipeline(&pipelines.draw[&(fixed, !info.double_sided)]);
-                    pass.set_bind_group(0, &loaded.textures[info.texture], &[]);
-                    let mask = mask_of
-                        .get(&mesh.index)
-                        .map_or(&pipelines.no_mask, |set| &mask_groups[*set]);
-                    pass.set_bind_group(1, mask, &[]);
-                    pass.draw_indexed(ranges[mesh.index].clone(), 0, 0..1);
+                pass
+            };
+            let draw_mesh = |pass: &mut wgpu::RenderPass<'_>, mesh: &celesta_plugin::MeshState| {
+                let info = &infos[mesh.index];
+                pass.set_bind_group(0, &loaded.textures[info.texture], &[]);
+                let mask = mask_of
+                    .get(&mesh.index)
+                    .map_or(&pipelines.no_mask, |set| &mask_groups[*set]);
+                pass.set_bind_group(1, mask, &[]);
+                pass.draw_indexed(ranges[mesh.index].clone(), 0, 0..1);
+            };
+            let mut index = 0;
+            while index < drawn.len() {
+                let mesh = drawn[index];
+                let info = &infos[mesh.index];
+                if !reads_backdrop(info.blend) {
+                    // A run of fixed-function meshes in one pass.
+                    let end = drawn[index..]
+                        .iter()
+                        .position(|mesh| reads_backdrop(infos[mesh.index].blend))
+                        .map_or(drawn.len(), |offset| index + offset);
+                    let mut pass = begin(&mut encoder);
+                    for mesh in &drawn[index..end] {
+                        let info = &infos[mesh.index];
+                        let fixed = fixed_blend(info.blend).expect("a fixed-function blend");
+                        pass.set_pipeline(&pipelines.draw[&(fixed, !info.double_sided)]);
+                        draw_mesh(&mut pass, mesh);
+                    }
+                    index = end;
+                    continue;
                 }
+                index += 1;
+                let Some((x, y, w, h)) = texel_bounds(&mesh.positions, canvas, width, height)
+                else {
+                    continue;
+                };
+                if !cleared.get() {
+                    drop(begin(&mut encoder));
+                }
+                let backdrop = kept_backdrop(
+                    &self.device,
+                    &pipelines.backdrop_layout,
+                    &mut self.meshes.canvases,
+                    width,
+                    height,
+                )?;
+                // Whole columns, as the compositor's backdrop copies are
+                // (`aligned_copy_columns`: a Metal fault).
+                let (copy_x, copy_width) = crate::compositor::aligned_copy_columns(x, w, width);
+                let at = wgpu::Origin3d { x: copy_x, y, z: 0 };
+                encoder.copy_texture_to_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &output,
+                        mip_level: 0,
+                        origin: at,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &backdrop.texture,
+                        mip_level: 0,
+                        origin: at,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::Extent3d {
+                        width: copy_width,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                let mut pass = begin(&mut encoder);
+                pass.set_pipeline(&pipelines.formula[usize::from(!info.double_sided)]);
+                pass.set_bind_group(3, &backdrop.bind_group, &[]);
+                pass.set_scissor_rect(x, y, w, h);
+                draw_mesh(&mut pass, mesh);
+            }
+            if !cleared.get() {
+                drop(begin(&mut encoder));
             }
             self.queue.submit([encoder.finish()]);
         }
@@ -1636,7 +1875,10 @@ impl GpuRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: OUTPUT_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            // Copied from where a formula-blended mesh reads what is below.
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         })
     }
