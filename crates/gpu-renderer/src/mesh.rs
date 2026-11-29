@@ -656,21 +656,74 @@ fn invalid_model(model: &MeshModel) -> Option<String> {
         {
             return Some(format!("mesh {index} is masked by mesh {by}, of {meshes}"));
         }
-        if mesh.mask.as_ref().is_some_and(has_group_source) {
-            return Some("masks by groups are not drawn yet".to_owned());
+        if let Some(group) = mesh.group
+            && group >= model.groups.len()
+        {
+            return Some(format!(
+                "mesh {index} is in group {group}, of {}",
+                model.groups.len()
+            ));
         }
+    }
+    let mut depths = Vec::with_capacity(model.groups.len());
+    for (index, group) in model.groups.iter().enumerate() {
+        let depth = match group.parent {
+            None => 1,
+            Some(parent) if parent < index => depths[parent] + 1,
+            Some(parent) => {
+                return Some(format!(
+                    "group {index}'s parent {parent} is not an earlier group"
+                ));
+            }
+        };
+        if depth > MAX_GROUP_DEPTH {
+            return Some(format!(
+                "group {index} is nested more than {MAX_GROUP_DEPTH} deep"
+            ));
+        }
+        depths.push(depth);
+    }
+    let masks = model
+        .meshes
+        .iter()
+        .filter_map(|mesh| mesh.mask.as_ref())
+        .chain(model.groups.iter().filter_map(|group| group.mask.as_ref()));
+    for source in masks.flat_map(|mask| &mask.sources) {
+        match source.target {
+            MaskTarget::Mesh(mesh) if mesh >= meshes => {
+                return Some(format!("a mask source names mesh {mesh}, of {meshes}"));
+            }
+            MaskTarget::Group(group) if group >= model.groups.len() => {
+                return Some(format!(
+                    "a mask source names group {group}, of {}",
+                    model.groups.len()
+                ));
+            }
+            _ => {}
+        }
+        if let Some(threshold) = source.threshold
+            && !(0.0..=1.0).contains(&threshold)
+        {
+            return Some(format!("mask threshold {threshold} is not between 0 and 1"));
+        }
+    }
+    if !(model.canvas[0] > 0.0 && model.canvas[1] > 0.0) {
+        return Some(format!("the canvas is {:?}", model.canvas));
+    }
+    None
+}
+
+/// What of `model` the renderer does not draw yet.
+fn not_drawn_yet_in(model: &MeshModel) -> Option<String> {
+    let group_masks = model.groups.iter().filter_map(|group| group.mask.as_ref());
+    let mesh_masks = model.meshes.iter().filter_map(|mesh| mesh.mask.as_ref());
+    if mesh_masks.chain(group_masks).any(has_group_source) {
+        return Some("masks by groups are not drawn yet".to_owned());
+    }
+    for (index, mesh) in model.meshes.iter().enumerate() {
         if let Some(message) = not_drawn_yet(mesh) {
             return Some(format!("mesh {index}'s {message} is not drawn yet"));
         }
-    }
-    if let Some(message) = model.groups.iter().find_map(|group| {
-        group
-            .mask
-            .as_ref()
-            .filter(|mask| has_group_source(mask))
-            .map(|_| "masks by groups are not drawn yet".to_owned())
-    }) {
-        return Some(message);
     }
     if !model.groups.is_empty() {
         return Some("groups are not drawn yet".to_owned());
@@ -682,8 +735,79 @@ fn invalid_model(model: &MeshModel) -> Option<String> {
     {
         return Some(format!("texture {index}'s clear outside is not drawn yet"));
     }
-    if !(model.canvas[0] > 0.0 && model.canvas[1] > 0.0) {
-        return Some(format!("the canvas is {:?}", model.canvas));
+    None
+}
+
+/// How deep groups nest at most.
+const MAX_GROUP_DEPTH: usize = 8;
+
+/// Whether a mesh is drawn this frame: visible, not fully transparent, and
+/// with triangles. A mesh that is not drawn may still mask others.
+pub(crate) fn is_drawn(info: &MeshInfo, state: &celesta_plugin::MeshState) -> bool {
+    state.visible && state.opacity > 0.0 && !info.indices.is_empty()
+}
+
+/// The groups `mesh` is drawn in, innermost first.
+pub(crate) fn group_chain(model: &MeshModel, mesh: usize) -> Vec<usize> {
+    let mut chain = Vec::new();
+    let mut group = model.meshes[mesh].group;
+    while let Some(index) = group {
+        chain.push(index);
+        group = model.groups[index].parent;
+    }
+    chain
+}
+
+/// Why `frame` does not fit `model`'s groups and order. Its meshes' indices
+/// are in range (checked before).
+fn invalid_frame(model: &MeshModel, frame: &celesta_plugin::MeshFrame) -> Option<String> {
+    let mut listed = vec![false; model.meshes.len()];
+    for state in &frame.meshes {
+        if std::mem::replace(&mut listed[state.index], true) {
+            return Some(format!("frame lists mesh {} twice", state.index));
+        }
+    }
+    let mut stated = vec![false; model.groups.len()];
+    for group in &frame.groups {
+        if group.index >= model.groups.len() {
+            return Some(format!(
+                "frame lists group {}, of {}",
+                group.index,
+                model.groups.len()
+            ));
+        }
+        if std::mem::replace(&mut stated[group.index], true) {
+            return Some(format!("frame lists group {} twice", group.index));
+        }
+        let numbers = [group.opacity]
+            .into_iter()
+            .chain(group.multiply)
+            .chain(group.screen);
+        if !numbers.into_iter().all(f32::is_finite) {
+            return Some(format!("group {}'s state is not finite", group.index));
+        }
+    }
+    // Each group's drawn members, by their position among the drawn meshes.
+    let mut spans: Vec<Option<(usize, usize, usize)>> = vec![None; model.groups.len()];
+    let drawn = frame
+        .meshes
+        .iter()
+        .filter(|state| is_drawn(&model.meshes[state.index], state));
+    for (position, state) in drawn.enumerate() {
+        for group in group_chain(model, state.index) {
+            let span = spans[group].get_or_insert((position, position, 0));
+            span.1 = position;
+            span.2 += 1;
+        }
+    }
+    for (group, span) in spans.iter().enumerate() {
+        if let Some((first, last, count)) = span
+            && last - first + 1 != *count
+        {
+            return Some(format!(
+                "group {group}'s drawn meshes are not drawn together"
+            ));
+        }
     }
     None
 }
@@ -772,7 +896,7 @@ impl LoadedMeshes {
         model: MeshModel,
         layer: &str,
     ) -> Result<Self, GpuRenderError> {
-        if let Some(message) = invalid_model(&model) {
+        if let Some(message) = invalid_model(&model).or_else(|| not_drawn_yet_in(&model)) {
             return Err(GpuRenderError::InvalidPluginContent {
                 layer: layer.to_owned(),
                 message,
@@ -1091,6 +1215,12 @@ impl GpuRenderer {
                 });
             }
         }
+        if let Some(message) = invalid_frame(&loaded.model, &frame) {
+            return Err(GpuRenderError::InvalidPluginContent {
+                layer: layer.to_owned(),
+                message,
+            });
+        }
 
         // Every mesh's vertices and triangles, wherever it draws.
         let mut vertices = Vec::new();
@@ -1339,7 +1469,202 @@ fn pipelines_ref(state: &MeshState) -> &Pipelines {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use celesta_plugin::{GroupState, MaskSource, MeshFrame, MeshGroup, MeshState};
     use std::sync::Arc;
+
+    /// `meshes` triangles on one texture, each in the group `groups` gives.
+    fn grouped(groups: Vec<MeshGroup>, of: &[Option<usize>]) -> MeshModel {
+        MeshModel {
+            canvas: [8.0, 8.0],
+            textures: vec![
+                TextureSource::Rgba {
+                    width: 1,
+                    height: 1,
+                    pixels: Arc::new(vec![255; 4]),
+                }
+                .into(),
+            ],
+            meshes: of
+                .iter()
+                .map(|group| MeshInfo {
+                    group: *group,
+                    uvs: vec![[0.0, 0.0]; 3],
+                    indices: vec![0, 1, 2],
+                    ..MeshInfo::default()
+                })
+                .collect(),
+            groups,
+        }
+    }
+
+    fn child_of(parent: Option<usize>) -> MeshGroup {
+        MeshGroup {
+            parent,
+            ..MeshGroup::default()
+        }
+    }
+
+    fn state(index: usize, visible: bool) -> MeshState {
+        MeshState {
+            index,
+            visible,
+            opacity: 1.0,
+            multiply: [1.0; 3],
+            screen: [0.0; 3],
+            positions: vec![[0.0, 0.0]; 3],
+        }
+    }
+
+    fn order(indices: &[usize]) -> MeshFrame {
+        MeshFrame {
+            meshes: indices.iter().map(|index| state(*index, true)).collect(),
+            groups: vec![],
+        }
+    }
+
+    fn source(target: MaskTarget, threshold: Option<f32>) -> MaskSource {
+        MaskSource {
+            target,
+            mode: MaskMode::Mask,
+            threshold,
+        }
+    }
+
+    #[test]
+    fn refuses_groups_out_of_order_or_too_deep() {
+        let model = grouped(vec![child_of(Some(1)), child_of(None)], &[]);
+        assert_eq!(
+            invalid_model(&model).as_deref(),
+            Some("group 0's parent 1 is not an earlier group")
+        );
+        let chain = |depth: usize| {
+            (0..depth)
+                .map(|index| child_of(index.checked_sub(1)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(invalid_model(&grouped(chain(8), &[Some(7)])), None);
+        assert_eq!(
+            invalid_model(&grouped(chain(9), &[])).as_deref(),
+            Some("group 8 is nested more than 8 deep")
+        );
+        assert_eq!(
+            invalid_model(&grouped(chain(1), &[Some(3)])).as_deref(),
+            Some("mesh 0 is in group 3, of 1")
+        );
+    }
+
+    #[test]
+    fn refuses_bad_mask_sources_and_thresholds() {
+        let masked = |source: MaskSource| {
+            let mut model = grouped(vec![child_of(None)], &[None, None]);
+            model.meshes[1].mask = Some(MeshMask {
+                sources: vec![source],
+                inverted: false,
+            });
+            model
+        };
+        for threshold in [-0.1, 1.5, f32::NAN] {
+            assert_eq!(
+                invalid_model(&masked(source(MaskTarget::Mesh(0), Some(threshold)))).as_deref(),
+                Some(format!("mask threshold {threshold} is not between 0 and 1").as_str()),
+            );
+        }
+        for threshold in [0.0, 1.0] {
+            assert_eq!(
+                invalid_model(&masked(source(MaskTarget::Mesh(0), Some(threshold)))),
+                None
+            );
+        }
+        // A mesh's own mask keeps today's message.
+        assert_eq!(
+            invalid_model(&masked(source(MaskTarget::Mesh(5), None))).as_deref(),
+            Some("mesh 1 is masked by mesh 5, of 2")
+        );
+        let mut model = grouped(vec![child_of(None)], &[None]);
+        model.groups[0].mask = Some(MeshMask {
+            sources: vec![source(MaskTarget::Mesh(5), None)],
+            inverted: false,
+        });
+        assert_eq!(
+            invalid_model(&model).as_deref(),
+            Some("a mask source names mesh 5, of 1")
+        );
+        assert_eq!(
+            invalid_model(&masked(source(MaskTarget::Group(4), None))).as_deref(),
+            Some("a mask source names group 4, of 1")
+        );
+        let mut model = grouped(vec![child_of(None)], &[None]);
+        model.groups[0].mask = Some(MeshMask {
+            sources: vec![source(MaskTarget::Mesh(0), Some(2.0))],
+            inverted: false,
+        });
+        assert_eq!(
+            invalid_model(&model).as_deref(),
+            Some("mask threshold 2 is not between 0 and 1")
+        );
+    }
+
+    #[test]
+    fn refuses_a_mesh_listed_twice() {
+        let model = grouped(vec![], &[None, None]);
+        assert_eq!(
+            invalid_frame(&model, &order(&[0, 1, 0])).as_deref(),
+            Some("frame lists mesh 0 twice")
+        );
+    }
+
+    #[test]
+    fn refuses_unknown_or_repeated_groups() {
+        let model = grouped(vec![child_of(None)], &[Some(0)]);
+        let with = |groups: Vec<GroupState>| MeshFrame {
+            groups,
+            ..order(&[0])
+        };
+        let group = |index| GroupState {
+            index,
+            ..GroupState::default()
+        };
+        assert_eq!(
+            invalid_frame(&model, &with(vec![group(1)])).as_deref(),
+            Some("frame lists group 1, of 1")
+        );
+        assert_eq!(
+            invalid_frame(&model, &with(vec![group(0), group(0)])).as_deref(),
+            Some("frame lists group 0 twice")
+        );
+        let mut bad = group(0);
+        bad.opacity = f32::NAN;
+        assert_eq!(
+            invalid_frame(&model, &with(vec![bad])).as_deref(),
+            Some("group 0's state is not finite")
+        );
+        assert_eq!(invalid_frame(&model, &with(vec![group(0)])), None);
+    }
+
+    #[test]
+    fn group_members_must_be_drawn_together() {
+        let model = grouped(vec![child_of(None)], &[Some(0), Some(0), None]);
+        assert_eq!(
+            invalid_frame(&model, &order(&[0, 2, 1])).as_deref(),
+            Some("group 0's drawn meshes are not drawn together")
+        );
+        assert_eq!(invalid_frame(&model, &order(&[0, 1, 2])), None);
+        assert_eq!(invalid_frame(&model, &order(&[2, 0, 1])), None);
+        // A member that is not drawn (a mask-only mesh) may be anywhere.
+        let mut frame = order(&[0, 2, 1]);
+        frame.meshes[2].visible = false;
+        assert_eq!(invalid_frame(&model, &frame), None);
+        // A nested group's mesh between its parent's meshes.
+        let nested = grouped(
+            vec![child_of(None), child_of(Some(0))],
+            &[Some(0), Some(1), Some(0), None],
+        );
+        assert_eq!(invalid_frame(&nested, &order(&[0, 1, 2, 3])), None);
+        assert_eq!(
+            invalid_frame(&nested, &order(&[0, 3, 1, 2])).as_deref(),
+            Some("group 0's drawn meshes are not drawn together")
+        );
+    }
 
     #[test]
     fn mesh_uvs_must_be_finite() {
