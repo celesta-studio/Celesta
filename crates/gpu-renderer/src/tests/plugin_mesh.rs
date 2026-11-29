@@ -76,6 +76,9 @@ fn to_bytes(color: [f32; 4]) -> [u8; 4] {
     color.map(|channel| (channel * 255.0).round() as u8)
 }
 
+/// A left and a right pixel.
+type Sides = [[u8; 4]; 2];
+
 /// A backdrop of `[0.25, 0.5, 0.75]` at opacity 0.5 over the left half, none
 /// on the right, then a full quad of `[0.5, 0.5, 0.5]` at opacity 0.75
 /// blended by `blend`: the left and right pixels, and what `formula` gives
@@ -84,7 +87,7 @@ fn over_backdrop(
     blend: MeshBlend,
     color: MeshColorBlend,
     alpha: MeshAlphaBlend,
-) -> Option<([[u8; 4]; 2], [[u8; 4]; 2])> {
+) -> Option<(Sides, Sides)> {
     let full = [0.0, 0.0, 1.0, 1.0];
     let meshes = vec![
         quad(0, full),
