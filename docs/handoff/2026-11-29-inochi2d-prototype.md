@@ -54,35 +54,49 @@ guide, or the skill.
   the rest hidden. Positions are the node's absolute transform applied to
   the vertices plus their deformation, moved onto the canvas.
 - **Textures** are decoded by Inox2D (premultiplied in the file),
-  unpremultiplied for Celesta, and padded (below).
+  unpremultiplied for Celesta, and sampled as clear outside [0, 1]
+  (`outside: "clear"`), as Inochi2D's are.
+- **Composites** are mesh groups: their opacity, tint (as multiply),
+  screen tint, blend, and mask; the Parts drawn in them belong to them.
+- **Blends** follow the Inochi2D 0.8.7 runtime: a Part as a GPU with
+  `KHR_blend_equation_advanced` draws it, a Composite by the legacy states
+  (`src/blends.rs`). Inox2D reads seven blend modes, so the plugin reads
+  each node's `blend_mode` from the puppet's JSON (`src/puppet_json.rs`),
+  matching nodes by the UUID Inox2D's `InoxNodeUuid` hashes.
+- **Masks** are their sources in order, each masking or dodging, each with
+  its source node's own `mask_threshold` (0.5 when absent), as 0.8.7 uses
+  them; Inox2D keeps one threshold per masked part.
 - **Notices.** The puppet's name, artist, rigger, copyright, and licence URL
   as one `info` notice; a `warning` for what is drawn approximately.
 
-### What the plugin works around
+These use the mesh features of
+`docs/superpowers/specs/2026-11-29-plugin-mesh-blend-offscreen-design.md`;
+the first version of this prototype worked around their absence (a padded
+clear border, flattened composites, ClipToLower as a mask by the
+composite's earlier parts, Screen and ColorDodge drawn normally).
+
+### What the plugin still works around
 
 | Gap | Where | Workaround |
 | --- | --- | --- |
-| Inochi2D samples outside a texture as transparent (`CLAMP_TO_BORDER`, border 0) and its meshes' UVs reach past [0, 1] (Aka: −0.19 to 1.11); Celesta's mesh sampler clamps to the edge, which smeared edge texels into streaks and blocks. | Celesta | Each texture gets a clear border as wide as its meshes' UVs reach, and the UVs are moved onto it. |
 | Inox2D draws a Composite's children without their masks. | Inox2D | The plugin takes a child's masks from its own `Masks` component. |
 | Inox2D skips a parameter whose value is exactly (0, 0), so a parameter whose default is not (0, 0) cannot reach (0, 0) (Aka's `Mouth:: Shape` rests at (1, 1) and stayed open). | Inox2D | Exact (0, 0) is sent as (1e-6, 0). |
-| ClipToLower and SliceFromLower depend on what is drawn below (destination alpha), which mesh blending cannot read. | Celesta | Inside a composite, the part is masked by the composite's earlier parts (inverted for SliceFromLower); outside one it is drawn normally, with a warning. |
-| Composites draw their children on a canvas of their own, then blend it with their own mode and opacity. | Celesta | Flattened: children inherit a Multiply composite's blend and the composite's opacity, with a warning. |
-| Screen, ColorDodge: no such mesh blend. | Celesta | Drawn normally, with a warning. |
-| Mask sources with both Mask and DodgeMask. | Celesta | The Mask sources only, with a warning. |
+| Inox2D's `BlendMode` reads seven modes and its masks one threshold. | Inox2D | Blend modes and thresholds read from the puppet's JSON. |
+| Subtract, Inverse, DestinationIn; a Composite's Lighten, ColorDodge, Exclusion. | Celesta | Drawn as `normal`, or the nearest formula, with a warning. |
+| A Composite as a mask source. | Celesta | Its Parts mask one by one (masks by groups are not drawn yet). |
 
 ## Not done
 
-- Celesta: offscreen mesh groups (composites), mesh blend modes beyond
-  normal, additive, and multiplicative, destination-alpha clipping, and a
-  way to sample outside a mesh texture as transparent.
+- Celesta: masks by groups (in the wire format, refused when drawn).
 - Inox2D, needing a fork: opacity, tint, and screen tint bindings (logged
   through `tracing` and dropped), MeshGroup, the embedded animations,
   automation, `enabled` on nodes, `mesh.origin`, a puppet state that can
   be saved and restored (checkpoints, as the VRM plugin's spring bones
   keep), and its `HashMap`s, whose order changes per process (harmless for
   Aka, see Checks).
-- The masks' threshold: Inochi2D clips at mask alpha > 0.5 (hard edges);
-  Celesta's masks use the alpha as coverage.
+- MeshGroups, which Inox2D does not support: Midori's two composites under
+  MeshGroups draw nothing as composites (the model has 1 group of her 3).
+- Thresholds that a parameter animates (`alphaThreshold`).
 - Tint order: Inochi2D screens then multiplies; Celesta multiplies then
   screens. They differ only when both are set.
 - Usage rights (`meta.rights`) as warnings, as the VRM plugin does for its
@@ -125,13 +139,22 @@ the prototype cannot draw yet:
   Parts through them), 3 composites, 20 SimplePhysics nodes, blends Normal
   65, Multiply 8, LinearDodge 7, ClipToLower 4; no opacity or tint
   bindings, no automation, no animations.
-- Drawn by the prototype, the eyes are wrong: with no MeshGroup deformation
-  one eye stays closed and the other shows its white without the iris
-  (two of the composites sit under MeshGroups). The hair's LinearDodge
-  highlights blow out to white: Inochi2D's LinearDodge is `ONE,
-  ONE_MINUS_SRC_COLOR`, closer to screen than to the additive blend the
-  plugin maps it to.
+- Drawn by the first version of the prototype, the eyes were wrong (one
+  closed, the other its white without the iris) and the hair's LinearDodge
+  highlights blew out to white (drawn additively; 0.8.7's LinearDodge is
+  `ONE, ONE_MINUS_SRC_COLOR`, which is screen).
+- With the mesh features (ordered mask and dodge sources with their own
+  thresholds, LinearDodge as `screen`), both eyes draw open with their
+  irises at rest and the highlights are not white; checked by eye at frame
+  0. Two of its composites sit under MeshGroups and still draw nothing as
+  composites.
 - Its metadata strings are padded with NULs, which the plugin's credit
   notice trims.
 - No example model uses opacity, tint, or screen tint bindings, or
   animations; a puppet that does was not found to test with.
+
+After the mesh features (`check` from `plugins/`): Aka opens with 76
+meshes, 22 masked, 3 groups; Midori with 81 meshes, 23 masked, 1 group;
+for both, 60 frames asked in order and out of order are equal bit for bit.
+`cargo test -p celesta-plugin-inochi2d` runs the blend tables, the JSON
+reader, and (with Aka present) the node ids against the JSON's UUIDs.
