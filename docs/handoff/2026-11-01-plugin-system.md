@@ -10,7 +10,9 @@ manifest's `roles` with codec plugins (`2026-11-05-codec-plugin.md`), and
 the build script and the plugins workspace
 (`2026-11-05-plugins-workspace.md`). What a plugin kept outside this
 repository builds against as of 0.10 is in
-`2026-11-27-plugin-outside-repo-docs.md`.
+`2026-11-27-plugin-outside-repo-docs.md`. Mesh blends beyond the first
+three, offscreen groups, clear texture edges, and ordered mask sources
+are in `2026-11-29-plugin-mesh-blend-offscreen.md`.
 
 The goal: content that needs code Celesta cannot ship (a proprietary
 runtime, or anything whose license must stay apart from the GPL build of
@@ -68,16 +70,30 @@ A model (`MeshModel`, sent once per opened asset set):
   closes it in the plugin: the plugin runs in its own folder, but Celesta
   would open the path against its own working directory. See
   [`2026-11-06-plugin-paths-model-eviction.md`](2026-11-06-plugin-paths-model-eviction.md).
-- `meshes` — for each: `texture`, `blend` (`normal`, `additive`,
-  `multiplicative`), `doubleSided`, optional `mask { meshes, inverted }`
-  (the union of those meshes' texture alpha clips this one), `uvs`
-  (`v` counting up from the texture's bottom row), and `indices`
-  (triangles).
+- A texture's `outside` is `edge` (clamp to the edge texel, the default)
+  or `clear` (transparent outside [0, 1]).
+- `meshes` — for each: `texture`, `blend`, `doubleSided`, optional `group`,
+  optional `mask`, `uvs` (`v` counting up from the texture's bottom row),
+  and `indices` (triangles).
+- `groups` — offscreen groups, each with an optional `parent` (an earlier
+  group), `blend`, and `mask`; at most 8 deep.
 
-A frame (`MeshFrame`, per request): meshes in drawing order, each with its
-`index`, `visible`, `opacity`, `multiply` and `screen` RGB, and `positions`
-in canvas pixels (y down). Every mesh is listed, visible or not, as hidden
-meshes can still clip others.
+A `blend` is `normal`, `additive`, `multiplicative`, or
+`{ color, alpha }`: one of twenty color blends (layers' 17, plus `addGlow`,
+`linearBurn`, `linearLight`) with one of `over`, `atop`, `out`,
+`conjoint`, `disjoint`. A `mask` is `{ sources, inverted }`, its sources
+in order, each a `mesh` (or a `group`, refused when drawn for now) that
+masks or dodges, with an optional alpha `threshold`; `{ meshes, inverted
+}`, the earlier form, is sources that all mask. See
+[`2026-11-29-plugin-mesh-blend-offscreen.md`](2026-11-29-plugin-mesh-blend-offscreen.md)
+and its spec for the formulas.
+
+A frame (`MeshFrame`, per request): meshes in drawing order, each listed
+once with its `index`, `visible`, `opacity`, `multiply` and `screen` RGB,
+and `positions` in canvas pixels (y down). Every mesh is listed, visible
+or not, as hidden meshes can still clip others. Its `groups` set groups'
+`visible`, `opacity`, `multiply`, and `screen`; a group's drawn meshes
+must be drawn together.
 
 Celesta draws them onto a transparent canvas of the model's size,
 premultiplied, which composites as the layer's texture:
@@ -86,10 +102,14 @@ premultiplied, which composites as the layer's texture:
   then × `opacity`;
 - `normal` is source over; `additive` adds color; `multiplicative`
   multiplies the canvas by the color (`dst·src + dst·(1 − a)`); the last
-  two leave the canvas's alpha;
-- a masked mesh is multiplied by the masks' coverage (or one minus it when
-  `inverted`): the masking meshes' texture alpha alone, whatever their
+  two leave the canvas's alpha; `{ color, alpha }` is
+  `X·B(Cs, Cb) + Y·Cs + Z·Cb` on straight colors, through a copy of the
+  canvas below unless a GPU blend state equals it;
+- a masked mesh is multiplied by the mask's coverage (or one minus it when
+  `inverted`), built from its sources' texture alpha alone, whatever their
   visibility, opacity, or colors;
+- a group's meshes draw on a clear canvas of its own, composited onto its
+  parent's with the group's colors, opacity, mask, and blend;
 - a single-sided mesh draws only triangles whose vertices turn
   counter-clockwise as seen on the canvas (top-left, bottom-left,
   bottom-right).
@@ -137,8 +157,8 @@ Celesta sends one request at a time and waits for its answer.
 | Request | Answer |
 | --- | --- |
 | `{"type":"hello","protocol":1}` | `{"type":"hello","protocol":1,"plugin":"example","version":"0.1.0","roles":["content"]}` |
-| `{"type":"open","assets":{"model":"C:/…/model.json"}}` | `{"type":"opened","kind":"meshes","model":1,"canvas":[w,h],"textures":[{"path":…}],"meshes":[{"texture","blend","doubleSided","mask","vertices","indices"}],"notices":[…]}` + payload: every mesh's UVs (`f32` pairs), then every mesh's indices (`u32`), then inline textures' pixels |
-| `{"type":"frame","model":1,"time":2.5,"data":{…}}` | `{"type":"frame","meshes":[{"index","visible","opacity","multiply","screen","vertices"}]}` + payload: the positions (`f32` pairs) of each listed mesh, in list order |
+| `{"type":"open","assets":{"model":"C:/…/model.json"}}` | `{"type":"opened","kind":"meshes","model":1,"canvas":[w,h],"textures":[{"path":…,"outside"}],"meshes":[{"texture","blend","doubleSided","group","mask","vertices","indices"}],"groups":[{"parent","blend","mask"}],"notices":[…]}` + payload: every mesh's UVs (`f32` pairs), then every mesh's indices (`u32`), then inline textures' pixels |
+| `{"type":"frame","model":1,"time":2.5,"data":{…}}` | `{"type":"frame","meshes":[{"index","visible","opacity","multiply","screen","vertices"}],"groups":[{"index","visible","opacity","multiply","screen"}]}` + payload: the positions (`f32` pairs) of each listed mesh, in list order |
 | `{"type":"close","model":1}` | `{"type":"closed"}` |
 | any | `{"type":"error","message":"…"}` |
 
@@ -151,6 +171,14 @@ frame's header does not say its kind: it is the kind its model was opened
 as. `notices` (`[{"level":"info"|"warning","message"}]`) is there only when
 the plugin has any. The `scene` kind's `opened` and `frame` are in
 `2026-11-03-plugin-scene-content.md`.
+
+`outside`, `group`, `groups`, and a mask's `sources` are optional and
+left out when they say what the earlier messages meant; a `blend` or mask
+that the earlier form can carry is sent in it. An older Celesta fails on
+an object `blend` or a mask with `sources` and ignores the other new
+fields, so a plugin that uses them declares a `celesta` range that leaves
+such a Celesta out
+(`2026-11-29-plugin-mesh-blend-offscreen.md`).
 
 A plugin exits when its stdin closes. Its stderr goes to Celesta's log.
 `celesta_plugin::protocol::serve` runs this loop over a `ContentProvider`;

@@ -469,7 +469,7 @@ import { Vrm } from '@celesta-plugin/vrm';
 | `… has no executable for this platform` | The plugin was not built for this OS and CPU. |
 | `plugin "<id>": …` | The plugin's own error, such as a missing asset. |
 | `plugin "<id>": texture <n>'s path "<path>" is relative; a plugin gives texture files as absolute paths` | The plugin's program sent a texture file by a path relative to its own folder, which Celesta would look up from its own. The plugin must be fixed. |
-| `plugin layer <layer> cannot be drawn: …` | The plugin answered with meshes or a scene that fails Celesta's checks (bad indices, counts that do not match, a camera that sees nothing, more than 4 directional lights, a material shader that does not compile, parameters of the wrong size, a material that needs tangents on geometry without them, a model's or frame's canvas with a side under 1 or over 16384, a texture with a side of 0 or over the GPU's limit, `texture 0 is 9000x100, outside 1 to 8192 texels a side`, vertex data or a morph target offset that is NaN or infinite, `geometry 0's normals are not finite at vertex 12`). The plugin must be fixed. |
+| `plugin layer <layer> cannot be drawn: …` | The plugin answered with meshes or a scene that fails Celesta's checks (bad indices, counts that do not match, a camera that sees nothing, more than 4 directional lights, a material shader that does not compile, parameters of the wrong size, a material that needs tangents on geometry without them, a model's or frame's canvas with a side under 1 or over 16384, a texture with a side of 0 or over the GPU's limit, `texture 0 is 9000x100, outside 1 to 8192 texels a side`, vertex data or a morph target offset that is NaN or infinite, `geometry 0's normals are not finite at vertex 12`; mesh groups out of order or nested more than 8 deep, a mask threshold outside 0 to 1, `frame lists mesh 3 twice`, `group 0's drawn meshes are not drawn together`, `masks by groups are not drawn yet`). The plugin must be fixed. |
 | `the texture cache <path> is not an absolute path; set CELESTA_VRM_TEXTURE_CACHE …` (or `is a symbolic link`, `belongs to another user`, …) | The VRM plugin's texture cache is unsafe or relative: have the user set `CELESTA_VRM_TEXTURE_CACHE` to an absolute path of a folder of their own. |
 | `the file is larger than the 1024 MiB the VRM plugin reads`, `the glTF JSON is <n> bytes, more than the 64 MiB the VRM plugin reads` | The model is past the VRM plugin's limits (a `.gltf`'s `data:` buffers count as JSON). Use a smaller file, or a `.vrm` instead of a `.gltf`. |
 | `lights.directional[<i>].intensity is not finite: …`, or `… intensity times its color is not finite: …` | A `<Vrm>` light's `intensity` is too large for f32: lower it. |
@@ -526,7 +526,14 @@ spherical-harmonics ambient light the program sends and add an outline; a
 frame can replace a material's parameters, and set the layer's canvas for
 that frame in place of the model's, each side 1 to 16384, as a resolution
 the component passes in `data`), and may return notices when it opens a
-model. A frame must depend only on the model, time, and `data`: Celesta
+model. Meshes can blend with what is below in twenty color blends (layer
+blend modes plus `addGlow`, `linearBurn`, `linearLight`) drawn `over`,
+`atop`, `out`, `conjoint`, or `disjoint`; sit in offscreen groups (at most
+8 deep) composited as one with their own opacity, colors, mask, and blend;
+read textures as clear outside [0, 1] (`outside: "clear"`); and be masked
+by ordered sources that mask or dodge, each with an optional alpha
+threshold. A plugin using these declares a `celesta` range starting at the
+release that added them; an older Celesta draws it wrong silently. A frame must depend only on the model, time, and `data`: Celesta
 may ask for the same frame again. A material's WGSL may not bind resources or declare entry
 points, `var<workgroup>` variables, `override` constants, names WGSL
 predeclares (such as `clamp` or `vec4f`), or names starting with `celesta`
