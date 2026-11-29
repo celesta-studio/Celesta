@@ -313,7 +313,11 @@ impl PluginHost {
 /// from the Finder), finding nothing or another file of the same name.
 fn relative_texture(content: &ContentModel) -> Option<String> {
     let sources: Vec<&TextureSource> = match content {
-        ContentModel::Meshes(model) => model.textures.iter().collect(),
+        ContentModel::Meshes(model) => model
+            .textures
+            .iter()
+            .map(|texture| &texture.source)
+            .collect(),
         ContentModel::Scene(model) => model
             .textures
             .iter()
@@ -479,8 +483,7 @@ mod tests {
                 model: ModelId(1),
                 content: MeshModel {
                     canvas: [2.0, 2.0],
-                    textures: Vec::new(),
-                    meshes: Vec::new(),
+                    ..MeshModel::default()
                 }
                 .into(),
                 notices: Vec::new(),
@@ -628,8 +631,8 @@ mod texture_tests {
     fn meshes(textures: Vec<TextureSource>) -> ContentModel {
         MeshModel {
             canvas: [1.0, 1.0],
-            textures,
-            meshes: Vec::new(),
+            textures: textures.into_iter().map(Into::into).collect(),
+            ..MeshModel::default()
         }
         .into()
     }
@@ -840,8 +843,7 @@ mod failure_tests {
     fn meshes() -> ContentModel {
         MeshModel {
             canvas: [1.0, 1.0],
-            textures: Vec::new(),
-            meshes: Vec::new(),
+            ..MeshModel::default()
         }
         .into()
     }
@@ -996,13 +998,12 @@ mod out_of_step {
             model: ModelId(1),
             content: MeshModel {
                 canvas: [1.0, 1.0],
-                textures: Vec::new(),
-                meshes: Vec::new(),
+                ..MeshModel::default()
             }
             .into(),
             notices: Vec::new(),
         });
-        let frame = encode_content_frame(&MeshFrame { meshes: Vec::new() }.into());
+        let frame = encode_content_frame(&MeshFrame::default().into());
         std::fs::write(
             directory.join("first.bin"),
             answers(&[hello.clone(), opened.clone(), opened.clone()]),
@@ -1052,7 +1053,7 @@ mod out_of_step {
         // The frame request reads the second `opened`: the process is
         // stopped and started again, and the model reopened in it.
         let frame = host.frame(opened.model, 0.0, &Value::Null).unwrap();
-        assert_eq!(frame, MeshFrame { meshes: Vec::new() }.into());
+        assert_eq!(frame, MeshFrame::default().into());
         let runs = std::fs::read_to_string(directory.path().join("runs")).unwrap();
         assert_eq!(runs.lines().count(), 2, "{runs}");
     }

@@ -24,11 +24,12 @@ struct Quads {
 fn quad(mask: Option<MeshMask>) -> MeshInfo {
     MeshInfo {
         texture: 0,
-        blend: MeshBlend::Normal,
+        blend: MeshBlend::NORMAL,
         double_sided: true,
         mask,
         uvs: vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
         indices: vec![0, 2, 1, 0, 3, 2],
+        ..MeshInfo::default()
     }
 }
 
@@ -41,22 +42,20 @@ impl Quads {
         Self {
             model: MeshModel {
                 canvas: [64.0, 64.0],
-                textures: vec![TextureSource::Rgba {
-                    width: 2,
-                    height: 2,
-                    pixels: Arc::new(vec![255; 16]),
-                }],
+                textures: vec![
+                    TextureSource::Rgba {
+                        width: 2,
+                        height: 2,
+                        pixels: Arc::new(vec![255; 16]),
+                    }
+                    .into(),
+                ],
                 meshes: vec![
                     quad(None),
-                    quad(Some(MeshMask {
-                        meshes: vec![0],
-                        inverted: false,
-                    })),
-                    quad(Some(MeshMask {
-                        meshes: vec![0],
-                        inverted: true,
-                    })),
+                    quad(Some(MeshMask::meshes(vec![0], false))),
+                    quad(Some(MeshMask::meshes(vec![0], true))),
                 ],
+                groups: vec![],
             },
             notices: vec![],
         }
@@ -104,7 +103,11 @@ impl ContentProvider for Quads {
         if data["broken"] == true {
             meshes[1].index = 9;
         }
-        Ok(MeshFrame { meshes }.into())
+        Ok(MeshFrame {
+            meshes,
+            groups: vec![],
+        }
+        .into())
     }
 }
 
@@ -283,7 +286,7 @@ fn refused_texture(texture: TextureSource, max: Option<u32>) -> Option<(String, 
         renderer.max_texture_dimension = max;
     }
     let mut quads = Quads::new();
-    quads.model.textures = vec![texture];
+    quads.model.textures = vec![texture.into()];
     renderer.renderer = renderer.renderer.with_content_provider(quads);
     match renderer.render(&scene(0.0, serde_json::Value::Null)) {
         Err(GpuRenderError::InvalidPluginContent { layer, message }) => Some((layer, message)),
@@ -350,7 +353,7 @@ fn refuses_an_oversized_texture_file_from_its_header() {
     // Within the limit, the file is decoded, and its cut-off pixels fail.
     let mut renderer = renderer(transparent()).unwrap();
     let mut quads = Quads::new();
-    quads.model.textures = vec![TextureSource::Path(path)];
+    quads.model.textures = vec![TextureSource::Path(path).into()];
     renderer.renderer = renderer.renderer.with_content_provider(quads);
     let error = renderer
         .render(&scene(0.0, serde_json::Value::Null))
@@ -571,7 +574,7 @@ fn a_model_that_fails_to_load_is_not_opened_again() {
     let path = dir.path().join("broken.png");
     std::fs::write(&path, b"not an image").unwrap();
     let mut quads = Quads::new();
-    quads.model.textures = vec![TextureSource::Path(path)];
+    quads.model.textures = vec![TextureSource::Path(path).into()];
     let (provider, count) = Counted::new(quads);
     renderer.renderer = renderer.renderer.with_content_provider(provider);
     let scene = scene(0.0, serde_json::Value::Null);
@@ -593,7 +596,7 @@ fn a_model_that_fails_to_load_is_not_opened_again() {
         return;
     };
     let mut quads = Quads::new();
-    quads.model.textures = vec![rgba(0, 0)];
+    quads.model.textures = vec![rgba(0, 0).into()];
     let (provider, count) = Counted::new(quads);
     renderer.renderer = renderer.renderer.with_content_provider(provider);
     let first = renderer.render(&scene).unwrap_err();
@@ -636,7 +639,7 @@ fn a_failed_model_is_opened_again_once_a_texture_file_it_lists_changes() {
     let path = dir.path().join("texture.png");
     std::fs::write(&path, b"not an image").unwrap();
     let mut quads = Quads::new();
-    quads.model.textures = vec![TextureSource::Path(path.clone())];
+    quads.model.textures = vec![TextureSource::Path(path.clone()).into()];
     let (provider, count) = Counted::new(quads);
     renderer.renderer = renderer.renderer.with_content_provider(provider);
     let scene = scene(0.0, serde_json::Value::Null);

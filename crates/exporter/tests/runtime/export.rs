@@ -432,8 +432,7 @@ registerHostElement(ELEMENT, {
         model: ModelId(1),
         content: MeshModel {
             canvas: [2.0, 2.0],
-            textures: Vec::new(),
-            meshes: Vec::new(),
+            ..MeshModel::default()
         }
         .into(),
         notices: Vec::new(),
@@ -580,15 +579,14 @@ export function Probe(): React.ReactElement {
         model: ModelId(1),
         content: MeshModel {
             canvas: [2.0, 2.0],
-            textures: Vec::new(),
-            meshes: Vec::new(),
+            ..MeshModel::default()
         }
         .into(),
         notices: Vec::new(),
     };
     write_message(&mut answers, &encode_opened(&opened)).unwrap();
     for _ in 0..2 {
-        let frame = MeshFrame { meshes: Vec::new() }.into();
+        let frame = MeshFrame::default().into();
         write_message(&mut answers, &encode_content_frame(&frame)).unwrap();
     }
     std::fs::write(directory.join("answers"), answers).unwrap();

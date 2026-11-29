@@ -15,8 +15,8 @@ use crate::scene::{
 use crate::texture::{LayerTexture, TextureData};
 use celesta_composition::ResolvedAsset;
 use celesta_plugin::{
-    ContentFrame, ContentModel, ContentProvider, MeshBlend, MeshModel, ModelId, Notice,
-    NoticeLevel, PluginError, TextureSource,
+    ContentFrame, ContentModel, ContentProvider, MaskMode, MaskTarget, MeshBlend, MeshInfo,
+    MeshMask, MeshModel, ModelId, Notice, NoticeLevel, PluginError, TextureOutside, TextureSource,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -198,7 +198,11 @@ fn file_stamps<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Vec<FileStam
 /// The files `model`'s textures are read from.
 fn texture_files(model: &ContentModel) -> Vec<PathBuf> {
     let sources: Vec<&TextureSource> = match model {
-        ContentModel::Meshes(model) => model.textures.iter().collect(),
+        ContentModel::Meshes(model) => model
+            .textures
+            .iter()
+            .map(|texture| &texture.source)
+            .collect(),
         ContentModel::Scene(model) => model
             .textures
             .iter()
@@ -438,7 +442,7 @@ impl Pipelines {
         let keep_alpha = component(Zero, One);
         let blends = [
             (
-                MeshBlend::Normal,
+                MeshBlend::NORMAL,
                 wgpu::BlendState {
                     color: component(One, OneMinusSrcAlpha),
                     alpha: component(One, OneMinusSrcAlpha),
@@ -582,8 +586,45 @@ fn premultiplied_mips(width: u32, height: u32, pixels: &[u8]) -> Vec<(u32, u32, 
     levels
 }
 
+/// The meshes `mask`'s sources name, in order.
+fn mask_meshes(mask: &MeshMask) -> impl Iterator<Item = usize> + '_ {
+    mask.sources
+        .iter()
+        .filter_map(|source| match source.target {
+            MaskTarget::Mesh(mesh) => Some(mesh),
+            MaskTarget::Group(_) => None,
+        })
+}
+
+/// Whether one of `mask`'s sources is a group, which is not drawn yet.
+fn has_group_source(mask: &MeshMask) -> bool {
+    mask.sources
+        .iter()
+        .any(|source| matches!(source.target, MaskTarget::Group(_)))
+}
+
+/// What of `mesh` the renderer does not draw yet: a blend other than
+/// today's three, or a mask with dodging or thresholds.
+fn not_drawn_yet(mesh: &MeshInfo) -> Option<&'static str> {
+    if !matches!(
+        mesh.blend,
+        MeshBlend::NORMAL | MeshBlend::Additive | MeshBlend::Multiplicative
+    ) {
+        return Some("blend");
+    }
+    if mesh.mask.as_ref().is_some_and(|mask| {
+        mask.sources
+            .iter()
+            .any(|source| source.mode == MaskMode::Dodge || source.threshold.is_some())
+    }) {
+        return Some("mask");
+    }
+    None
+}
+
 /// Why `model` cannot be drawn: it refers to a texture or mesh it lacks,
-/// or a mesh's texture coordinates are not finite.
+/// a mesh's texture coordinates are not finite, or it uses what is not
+/// drawn yet.
 fn invalid_model(model: &MeshModel) -> Option<String> {
     let meshes = model.meshes.len();
     for (index, mesh) in model.meshes.iter().enumerate() {
@@ -611,10 +652,35 @@ fn invalid_model(model: &MeshModel) -> Option<String> {
             ));
         }
         if let Some(mask) = &mesh.mask
-            && let Some(by) = mask.meshes.iter().find(|by| **by >= meshes)
+            && let Some(by) = mask_meshes(mask).find(|by| *by >= meshes)
         {
             return Some(format!("mesh {index} is masked by mesh {by}, of {meshes}"));
         }
+        if mesh.mask.as_ref().is_some_and(has_group_source) {
+            return Some("masks by groups are not drawn yet".to_owned());
+        }
+        if let Some(message) = not_drawn_yet(mesh) {
+            return Some(format!("mesh {index}'s {message} is not drawn yet"));
+        }
+    }
+    if let Some(message) = model.groups.iter().find_map(|group| {
+        group
+            .mask
+            .as_ref()
+            .filter(|mask| has_group_source(mask))
+            .map(|_| "masks by groups are not drawn yet".to_owned())
+    }) {
+        return Some(message);
+    }
+    if !model.groups.is_empty() {
+        return Some("groups are not drawn yet".to_owned());
+    }
+    if let Some(index) = model
+        .textures
+        .iter()
+        .position(|texture| texture.outside == TextureOutside::Clear)
+    {
+        return Some(format!("texture {index}'s clear outside is not drawn yet"));
     }
     if !(model.canvas[0] > 0.0 && model.canvas[1] > 0.0) {
         return Some(format!("the canvas is {:?}", model.canvas));
@@ -713,8 +779,8 @@ impl LoadedMeshes {
             });
         }
         let mut textures = Vec::new();
-        for (index, source) in model.textures.iter().enumerate() {
-            let image = texture_image(source, index, max_texture_dimension, layer)?;
+        for (index, texture) in model.textures.iter().enumerate() {
+            let image = texture_image(&texture.source, index, max_texture_dimension, layer)?;
             let levels = premultiplied_mips(image.width(), image.height(), image.as_raw());
             let data: Vec<u8> = levels
                 .iter()
@@ -1097,13 +1163,13 @@ impl GpuRenderer {
             });
 
             // One mask canvas per distinct set of mask meshes.
-            let mut mask_sets: Vec<&[usize]> = Vec::new();
+            let mut mask_sets: Vec<Vec<usize>> = Vec::new();
             let mut mask_of = HashMap::new();
             for mesh in &drawn {
                 let Some(mask) = &infos[mesh.index].mask else {
                     continue;
                 };
-                let masks = mask.meshes.as_slice();
+                let masks: Vec<usize> = mask_meshes(mask).collect();
                 let set = match mask_sets.iter().position(|set| *set == masks) {
                     Some(set) => set,
                     None => {
@@ -1159,7 +1225,7 @@ impl GpuRenderer {
                     pass.set_bind_group(2, &meshes_group, &[]);
                     // A mask's own visibility and opacity do not matter:
                     // a hidden mesh still clips the meshes it masks.
-                    for &mask_index in *set {
+                    for &mask_index in set {
                         let range = ranges[mask_index].clone();
                         if range.is_empty() {
                             continue;
@@ -1273,26 +1339,26 @@ fn pipelines_ref(state: &MeshState) -> &Pipelines {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use celesta_plugin::MeshInfo;
     use std::sync::Arc;
 
     #[test]
     fn mesh_uvs_must_be_finite() {
         let mut model = MeshModel {
             canvas: [64.0, 64.0],
-            textures: vec![TextureSource::Rgba {
-                width: 1,
-                height: 1,
-                pixels: Arc::new(vec![255; 4]),
-            }],
+            textures: vec![
+                TextureSource::Rgba {
+                    width: 1,
+                    height: 1,
+                    pixels: Arc::new(vec![255; 4]),
+                }
+                .into(),
+            ],
             meshes: vec![MeshInfo {
-                texture: 0,
-                blend: Default::default(),
-                double_sided: false,
-                mask: None,
                 uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
                 indices: vec![0, 1, 2],
+                ..MeshInfo::default()
             }],
+            groups: vec![],
         };
         assert_eq!(invalid_model(&model), None);
         for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {

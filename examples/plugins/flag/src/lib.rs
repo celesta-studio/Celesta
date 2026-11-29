@@ -135,9 +135,8 @@ impl ContentProvider for FlagProvider {
                 );
                 MeshInfo {
                     texture: 0,
-                    blend: MeshBlend::Normal,
+                    blend: MeshBlend::NORMAL,
                     double_sided: false,
-                    mask: None,
                     // Texture coordinates count up from the bottom row.
                     uvs: (0..=ROWS)
                         .flat_map(|row| {
@@ -146,6 +145,7 @@ impl ContentProvider for FlagProvider {
                         })
                         .collect(),
                     indices: indices.clone(),
+                    ..MeshInfo::default()
                 }
             })
             .collect();
@@ -155,8 +155,9 @@ impl ContentProvider for FlagProvider {
         let model = MeshModel {
             canvas: [width, height * (1.0 + 2.0 * PADDING)],
             // Celesta decodes the file itself.
-            textures: vec![TextureSource::Path(image.clone())],
+            textures: vec![TextureSource::Path(image.clone()).into()],
             meshes,
+            groups: vec![],
         };
         Ok(Opened {
             model: id,
@@ -204,7 +205,11 @@ impl ContentProvider for FlagProvider {
                 }
             })
             .collect();
-        Ok(MeshFrame { meshes }.into())
+        Ok(MeshFrame {
+            meshes,
+            groups: vec![],
+        }
+        .into())
     }
 
     fn close(&mut self, model: ModelId) {
