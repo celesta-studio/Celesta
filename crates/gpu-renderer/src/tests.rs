@@ -39,6 +39,7 @@ mod instances;
 mod motion_blur;
 mod plane_bands;
 mod plugin;
+mod plugin_mesh;
 mod readback;
 mod scene;
 mod shader;

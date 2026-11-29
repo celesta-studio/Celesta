@@ -302,6 +302,9 @@ struct LoadedMeshes {
     model: MeshModel,
     /// Each model texture, bound as group 0.
     textures: Vec<wgpu::BindGroup>,
+    /// Each texture's UV scale and offset (`[su, sv, ou, ov]`): a clear
+    /// texture is uploaded with a clear ring, which its UVs move inside.
+    uv_transforms: Vec<[f32; 4]>,
 }
 
 struct Pipelines {
@@ -310,8 +313,8 @@ struct Pipelines {
     meshes_layout: wgpu::BindGroupLayout,
     /// By blend and whether back faces are culled.
     draw: HashMap<(MeshBlend, bool), wgpu::RenderPipeline>,
-    /// By whether back faces are culled.
-    mask: [wgpu::RenderPipeline; 2],
+    /// By mode (masking, dodging) and whether back faces are culled.
+    mask: [[wgpu::RenderPipeline; 2]; 2],
     sampler: wgpu::Sampler,
     /// Bound as the mask of meshes without one.
     no_mask: wgpu::BindGroup,
@@ -375,18 +378,20 @@ impl Pipelines {
                 count: None,
             }],
         });
+        let storage = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
         let meshes_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Celesta mesh uniforms layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
+            // The meshes' uniforms, and mask sources' thresholds.
+            entries: &[storage(0), storage(1)],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Celesta mesh pipeline layout"),
@@ -475,18 +480,22 @@ impl Pipelines {
                 );
             }
         }
-        let mask_blend = wgpu::BlendState {
-            color: component(Zero, OneMinusSrc),
-            alpha: component(Zero, OneMinusSrcAlpha),
-        };
-        let mask = [false, true].map(|cull| {
-            pipeline(
-                "Celesta mesh mask",
-                "fs_mask",
-                MASK_FORMAT,
-                mask_blend,
-                cull,
-            )
+        // Coverage: a masking source raises it, `c + a·(1 - c)`; a dodging
+        // one lowers it, `c·(1 - a)`.
+        let mask_blends = [component(One, OneMinusSrc), component(Zero, OneMinusSrc)];
+        let mask = mask_blends.map(|blend| {
+            [false, true].map(|cull| {
+                pipeline(
+                    "Celesta mesh mask",
+                    "fs_mask",
+                    MASK_FORMAT,
+                    wgpu::BlendState {
+                        color: blend,
+                        alpha: blend,
+                    },
+                    cull,
+                )
+            })
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Celesta mesh sampler"),
@@ -589,6 +598,72 @@ fn premultiplied_mips(width: u32, height: u32, pixels: &[u8]) -> Vec<(u32, u32, 
     levels
 }
 
+/// A texture's mip levels: each one's width, height, and RGBA texels.
+type MipLevels = Vec<(u32, u32, Vec<u8>)>;
+
+/// A straight-alpha RGBA image as a texture that reads clear outside
+/// [0, 1] under clamp-to-edge sampling: a one-texel clear ring around it,
+/// premultiplied mips of that, and every level's outermost ring cleared
+/// (the base's already is). Exact against clamp-to-border bilinear sampling
+/// at full size; minified, content fades within one texel of the level.
+/// Returns the levels and the UV transform `[su, sv, ou, ov]` that moves
+/// the image's [0, 1] onto the padded texture.
+fn clear_padded_mips(width: u32, height: u32, pixels: &[u8]) -> (MipLevels, [f32; 4]) {
+    let (padded_width, padded_height) = (width + 2, height + 2);
+    let mut padded = vec![0_u8; (padded_width * padded_height * 4) as usize];
+    for row in 0..height {
+        let from = (row * width * 4) as usize;
+        let to = (((row + 1) * padded_width + 1) * 4) as usize;
+        padded[to..to + (width * 4) as usize]
+            .copy_from_slice(&pixels[from..from + (width * 4) as usize]);
+    }
+    let mut levels = premultiplied_mips(padded_width, padded_height, &padded);
+    for (level_width, level_height, texels) in levels.iter_mut().skip(1) {
+        let (w, h) = (*level_width as usize, *level_height as usize);
+        for y in 0..h {
+            for x in 0..w {
+                if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
+                    texels[(y * w + x) * 4..(y * w + x) * 4 + 4].fill(0);
+                }
+            }
+        }
+    }
+    let scale = |size: u32| size as f32 / (size + 2) as f32;
+    let offset = |size: u32| 1.0 / (size + 2) as f32;
+    (
+        levels,
+        [scale(width), scale(height), offset(width), offset(height)],
+    )
+}
+
+/// UVs as they are: an edge texture's transform.
+const NO_UV_TRANSFORM: [f32; 4] = [1.0, 1.0, 0.0, 0.0];
+
+/// One mask source as the coverage pass draws it: the mesh, whether it
+/// masks or dodges, and its threshold's bits (so steps compare exactly).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MaskStep {
+    mesh: usize,
+    mode: MaskMode,
+    threshold: Option<u32>,
+}
+
+/// `mask`'s mesh sources, in order. Group sources are refused before
+/// drawing.
+fn mask_steps(mask: &MeshMask) -> Vec<MaskStep> {
+    mask.sources
+        .iter()
+        .filter_map(|source| match source.target {
+            MaskTarget::Mesh(mesh) => Some(MaskStep {
+                mesh,
+                mode: source.mode,
+                threshold: source.threshold.map(f32::to_bits),
+            }),
+            MaskTarget::Group(_) => None,
+        })
+        .collect()
+}
+
 /// The meshes `mask`'s sources name, in order.
 fn mask_meshes(mask: &MeshMask) -> impl Iterator<Item = usize> + '_ {
     mask.sources
@@ -607,20 +682,13 @@ fn has_group_source(mask: &MeshMask) -> bool {
 }
 
 /// What of `mesh` the renderer does not draw yet: a blend other than
-/// today's three, or a mask with dodging or thresholds.
+/// today's three.
 fn not_drawn_yet(mesh: &MeshInfo) -> Option<&'static str> {
     if !matches!(
         mesh.blend,
         MeshBlend::NORMAL | MeshBlend::Additive | MeshBlend::Multiplicative
     ) {
         return Some("blend");
-    }
-    if mesh.mask.as_ref().is_some_and(|mask| {
-        mask.sources
-            .iter()
-            .any(|source| source.mode == MaskMode::Dodge || source.threshold.is_some())
-    }) {
-        return Some("mask");
     }
     None
 }
@@ -730,13 +798,6 @@ fn not_drawn_yet_in(model: &MeshModel) -> Option<String> {
     }
     if !model.groups.is_empty() {
         return Some("groups are not drawn yet".to_owned());
-    }
-    if let Some(index) = model
-        .textures
-        .iter()
-        .position(|texture| texture.outside == TextureOutside::Clear)
-    {
-        return Some(format!("texture {index}'s clear outside is not drawn yet"));
     }
     None
 }
@@ -953,9 +1014,26 @@ impl LoadedMeshes {
             });
         }
         let mut textures = Vec::new();
+        let mut uv_transforms = Vec::new();
         for (index, texture) in model.textures.iter().enumerate() {
-            let image = texture_image(&texture.source, index, max_texture_dimension, layer)?;
-            let levels = premultiplied_mips(image.width(), image.height(), image.as_raw());
+            let clear = texture.outside == TextureOutside::Clear;
+            // A clear texture gains a ring, so its image has two texels less.
+            let room = if clear { 2 } else { 0 };
+            let image = texture_image(
+                &texture.source,
+                index,
+                max_texture_dimension.saturating_sub(room),
+                layer,
+            )?;
+            let (levels, uv_transform) = if clear {
+                clear_padded_mips(image.width(), image.height(), image.as_raw())
+            } else {
+                (
+                    premultiplied_mips(image.width(), image.height(), image.as_raw()),
+                    NO_UV_TRANSFORM,
+                )
+            };
+            uv_transforms.push(uv_transform);
             let data: Vec<u8> = levels
                 .iter()
                 .flat_map(|(_, _, pixels)| pixels.iter().copied())
@@ -965,8 +1043,8 @@ impl LoadedMeshes {
                 &wgpu::TextureDescriptor {
                     label: Some("Celesta mesh model texture"),
                     size: wgpu::Extent3d {
-                        width: image.width(),
-                        height: image.height(),
+                        width: levels[0].0,
+                        height: levels[0].1,
                         depth_or_array_layers: 1,
                     },
                     mip_level_count: levels.len() as u32,
@@ -1000,6 +1078,7 @@ impl LoadedMeshes {
             id,
             model,
             textures,
+            uv_transforms,
         })
     }
 }
@@ -1280,13 +1359,14 @@ impl GpuRenderer {
         for mesh in &frame.meshes {
             let info = &infos[mesh.index];
             let base = vertices.len() as u32;
+            let [su, sv, ou, ov] = loaded.uv_transforms[info.texture];
             for (position, uv) in mesh.positions.iter().zip(&info.uvs) {
                 vertices.push(Vertex {
                     position: [
                         position[0] / canvas[0] * 2.0 - 1.0,
                         1.0 - position[1] / canvas[1] * 2.0,
                     ],
-                    uv: *uv,
+                    uv: [uv[0] * su + ou, uv[1] * sv + ov],
                     mesh: mesh.index as u32,
                 });
             }
@@ -1333,39 +1413,67 @@ impl GpuRenderer {
                         contents: bytemuck::cast_slice(&uniforms),
                         usage: wgpu::BufferUsages::STORAGE,
                     });
-            let meshes_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Celesta mesh uniforms"),
-                layout: &pipelines.meshes_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform_buffer.as_entire_binding(),
-                }],
-            });
-
-            // One mask canvas per distinct set of mask meshes.
-            let mut mask_sets: Vec<Vec<usize>> = Vec::new();
+            // One coverage canvas per distinct list of mask sources; each
+            // source drawn as its own instance, whose threshold the shader
+            // reads by instance.
+            let mut mask_sets: Vec<Vec<MaskStep>> = Vec::new();
             let mut mask_of = HashMap::new();
             for mesh in &drawn {
                 let Some(mask) = &infos[mesh.index].mask else {
                     continue;
                 };
-                let masks: Vec<usize> = mask_meshes(mask).collect();
-                let set = match mask_sets.iter().position(|set| *set == masks) {
+                let steps = mask_steps(mask);
+                let set = match mask_sets.iter().position(|set| *set == steps) {
                     Some(set) => set,
                     None => {
-                        mask_sets.push(masks);
+                        mask_sets.push(steps);
                         mask_sets.len() - 1
                     }
                 };
                 mask_of.insert(mesh.index, set);
             }
+            let mut thresholds: Vec<f32> = mask_sets
+                .iter()
+                .flatten()
+                .map(|step| step.threshold.map_or(-1.0, f32::from_bits))
+                .collect();
+            if thresholds.is_empty() {
+                thresholds.push(-1.0);
+            }
+            let threshold_buffer =
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Celesta mesh mask thresholds"),
+                        contents: bytemuck::cast_slice(&thresholds),
+                        usage: wgpu::BufferUsages::STORAGE,
+                    });
+            let meshes_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Celesta mesh uniforms"),
+                layout: &pipelines.meshes_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: threshold_buffer.as_entire_binding(),
+                    },
+                ],
+            });
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("Celesta mesh layer"),
                 });
             let mut mask_groups = Vec::new();
+            let mut slot = 0_u32;
             for set in &mask_sets {
+                let start = if set.iter().any(|step| step.mode == MaskMode::Mask) {
+                    wgpu::Color::TRANSPARENT
+                } else {
+                    wgpu::Color::WHITE
+                };
                 let mask = self.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("Celesta mesh mask"),
                     size: wgpu::Extent3d {
@@ -1390,7 +1498,7 @@ impl GpuRenderer {
                             depth_slice: None,
                             resolve_target: None,
                             ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                                load: wgpu::LoadOp::Clear(start),
                                 store: wgpu::StoreOp::Store,
                             },
                         })],
@@ -1405,15 +1513,18 @@ impl GpuRenderer {
                     pass.set_bind_group(2, &meshes_group, &[]);
                     // A mask's own visibility and opacity do not matter:
                     // a hidden mesh still clips the meshes it masks.
-                    for &mask_index in set {
-                        let range = ranges[mask_index].clone();
+                    for step in set {
+                        let range = ranges[step.mesh].clone();
+                        let instance = slot;
+                        slot += 1;
                         if range.is_empty() {
                             continue;
                         }
-                        let info = &infos[mask_index];
-                        pass.set_pipeline(&pipelines.mask[usize::from(!info.double_sided)]);
+                        let info = &infos[step.mesh];
+                        let mode = usize::from(step.mode == MaskMode::Dodge);
+                        pass.set_pipeline(&pipelines.mask[mode][usize::from(!info.double_sided)]);
                         pass.set_bind_group(0, &loaded.textures[info.texture], &[]);
-                        pass.draw_indexed(range, 0, 0..1);
+                        pass.draw_indexed(range, 0, instance..instance + 1);
                     }
                 }
                 mask_groups.push(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
