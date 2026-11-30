@@ -9,16 +9,19 @@ spring centre without an inverse is warned of and dropped.
 
 - **Spring centre without an inverse.** `Springs::read` drops the `center`
   of a spring that moves (at least one head–tail pair) when, at rest, the
-  product of the smallest scale component of the centre and of each of its
-  ancestors is below `MIN_CENTER_SCALE` (1e-6), or the centre's world matrix
+  centre's linear part, composed in f64 from its and its ancestors' rest
+  rotations and scales, has an inverse whose Frobenius norm is not finite
+  or is past 1 / `MIN_CENTER_SCALE` (an axis below about 1e-6), or the
+  centre's f32 world matrix
   has a zero or non-finite determinant or a non-finite inverse. The spring
   then swings in model space, and loading warns: `VRMC_springBone spring
   {s} center, node {n}, cannot be inverted at rest (it and its ancestors
   scale an axis below 1e-6): the spring swings in model space instead` (or
-  `(its world matrix cannot be inverted in f32)`). The product bounds the
-  world's smallest axis from below, so a rotated parent flattening an axis
-  under a rotated child is caught even when rounding leaves the composed
-  matrix a non-zero determinant and a finite inverse. A scale short of 0
+  `(its world matrix cannot be inverted in f32)`). Composing in f64 means
+  a rotated parent flattening an axis under a rotated child is caught even
+  when f32 rounding leaves the world matrix a non-zero determinant and a
+  finite inverse, while parent and child scales that cancel out (1e-7 under
+  1e7) keep the centre. A scale short of 0
   (1e-10) is caught too: its inverse is finite but rounds the tails so far
   that the joints swing on their own. Dropping the centre was chosen over
   refusing the avatar: UniVRM opens such a file, the plugin refuses only
@@ -62,7 +65,7 @@ spring centre without an inverse is warned of and dropped.
   whose composed matrix still inverts, a determinant rounding to 0, one
   overflowing; each warned with the exact message, the centre dropped, the
   tails finite, and a still spring holding its rest for a step),
-  `a_center_within_f32_is_kept` (a 1e12 scale),
+  `a_center_within_f32_is_kept` (a 1e12 scale, and scales that cancel),
   `a_center_of_a_spring_that_never_moves_is_not_read`,
   `vrma::tests::keys_past_the_bound_are_refused` (values, translations,
   rotations, key times, and `CUBICSPLINE` in-tangents just past ±1e6, both
