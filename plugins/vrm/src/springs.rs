@@ -39,7 +39,7 @@ use crate::document::{Document, LoadError, finite_f32};
 use crate::nodes::{NodeTree, Pose, RestWorld};
 use crate::notices::Warnings;
 use celesta_plugin::Notice;
-use glam::{Mat4, Quat, Vec3};
+use glam::{DMat3, Mat4, Quat, Vec3};
 use serde::Deserialize;
 use vrm_spec::vrmc_spring_bone_1_0::{Collider, VRMC_SPRING_BONE, VrmcSpringBoneSchema};
 
@@ -182,9 +182,9 @@ struct ExtendedPlane {
     normal: Option<[f64; 3]>,
 }
 
-/// The smallest axis a spring's centre may scale to at rest, the product
-/// of each of its and its ancestors' smallest scale: below it, the centre's
-/// inverse rounds too far for the tails kept in its space.
+/// The smallest axis a spring's centre may scale to at rest (measured, a
+/// little conservatively, by its inverse's Frobenius norm): below it, the
+/// centre's inverse rounds too far for the tails kept in its space.
 const MIN_CENTER_SCALE: f32 = 1e-6;
 
 impl Springs {
@@ -359,15 +359,30 @@ impl Springs {
             // collapse, or whose inverse leaves f32, would make them NaN or
             // swing the joints wrongly with no error. UniVRM opens such a
             // file, so the centre is dropped instead and the spring swings in
-            // model space. The product of each node's smallest scale bounds
-            // the world's smallest axis, which rounding in the composed
-            // matrix can hide. Nothing animates a node's scale.
+            // model space. The axes are measured on the rest's rotations and
+            // scales composed in f64, which f32 rounding cannot hide and
+            // where scales that cancel out cancel. Nothing animates a node's
+            // scale.
             if let Some(at) = center {
-                let least: f32 = std::iter::successors(Some(at), |&node| tree.parents[node])
-                    .map(|node| tree.rest[node].scale.abs().min_element())
-                    .product();
+                let linear = std::iter::successors(Some(at), |&node| tree.parents[node]).fold(
+                    DMat3::IDENTITY,
+                    |below, node| {
+                        let rest = &tree.rest[node];
+                        DMat3::from_quat(rest.rotation.as_dquat())
+                            * DMat3::from_diagonal(rest.scale.as_dvec3())
+                            * below
+                    },
+                );
+                // At least the inverse's largest stretch, `1 / smallest axis`.
+                let stretch = linear
+                    .inverse()
+                    .to_cols_array()
+                    .iter()
+                    .map(|v| v * v)
+                    .sum::<f64>()
+                    .sqrt();
                 let world = rest_world[at];
-                let why = if least < MIN_CENTER_SCALE {
+                let why = if !stretch.is_finite() || stretch > 1.0 / f64::from(MIN_CENTER_SCALE) {
                     Some(format!(
                         "it and its ancestors scale an axis below {MIN_CENTER_SCALE:e}"
                     ))
@@ -1523,6 +1538,15 @@ mod tests {
             root["nodes"][node::LEFT_FOOT]["scale"] = json!([1e12, 1e12, 1e12]);
         });
         assert_eq!(springs.springs[0].center, Some(node::LEFT_FOOT));
+        assert!(springs.notices.is_empty(), "{:?}", springs.notices);
+        // Scales that cancel out leave the centre's axes whole.
+        let mut spring_bone = hair(json!({}), json!([]));
+        spring_bone["springs"][0]["center"] = json!(node::CHEST);
+        let (_, springs) = read_with(spring_bone, |root| {
+            root["nodes"][node::ROOT]["scale"] = json!([1e-7, 1.0, 1.0]);
+            root["nodes"][node::HIPS]["scale"] = json!([1e7, 1.0, 1.0]);
+        });
+        assert_eq!(springs.springs[0].center, Some(node::CHEST));
         assert!(springs.notices.is_empty(), "{:?}", springs.notices);
     }
 
