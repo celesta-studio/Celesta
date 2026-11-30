@@ -39,7 +39,7 @@ use crate::document::{Document, LoadError, finite_f32};
 use crate::nodes::{NodeTree, Pose, RestWorld};
 use crate::notices::Warnings;
 use celesta_plugin::Notice;
-use glam::{DMat3, Mat4, Quat, Vec3};
+use glam::{DMat3, DVec3, Mat4, Quat, Vec3};
 use serde::Deserialize;
 use vrm_spec::vrmc_spring_bone_1_0::{Collider, VRMC_SPRING_BONE, VrmcSpringBoneSchema};
 
@@ -182,10 +182,24 @@ struct ExtendedPlane {
     normal: Option<[f64; 3]>,
 }
 
-/// The smallest axis a spring's centre may scale to at rest (measured, a
-/// little conservatively, by its inverse's Frobenius norm): below it, the
-/// centre's inverse rounds too far for the tails kept in its space.
+/// The shortest a spring's centre may scale an axis to at rest: below it,
+/// the centre's inverse rounds too far for the tails kept in its space.
 const MIN_CENTER_SCALE: f32 = 1e-6;
+
+/// The smallest eigenvalue of the symmetric `a`, in closed form (Smith,
+/// 1961): an inverse would round a rank-1 `a` to something finite.
+fn least_eigenvalue(a: DMat3) -> f64 {
+    let off = a.x_axis.y.powi(2) + a.x_axis.z.powi(2) + a.y_axis.z.powi(2);
+    let diagonal = DVec3::new(a.x_axis.x, a.y_axis.y, a.z_axis.z);
+    if off == 0.0 {
+        return diagonal.min_element();
+    }
+    let q = diagonal.element_sum() / 3.0;
+    let p = (((diagonal - q).length_squared() + 2.0 * off) / 6.0).sqrt();
+    let b = (a - DMat3::from_diagonal(DVec3::splat(q))) * (1.0 / p);
+    let phi = (b.determinant() / 2.0).clamp(-1.0, 1.0).acos() / 3.0;
+    q + 2.0 * p * (phi + 2.0 * std::f64::consts::FRAC_PI_3).cos()
+}
 
 impl Springs {
     /// The springs of `document`, whose tree is `tree`, at rest at `rest`,
@@ -361,7 +375,9 @@ impl Springs {
             // file, so the centre is dropped instead and the spring swings in
             // model space. The axes are measured on the rest's rotations and
             // scales composed in f64, which f32 rounding cannot hide and
-            // where scales that cancel out cancel. Nothing animates a node's
+            // where scales that cancel out cancel, as the matrix's smallest
+            // singular value (an inverse would round a flattened matrix to a
+            // finite one). Nothing animates a node's
             // scale.
             if let Some(at) = center {
                 let linear = std::iter::successors(Some(at), |&node| tree.parents[node]).fold(
@@ -373,16 +389,12 @@ impl Springs {
                             * below
                     },
                 );
-                // At least the inverse's largest stretch, `1 / smallest axis`.
-                let stretch = linear
-                    .inverse()
-                    .to_cols_array()
-                    .iter()
-                    .map(|v| v * v)
-                    .sum::<f64>()
+                // Its smallest singular value: the shortest its axes get.
+                let axis = least_eigenvalue(linear.transpose() * linear)
+                    .max(0.0)
                     .sqrt();
                 let world = rest_world[at];
-                let why = if !stretch.is_finite() || stretch > 1.0 / f64::from(MIN_CENTER_SCALE) {
+                let why = if axis < f64::from(MIN_CENTER_SCALE) {
                     Some(format!(
                         "it and its ancestors scale an axis below {MIN_CENTER_SCALE:e}"
                     ))
@@ -1466,7 +1478,7 @@ mod tests {
         let below = ": it and its ancestors scale an axis below 1e-6";
         let f32 = ": its world matrix cannot be inverted in f32";
         type Edit<'a> = &'a dyn Fn(&mut Value);
-        let cases: [(usize, &str, bool, Edit); 5] = [
+        let cases: [(usize, &str, bool, Edit); 6] = [
             (node::HIPS, below, true, &|root| {
                 root["nodes"][node::HIPS]["scale"] = json!([0.0, 0.0, 0.0]);
             }),
@@ -1480,6 +1492,15 @@ mod tests {
                 root["nodes"][node::HIPS]["rotation"] = json!(tilt);
                 root["nodes"][node::HIPS]["scale"] = json!([1.0, 0.0, 1.0]);
                 root["nodes"][node::SPINE]["rotation"] = json!(twist);
+            }),
+            // Two axes flattened under rotations: the inverse rounds to a
+            // finite, small matrix.
+            (node::CHEST, below, false, &|root| {
+                let turn = Quat::from_euler(glam::EulerRot::XYZ, 0.3, 0.7, 1.1);
+                let spin = Quat::from_euler(glam::EulerRot::XYZ, 0.9, 0.2, 0.4);
+                root["nodes"][node::HIPS]["rotation"] = json!(turn.to_array());
+                root["nodes"][node::HIPS]["scale"] = json!([0.0, 1.0, 0.0]);
+                root["nodes"][node::SPINE]["rotation"] = json!(spin.to_array());
             }),
             // Its determinant rounds to 0.
             (node::LEFT_FOOT, below, true, &|root| {

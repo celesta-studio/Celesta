@@ -10,8 +10,9 @@ spring centre without an inverse is warned of and dropped.
 - **Spring centre without an inverse.** `Springs::read` drops the `center`
   of a spring that moves (at least one head–tail pair) when, at rest, the
   centre's linear part, composed in f64 from its and its ancestors' rest
-  rotations and scales, has an inverse whose Frobenius norm is not finite
-  or is past 1 / `MIN_CENTER_SCALE` (an axis below about 1e-6), or the
+  rotations and scales, has a smallest singular value (the square root of
+  the least eigenvalue of `MᵀM`, in closed form) below `MIN_CENTER_SCALE`
+  (1e-6), or the
   centre's f32 world matrix
   has a zero or non-finite determinant or a non-finite inverse. The spring
   then swings in model space, and loading warns: `VRMC_springBone spring
@@ -21,7 +22,8 @@ spring centre without an inverse is warned of and dropped.
   a rotated parent flattening an axis under a rotated child is caught even
   when f32 rounding leaves the world matrix a non-zero determinant and a
   finite inverse, while parent and child scales that cancel out (1e-7 under
-  1e7) keep the centre. A scale short of 0
+  1e7) keep the centre. Inverting the f64 matrix is not enough: a matrix
+  flattened on two axes rounds to an inverse that is finite and small. A scale short of 0
   (1e-10) is caught too: its inverse is finite but rounds the tails so far
   that the joints swing on their own. Dropping the centre was chosen over
   refusing the avatar: UniVRM opens such a file, the plugin refuses only
