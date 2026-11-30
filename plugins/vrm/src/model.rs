@@ -342,6 +342,7 @@ impl VrmModel {
         if !springs.springs.is_empty() {
             notices.extend(stepping::reach_notice(step_cost));
         }
+        notices.extend(springs.notices.iter().cloned());
         if springs.limited > 0 {
             notices.push(Notice {
                 level: NoticeLevel::Warning,
