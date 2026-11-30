@@ -659,9 +659,17 @@ impl<'d> Reader<'_, 'd> {
                 "{at} has a {what} that is not finite"
             )));
         }
-        if values.iter().flatten().any(|v| v.abs() > MAX_KEY) {
+        if let Some(index) = values
+            .iter()
+            .position(|value| value.iter().any(|v| v.abs() > MAX_KEY))
+        {
+            let part = match (per_key, index % 3) {
+                (3, 0) => " in-tangent",
+                (3, 2) => " out-tangent",
+                _ => "",
+            };
             return Err(invalid(format_args!(
-                "{at} has a {what} past ±{MAX_KEY:e}, the most a clip's keys may be"
+                "{at} has a {what}{part} past ±{MAX_KEY:e}, the most a clip's keys may be"
             )));
         }
         Ok(Channel {
@@ -1101,75 +1109,96 @@ mod tests {
 
     #[test]
     fn keys_past_the_bound_are_refused() {
-        // Finite, but `3e38 → −3e38` lerps to `-inf`.
-        let message = refusal(
-            &SyntheticVrma {
-                happy: vec![(0.0, 3e38), (1.0, -3e38)],
+        let past = f32::next_up(MAX_KEY);
+        for sign in [1.0, -1.0] {
+            let past = sign * past;
+            // Finite, but `3e38 → −3e38` lerps to `-inf`.
+            let refused = |vrma: SyntheticVrma| refusal(&vrma.glb());
+            let message = refused(SyntheticVrma {
+                happy: vec![(0.0, 3e38 * sign), (1.0, -3e38 * sign)],
                 ..SyntheticVrma::clip()
-            }
-            .glb(),
-        );
-        assert!(
-            message.contains("animation 0 sampler 2 has a translation past ±1e6"),
-            "{message}"
-        );
-        let message = refusal(
-            &SyntheticVrma {
-                hips: vec![
-                    (0.0, Vec3::new(0.0, 1.0, 0.0)),
-                    (1.0, Vec3::new(2e6, 1.0, 0.0)),
-                ],
+            });
+            assert!(
+                message.contains("animation 0 sampler 2 has a translation past ±1e6"),
+                "{message}"
+            );
+            let message = refused(SyntheticVrma {
+                hips: vec![(0.0, Vec3::new(past, 1.0, 0.0))],
                 ..SyntheticVrma::clip()
-            }
-            .glb(),
-        );
-        assert!(
-            message.contains("animation 0 sampler 1 has a translation past ±1e6"),
-            "{message}"
-        );
-        // A rotation whose squared length would overflow `f32`.
-        let message = refusal(
-            &SyntheticVrma {
-                arm: vec![(0.0, Quat::from_xyzw(1e20, 0.0, 0.0, 1e20))],
+            });
+            assert!(
+                message.contains("animation 0 sampler 1 has a translation past ±1e6"),
+                "{message}"
+            );
+            // A rotation whose squared length would overflow `f32`.
+            let message = refused(SyntheticVrma {
+                arm: vec![(0.0, Quat::from_xyzw(1e20 * sign, 0.0, 0.0, 1e20))],
                 ..SyntheticVrma::clip()
-            }
-            .glb(),
-        );
-        assert!(
-            message.contains("animation 0 sampler 0 has a rotation past ±1e6"),
-            "{message}"
-        );
-        let message = refusal(
-            &SyntheticVrma {
-                arm: vec![(0.0, Quat::IDENTITY), (2e6, Quat::IDENTITY)],
+            });
+            assert!(
+                message.contains("animation 0 sampler 0 has a rotation past ±1e6"),
+                "{message}"
+            );
+            let times = if sign > 0.0 { [0.0, past] } else { [past, 0.0] };
+            let message = refused(SyntheticVrma {
+                arm: vec![(times[0], Quat::IDENTITY), (times[1], Quat::IDENTITY)],
                 ..SyntheticVrma::clip()
-            }
-            .glb(),
-        );
-        assert!(
-            message.contains("animation 0 sampler 0 has a key time past ±1e6 seconds"),
-            "{message}"
-        );
-        // A `CUBICSPLINE` tangent past the bound, its value in range.
-        let message = refusal(
-            &SyntheticVrma {
+            });
+            assert!(
+                message.contains("animation 0 sampler 0 has a key time past ±1e6 seconds"),
+                "{message}"
+            );
+            // A `CUBICSPLINE` tangent past the bound, its value in range.
+            let message = refused(SyntheticVrma {
                 interpolation: "CUBICSPLINE",
-                tangent: 2e6,
+                tangent: past,
                 ..SyntheticVrma::clip()
-            }
-            .glb(),
-        );
-        assert!(
-            message.contains("animation 0 sampler 0 has a rotation past ±1e6"),
-            "{message}"
-        );
-        // At the bound, the keys load.
-        clip(&SyntheticVrma {
+            });
+            assert!(
+                message.contains("animation 0 sampler 0 has a rotation in-tangent past ±1e6"),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn keys_at_the_bound_sample_finite() {
+        // The widest interval, the largest tangents, and values swinging
+        // from one bound to the other: the spline still stays in `f32`.
+        let clip = clip(&SyntheticVrma {
             interpolation: "CUBICSPLINE",
             tangent: MAX_KEY,
-            happy: vec![(0.0, MAX_KEY), (MAX_KEY, -MAX_KEY)],
+            arm: vec![
+                (
+                    -MAX_KEY,
+                    Quat::from_xyzw(MAX_KEY, -MAX_KEY, MAX_KEY, -MAX_KEY),
+                ),
+                (
+                    MAX_KEY,
+                    Quat::from_xyzw(-MAX_KEY, MAX_KEY, -MAX_KEY, MAX_KEY),
+                ),
+            ],
+            hips: vec![
+                (-MAX_KEY, Vec3::splat(MAX_KEY)),
+                (MAX_KEY, Vec3::splat(-MAX_KEY)),
+            ],
+            happy: vec![(-MAX_KEY, MAX_KEY), (MAX_KEY, -MAX_KEY)],
             ..SyntheticVrma::clip()
         });
+        for seconds in [-1e6, -5e5, 0.0, 0.5, 5e5, 1e6] {
+            let pose = clip.sample(seconds);
+            assert!(pose.hips.is_some_and(|hips| hips.is_finite()), "{pose:?}");
+            assert!(!pose.rotations.is_empty(), "{pose:?}");
+            assert!(
+                pose.rotations.values().all(|rotation| rotation.is_finite()),
+                "{pose:?}"
+            );
+            assert!(!pose.expressions.is_empty(), "{pose:?}");
+            assert!(
+                pose.expressions.values().all(|weight| weight.is_finite()),
+                "{pose:?}"
+            );
+        }
     }
 
     #[test]

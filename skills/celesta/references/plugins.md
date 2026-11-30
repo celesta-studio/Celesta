@@ -415,8 +415,10 @@ import { Vrm } from '@celesta-plugin/vrm';
   nodes, or a few thousand spring–collider checks) reaches less, warns
   when it opens, and fails past its reach, naming the time. Refused at
   open: clip key times, values, or `CUBICSPLINE` tangents past ±1e6
-  (naming the sampler), and a moving spring's centre with no inverse
-  at rest (it or an ancestor has a 0 scale axis).
+  (naming the sampler). A moving spring's centre with no inverse at
+  rest (it and its ancestors scale an axis below 1e-6, or its matrix
+  cannot be inverted in f32) is dropped with a warning naming the spring
+  and node; the spring swings in model space.
 - Not read: `VRMC_springBone_limit` (warned; those joints swing past their
   limits), a clip's `lookAt` animation, glTF animations after a clip's
   first. Springs ignore `lookAt` and expressions. No foot IK: as in
