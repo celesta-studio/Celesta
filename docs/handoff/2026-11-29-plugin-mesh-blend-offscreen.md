@@ -94,12 +94,15 @@ functions, moved from `layer.wgsl` and shared by both shaders):
 
 ## The Inochi2D plugin
 
-`plugins/inochi2d` moved onto these features
-(`2026-11-29-inochi2d-prototype.md`): composites are groups, blends follow
-the Inochi2D 0.8.7 runtime, masks keep each source's threshold and mode,
-and textures are `clear` without padding. Midori's eyes now draw open with
-their irises, and its hair highlights (LinearDodge, drawn as `screen`) no
-longer blow out to white.
+The Inochi2D plugin prototype these features were made for
+(`2026-11-29-inochi2d-prototype.md`) moved onto them: composites are
+groups, blends follow the Inochi2D 0.8.7 runtime, masks keep each source's
+threshold and mode, and textures are `clear` without padding. Midori's eyes
+now draw open with their irises, and its hair highlights (LinearDodge,
+drawn as `screen`) no longer blow out to white. The plugin then left this
+repository for
+[celesta-studio/celesta-plugin-inochi2d](https://github.com/celesta-studio/celesta-plugin-inochi2d),
+with its history.
 
 ## Checks
 
@@ -121,8 +124,8 @@ On macOS 26 on Apple silicon (Metal):
 - `celesta-plugin`'s protocol tests: today's messages decode to today's
   values, today's forms are encoded when they fit, and groups and mask
   sources round-trip.
-- In `plugins/`: `cargo test -p celesta-plugin-inochi2d`, and the `check`
-  example with Aka and Midori (76 and 81 meshes, 3 and 1 groups; 60 frames
-  equal in and out of order).
+- The plugin's `cargo test` and its `check` example with Aka and Midori (76
+  and 81 meshes, 3 and 1 groups at the time; 60 frames equal in and out of
+  order).
 - Aka and Midori exported before and after, compared by eye (local
   models, not in the repository).
