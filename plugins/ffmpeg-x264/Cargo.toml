@@ -4,7 +4,7 @@ description = "Celesta's optional GPL FFmpeg H.264 encoder (libx264)."
 version = "0.10.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/mika-f/celesta"
+repository = "https://github.com/celesta-studio/Celesta"
 rust-version = "1.89"
 
 [dependencies]

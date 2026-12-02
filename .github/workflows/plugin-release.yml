@@ -6,7 +6,7 @@ name: Plugin release
 # target, and the component-only ones (aivis-speech, code, lottie, score, voicevox)
 # once, for the target `any`. The
 # registry allows this workflow's tag runs through the PUBLISH_WORKFLOW_REFS
-# entry `mika-f/Celesta/.github/workflows/plugin-release.yml@refs/tags/v*`,
+# entry `celesta-studio/Celesta/.github/workflows/plugin-release.yml@refs/tags/v*`,
 # so keep this file's name. There is no workflow_dispatch: a run from a
 # branch would need an exact `@refs/heads/<branch>` entry of its own there.
 
