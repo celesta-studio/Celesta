@@ -61,7 +61,7 @@ celesta-exporter --react film.tsx out.mp4 --allow-plugin flag
 }
 ```
 
-各パスはプロジェクトのルートからの相対パスで、ルートの中を指す必要があります。デスクトップアプリは、プロジェクトを信頼したあと、これらのフォルダーを `CELESTA_PLUGIN_PATH` の次、ユーザーのプラグインフォルダーの前に探します。`celesta.config.json` のあるフォルダーが、信頼の確認で表示されるプロジェクトのルートにもなります。このファイルがなければ、エントリーのあるフォルダーがルートです。`celesta-exporter` はこれらのフォルダーを探さないので、`--plugin-dir` で指定してください。
+各パスはプロジェクトのルートからの相対パスで、ルートの中を指す必要があります。デスクトップアプリは、プロジェクトを信頼したあと、これらのフォルダーを `CELESTA_PLUGIN_PATH` の次、ユーザーのプラグインフォルダーの前に探します。`celesta.config.json` のあるフォルダーが、信頼の確認で表示されるプロジェクトのルートにもなります。このファイルがなければ、エントリーのあるフォルダーがルートです。`celesta-exporter` はこれらのフォルダーを探しません。ただし `celesta.lock` がこれらのフォルダーからロックしたプラグインは見つけます（[プロジェクトが持ち込む依存関係](#プロジェクトが持ち込む依存関係)を参照）。それ以外は `--plugin-dir` で指定してください。
 
 ## Plugins タブ
 
@@ -181,9 +181,29 @@ celesta: error: no version of acme.codec satisfies *: only pre-releases match; a
 
 `celesta.config.json` のないエントリーには、レジストリの依存関係はありません。すべてのプロジェクト用に入れたプラグインだけを使います。
 
+### プロジェクトが持ち込む依存関係
+
+依存関係には、プロジェクトの[自分のフォルダー](#プロジェクトに同梱するプラグイン)にあるプラグインも使えます。たとえば、コンポジションの隣でビルドするプラグインです。
+
+```json
+{
+  "plugins": {
+    "dependencies": {
+      "code": "0.10.0",
+      "flag": "0.1.0"
+    },
+    "paths": ["./plugins"]
+  }
+}
+```
+
+`celesta plugin install` や `update`（アプリでは **Update Plugins…**）がプロジェクトをロックするとき、まず `plugins.paths` のマニフェストだけを読みます。そこにあるプラグインのバージョンが要件に合えば、レジストリを使わずにそのフォルダーからロックします。この例では `flag` は `plugins/flag` から、`code` はレジストリからロックされます。レジストリに同じ id のプラグインがあっても、プロジェクト自身のプラグインが使われます。どちらにもない依存関係は失敗し、フォルダーに何があるかを示します（`flag is not in the registry, and plugins/flag holds version 0.2.0, which ^0.1.0 does not allow`）。
+
+このプラグインにはダウンロードするものがありません。また、そのフォルダーはコミットしないビルド結果のこともあるので、プロジェクトを開いたり書き出したりする前に、コンピューターごとにビルドしてください。プロジェクトのプラグインであることに変わりはないので、ほかのプロジェクトのプラグインと同じく、アプリでは承認を待ちます。`celesta-exporter` と MCP サーバーは `--plugin-dir` なしでそのフォルダーから見つけ、アプリで承認したあと、または `--allow-plugin <id>` を渡したときに実行します。プラグインのバージョンを変えたら、もう一度 `celesta plugin install` を実行して新しいバージョンをロックします。
+
 ### `celesta.lock`
 
-コマンドは `celesta.config.json` の隣に `celesta.lock` を書きます。各プラグインの正確なバージョン、取得元のレジストリ、ターゲットごとのビルドのハッシュ、解決したときの Celesta のバージョンが記録されます。プロジェクトと一緒にコミットし、手で編集しないでください。同じロックからは、同じ Celesta のマイナーバージョン（たとえば 0.9.x）を使うどのコンピューターでも同じプラグインが使われます。
+コマンドは `celesta.config.json` の隣に `celesta.lock` を書きます。各プラグインの正確なバージョン、取得元のレジストリ、ターゲットごとのビルドのハッシュ、解決したときの Celesta のバージョンが記録されます。プロジェクトのフォルダーからロックしたプラグインは `local` に、フォルダーと正確なバージョンだけが記録されます（ハッシュはありません）。プロジェクトと一緒にコミットし、手で編集しないでください。同じロックからは、同じ Celesta のマイナーバージョン（たとえば 0.9.x）を使うどのコンピューターでも同じプラグインが使われます。
 
 Celesta は、ロックしたバージョンを、`--plugin-dir` と `CELESTA_PLUGIN_PATH` のフォルダーのすぐ後、[探す順](#プラグインを入れる)にあるほかのどのフォルダーよりも先に、ダウンロード用のフォルダーから探します。Celesta に同梱のフォルダーよりも先です。ダウンロードしたプラグインは承認の確認なしに動きますが、ファイルが入れたときのままである間だけです。`celesta`、`celesta-exporter`、MCP サーバーは、アプリでプロジェクトを信頼したかどうかにかかわらず、プロジェクトのロックを読みます。
 
@@ -275,6 +295,7 @@ celesta: warning: the security advisory list is 9 days old; plugins under newer 
 | `` the project declares registry plugins but has no celesta.lock; run `celesta plugin install` `` | `celesta plugin install` を実行し、書き込まれたロックをコミットします。 |
 | `` celesta.lock does not match celesta.config.json for acme.charts; run `celesta plugin install` `` | 要件が変わったか、プロジェクトが宣言しなくなったプラグインがロックにあります。`celesta plugin install` を実行します。 |
 | `` the project's locked plugins are not installed: acme.charts 1.2.3 (it is not installed); run `celesta plugin install` `` | ロックしたバージョンがこのコンピューターにダウンロードされていないか、そのファイルが変わっています（`its installed files differ from the lock`）。`celesta plugin install` を実行します。理由が `it is blocked by advisory …` のときは代わりに `celesta plugin update <id>` を、`it does not load with Celesta …` のときは `celesta plugin update` を実行します。 |
+| `` the project's locked plugins are not installed: flag 0.1.0 (there is no plugin in plugins/flag); run `celesta plugin install` `` | ロックがプロジェクトのフォルダーから取るプラグインが、そのフォルダーにありません。そこにビルドします。理由が `plugins/flag holds version 0.2.0; …` のときは、フォルダーにロックと違うバージョンがあるので、`celesta plugin install` を実行してロックし直します。 |
 | `` <project>/celesta.config.json: plugins.dependencies entry "acme.charts": … ``（または `celesta.config.json` を示すほかのメッセージ） | ファイルが正しい JSON でないか、`plugins` の要件やターゲットが正しくありません。メッセージが示すところを直します。 |
 | `` the project's celesta.lock could not be read: … `` | ロックが正しい JSON でないか、新しい Celesta がこの Celesta の読めないロック形式で書いています（`… does not read; update Celesta`）。手で編集せず、バージョン管理から元に戻すか、メッセージのとおり Celesta を更新します。 |
 | `` celesta.lock was resolved with Celesta 0.9.0, and this is Celesta 0.10.0; acme.charts cannot load with it. Run `celesta plugin update` to resolve them again `` | 別のマイナーバージョンの Celesta で作ったロックです。`celesta plugin update` でこの Celesta 向けのバージョンを選んでロックを書き直し、コミットします。 |

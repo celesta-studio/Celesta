@@ -8,7 +8,8 @@ Celesta のリリースごとに「前のバージョンから何が変わった
 - `shorts-0.11.0.tsx` — 同じ 60 秒を 1080×1920 に組み直したショート版（エントリ）。
 - `film-0.10.0.tsx` — v0.9.0 → v0.10.0 の 84 秒「PATCH」（エントリ）。
   サンプルプラグインの `flag` と `turntable` を使います。`examples/delta` で `pnpm run plugins` を一度実行すると `plugins/` にビルドされ、
-  `celesta.config.json` の `plugins.paths` がそのフォルダーを宣言しているので、プロジェクトを信頼して Plugins タブで 2 つを許可すれば開けます（下の「書き出し」）。
+  2 つは `celesta.config.json` の `plugins.dependencies` にあり、レジストリにはないので、`celesta.lock` は `plugins.paths` の `plugins/` から取るものとして `local` にロックしています。
+  プロジェクトを信頼して Plugins タブで 2 つを許可すれば開けます（下の「書き出し」）。
 - `film-0.9.0.tsx` — v0.8.0 → main の 91 秒「ON AIR」（エントリ）。
 - `shorts-0.9.0.tsx` — 同じ 91 秒を 1080×1920 に組み直したショート版（エントリ）。
 - `film-0.8.0.tsx` — v0.7.0 → v0.8.0 の 96 秒「PROOF」（エントリ）。
@@ -159,7 +160,8 @@ REGISTRY の最初はブレイク（キックは 1 拍目だけ、パッド）�
 ## 書き出し（v0.10.0）
 
 サンプルプラグインを一度 `examples/delta/plugins/` にビルドしてから（Rust のプログラムを含みます）、`--plugin-dir` で渡します。
-デスクトップアプリは `celesta.config.json` の `plugins.paths` からこのフォルダーを見つけますが、`celesta-exporter` はプロジェクトのフォルダーを探さないので、`--plugin-dir` が要ります。
+デスクトップアプリも `celesta-exporter` も `celesta.lock` の `local` からこのフォルダーのプラグインを見つけますが、プロジェクトのプラグインは承認を待つので、承認なしで書き出せるように `--plugin-dir` で渡します（アプリで許可済みなら `--plugin-dir` なしでも書き出せます）。
+`plugins/` がまだビルドされていないと、書き出しは `there is no plugin in plugins/flag` で始まる前に止まります。
 プラグインの `celesta` の範囲はビルドしたリポジトリのバージョン（`>=0.10.0, <0.11.0`）なので、0.10.0 のプレリリースのアプリでは読み飛ばされます。
 
 ```sh

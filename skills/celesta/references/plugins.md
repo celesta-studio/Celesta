@@ -85,6 +85,19 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
   pins each version and its hashes and the Celesta version it was resolved
   with; it is committed and never edited by hand. Compositions import a
   registry plugin as `@celesta-plugin/<id>` like any other.
+- A dependency may also be a plugin in one of the project's own folders
+  (`plugins.paths`), such as a sample built into `./plugins`: when
+  `celesta plugin install`/`update` locks the project, a plugin there
+  whose version meets the requirement is locked from its folder under the
+  lock's `local` key (`{ "path": "plugins/flag", "version": "0.1.0" }`,
+  no hashes), without the registry, and wins over a registry plugin of
+  the same id. Nothing is downloaded for it: the folder must be built on
+  each computer. It is still a project plugin, so it waits for the user's
+  approval in the app; `Celesta-export` and MCP find it in its folder
+  without `--plugin-dir` and run it once allowed (the app's Plugins tab,
+  or `--allow-plugin <id>`). A dependency neither the registry nor a
+  project folder has fails with `<id> is not in the registry, and …`,
+  naming what the folders hold.
 - The `celesta` command manages them: `Celesta-cli` beside
   `Celesta-export` in the packages (`Celesta-cli.exe` on Windows),
   `celesta` in the Linux image, `cargo run -p celesta-cli --` in a source
@@ -450,6 +463,8 @@ import { Vrm } from '@celesta-plugin/vrm';
 | `the project declares registry plugins but has no celesta.lock; run \`celesta plugin install\`` (`plugins_unsatisfied`) | The project has `plugins.dependencies` but no lock. Run `celesta plugin install`, which writes and installs it; the user commits `celesta.lock`. |
 | `celesta.lock does not match celesta.config.json for <ids>; run \`celesta plugin install\`` (`plugins_unsatisfied`) | A requirement changed, a dependency is not locked yet, or the lock names a plugin the config no longer has. Run `celesta plugin install` (not `--locked`, which fails the same way). |
 | `the project's locked plugins are not installed: <id> <version> (<reason>); …; run \`celesta plugin install\`` (`plugins_unsatisfied`) | The locked version is not downloaded here (`it is not installed`), its files changed (`its installed files differ from the lock`), it is under a security advisory (`it is blocked by advisory <advisory>`), its folder cannot be read (the read error), or it does not load with this Celesta (`it does not load with Celesta <version>`). Run `celesta plugin install`; for a blocked version, `celesta plugin update <id>` with the user's agreement; for the last, `celesta plugin update`. |
+| `the project's locked plugins are not installed: <id> <version> (there is no plugin in <folder>); …` or `(<folder> holds version <other>; …)` (`plugins_unsatisfied`) | The lock takes the plugin from a project folder (`local`), and that folder is not built or holds another version. Build the plugin into the folder (the project's own build script, if it has one); for another version, run `celesta plugin install` to lock it, with the user's agreement. |
+| `<id> is not in the registry, and plugins/<id> holds version <v>, which <req> does not allow` or `…, and no plugin folder of the project (plugins.paths) holds it` | From `celesta plugin install`/`update`: neither the registry nor a project folder satisfies the dependency. Build the project's plugin, or fix the requirement or `plugins.paths`, as the user wants. |
 | `celesta.lock was resolved with Celesta <old>, and this is Celesta <new>; <ids> cannot load with it. Run \`celesta plugin update\` to resolve them again` (`plugins_unsatisfied`) | The lock comes from another Celesta minor version. With the user's agreement, run `celesta plugin update`, which rewrites the lock for this Celesta, and have them commit it. |
 | `<path>/celesta.config.json: plugins.dependencies entry "<id>": …`, `could not read <path>/celesta.config.json: …`, or `<path> is not a project settings file: …` (`plugins_unsatisfied`) | The project's `celesta.config.json` is not valid JSON, or a requirement or target in `plugins` is not valid. Fix what the message names. |
 | `the project's celesta.lock could not be read: …` (`plugins_unsatisfied`) | The lock is not valid JSON, or a newer Celesta wrote it (`… was written in lock format <n>, which this Celesta <version> does not read; update Celesta`). Do not edit or delete it: tell the user to restore it from version control, or to update Celesta when the message says so. |
@@ -459,6 +474,7 @@ import { Vrm } from '@celesta-plugin/vrm';
 | `/<file>.json: signature error: …` | From `celesta plugin …`: a registry file did not verify against the key built into Celesta. Do not retry with another registry or key; tell the user. |
 | `no plugin "<id>" is installed: celesta.config.json declares it, but the project has no celesta.lock; …`, or `… but celesta.lock does not lock it yet; …` | The project declares the plugin, but it is not locked. Run `celesta plugin install` in the project folder (in the app, the user can choose Update Plugins… in the Plugins tab); the user commits `celesta.lock`. |
 | `no plugin "<id>" is installed: celesta.lock names it, but no copy that can run is on this computer; …` | The locked version is not downloaded, or cannot run here. In the app, the user trusts the project and chooses Download; Problems says why when a copy cannot run (blocked, turned off, no build for this computer). Otherwise run `celesta plugin install`. |
+| `no plugin "<id>" is installed: celesta.lock takes it from the project folder <folder>, but no plugin there can run; …` | The lock takes the plugin from a project folder that is not built (or whose plugin cannot run: Problems says why). Build it there; in the app, the user trusts the project and allows it in the Plugins tab. |
 | `no plugin "<id>" is installed: celesta.config.json declares it, but the project's celesta.lock could not be read; …` | Do not edit or delete the lock: tell the user to restore it from version control. |
 | `no plugin "<id>" is installed (looked in CELESTA_PLUGIN_PATH)` | In the app, the plugin may be waiting for the user's approval (Problems says so): ask the user to allow it, and do not work around the question. Otherwise the entry imports a plugin no folder provides: put it in the user plugin folder, pass `--plugin-dir`, or set `CELESTA_PLUGIN_PATH` (absolute paths). |
 | `plugin "<id>" waits for your approval in the Celesta app, and does not run until you allow it (<folder>): …` | `Celesta-export` or MCP found the plugin, but the user has not allowed it in the app, or it changed since. Ask the user to allow it in the app's Plugins tab. Only when the user asks you to run it without approval: with `Celesta-export`, pass `--allow-plugin <id>` or `--plugin-dir <folder>`; for MCP, which takes neither, the user puts the folder in the server's `CELESTA_PLUGIN_PATH`. |

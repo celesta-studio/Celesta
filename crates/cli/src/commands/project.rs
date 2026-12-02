@@ -357,22 +357,44 @@ fn update_project(session: &Session, root: &Path, update: &Update) -> Result<(),
 }
 
 /// What moved from `previous` to `lock`: `{id} {old} -> {new}` for each
-/// version that changed, `locked {id} {new}` for each id newly locked, and
+/// version that changed, `locked {id} {new}` for each id newly locked
+/// (with ` from {path}` for one locked from a project folder), and
 /// `unlocked {id} {old}` for each id no longer locked.
 fn changes(previous: Option<&Lockfile>, lock: &Lockfile) -> Vec<String> {
-    let before = |id: &str| previous.and_then(|previous| previous.plugins.get(id));
+    let before = |id: &str| previous.and_then(|previous| previous.version(id));
+    let registered = lock
+        .plugins
+        .iter()
+        .map(|(id, locked)| (id, &locked.version, None));
+    let local = lock
+        .local
+        .iter()
+        .map(|(id, local)| (id, &local.version, Some(&local.path)));
+    let mut now: Vec<_> = registered.chain(local).collect();
+    now.sort_by_key(|(id, ..)| *id);
     let mut changes = Vec::new();
-    for (id, locked) in &lock.plugins {
-        let new = &locked.version;
+    for (id, new, path) in now {
+        let from = path.map(|path| format!(" from {path}")).unwrap_or_default();
         match before(id) {
-            Some(old) if old.version == *new => {}
-            Some(old) => changes.push(format!("{id} {} -> {new}", old.version)),
-            None => changes.push(format!("locked {id} {new}")),
+            Some(old) if old == new => {}
+            Some(old) => changes.push(format!("{id} {old} -> {new}{from}")),
+            None => changes.push(format!("locked {id} {new}{from}")),
         }
     }
-    for (id, old) in previous.iter().flat_map(|previous| &previous.plugins) {
-        if !lock.plugins.contains_key(id) {
-            changes.push(format!("unlocked {id} {}", old.version));
+    let previously = previous.into_iter().flat_map(|previous| {
+        let registered = previous
+            .plugins
+            .iter()
+            .map(|(id, locked)| (id, &locked.version));
+        let local = previous
+            .local
+            .iter()
+            .map(|(id, local)| (id, &local.version));
+        registered.chain(local)
+    });
+    for (id, old) in previously {
+        if !lock.contains(id) {
+            changes.push(format!("unlocked {id} {old}"));
         }
     }
     changes
@@ -400,6 +422,7 @@ mod tests {
 
     fn lock(plugins: &[(&str, &str)]) -> Lockfile {
         Lockfile {
+            local: Default::default(),
             celesta: Version::new(0, 9, 0),
             plugins: plugins
                 .iter()
@@ -417,6 +440,29 @@ mod tests {
             targets: Vec::new(),
             other: Default::default(),
         }
+    }
+
+    #[test]
+    fn changes_name_where_a_local_entry_is_locked_from() {
+        let previous = lock(&[("flag", "0.1.0")]);
+        let mut next = lock(&[]);
+        next.local.insert(
+            "flag".to_owned(),
+            celesta_plugin_host::LocalPlugin {
+                path: "plugins/flag".to_owned(),
+                version: Version::new(0, 2, 0),
+                other: Default::default(),
+            },
+        );
+        assert_eq!(
+            changes(Some(&previous), &next),
+            ["flag 0.1.0 -> 0.2.0 from plugins/flag"]
+        );
+        assert_eq!(
+            changes(None, &next),
+            ["locked flag 0.2.0 from plugins/flag"]
+        );
+        assert_eq!(changes(Some(&next), &lock(&[])), ["unlocked flag 0.2.0"]);
     }
 
     #[test]

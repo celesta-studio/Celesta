@@ -125,7 +125,9 @@ impl Error {
             ProjectError::LockCheck(LockProblem::OutOfDate { .. }) => "lock_out_of_date",
             ProjectError::LockCheck(LockProblem::OtherCelesta { .. }) => "lock_incompatible",
             ProjectError::LockCheck(LockProblem::Unsatisfied { .. }) => "lock_unsatisfied",
-            ProjectError::Client(ClientError::NoSuchPlugin(_)) => "plugin_not_found",
+            ProjectError::Client(ClientError::NoSuchPlugin(_)) | ProjectError::NotFound { .. } => {
+                "plugin_not_found"
+            }
             ProjectError::Client(_) => "registry",
             ProjectError::Resolve(_) => "resolution",
             ProjectError::Install { .. } => "install_failed",

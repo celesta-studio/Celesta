@@ -338,10 +338,20 @@ test('reads the declared and locked plugins of the nearest project', async () =>
   const declares = JSON.stringify({ plugins: { dependencies: { code: '0.10', lottie: '0.10' } } });
   const root = project(declares, JSON.stringify({ format: 1, plugins: { code: { version: '0.10.0' } } }));
   mkdirSync(join(root, 'a', 'b'), { recursive: true });
-  assert.deepEqual(await readProjectPlugins(join(root, 'a', 'b')), { root, declared: ['code', 'lottie'], locked: ['code'] });
+  assert.deepEqual(await readProjectPlugins(join(root, 'a', 'b')), { root, declared: ['code', 'lottie'], locked: ['code'], local: {} });
 
   const unlocked = project(declares);
-  assert.deepEqual(await readProjectPlugins(unlocked), { root: unlocked, declared: ['code', 'lottie'], locked: 'none' });
+  assert.deepEqual(await readProjectPlugins(unlocked), { root: unlocked, declared: ['code', 'lottie'], locked: 'none', local: {} });
+  const withLocal = project(
+    declares,
+    JSON.stringify({ format: 1, local: { lottie: { path: 'plugins/lottie', version: '0.10.0' } }, plugins: { code: { version: '0.10.0' } } }),
+  );
+  assert.deepEqual(await readProjectPlugins(withLocal), {
+    root: withLocal,
+    declared: ['code', 'lottie'],
+    locked: ['code', 'lottie'],
+    local: { lottie: 'plugins/lottie' },
+  });
   const broken = project(declares, '{');
   assert.equal((await readProjectPlugins(broken))?.locked, 'unreadable');
   // Celesta reports a config that is not JSON; nothing is said from it here.
@@ -351,8 +361,8 @@ test('reads the declared and locked plugins of the nearest project', async () =>
 
 test('a missing plugin the project declares says what would install it', async () => {
   const none = await findPlugins('');
-  const error = (id: string, locked: string[] | 'none' | 'unreadable') =>
-    (resolvePluginModule(`@celesta-plugin/${id}`, none, { root: '/work/film', declared: ['code', 'lottie'], locked }) as { error: string }).error;
+  const error = (id: string, locked: string[] | 'none' | 'unreadable', local: Record<string, string> = {}) =>
+    (resolvePluginModule(`@celesta-plugin/${id}`, none, { root: '/work/film', declared: ['code', 'lottie'], locked, local }) as { error: string }).error;
   assert.equal(
     error('code', 'none'),
     'no plugin "code" is installed: celesta.config.json declares it, but the project has no celesta.lock; ' +
@@ -361,6 +371,10 @@ test('a missing plugin the project declares says what would install it', async (
   assert.match(error('lottie', ['code']), /celesta.lock does not lock it yet; choose Update Plugins…/);
   assert.match(error('code', ['code']), /celesta.lock names it, but no copy that can run is on this computer; .*choose Download/);
   assert.match(error('code', 'unreadable'), /celesta.lock could not be read; restore it from version control$/);
+  assert.match(
+    error('lottie', ['code', 'lottie'], { lottie: 'plugins/lottie' }),
+    /celesta.lock takes it from the project folder plugins\/lottie, but no plugin there can run; build it there/,
+  );
   // A plugin the project does not declare keeps the plugin-path message.
   assert.equal(error('flag', 'none'), 'no plugin "flag" is installed (looked in CELESTA_PLUGIN_PATH)');
 });

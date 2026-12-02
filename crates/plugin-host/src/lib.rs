@@ -38,7 +38,9 @@ pub use locations::{
     PluginSource, SearchPath, bundled_plugin_dir, registry_cache_dir, registry_store_dir,
     search_paths, unsafe_reason, user_plugin_dir,
 };
-pub use lock::{LOCK_FILE, LOCK_FORMAT, LockError, LockedArtifact, LockedPlugin, Lockfile};
+pub use lock::{
+    LOCK_FILE, LOCK_FORMAT, LocalPlugin, LockError, LockedArtifact, LockedPlugin, Lockfile,
+};
 pub use lock_check::{LockProblem, check_lock};
 pub use manifest::{
     CELESTA_VERSION, ComponentInfo, ComponentSource, DiscoveryError, InstalledPlugins, MANIFEST,

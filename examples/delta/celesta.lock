@@ -1,6 +1,16 @@
 {
   "format": 1,
   "celesta": "0.11.0",
+  "local": {
+    "flag": {
+      "path": "plugins/flag",
+      "version": "0.1.0"
+    },
+    "turntable": {
+      "path": "plugins/turntable",
+      "version": "0.1.0"
+    }
+  },
   "plugins": {
     "code": {
       "celesta": ">=0.11.0, <0.12.0",

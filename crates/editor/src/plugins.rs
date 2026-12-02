@@ -1362,6 +1362,7 @@ mod tests {
                 other: serde_json::Map::new(),
             };
             Lockfile {
+                local: Default::default(),
                 celesta: CELESTA_VERSION.parse().unwrap(),
                 plugins: [("acme.charts".to_owned(), locked)].into(),
                 targets: Vec::new(),

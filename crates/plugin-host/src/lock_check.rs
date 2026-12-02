@@ -51,7 +51,8 @@ pub enum LockProblem {
 }
 
 /// Whether `lock` (`None` without one) pins what `project` declares, for
-/// Celesta `celesta`.
+/// Celesta `celesta`: each dependency from the registry or a project
+/// folder (`local`), within its requirement, and nothing else.
 pub fn check_lock(
     lock: Option<&Lockfile>,
     project: &ProjectDependencies,
@@ -73,13 +74,13 @@ pub fn check_lock(
         });
     }
     let stale = project.dependencies.iter().filter(|(id, requirement)| {
-        lock.plugins
-            .get(*id)
-            .is_none_or(|locked| !requirement.matches(&locked.version))
+        lock.version(id)
+            .is_none_or(|locked| !requirement.matches(locked))
     });
     let orphans = lock
         .plugins
         .keys()
+        .chain(lock.local.keys())
         .filter(|id| !project.dependencies.contains_key(*id));
     let mut ids: Vec<String> = stale.map(|(id, _)| id).chain(orphans).cloned().collect();
     ids.sort();
@@ -94,7 +95,7 @@ pub fn check_lock(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lock::LockedPlugin;
+    use crate::lock::{LocalPlugin, LockedPlugin};
     use serde_json::Map;
 
     fn version(text: &str) -> Version {
@@ -119,9 +120,25 @@ mod tests {
                     (id.to_owned(), locked)
                 })
                 .collect(),
+            local: Default::default(),
             targets: Vec::new(),
             other: Map::new(),
         }
+    }
+
+    /// `lock` with each `(id, version)` locked from a project folder.
+    fn with_local(mut lock: Lockfile, plugins: &[(&str, &str)]) -> Lockfile {
+        for &(id, locked) in plugins {
+            lock.local.insert(
+                id.to_owned(),
+                LocalPlugin {
+                    path: format!("plugins/{id}"),
+                    version: version(locked),
+                    other: Map::new(),
+                },
+            );
+        }
+        lock
     }
 
     /// A project declaring each `(id, requirement)`.
@@ -213,6 +230,24 @@ mod tests {
         assert_eq!(
             problem.to_string(),
             "the project's locked plugins are not installed: b 1.0.0 (it is not installed); a 2.0.0 (its files differ); run `celesta plugin install`"
+        );
+    }
+
+    #[test]
+    fn local_entries_pin_dependencies_too() {
+        let lock = with_local(lock("0.9.0", &[("a", "1.2.0", "*")]), &[("flag", "0.1.0")]);
+        let project = project(&[("a", "1"), ("flag", "0.1")]);
+        assert_eq!(check_lock(Some(&lock), &project, &version("0.9.0")), Ok(()));
+    }
+
+    #[test]
+    fn a_local_entry_outside_its_requirement_or_orphaned_is_out_of_date() {
+        let lock = with_local(lock("0.9.0", &[]), &[("flag", "0.1.0"), ("old", "1.0.0")]);
+        assert_eq!(
+            check_lock(Some(&lock), &project(&[("flag", "0.2")]), &version("0.9.0")),
+            Err(LockProblem::OutOfDate {
+                ids: vec!["flag".to_owned(), "old".to_owned()]
+            })
         );
     }
 }

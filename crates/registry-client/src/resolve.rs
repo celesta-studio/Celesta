@@ -149,6 +149,7 @@ pub fn resolve(input: &ResolveInput) -> Result<Resolution, ResolveError> {
         .unwrap_or_default();
     Ok(Resolution {
         lock: Lockfile {
+            local: Default::default(),
             celesta: input.celesta.clone(),
             targets,
             plugins,

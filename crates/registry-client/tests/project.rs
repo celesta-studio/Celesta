@@ -524,3 +524,98 @@ fn lock_project_records_the_project() {
     let broken = install_locked(&machine.env(), root.path(), false).unwrap();
     assert!(broken.record_error.is_some());
 }
+
+/// A project depending on `dependencies`, whose plugin folder `plugins`
+/// (`plugins.paths`) holds each `(id, version)` of `local`.
+fn project_with_local(dependencies: &[(&str, &str)], local: &[(&str, &str)]) -> TempDir {
+    let root = TempDir::new().unwrap();
+    let dependencies: serde_json::Map<_, _> = dependencies
+        .iter()
+        .map(|(id, req)| ((*id).to_owned(), json!(req)))
+        .collect();
+    fs::write(
+        root.path().join(PROJECT_CONFIG),
+        serde_json::to_vec(&json!({
+            "plugins": { "dependencies": dependencies, "paths": ["./plugins"] }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::create_dir_all(root.path().join("plugins")).unwrap();
+    for (id, version) in local {
+        write_files(
+            &root.path().join("plugins").join(id),
+            &plugin_files(id, version, MAC),
+        );
+    }
+    root
+}
+
+#[test]
+fn a_dependency_the_registry_lacks_is_locked_from_a_project_folder() {
+    let registry = TestRegistry::new();
+    registry.publish(ID, "1.0.0", &RELEASE);
+    let root = project_with_local(&[(ID, "1"), ("flag", "0.1.0")], &[("flag", "0.1.0")]);
+    let machine = Machine::new(&registry);
+    let outcome = lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    assert_eq!(outcome.installed, [(ID.to_owned(), v("1.0.0"))]);
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert_eq!(lock.plugins.keys().collect::<Vec<_>>(), [ID]);
+    let flag = &lock.local["flag"];
+    assert_eq!(flag.path, "plugins/flag");
+    assert_eq!(flag.version, v("0.1.0"));
+
+    // The lock pins both, and installing what it names needs nothing for
+    // the local one.
+    let outcome = install_locked(&machine.env(), root.path(), true).unwrap();
+    assert!(
+        outcome.installed.is_empty() && outcome.skipped.is_empty(),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_project_folder_is_used_without_the_registry() {
+    let registry = TestRegistry::new();
+    let root = project_with_local(&[("flag", "0.1")], &[("flag", "0.1.2")]);
+    // Nothing is fetched: the one dependency is the project's own.
+    let machine = Machine::offline(&registry);
+    lock_project(&machine.env(), root.path(), &Update::All).unwrap();
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert!(lock.plugins.is_empty());
+    assert_eq!(lock.local["flag"].version, v("0.1.2"));
+}
+
+#[test]
+fn a_project_folder_takes_precedence_over_the_registry() {
+    let registry = TestRegistry::new();
+    registry.publish(ID, "1.0.0", &RELEASE);
+    let root = project_with_local(&[(ID, "1")], &[(ID, "1.0.0")]);
+    let machine = Machine::offline(&registry);
+    let outcome = lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    assert!(outcome.installed.is_empty());
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert!(lock.plugins.is_empty());
+    assert_eq!(lock.local[ID].path, format!("plugins/{ID}"));
+}
+
+#[test]
+fn a_dependency_neither_has_names_what_the_project_folder_holds() {
+    let registry = TestRegistry::new();
+    let root = project_with_local(&[("flag", "0.2")], &[("flag", "0.1.0")]);
+    let machine = Machine::new(&registry);
+    let error = lock_project(&machine.env(), root.path(), &Update::Keep).unwrap_err();
+    assert!(matches!(error, ProjectError::NotFound { ref id, .. } if id == "flag"));
+    assert_eq!(
+        error.to_string(),
+        "flag is not in the registry, and plugins/flag holds version 0.1.0, which ^0.2 does not allow"
+    );
+    assert!(!root.path().join(LOCK_FILE).exists());
+
+    let root = project_with_local(&[("flag", "0.2")], &[]);
+    let error = lock_project(&machine.env(), root.path(), &Update::Keep).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "flag is not in the registry, and no plugin folder of the project (plugins.paths) holds it"
+    );
+}
