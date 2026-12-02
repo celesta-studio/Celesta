@@ -1,16 +1,16 @@
-`@celesta-plugin/score` は、動画の効果音とシンプルな音楽をデータで書くプラグインです。tick・pop・whoosh などの効果音、いくつかの旋律用の音色、ドラム、拍のグリッドを使えます。スコアは映像と同じフレーム・秒・拍に対して記録され、`prepare()` で WAV ファイルに書き出されて `<Audio>` で鳴ります。そのためプレビューと書き出しは同じファイルを鳴らし、そのファイルは何度実行しても、どのシステムでもバイト単位で同じです。音声ファイルは要りません。
+`@celesta-plugin/score` は、動画の効果音とシンプルな音楽をデータで記述するプラグインです。tick・pop・whoosh などの効果音、いくつかの旋律用の音色、ドラム、拍のグリッドを使えます。スコアは映像と同じフレーム・秒・拍に対して記録され、`prepare()` で WAV ファイルに書き出されて `<Audio>` で再生されます。そのためプレビューと書き出しは同じファイルを再生し、そのファイルは何度実行しても、どのシステムでもバイト単位で同じになります。音声ファイルは不要です。
 
 > [!NOTE]
 > **プラグインを追加する**
-> `@celesta-plugin/score` は Celesta の[プラグインレジストリ](/ja/docs/plugins/#レジストリのプラグイン)にある公式プラグインです。`celesta` コマンドでプロジェクトに追加すると、`celesta.config.json` に宣言し、`celesta.lock` にバージョンを記録して、ダウンロードします。
+> `@celesta-plugin/score` は Celesta の[プラグインレジストリ](/ja/docs/plugins/#レジストリのプラグイン)にある公式プラグインです。`celesta` コマンドでプロジェクトに追加すると、`celesta.config.json` に宣言し、`celesta.lock` にバージョンを固定してダウンロードします。
 >
 > ```sh
 > celesta plugin add score
 > ```
 >
-> プラグインのバージョンは Celesta と同じです。Celesta のプレリリースでは、`celesta plugin add score@0.10.0-alpha.4` のようにそのバージョンを指定してください。リリースに含まれるまでは、チェックアウトで `node scripts/plugins/build.mts plugins/score` を実行してビルドし、`Celesta-export` に `--plugin-dir plugins/dist` を渡すか、そのフォルダーを `CELESTA_PLUGIN_PATH` に入れてください。
+> プラグインのバージョンは Celesta 本体に連動しています。プレリリース版の Celesta を使う場合は、`celesta plugin add score@0.10.0-alpha.4` のようにプレリリースバージョンを明示してください。リリースに含まれるまでは、リポジトリのチェックアウト先で `node scripts/plugins/build.mts plugins/score` を実行してビルドし、`Celesta-export` に `--plugin-dir plugins/dist` を渡すか、そのフォルダを `CELESTA_PLUGIN_PATH` に設定してください。
 
-スコアは Node のファイルシステムで書き出すので、鳴るのはデスクトップアプリと `Celesta-export` です。ブラウザのプレイグラウンド（`@celesta.studio/web`）では鳴りません。
+スコアは Node のファイルシステムを使って書き出すため、動作するのはデスクトップアプリと `Celesta-export` です。ブラウザのプレイグラウンド（`@celesta.studio/web`）では動作しません。
 
 ## スコアを書く
 
@@ -60,30 +60,30 @@ export default function Film() {
 
 | キー | 意味 |
 | --- | --- |
-| 数値、または `frame` | コンポジションのフレーム。小数も使えます（128 BPM の拍はフレームの間に来ます）。 |
-| `t` | 先頭からの秒。 |
-| `beat` | `s.tempo()` で決めたグリッド上の拍。0 から数えます。 |
+| 数値、または `frame` | コンポジションのフレームです。小数も使えます（128 BPM の拍はフレームの間に来ます）。 |
+| `t` | 先頭からの秒数です。 |
+| `beat` | `s.tempo()` で設定したグリッド上の拍です。`0` から数えます。 |
 
-長さは `frames`・`dur`（秒）・`beats` のどれか 1 つまでです。長さのない音符は、`beat` で始まるときは 1 拍、それ以外は 0.5 秒鳴ります。
+長さは `frames`・`dur`（秒）・`beats` のどれか 1 つまで指定できます。長さを省略した音符は、`beat` で始まるときは 1 拍、それ以外は 0.5 秒発音します。
 
-`s.tempo({ bpm, beatsPerBar, offset })` は `useBeat()`・`beatAt()` と同じオプションを受け取るので、同じオブジェクトを両方に渡せば映像と音が 1 つのグリッドに乗ります。`offset` は拍 0 が来るフレームです。もう一度呼ぶと、それ以降の呼び出しのグリッドが変わります。`s.beatFrame(n)` は拍が来るフレームを返します。`defineScenes()` や `computeSeries()` のシーン開始、`useCue()` のリストのフレーム、`typewriterFrames()` はどれもフレームなので、そのまま渡せます。
+`s.tempo({ bpm, beatsPerBar, offset })` は `useBeat()`・`beatAt()` と同じオプションを受け取るため、同じオブジェクトを両方に渡せば映像と音が 1 つのグリッドに乗ります。`offset` は 0 拍目のフレームです。もう一度呼ぶと、それ以降の呼び出しのグリッドが変わります。`s.beatFrame(n)` は拍が来るフレームを返します。`defineScenes()` や `computeSeries()` のシーン開始、`useCue()` のリストのフレーム、`typewriterFrames()` はいずれもフレームなので、そのまま渡せます。
 
 ## 呼び出し
 
 | 呼び出し | 記録するもの |
 | --- | --- |
 | `s.program(track, patch, { gain, pan, reverb, bright })` | トラックに音色を割り当てます。音符は記録した時点のトラックの設定を使います。 |
-| `s.note(track, pitch, { …時刻, …長さ, vel })` | 音符 1 つ。音高は MIDI 番号（60 が C4）か、`'C4'`・`'F#3'`・`'Bb2'` のような音名です。 |
-| `s.chord(track, pitches, { …時刻, …長さ, vel })` | 同時に鳴る音符。 |
-| `s.run(track, pitches, { …時刻, step, cresc, vel })` | 等間隔の音符。`step` の単位は開始と同じで、`frame` ならフレーム、`t` なら秒、`beat` なら拍です。`cresc` は最後の音符までに `vel` へ足されます。 |
-| `s.pattern(track, 'x.X.o.xx', { …時刻, step, repeat, pitch, beats, vel })` | 1 文字が `step` 拍（既定は半拍）です。`x` は音符、`X` はアクセント、`o` はゴースト、`.` と `-` は休符で、スペースと `\|` は無視します。`pitch` をリストにすると順に使います。 |
-| `s.drums({ kick: 'x...', hat: '.x.x' }, { …時刻, step, repeat, vel })` | 同じ文字で書くドラムの行。行ごとに繰り返します。 |
-| `s.drum(name, 時刻または { …時刻, vel, pitch, pan, gain, reverb })` | ドラムを 1 打。 |
-| `s.fx(name, 時刻または { …時刻, dur, vel, pitch, pan, gain, reverb, reverse })` | 効果音 1 つ。`pitch` は半音単位で動かします。`dur` は `sparkle`・`whoosh`・`revswell`・`roll` の全体の長さを決め（既定は 0.6・0.6・1.2・1 秒）、音はその中で終わります。 |
-| `s.ticks(times, { sound, vary, vel, pitch, pan, gain, reverb })` | 時刻ごとに効果音（既定は `tick`）を 1 つ。`vary` を渡すと、tick ごとの音高がその半音数まで揺れます。揺れ方は毎回同じです。 |
-| `s.master({ gain, fadeIn, fadeOut, reverb })` | ミックス全体の音量、秒単位のフェード、残響の量。 |
+| `s.note(track, pitch, { …time, …length, vel })` | 音符を 1 つ記録します。`time` と `length` には時刻・長さキーを指定します。音高は MIDI 番号（60 が C4）か、`'C4'`・`'F#3'`・`'Bb2'` のような音名です。 |
+| `s.chord(track, pitches, { …time, …length, vel })` | 複数の音符を同時に発音する和音を記録します。 |
+| `s.run(track, pitches, { …time, step, cresc, vel })` | 等間隔に並ぶ音符を記録します。`step` の単位は開始時刻と同じで、`frame` ならフレーム、`t` なら秒、`beat` なら拍です。`cresc` は最初の音符から最後の音符にかけて徐々に `vel` に加算されます。 |
+| `s.pattern(track, 'x.X.o.xx', { …time, step, repeat, pitch, beats, vel })` | 1 文字を `step` 拍（既定値は半拍）としてパターンを記録します。`x` は音符、`X` はアクセント、`o` はゴースト、`.` と `-` は休符で、スペースと `\|` は無視されます。`pitch` にリストを渡すと順に使います。 |
+| `s.drums({ kick: 'x...', hat: '.x.x' }, { …time, step, repeat, vel })` | 同じ文字記法でドラムパターンを記録します。各パートはそれぞれの長さで独立して繰り返されます。 |
+| `s.drum(name, time or { …time, vel, pitch, pan, gain, reverb })` | ドラムを 1 打記録します。第 2 引数には時刻の数値または時刻キーを含むオブジェクトを渡します。 |
+| `s.fx(name, time or { …time, dur, vel, pitch, pan, gain, reverb, reverse })` | 効果音を 1 つ記録します。`pitch` は半音単位で高さを変えます。`dur` は `sparkle`・`whoosh`・`revswell`・`roll` の全体の長さを指定し（既定値は 0.6・0.6・1.2・1 秒）、音はその長さの中で終わります。 |
+| `s.ticks(times, { sound, vary, vel, pitch, pan, gain, reverb })` | 各時刻に効果音（既定値は `tick`）を 1 つずつ記録します。`vary` を渡すと、各 tick の音高がその半音数の範囲で揺れます（揺れ方は毎回同じです）。 |
+| `s.master({ gain, fadeIn, fadeOut, reverb })` | ミックス全体の音量、秒単位のフェード、残響の量を設定します。 |
 
-`vel` は 0〜1 で、既定は 0.8 です。`pan` は -1（左）〜1（右）、`reverb` は残響に送る割合で 0〜1 です。
+`vel` は 0〜1 で、既定値は 0.8 です。`pan` は -1（左）〜1（右）、`reverb` は残響に送る割合で 0〜1 です。
 
 | 種類 | 名前 |
 | --- | --- |
@@ -91,17 +91,17 @@ export default function Film() {
 | ドラム | `kick` `snare` `clap` `sidestick` `hat` `openhat` `shaker` `tamb` `woodblock` `cowbell` `tom` `crash` `ride` |
 | 効果音 | `tick` `click` `doubleclick` `pop` `ding` `chime` `sparkle` `whoosh` `revswell` `roll` `boing` `thud` |
 
-音はその時刻から鳴り始めます。ただし `reverse: true` の `whoosh` と `revswell` は、その時刻に向かって膨らんでそこで止まるので、カットやヒットに合わせられます。これらの始まりは 0 より前になってもかまいません。0 より前の部分は鳴りません。
+音はその時刻から再生が始まります。ただし `reverse: true` の `whoosh` と `revswell` は、その時刻に向かって膨らんでそこで止まるため、カットやヒットに合わせられます。これらの開始位置は 0 より前になってもかまいませんが、0 より前の部分は含まれません。
 
-## 間違えたとき
+## エラーと警告
 
-- 知らない音色・ドラム・効果音の名前、パターンに使えない文字、`s.tempo()` より前の `beat`、`s.program()` していないトラックの音符、範囲外の値はエラーになります。メッセージには呼び出しと、綴りを間違えた名前なら近い名前が出ます（`s.fx('wosh'): unknown effect "wosh"; did you mean 'whoosh'?`）。
+- 未定義の音色・ドラム・効果音の名前、パターンに使えない文字、`s.tempo()` より前の `beat`、`s.program()` していないトラックの音符、範囲外の値はエラーになります。メッセージには呼び出し名と、綴りを間違えた名前なら近い候補が表示されます（`s.fx('wosh'): unknown effect "wosh"; did you mean 'whoosh'?`）。
 - 0 より前のイベントはエラーになります。
-- コンポジションの終わりと同時か後に鳴り始める音は捨てられ、呼び出しごとに 1 つの警告が `score.warnings` と標準エラーに出ます。`repeat` が終わりを越えたときなどです。逆向きの `whoosh` と `revswell` は指定した時刻の `dur` 前から鳴り始めるので、終わりちょうど、または少し後に合わせても、終わりより前の部分は鳴ります。`defineScore()` に `strict: true` を渡すとエラーにします。終わりの時点でまだ鳴っている音はそこで切れます。
+- コンポジションの終わりと同時かそれ以降に始まる音は破棄され、`repeat` が末尾を越えたときなどには呼び出しごとに 1 つの警告が `score.warnings` と標準エラー出力に出力されます。逆向きの `whoosh` と `revswell` は指定した時刻の `dur` 前から始まるため、終わりちょうど、または少し後に合わせても、終わりより前の部分は再生されます。`defineScore()` に `strict: true` を渡すと警告ではなくエラーになります。終わりの時点でまだ響いている音はそこで切れます。
 
 ## ファイル
 
-- `prepare()` は、コンポジションとちょうど同じ長さの 48 kHz・16 bit・ステレオの WAV を、エントリーの隣の `.celesta/score/<sha256>.wav` に書きます（変えるときは `prepare({ cacheDir })`）。名前は解決済みのイベント、マスターの設定、シード、シンセサイザーのバージョンのハッシュなので、変わらないスコアは書き直さず、変わったスコアが古いファイルを鳴らすこともありません。
-- シンセサイザーは IEEE 754 で丸めが一つに決まる演算とシード付きのノイズだけを使うので、バイト列はシステムにも Node.js のバージョンにもよりません。`defineScore(…, { seed })` でノイズが変わります。
+- `prepare()` は、コンポジションとちょうど同じ長さの 48 kHz・16 bit・ステレオの WAV を、エントリと同じフォルダ内の `.celesta/score/<sha256>.wav` に書き出します（保存先を変えるときは `prepare({ cacheDir })` を指定します）。ファイル名は解決済みのイベント、マスターの設定、シード、シンセサイザーのバージョンのハッシュなので、変更のないスコアは書き直されず、変更後のスコアが古いファイルを再生することもありません。
+- シンセサイザーは IEEE 754 で丸めが 1 つに決まる演算とシード付きのノイズだけを使うため、バイト列はシステムにも Node.js のバージョンにも依存しません。`defineScore(…, { seed })` でノイズが変わります。
 - `score.events` は、すべての音を秒とフレームに解決して並べたものです。音に合わせて何かを描くときに使えます。`score.toWav()` はファイルに書かずにバイト列を返します。
 - `<ScoreAudio>` は `volume`・`duckGroup`・`duck` など、`<Audio>` のほかの props をすべて受け取ります。

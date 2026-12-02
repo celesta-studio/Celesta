@@ -7,51 +7,51 @@
 | API | 用途 |
 | --- | --- |
 | `clamp(value, min, max)` | `value` を `[min, max]` に制限します。`clamp01(value)` は `[0, 1]` に制限します。 |
-| `lerp(a, b, t)` | `a` から `b` へ `t` 進んだ値。`t` は制限されず、0〜1 の外では外挿します。 |
-| `inverseLerp(a, b, value)` | 逆に、`a`〜`b` に対する `value` の位置を `t` で返します。`a === b` の場合は `0`。 |
-| `remap(value, inMin, inMax, outMin, outMax)` | 制限なしで範囲を変換します。`remapClamped` を使うと出力範囲に収まります。 |
-| `step(edge, x)` | `edge` 未満は `0`、`edge` 以上は `1`。 |
-| `smoothstep(edge0, edge1, x)` | `x` が `edge0`〜`edge1` を進む間の滑らかな 0〜1。`smootherstep` は開始・終了がさらに緩やかです。 |
-| `fract(x)` | 小数部分。負数も含め常に `[0, 1)`。 |
-| `mod(value, divisor)` | 除数と同じ符号の剰余。`mod(-1, 4)` は `-1` ではなく `3`。 |
-| `wrap(value, min, max)` | `[min, max)` に循環させます。位置や色相のループに。 |
+| `lerp(a, b, t)` | `a` から `b` へ `t` 進んだ値を返します。`t` は制限されないため、`0`〜`1` の外では外挿します。 |
+| `inverseLerp(a, b, value)` | `lerp` の逆で、`a`〜`b` に対する `value` の位置を `t` で返します。`a === b` の場合は `0` です。 |
+| `remap(value, inMin, inMax, outMin, outMax)` | 制限なしで範囲を変換します。`remapClamped` は出力範囲内に収めます。 |
+| `step(edge, x)` | `edge` 未満なら `0`、`edge` 以上なら `1` を返します。 |
+| `smoothstep(edge0, edge1, x)` | `x` が `edge0` から `edge1` へ進む間の滑らかな 0〜1 の遷移（ランプ）を返します。`smootherstep` は開始・終了がさらに緩やかです。 |
+| `fract(x)` | 小数部分を返します。負数も含め常に `[0, 1)` です。 |
+| `mod(value, divisor)` | 除数と同じ符号の剰余を返します。`mod(-1, 4)` は `-1` ではなく `3` です。 |
+| `wrap(value, min, max)` | `[min, max)` に循環させます。位置や色相のループに使えます。 |
 | `pingPong(value, length)` | 増え続ける値を `0` と `length` の間で往復させます。 |
-| `snap(value, increment)` | `increment` の最も近い倍数に丸めます。段階的な動きやグリッド配置に。 |
-| `roundTo(value, decimals?)` | 小数点以下の桁数を指定して丸め、画面の数値を整えます。 |
-| `approxEqual(a, b, epsilon?)` | 2 数の差が `epsilon` 以下か判定します。既定は `1e-6`。 |
+| `snap(value, increment)` | `increment` の最も近い倍数に丸めます。段階的な動きやグリッド配置に使えます。 |
+| `roundTo(value, decimals?)` | 小数点以下の桁数を指定して丸めます。画面上の数値表示を整えるのに使えます。 |
+| `approxEqual(a, b, epsilon?)` | 2 数の差が `epsilon` 以下か判定します（既定値は `1e-6`）。 |
 
 > [!NOTE]
 > **remap と interpolate の使い分け**
-> `remap` はイージングなしの線形変換で、`remapClamped` を使わなければ制限もありません。フレームに沿う動きやイージング、`extrapolateLeft` / `extrapolateRight` には `@celesta.studio/react` の [`interpolate`](/ja/docs/animation/) を使います。`remap` はノイズを透明度に変えるなど、別の種類の値の変換に向きます。
+> `remap` はイージングなしの線形変換で、`remapClamped` を使わなければ制限もありません。フレームに沿う動きやイージング、`extrapolateLeft` / `extrapolateRight` には `@celesta.studio/react` の [`interpolate`](/ja/docs/animation/) を使います。`remap` はノイズを不透明度に変えるなど、別の種類の値の変換に向きます。
 
 ```tsx title="ループと往復"
 import { pingPong, snap, wrap } from '@celesta.studio/math';
 
 const frame = useCurrentFrame();
-const ticker = wrap(frame * 4, -200, 1920);   // scrolls right, re-enters at the left
-const sweep = pingPong(frame * 8, 1600);      // 0 → 1600 → 0, repeating
-const stepped = snap(sweep, 100);             // the same sweep, in 100 px jumps
+const ticker = wrap(frame * 4, -200, 1920);   // 右へスクロールし、左端から再登場
+const sweep = pingPong(frame * 8, 1600);      // 0 → 1600 → 0 を繰り返す
+const stepped = snap(sweep, 100);             // 同じ往復を 100 px 刻みにする
 ```
 
 ## 波
 
-4 つの波関数は**周期 1**で繰り返し、`[-1, 1]` を返すので `frame / framesPerCycle` を渡します。位相が同じで、前半は正、後半は負です。互いに置き換えられます。
+4 つの波形関数は**周期 1** で繰り返し、`[-1, 1]` を返すため `frame / framesPerCycle` を渡します。位相が揃っており、前半は正、後半は負なので互いに置き換えられます。
 
 **波**
 
 | API | 用途 |
 | --- | --- |
-| `sineWave(t)` | 滑らかな正弦波。穏やかな脈動・上下動・呼吸。 |
-| `triangleWave(t)` | 直線的な上昇・下降。一定速度の往復。 |
-| `squareWave(t)` | 周期の前半は `1`、後半は `-1`。オン・オフの点滅。 |
-| `sawtoothWave(t)` | 0 から 1 へ上昇し、中間で -1 に落ち、0 に戻ります。繰り返す走査に。 |
+| `sineWave(t)` | 滑らかな正弦波を返します。穏やかな脈動・上下動・呼吸のような動きに使えます。 |
+| `triangleWave(t)` | 直線的に上昇・下降します。一定速度の往復に使えます。 |
+| `squareWave(t)` | 周期の前半は `1`、後半は `-1` を返します。オン・オフの点滅に使えます。 |
+| `sawtoothWave(t)` | `0` から `1` へ上昇し、中間で `-1` に落ちて `0` に戻ります。繰り返す走査に使えます。 |
 
 ```tsx title="2 秒周期で呼吸する円"
 import { sineWave } from '@celesta.studio/math';
 
 const { fps } = useVideoConfig();
 const frame = useCurrentFrame();
-const breath = sineWave(frame / (fps * 2)); // one full cycle every two seconds
+const breath = sineWave(frame / (fps * 2)); // 2 秒で 1 周期
 
 <Rect x={960} y={540} anchorX={0.5} anchorY={0.5} width={200} height={200}
   cornerRadius={100} scale={1 + 0.08 * breath} fill="#a68bbf" />
@@ -65,33 +65,33 @@ const breath = sineWave(frame / (fps * 2)); // one full cycle every two seconds
 
 | API | 用途 |
 | --- | --- |
-| `TAU` | ラジアンの 1 回転（2π）。 |
-| `degToRad(degrees)`, `radToDeg(radians)` | 度とラジアンの相互変換。 |
+| `TAU` | ラジアンの 1 回転（2π）です。 |
+| `degToRad(degrees)`, `radToDeg(radians)` | 度とラジアンを相互変換します。 |
 | `normalizeAngle(angle)` | 角度を `[-π, π)` に循環させます。 |
-| `angleDifference(from, to)` | 2 つの角度の間の最短の符号付き回転量。 |
-| `lerpAngle(a, b, t)` | 最短方向で補間します。350° から 10° は 180° を通って戻らず、0° を通ります。 |
+| `angleDifference(from, to)` | 2 つの角度の間の最短の符号付き回転量を返します。 |
+| `lerpAngle(a, b, t)` | 最短方向で角度を補間します。350° から 10° は 180° を通って戻らず、0° を通ります。 |
 
 ## 点と幾何
 
 点は `Vec2` 型の通常の `{ x, y }` オブジェクトです。Celesta の y 軸は下向きなので、正の角度は画面上で `rotation` と同じ**時計回り**になります。
 
-**2D の点**
+**2D 座標**
 
 | API | 用途 |
 | --- | --- |
-| `distance(a, b)` | 2 点の直線距離。 |
-| `angleBetween(from, to)` | 2 点間の方向をラジアンで返します。`0` は +x 方向。 |
-| `lerpPoint(a, b, t)`, `midpoint(a, b)` | 線分上の点と中点。 |
-| `rotatePoint(point, angle, origin?)` | 指定した原点を中心に回転します。既定は座標原点。 |
+| `distance(a, b)` | 2 点間の直線距離を返します。 |
+| `angleBetween(from, to)` | 2 点間の方向をラジアンで返します。`0` は +x 方向です。 |
+| `lerpPoint(a, b, t)`, `midpoint(a, b)` | 線分上の点と中点を返します。 |
+| `rotatePoint(point, angle, origin?)` | 指定した原点を中心に点を回転します（既定値は座標原点）。 |
 | `polarToCartesian(angle, radius, center?)`, `cartesianToPolar(point, center?)` | 方向・距離と `{ x, y }` を相互変換します。後者は `{ angle, radius }` を返します。 |
-| `quadraticBezierPoint(p0, p1, p2, t)`, `cubicBezierPoint(p0, p1, p2, p3, t)` | パスの `quadTo` / `cubicTo` と同じベジェ曲線上の `t`（0〜1）の点。描いた曲線に沿って対象を動かせます。 |
+| `quadraticBezierPoint(p0, p1, p2, t)`, `cubicBezierPoint(p0, p1, p2, p3, t)` | パスの `quadTo` / `cubicTo` と同じベジェ曲線上の `t`（0〜1）の点を返します。描いた曲線に沿って対象を動かせます。 |
 
 ```tsx title="回転する輪の上の点"
 import { TAU, polarToCartesian } from '@celesta.studio/math';
 
 const frame = useCurrentFrame();
 const dots = Array.from({ length: 12 }, (_, i) => {
-  const angle = (i / 12) * TAU + frame / 60; // evenly spaced, slowly turning
+  const angle = (i / 12) * TAU + frame / 60; // 等間隔に並べてゆっくり回転
   const p = polarToCartesian(angle, 300, { x: 960, y: 540 });
   return <Rect key={i} x={p.x} y={p.y} anchorX={0.5} anchorY={0.5}
     width={24} height={24} cornerRadius={12} fill="#a68bbf" />;
@@ -114,20 +114,20 @@ const marker = cubicBezierPoint(p0, p1, p2, p3, t);
   cornerRadius={16} fill="#a68bbf" />
 ```
 
-`quadraticBezierPoint` と `cubicBezierPoint` は `Path` の `quadTo` / `cubicTo` と同じ制御点を使うので、マーカーが描いた曲線上に留まります。`Path` は[テキスト効果・カメラ・線](/ja/docs/text-camera-lines/)をご覧ください。
+`quadraticBezierPoint` と `cubicBezierPoint` は `Path` の `quadTo` / `cubicTo` と同じ制御点を使うので、マーカーが描いた曲線上に留まります。`Path` は[テキスト効果・カメラ・線](/ja/docs/text-camera-lines/)を参照してください。
 
 ## 色
 
-色の props は `#RRGGBB` か `#RRGGBBAA`（大文字・小文字どちらも可）を受け付けます。次の 2 つのヘルパーはこの形式をレンダラーと同じ規則で読むので、データやプロパティ入力から来た色を使う前に確かめたり、チャンネルに分けたりできます。
+色の props は `#RRGGBB` または `#RRGGBBAA`（大文字・小文字どちらも可）を受け付けます。次の 2 つのヘルパーはこの形式をレンダラと同じ規則で解釈するため、データやプロパティ入力から受け取った色を使う前に検証したり、チャンネルに分解したりできます。
 
 **色**
 
 | API | 用途 |
 | --- | --- |
-| `isHexColor(value)` | `value` が `#RRGGBB` か `#RRGGBBAA` の文字列かどうか。 |
-| `parseHexColor(color)` | 色を `[r, g, b, a]`（それぞれ 0–255。`#RRGGBB` のアルファは 255）で返します。どちらの形式でもなければ `undefined` です。 |
+| `isHexColor(value)` | `value` が `#RRGGBB` または `#RRGGBBAA` 形式の文字列かどうかを判定します。 |
+| `parseHexColor(color)` | 色を `[r, g, b, a]`（各 0〜255、`#RRGGBB` のアルファは 255）で返します。どちらの形式でもない場合は `undefined` です。 |
 
-```tsx title="フォールバック付きのデータの色を、アルファ半分で"
+```tsx title="データの色にフォールバックを付け、アルファを半分にする"
 import { isHexColor, parseHexColor } from '@celesta.studio/math';
 
 const fill = isHexColor(row.color) ? row.color : '#a68bbf';
