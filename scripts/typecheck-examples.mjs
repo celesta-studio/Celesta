@@ -56,16 +56,29 @@ function importedPlugins(project) {
   return ids;
 }
 
-/** The first-party plugins `project` declares or imports, by id. */
-function firstPartyPlugins(project) {
-  const declared = declaredPlugins(project);
-  const imported = [...importedPlugins(project)].filter(
-    (id) => !declared.includes(id) && existsSync(join(root, 'plugins', id, 'plugin.json')),
-  );
-  return [...declared, ...imported].sort();
+const samples = join(examples, 'plugins');
+
+/** Whether `id` is a first-party plugin under plugins/. */
+function isFirstParty(id) {
+  return existsSync(join(root, 'plugins', id, 'plugin.json'));
 }
 
-const samples = join(examples, 'plugins');
+/** Whether `id` is a sample plugin under examples/plugins/. */
+function isSample(id) {
+  return existsSync(join(samples, id, 'plugin.json'));
+}
+
+/**
+ * The first-party plugins `project` declares or imports, by id. A declared
+ * sample plugin (examples/delta's `flag`, which the project locks from its own
+ * `plugins/` folder) is left to `sampleImports`; a declared id that is neither
+ * is kept so the check below reports it.
+ */
+function firstPartyPlugins(project) {
+  const declared = declaredPlugins(project).filter((id) => isFirstParty(id) || !isSample(id));
+  const imported = [...importedPlugins(project)].filter((id) => !declared.includes(id) && isFirstParty(id));
+  return [...new Set([...declared, ...imported])].sort();
+}
 
 /** The `.ts` and `.tsx` files under `dir`, without node_modules and `.celesta`. */
 function sources(dir) {
@@ -79,14 +92,16 @@ function sources(dir) {
 
 /** The sample plugins (examples/plugins/<id>) `project` imports as `@celesta-plugin/<id>`, other than `declared`. */
 function sampleImports(project, declared) {
-  return [...importedPlugins(project)].filter((id) => !declared.includes(id) && existsSync(join(samples, id, 'plugin.json'))).sort();
+  return [...importedPlugins(project)].filter((id) => !declared.includes(id) && isSample(id)).sort();
 }
 
 // Every first-party plugin the examples declare, built once.
 const plugins = [...new Set(targets.flatMap((name) => firstPartyPlugins(join(examples, name))))].sort();
 for (const id of plugins) {
-  if (!existsSync(join(root, 'plugins', id, 'plugin.json'))) {
-    console.error(`An example declares the plugin ${id}, which is not a first-party plugin under plugins/`);
+  if (!isFirstParty(id)) {
+    console.error(
+      `An example declares the plugin ${id}, which is neither a first-party plugin under plugins/ nor a sample under examples/plugins/`,
+    );
     process.exit(1);
   }
 }
