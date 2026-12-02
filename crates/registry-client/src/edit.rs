@@ -476,19 +476,26 @@ mod tests {
         assert!(matches!(error, Err(EditError::NotADependency { .. })));
     }
 
-    /// A project locked at `vrm 0.10.0-alpha.3` and `code 1.0.0`, whose
-    /// registry then gained `vrm 0.11.0` and `code 1.1.0`, for Celesta
-    /// 0.11.0.
+    /// A project locked on Celesta 0.10.0 at `vrm 0.10.0-alpha.3` and
+    /// `code 1.0.0`, whose registry then gained `vrm 0.11.0` and
+    /// `code 1.1.0`, for Celesta 0.11.0. Every Celesta range is written out,
+    /// so the fixture does not move with this crate's own version.
     fn moved_on() -> (TestRegistry, TempDir, Machine) {
         let registry = TestRegistry::new();
         registry.publish("acme.vrm", "0.10.0-alpha.3", &["any"]);
+        registry.edit("acme.vrm", "0.10.0-alpha.3", |entry| {
+            entry["celesta"] = json!(">=0.10.0-alpha.3, <0.11.0");
+        });
         registry.publish("acme.code", "1.0.0", &["any"]);
+        registry.edit("acme.code", "1.0.0", |entry| {
+            entry["celesta"] = json!(">=0.10.0-alpha.3, <0.12.0");
+        });
         let root = TempDir::new().unwrap();
         write_config(
             root.path(),
             &[("acme.vrm", "^0.10.0-alpha.3"), ("acme.code", "^1.0")],
         );
-        let first = Machine::new(&registry, CELESTA_VERSION);
+        let first = Machine::new(&registry, "0.10.0");
         lock_project(&first.env(), root.path(), &Update::Keep).unwrap();
 
         registry.publish("acme.vrm", "0.11.0", &["any"]);
@@ -496,11 +503,9 @@ mod tests {
             entry["celesta"] = json!(">=0.11.0, <0.12.0");
         });
         registry.publish("acme.code", "1.1.0", &["any"]);
-        for version in ["1.0.0", "1.1.0"] {
-            registry.edit("acme.code", version, |entry| {
-                entry["celesta"] = json!(">=0.10.0-alpha.3, <0.12.0");
-            });
-        }
+        registry.edit("acme.code", "1.1.0", |entry| {
+            entry["celesta"] = json!(">=0.10.0-alpha.3, <0.12.0");
+        });
         let machine = Machine::new(&registry, "0.11.0");
         (registry, root, machine)
     }
@@ -587,6 +592,9 @@ mod tests {
     fn plan_update_pins_a_media_plugin() {
         let registry = TestRegistry::new();
         registry.publish_with_roles("acme.vrm", "0.10.0-alpha.3", &["any"], &["media"]);
+        registry.edit("acme.vrm", "0.10.0-alpha.3", |entry| {
+            entry["celesta"] = json!(">=0.10.0-alpha.3, <0.11.0");
+        });
         let root = TempDir::new().unwrap();
         write_config(root.path(), &[("acme.vrm", "^0.10.0-alpha.3")]);
         registry.publish_with_roles("acme.vrm", "0.11.0", &["macos-aarch64"], &["media"]);
