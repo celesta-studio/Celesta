@@ -12,7 +12,11 @@ mod provider;
 pub mod scene;
 pub mod shared;
 
-pub use mesh::{MeshBlend, MeshFrame, MeshInfo, MeshMask, MeshModel, MeshState, TextureSource};
+pub use mesh::{
+    GroupState, MaskMode, MaskSource, MaskTarget, MeshAlphaBlend, MeshBlend, MeshColorBlend,
+    MeshFrame, MeshGroup, MeshInfo, MeshMask, MeshModel, MeshState, MeshTexture, TextureOutside,
+    TextureSource,
+};
 pub use protocol::{
     MEDIA_PROTOCOL_VERSION, PROTOCOL_VERSION, protocol_for_roles, serve, serve_requests,
 };

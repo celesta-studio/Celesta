@@ -9,7 +9,12 @@
 //!
 //! See `docs/handoff/2026-11-01-plugin-system.md` for the requests.
 
-use crate::mesh::{MeshBlend, MeshFrame, MeshInfo, MeshMask, MeshModel, MeshState, TextureSource};
+use crate::mesh::{
+    GroupState, MeshBlend, MeshFrame, MeshGroup, MeshInfo, MeshMask, MeshModel, MeshState,
+    MeshTexture, TextureOutside, TextureSource,
+};
+#[cfg(test)]
+use crate::mesh::{MaskMode, MaskSource, MaskTarget, MeshAlphaBlend, MeshColorBlend};
 use crate::provider::{ContentFrame, ContentModel, ContentProvider, ModelId, Notice, Opened};
 use crate::scene::{
     Camera, ColorSpace, DrawInfo, DrawState, Geometry, Lights, Material, MaterialKind,
@@ -226,8 +231,215 @@ pub fn read_message(reader: &mut impl Read) -> Result<Option<Message>, ProtocolE
 struct OpenedHeader {
     model: u64,
     canvas: [f32; 2],
-    textures: Vec<TextureHeader>,
+    textures: Vec<MeshTextureHeader>,
     meshes: Vec<MeshHeader>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<GroupHeader>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MeshTextureHeader {
+    #[serde(flatten)]
+    source: TextureHeader,
+    #[serde(default, skip_serializing_if = "is_edge")]
+    outside: TextureOutside,
+}
+
+fn is_edge(outside: &TextureOutside) -> bool {
+    *outside == TextureOutside::Edge
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupHeader {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent: Option<usize>,
+    #[serde(default, with = "blend_wire")]
+    blend: MeshBlend,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "mask_wire")]
+    mask: Option<MeshMask>,
+}
+
+/// A blend on the wire: today's names, or `{ color?, alpha? }`.
+mod blend_wire {
+    use crate::mesh::{MeshAlphaBlend, MeshBlend, MeshColorBlend};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    enum Named {
+        Normal,
+        Additive,
+        Multiplicative,
+    }
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Wire {
+        Named(Named),
+        Formula {
+            #[serde(default, skip_serializing_if = "is_normal")]
+            color: MeshColorBlend,
+            #[serde(default, skip_serializing_if = "is_over")]
+            alpha: MeshAlphaBlend,
+        },
+    }
+
+    fn is_normal(color: &MeshColorBlend) -> bool {
+        *color == MeshColorBlend::Normal
+    }
+
+    fn is_over(alpha: &MeshAlphaBlend) -> bool {
+        *alpha == MeshAlphaBlend::Over
+    }
+
+    pub(super) fn serialize<S: Serializer>(
+        blend: &MeshBlend,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let wire = match *blend {
+            MeshBlend::NORMAL => Wire::Named(Named::Normal),
+            MeshBlend::Additive => Wire::Named(Named::Additive),
+            MeshBlend::Multiplicative => Wire::Named(Named::Multiplicative),
+            MeshBlend::Blend { color, alpha } => Wire::Formula { color, alpha },
+        };
+        wire.serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<MeshBlend, D::Error> {
+        Ok(match Wire::deserialize(deserializer)? {
+            Wire::Named(Named::Normal) => MeshBlend::NORMAL,
+            Wire::Named(Named::Additive) => MeshBlend::Additive,
+            Wire::Named(Named::Multiplicative) => MeshBlend::Multiplicative,
+            Wire::Formula { color, alpha } => MeshBlend::Blend { color, alpha },
+        })
+    }
+}
+
+/// A mask on the wire: today's `{ meshes, inverted? }` when its sources
+/// all mask meshes without thresholds, else `{ sources, inverted? }`.
+mod mask_wire {
+    use crate::mesh::{MaskMode, MaskSource, MaskTarget, MeshMask};
+    use serde::de::Error as _;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Wire {
+        Meshes {
+            meshes: Vec<usize>,
+            #[serde(default, skip_serializing_if = "is_false")]
+            inverted: bool,
+        },
+        Sources {
+            sources: Vec<SourceWire>,
+            #[serde(default, skip_serializing_if = "is_false")]
+            inverted: bool,
+        },
+    }
+
+    #[derive(Serialize, Deserialize)]
+    struct SourceWire {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mesh: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<usize>,
+        #[serde(default, skip_serializing_if = "is_mask")]
+        mode: MaskMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        threshold: Option<f32>,
+    }
+
+    fn is_false(value: &bool) -> bool {
+        !value
+    }
+
+    fn is_mask(mode: &MaskMode) -> bool {
+        *mode == MaskMode::Mask
+    }
+
+    pub(super) fn serialize<S: Serializer>(
+        mask: &Option<MeshMask>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let Some(mask) = mask else {
+            return serializer.serialize_none();
+        };
+        let plain: Option<Vec<usize>> = mask
+            .sources
+            .iter()
+            .map(|source| match source {
+                MaskSource {
+                    target: MaskTarget::Mesh(mesh),
+                    mode: MaskMode::Mask,
+                    threshold: None,
+                } => Some(*mesh),
+                _ => None,
+            })
+            .collect();
+        let wire = match plain {
+            Some(meshes) => Wire::Meshes {
+                meshes,
+                inverted: mask.inverted,
+            },
+            None => Wire::Sources {
+                sources: mask
+                    .sources
+                    .iter()
+                    .map(|source| {
+                        let (mesh, group) = match source.target {
+                            MaskTarget::Mesh(mesh) => (Some(mesh), None),
+                            MaskTarget::Group(group) => (None, Some(group)),
+                        };
+                        SourceWire {
+                            mesh,
+                            group,
+                            mode: source.mode,
+                            threshold: source.threshold,
+                        }
+                    })
+                    .collect(),
+                inverted: mask.inverted,
+            },
+        };
+        serializer.serialize_some(&wire)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<MeshMask>, D::Error> {
+        let Some(wire) = Option::<Wire>::deserialize(deserializer)? else {
+            return Ok(None);
+        };
+        Ok(Some(match wire {
+            Wire::Meshes { meshes, inverted } => MeshMask::meshes(meshes, inverted),
+            Wire::Sources { sources, inverted } => MeshMask {
+                sources: sources
+                    .into_iter()
+                    .map(|source| {
+                        let target = match (source.mesh, source.group) {
+                            (Some(mesh), None) => MaskTarget::Mesh(mesh),
+                            (None, Some(group)) => MaskTarget::Group(group),
+                            _ => {
+                                return Err(D::Error::custom(
+                                    "a mask source names a mesh or a group, one of the two",
+                                ));
+                            }
+                        };
+                        Ok(MaskSource {
+                            target,
+                            mode: source.mode,
+                            threshold: source.threshold,
+                        })
+                    })
+                    .collect::<Result<_, _>>()?,
+                inverted,
+            },
+        }))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -247,12 +459,14 @@ enum TextureHeader {
 #[serde(rename_all = "camelCase")]
 struct MeshHeader {
     texture: usize,
-    #[serde(default)]
+    #[serde(default, with = "blend_wire")]
     blend: MeshBlend,
     #[serde(default)]
     double_sided: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "mask_wire")]
     mask: Option<MeshMask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<usize>,
     vertices: u32,
     indices: u32,
 }
@@ -261,6 +475,18 @@ struct MeshHeader {
 #[serde(rename_all = "camelCase")]
 struct FrameHeader {
     meshes: Vec<StateHeader>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<GroupStateHeader>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupStateHeader {
+    index: usize,
+    visible: bool,
+    opacity: f32,
+    multiply: [f32; 3],
+    screen: [f32; 3],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -501,7 +727,14 @@ fn encode_model(id: ModelId, model: &MeshModel) -> Message {
     let header = OpenedHeader {
         model: id.0,
         canvas: model.canvas,
-        textures: model.textures.iter().map(texture_header).collect(),
+        textures: model
+            .textures
+            .iter()
+            .map(|texture| MeshTextureHeader {
+                source: texture_header(&texture.source),
+                outside: texture.outside,
+            })
+            .collect(),
         meshes: model
             .meshes
             .iter()
@@ -510,8 +743,18 @@ fn encode_model(id: ModelId, model: &MeshModel) -> Message {
                 blend: mesh.blend,
                 double_sided: mesh.double_sided,
                 mask: mesh.mask.clone(),
+                group: mesh.group,
                 vertices: mesh.uvs.len() as u32,
                 indices: mesh.indices.len() as u32,
+            })
+            .collect(),
+        groups: model
+            .groups
+            .iter()
+            .map(|group| GroupHeader {
+                parent: group.parent,
+                blend: group.blend,
+                mask: group.mask.clone(),
             })
             .collect(),
     };
@@ -522,7 +765,10 @@ fn encode_model(id: ModelId, model: &MeshModel) -> Message {
     for mesh in &model.meshes {
         push_u32(&mut payload, &mesh.indices);
     }
-    push_pixels(&mut payload, &model.textures);
+    push_pixels(
+        &mut payload,
+        model.textures.iter().map(|texture| &texture.source),
+    );
     let mut header = serde_json::to_value(header).expect("serializable");
     header["type"] = json!("opened");
     Message { header, payload }
@@ -547,8 +793,13 @@ pub fn decode_model(message: &Message) -> Result<(ModelId, MeshModel), ProtocolE
     let textures: Vec<_> = header
         .textures
         .into_iter()
-        .map(|texture| texture_source(texture, &mut cursor))
-        .collect::<Result<_, _>>()?;
+        .map(|texture| {
+            Ok(MeshTexture {
+                source: texture_source(texture.source, &mut cursor)?,
+                outside: texture.outside,
+            })
+        })
+        .collect::<Result<_, ProtocolError>>()?;
     cursor.finish()?;
     let meshes = header
         .meshes
@@ -559,8 +810,18 @@ pub fn decode_model(message: &Message) -> Result<(ModelId, MeshModel), ProtocolE
             blend: mesh.blend,
             double_sided: mesh.double_sided,
             mask: mesh.mask,
+            group: mesh.group,
             uvs,
             indices,
+        })
+        .collect();
+    let groups = header
+        .groups
+        .into_iter()
+        .map(|group| MeshGroup {
+            parent: group.parent,
+            blend: group.blend,
+            mask: group.mask,
         })
         .collect();
     Ok((
@@ -569,6 +830,7 @@ pub fn decode_model(message: &Message) -> Result<(ModelId, MeshModel), ProtocolE
             canvas: header.canvas,
             textures,
             meshes,
+            groups,
         },
     ))
 }
@@ -587,6 +849,17 @@ fn encode_frame(frame: &MeshFrame) -> Message {
                 multiply: mesh.multiply,
                 screen: mesh.screen,
                 vertices: mesh.positions.len() as u32,
+            })
+            .collect(),
+        groups: frame
+            .groups
+            .iter()
+            .map(|group| GroupStateHeader {
+                index: group.index,
+                visible: group.visible,
+                opacity: group.opacity,
+                multiply: group.multiply,
+                screen: group.screen,
             })
             .collect(),
     };
@@ -620,7 +893,18 @@ pub fn decode_frame(message: &Message) -> Result<MeshFrame, ProtocolError> {
         })
         .collect::<Result<_, ProtocolError>>()?;
     cursor.finish()?;
-    Ok(MeshFrame { meshes })
+    let groups = header
+        .groups
+        .into_iter()
+        .map(|group| GroupState {
+            index: group.index,
+            visible: group.visible,
+            opacity: group.opacity,
+            multiply: group.multiply,
+            screen: group.screen,
+        })
+        .collect();
+    Ok(MeshFrame { meshes, groups })
 }
 
 /// `{"type":"opened"}` for a scene, without `kind` or `notices`: its
@@ -1203,34 +1487,33 @@ mod tests {
         MeshModel {
             canvas: [64.0, 32.0],
             textures: vec![
-                TextureSource::Path("C:/a.png".into()),
+                TextureSource::Path("C:/a.png".into()).into(),
                 TextureSource::Rgba {
                     width: 1,
                     height: 2,
                     pixels: Arc::new(vec![1, 2, 3, 4, 5, 6, 7, 8]),
-                },
+                }
+                .into(),
             ],
             meshes: vec![
                 MeshInfo {
                     texture: 1,
                     blend: MeshBlend::Additive,
                     double_sided: true,
-                    mask: None,
                     uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]],
                     indices: vec![0, 1, 2],
+                    ..MeshInfo::default()
                 },
                 MeshInfo {
                     texture: 0,
-                    blend: MeshBlend::Normal,
+                    blend: MeshBlend::NORMAL,
                     double_sided: false,
-                    mask: Some(MeshMask {
-                        meshes: vec![0],
-                        inverted: true,
-                    }),
+                    mask: Some(MeshMask::meshes(vec![0], true)),
                     uvs: vec![[0.25, 0.75]],
-                    indices: vec![],
+                    ..MeshInfo::default()
                 },
             ],
+            groups: vec![],
         }
     }
 
@@ -1244,6 +1527,7 @@ mod tests {
                 screen: [0.0; 3],
                 positions: vec![[time as f32, 1.0], [2.0, 3.0], [4.0, 5.0]],
             }],
+            groups: vec![],
         }
     }
 
@@ -1258,6 +1542,160 @@ mod tests {
         let framed = read_message(&mut reader).unwrap().unwrap();
         assert_eq!(decode_frame(&framed).unwrap(), frame(9.0));
         assert!(read_message(&mut reader).unwrap().is_none());
+    }
+
+    #[test]
+    fn old_mesh_messages_decode_to_today() {
+        let message = Message {
+            header: json!({
+                "type": "opened",
+                "model": 1,
+                "canvas": [4.0, 4.0],
+                "textures": [{ "path": "C:/a.png" }],
+                "meshes": [{
+                    "texture": 0,
+                    "blend": "additive",
+                    "mask": { "meshes": [0], "inverted": true },
+                    "vertices": 1,
+                    "indices": 0
+                }]
+            }),
+            payload: vec![0; 8],
+        };
+        let (_, model) = decode_model(&message).unwrap();
+        assert_eq!(model.meshes[0].blend, MeshBlend::Additive);
+        assert_eq!(model.meshes[0].mask, Some(MeshMask::meshes(vec![0], true)));
+        assert_eq!(model.meshes[0].group, None);
+        assert!(model.groups.is_empty());
+        assert_eq!(model.textures[0].outside, TextureOutside::Edge);
+
+        let frame = Message {
+            header: json!({
+                "type": "frame",
+                "meshes": [{
+                    "index": 0, "visible": true, "opacity": 1.0,
+                    "multiply": [1.0, 1.0, 1.0], "screen": [0.0, 0.0, 0.0], "vertices": 0
+                }]
+            }),
+            payload: vec![],
+        };
+        assert!(decode_frame(&frame).unwrap().groups.is_empty());
+    }
+
+    #[test]
+    fn todays_forms_are_encoded_when_they_fit() {
+        let mut model = model();
+        let blends = [
+            (MeshBlend::NORMAL, json!("normal")),
+            (
+                MeshBlend::Blend {
+                    color: MeshColorBlend::Screen,
+                    alpha: MeshAlphaBlend::Over,
+                },
+                json!({ "color": "screen" }),
+            ),
+            (
+                MeshBlend::Blend {
+                    color: MeshColorBlend::Normal,
+                    alpha: MeshAlphaBlend::Atop,
+                },
+                json!({ "alpha": "atop" }),
+            ),
+        ];
+        for (blend, expected) in blends {
+            model.meshes[0].blend = blend;
+            let header = encode_model(ModelId(1), &model).header;
+            assert_eq!(header["meshes"][0]["blend"], expected, "{blend:?}");
+        }
+        model.meshes[0].mask = Some(MeshMask::meshes(vec![1, 2], false));
+        let header = encode_model(ModelId(1), &model).header;
+        assert_eq!(header["meshes"][0]["mask"], json!({ "meshes": [1, 2] }));
+        assert!(header.get("groups").is_none());
+        assert!(header["textures"][0].get("outside").is_none());
+    }
+
+    #[test]
+    fn groups_and_sources_round_trip() {
+        let mut model = model();
+        model.textures[1].outside = TextureOutside::Clear;
+        model.meshes[0].group = Some(1);
+        model.groups = vec![
+            MeshGroup {
+                parent: None,
+                blend: MeshBlend::Multiplicative,
+                mask: Some(MeshMask {
+                    sources: vec![
+                        MaskSource {
+                            target: MaskTarget::Mesh(0),
+                            mode: MaskMode::Mask,
+                            threshold: Some(0.5),
+                        },
+                        MaskSource {
+                            target: MaskTarget::Mesh(1),
+                            mode: MaskMode::Dodge,
+                            threshold: None,
+                        },
+                    ],
+                    inverted: true,
+                }),
+            },
+            MeshGroup {
+                parent: Some(0),
+                blend: MeshBlend::Blend {
+                    color: MeshColorBlend::AddGlow,
+                    alpha: MeshAlphaBlend::Disjoint,
+                },
+                mask: Some(MeshMask {
+                    sources: vec![MaskSource {
+                        target: MaskTarget::Group(0),
+                        mode: MaskMode::Mask,
+                        threshold: None,
+                    }],
+                    inverted: false,
+                }),
+            },
+        ];
+        let mut frame = frame(2.0);
+        frame.groups = vec![GroupState {
+            index: 1,
+            visible: false,
+            opacity: 0.25,
+            multiply: [1.0, 0.5, 0.0],
+            screen: [0.0, 0.0, 1.0],
+        }];
+        let mut bytes = Vec::new();
+        write_message(&mut bytes, &encode_model(ModelId(4), &model)).unwrap();
+        write_message(&mut bytes, &encode_frame(&frame)).unwrap();
+        let mut reader = &bytes[..];
+        let opened = read_message(&mut reader).unwrap().unwrap();
+        assert_eq!(decode_model(&opened).unwrap(), (ModelId(4), model));
+        let framed = read_message(&mut reader).unwrap().unwrap();
+        assert_eq!(decode_frame(&framed).unwrap(), frame);
+    }
+
+    #[test]
+    fn a_mask_source_names_one_target() {
+        for source in [json!({ "mesh": 0, "group": 0 }), json!({})] {
+            let message = Message {
+                header: json!({
+                    "type": "opened",
+                    "model": 1,
+                    "canvas": [4.0, 4.0],
+                    "textures": [{ "path": "C:/a.png" }],
+                    "meshes": [{
+                        "texture": 0,
+                        "mask": { "sources": [source] },
+                        "vertices": 0,
+                        "indices": 0
+                    }]
+                }),
+                payload: vec![],
+            };
+            assert!(
+                matches!(decode_model(&message), Err(ProtocolError::Malformed(_))),
+                "{source}"
+            );
+        }
     }
 
     #[test]
@@ -1551,15 +1989,12 @@ mod tests {
                 model: ModelId(2),
                 content: MeshModel {
                     canvas: [4.0, 2.0],
-                    textures: vec![TextureSource::Path("C:/a.png".into())],
+                    textures: vec![TextureSource::Path("C:/a.png".into()).into()],
                     meshes: vec![MeshInfo {
-                        texture: 0,
-                        blend: MeshBlend::Normal,
-                        double_sided: false,
-                        mask: None,
                         uvs: vec![[0.5, 0.25]],
-                        indices: vec![],
+                        ..MeshInfo::default()
                     }],
+                    groups: vec![],
                 }
                 .into(),
                 notices: vec![],
