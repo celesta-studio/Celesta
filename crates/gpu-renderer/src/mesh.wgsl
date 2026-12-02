@@ -19,7 +19,9 @@ struct Mesh {
     // a group, its canvas's origin on the layer's canvas (x, y), in texels
     opacity_mask: vec4<f32>,
     // color blend (`blend.wgsl`'s index), alpha blend (0 over, 1 atop,
-    // 2 out, 3 conjoint, 4 disjoint), unused, unused: read by `formula`
+    // 2 out, 3 conjoint, 4 disjoint), read by `formula`; whether a group's
+    // canvas is taken as `formula` takes a source (1, for a color and alpha
+    // blend; 0 for additive and multiplicative), read by `fs_group`; unused
     blend: vec4<f32>,
 };
 
@@ -91,9 +93,21 @@ fn fs_formula(input: VertexOutput) -> @location(0) vec4<f32> {
     return formula(mesh_color(input), input);
 }
 
+// A group's canvas through a fixed-function blend. Its members can leave
+// color beyond alpha (additive ones add color without alpha), which those
+// states would add to the backdrop where `formula` keeps it: for a color
+// and alpha blend, the canvas is taken as `formula` takes a source, nothing
+// where it has no alpha and color clamped to its alpha elsewhere.
 @fragment
 fn fs_group(input: VertexOutput) -> @location(0) vec4<f32> {
-    return group_color(input);
+    let color = group_color(input);
+    if meshes[input.mesh].blend.z < 0.5 {
+        return color;
+    }
+    if color.a <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(clamp(color.rgb, vec3<f32>(0.0), vec3<f32>(color.a)), color.a);
 }
 
 @fragment

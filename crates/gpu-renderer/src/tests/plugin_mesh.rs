@@ -1065,3 +1065,66 @@ fn an_empty_mask_hides_its_mesh_as_before() {
         expect_pixels(&drawn.unwrap(), &[(32, expected)]);
     }
 }
+
+#[test]
+fn a_group_of_color_without_alpha_leaves_the_backdrop() {
+    // An additive member leaves red without alpha on the group's clear
+    // canvas: by the formula, a source without alpha keeps the backdrop.
+    let whole = rect(0.0, 0.0, SIZE, SIZE);
+    let screen = MeshBlend::Blend {
+        color: MeshColorBlend::Screen,
+        alpha: MeshAlphaBlend::Over,
+    };
+    for blend in [MeshBlend::NORMAL, screen] {
+        for force_formula in [false, true] {
+            let groups = vec![MeshGroup {
+                blend,
+                ..MeshGroup::default()
+            }];
+            let meshes = vec![
+                quad(0, [0.0, 0.0, 1.0, 1.0]),
+                MeshInfo {
+                    blend: MeshBlend::Additive,
+                    ..member(0)
+                },
+            ];
+            let states = vec![
+                at(0, whole, [0.0, 0.0, 1.0], 1.0),
+                at(1, whole, [1.0, 0.0, 0.0], 1.0),
+            ];
+            crate::mesh::FORCE_FORMULA.with(|force| force.set(force_formula));
+            let drawn = draw(grouped(groups, meshes), with_groups(states, vec![]));
+            crate::mesh::FORCE_FORMULA.with(|force| force.set(false));
+            let Some(drawn) = drawn else {
+                return;
+            };
+            let drawn = drawn.unwrap();
+            assert!(
+                near(pixel(&drawn, 32, 32), [0, 0, 255, 255], 1),
+                "{blend:?}, formula {force_formula}: {:?}",
+                pixel(&drawn, 32, 32)
+            );
+        }
+    }
+}
+
+#[test]
+fn thin_clear_textures_stay_when_minified() {
+    // 1024x4 texels drawn 64 pixels wide: the level the GPU asks for is a
+    // sixteenth as wide, and its padded chain is under 3 texels tall from the
+    // second level. The chain stops at a level with an interior row, so the
+    // strip's middle shows, fading within one texel of that level as clear
+    // edges do.
+    let strip = clear(texture(1024, 4, |_, _| [255; 4]));
+    let Some(drawn) = draw(
+        model(vec![strip], vec![quad(0, [0.0, 0.0, 1.0, 1.0])]),
+        frame(vec![at(0, rect(0.0, 30.0, SIZE, 34.0), [1.0; 3], 1.0)]),
+    ) else {
+        return;
+    };
+    let drawn = drawn.unwrap();
+    for y in [31, 32] {
+        let middle = pixel(&drawn, 32, y);
+        assert!(middle[3] >= 128, "the strip's middle, row {y}: {middle:?}");
+    }
+}

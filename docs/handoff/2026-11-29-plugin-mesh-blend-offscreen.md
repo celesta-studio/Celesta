@@ -29,7 +29,9 @@ this note says what landed and how it was checked.
 - **Clear edges** (`MeshTexture { source, outside }`,
   `TextureOutside::{Edge, Clear}`): `clear` samples as transparent outside
   [0, 1], through a one-texel clear ring added on the CPU and cleared on
-  every mip level, not `ClampToBorder`.
+  every mip level, not `ClampToBorder`. The mip chain stops before a
+  level under 3 texels a side, which would be all ring: a thin texture
+  minified further samples the last level kept instead of vanishing.
 - **Mask sources** (`MeshMask { sources, inverted }`, `MaskSource { target,
   mode, threshold }`): coverage starts at 0 if any source masks, else at 1;
   each source in order adds its alpha (mask) or removes it (dodge),
@@ -81,7 +83,12 @@ functions, moved from `layer.wgsl` and shared by both shaders):
   than a frame has groups open at once. A group nothing drew on this frame
   composites nothing (its canvas would still hold an earlier frame's). A view uniform maps a
   group canvas's clip space onto the layer's, so masks, built in the
-  layer's coordinates, line up.
+  layer's coordinates, line up. A group canvas can hold color beyond its
+  alpha (additive members add color without alpha); composited by a color
+  and alpha blend's fixed-function state, it is first taken as the formula
+  takes a source (nothing without alpha, color clamped to alpha), so both
+  paths keep the backdrop where the group has no alpha. `additive` and
+  `multiplicative` groups composite the canvas as it is.
 - Masks are one R8 canvas per distinct mask, as before; each source draws
   with a blend state (`One, OneMinusSrc` to mask, `Zero, OneMinusSrc` to
   dodge) and its threshold in `fs_mask`, read from a storage array by the

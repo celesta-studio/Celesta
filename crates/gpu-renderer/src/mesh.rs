@@ -458,7 +458,8 @@ struct MeshUniform {
     multiply: [f32; 4],
     screen: [f32; 4],
     opacity_mask: [f32; 4],
-    /// Color blend index, alpha blend index, unused, unused.
+    /// Color blend index, alpha blend index, whether a group's canvas is
+    /// taken as the formula takes a source, unused.
     blend: [f32; 4],
 }
 
@@ -838,6 +839,15 @@ fn clear_padded_mips(width: u32, height: u32, pixels: &[u8]) -> (MipLevels, [f32
             .copy_from_slice(&pixels[from..from + (width * 4) as usize]);
     }
     let mut levels = premultiplied_mips(padded_width, padded_height, &padded);
+    // A level under 3 texels a side would be all ring, so a thin texture
+    // minified onto it would vanish: the chain stops before one, and stronger
+    // minification samples the last level kept.
+    let kept = levels
+        .iter()
+        .skip(1)
+        .take_while(|(w, h, _)| (*w).min(*h) >= 3)
+        .count();
+    levels.truncate(1 + kept);
     for (level_width, level_height, texels) in levels.iter_mut().skip(1) {
         let (w, h) = (*level_width as usize, *level_height as usize);
         for y in 0..h {
@@ -1228,14 +1238,16 @@ fn mask_mode(mask: Option<&MeshMask>) -> f32 {
     }
 }
 
-/// `mesh.wgsl`'s blend indices for `blend`: color, alpha, 0, 0. Additive
-/// and multiplicative blends only draw by fixed function.
+/// `mesh.wgsl`'s blend indices for `blend`: color, alpha, whether a group's
+/// canvas is taken as the formula takes a source (1), and 0. Additive and
+/// multiplicative blends only draw by fixed function, with the canvas as
+/// it is.
 fn blend_indices(blend: MeshBlend) -> [f32; 4] {
     match blend {
         MeshBlend::Blend { color, alpha } => [
             color_blend_index(color) as f32,
             alpha_blend_index(alpha) as f32,
-            0.0,
+            1.0,
             0.0,
         ],
         MeshBlend::Additive | MeshBlend::Multiplicative => [0.0; 4],
