@@ -4,7 +4,7 @@
 
 A project could declare only registry plugins in `plugins.dependencies`. A
 dependency on a plugin the project builds into one of its own folders
-(`plugins.paths`), such as `examples/delta`'s `flag` and `turntable`, made
+(`plugins.paths`), such as the sample plugins `examples/delta` builds, made
 `celesta plugin install` fail (`no plugin named flag in the registry`), and
 left the lock out of date for the editor and the exporter (`celesta.lock does
 not match celesta.config.json for flag`), which then stopped the export.
@@ -87,7 +87,7 @@ not match celesta.config.json for flag`), which then stopped the export.
 | `crates/registry-client/src/edit.rs` | `remove_dependency` and `plan_update`. |
 | `crates/cli/src/commands/project.rs`, `json.rs` | `changes` names local entries; `NotFound` is `plugin_not_found`. |
 | `packages/cli/src/plugins.ts` | `ProjectPlugins.local` and its hint. |
-| `examples/delta/celesta.config.json`, `celesta.lock`, `README.md` | `flag` and `turntable` declared and locked from `plugins/`. |
+| `scripts/typecheck-examples.mjs` | A declared sample plugin is type-checked from its source. |
 | `packages/website/content/{en,ja}/docs/05-(more)/05-plugins.md`, `skills/celesta/references/{plugins,errors}.md` | "Dependencies a project brings", the lock's `local`, and the new messages. |
 
 ## Checks
@@ -119,9 +119,15 @@ settings were untouched: a project declaring `flag` `0.1.0` with
   `the project's locked plugins are not installed: flag 0.1.0 (there is no
   plugin in plugins/flag)`.
 
-Not checked: the desktop app's GUI, `examples/delta` itself (its lock was
-written by hand in the format above; its plugins were not built), the
-first-party plugins' workspace, and Linux and Windows.
+Not checked: the desktop app's GUI, the first-party plugins' workspace,
+and Linux and Windows.
+
+`examples/delta` is not changed. Declaring `flag` and `turntable` there
+was tried and dropped (see the review fixes): the released Celesta 0.11.0
+does not know `local`, so it would take those ids as not locked and stop
+every DELTA export, and the 0.11.0 film, which does not use them, would
+need `plugins/` built in a fresh checkout. The 0.10.0 film keeps passing
+`--plugin-dir plugins`.
 
 ## Review fixes (2026-12-03)
 
@@ -156,6 +162,10 @@ Devin's review of celesta-studio/Celesta#936 found five problems, fixed here:
   only for such a folder, so with `plugins/legacy` dropped from
   `["plugins", "plugins/legacy"]`, `plugins/legacy/flag` goes to the
   registry.
+- A fourth round found that declaring `flag` and `turntable` in
+  `examples/delta`, whose films share one lock, made a fresh checkout's
+  0.11.0 export stop on plugins it does not use, and the released 0.11.0
+  would refuse the lock. `examples/delta` is back to `main`'s files.
 - `relative_path` gave `None` for a plugin at the project root itself
   (`plugins.paths: ["."]`), so it was never locked locally. It is `.` now.
 - `find_for_project_with` stopped only for registry entries that discovery

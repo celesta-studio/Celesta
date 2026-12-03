@@ -70,8 +70,9 @@ function isSample(id) {
 
 /**
  * The first-party plugins `project` declares or imports, by id. A declared
- * sample plugin (examples/delta's `flag`, which the project locks from its own
- * `plugins/` folder) is left to `sampleImports`; a declared id that is neither
+ * sample plugin (one a project locks from its own `plugins/` folder, which
+ * holds a build of examples/plugins/<id>) is left to `sampleImports`; a
+ * declared id that is neither
  * is kept so the check below reports it.
  */
 function firstPartyPlugins(project) {
