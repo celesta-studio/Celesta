@@ -6,6 +6,11 @@
 //! a project ([`PluginSource::Registry`]). A store folder runs without the
 //! approval prompt, and only while its tree hash is the one recorded at
 //! install: the lock's for this host, or the one in the user's settings.
+//! A dependency the lock satisfies from one of the project's own folders
+//! (`local`) is found there as a project plugin ([`PluginSource::Project`],
+//! which waits for the user's approval as any project plugin does), even
+//! where the project's folders are not otherwise searched, as for
+//! command-line tools.
 
 use crate::advisories::cached_advisories;
 use crate::child::PluginChild;
@@ -231,14 +236,68 @@ impl StoreFolder {
     }
 }
 
+/// A dependency the lock satisfies from a project folder, and where.
+#[derive(Debug)]
+struct LocalFolder {
+    id: String,
+    version: semver::Version,
+    /// The folder as the lock writes it.
+    written: String,
+    /// The folder; `None` when the lock's path leaves the project.
+    path: Option<PathBuf>,
+}
+
+impl LocalFolder {
+    /// Why this locked version was not used.
+    fn unsatisfied(&self, reason: String) -> DiscoveryError {
+        DiscoveryError::LockUnsatisfied {
+            id: self.id.clone(),
+            version: self.version.to_string(),
+            reason,
+        }
+    }
+
+    /// Why the plugins `read` found do not hold this version in its
+    /// folder; `None` when one does.
+    fn problem(&self, read: &[PluginRead]) -> Option<String> {
+        let written = &self.written;
+        let Some(path) = &self.path else {
+            return Some(format!("its path {written:?} is not inside the project"));
+        };
+        let entry = read
+            .iter()
+            .filter_map(|read| read.as_ref().ok())
+            .map(|(entry, _)| entry)
+            .find(|entry| entry.directory == *path);
+        let Some(entry) = entry else {
+            return Some(format!("there is no plugin in {written}"));
+        };
+        if entry.manifest.id != self.id {
+            return Some(format!("{written} holds {} instead", entry.manifest.id));
+        }
+        let version = &entry.manifest.version;
+        if semver::Version::parse(version).is_ok_and(|found| found == self.version) {
+            None
+        } else {
+            Some(format!(
+                "{written} holds version {version}; run `celesta plugin install` to lock it"
+            ))
+        }
+    }
+}
+
 /// The store folders discovery searches, what each must hold to run, and
-/// how a locked version whose folder holds nothing is settled.
+/// how a locked version whose folder holds nothing is settled; and the
+/// project folders the lock names.
 #[derive(Debug, Default)]
 pub(crate) struct StoreSearch {
     /// Each version the lock names, in id order.
     locked: Vec<StoreFolder>,
     /// Each version the user installed globally, in the settings' order.
     global: Vec<StoreFolder>,
+    /// Each dependency the lock satisfies from a project folder, in id
+    /// order.
+    local: Vec<LocalFolder>,
 }
 
 impl StoreSearch {
@@ -278,14 +337,49 @@ impl StoreSearch {
                 tree_hash: Some(installed.tree_hash),
             })
             .collect();
-        Self { locked, global }
+        let local = context
+            .project
+            .iter()
+            .flat_map(|project| {
+                project.lock.local.iter().map(|(id, local)| LocalFolder {
+                    id: id.clone(),
+                    version: local.version.clone(),
+                    written: local.path.clone(),
+                    path: local.directory(&project.root),
+                })
+            })
+            .collect();
+        Self {
+            locked,
+            global,
+            local,
+        }
     }
 
     /// `paths` with the store folders in their places: each version the
     /// lock names with a build for this host, in id order, after the
     /// explicit folders; each one the user installed globally, in the
-    /// settings' order, after the user's plugin folder.
+    /// settings' order, after the user's plugin folder; and each project
+    /// folder the lock names that the project's folders do not already
+    /// cover, after them.
     fn around(&self, mut paths: Vec<SearchPath>) -> Vec<SearchPath> {
+        let covered = |folder: &Path, paths: &[SearchPath]| {
+            paths.iter().any(|search| {
+                search.source == PluginSource::Project
+                    && (search.path == folder || folder.parent() == Some(search.path.as_path()))
+            })
+        };
+        let local: Vec<SearchPath> = self
+            .local
+            .iter()
+            .filter_map(|local| local.path.clone())
+            .filter(|folder| !covered(folder, &paths))
+            .map(|path| SearchPath {
+                path,
+                source: PluginSource::Project,
+            })
+            .collect();
+        paths.extend(local);
         paths.extend(self.paths());
         // Stable, so the folders of each source keep their order: the
         // derived order of sources is the search order.
@@ -415,6 +509,21 @@ impl StoreSearch {
             });
             read.insert(first.map_or(at, |first| first.min(at)), copy);
         }
+    }
+}
+
+impl StoreSearch {
+    /// Reports each dependency the lock satisfies from a project folder
+    /// that no plugin `read` found there holds, at the locked version, as
+    /// [`DiscoveryError::LockUnsatisfied`]. A plugin found there at another
+    /// version still runs, as a project plugin would without a lock.
+    pub(crate) fn settle_local(&self, read: &mut Vec<PluginRead>) {
+        let problems: Vec<DiscoveryError> = self
+            .local
+            .iter()
+            .filter_map(|local| Some(local.unsatisfied(local.problem(read)?)))
+            .collect();
+        read.extend(problems.into_iter().map(Err));
     }
 }
 
@@ -665,6 +774,7 @@ pub(crate) mod tests {
 
     pub(crate) fn lock(plugins: &[Locked]) -> Lockfile {
         Lockfile {
+            local: Default::default(),
             celesta: semver::Version::new(0, 1, 0),
             targets: Vec::new(),
             plugins: plugins
@@ -729,6 +839,65 @@ pub(crate) mod tests {
         .allowed_by(&UserSettings::default());
         assert_eq!(allowed.plugins.plugins.len(), 1);
         assert!(allowed.pending.is_empty());
+    }
+
+    #[test]
+    fn a_local_folder_the_project_folders_cover_is_read_once() {
+        let folders = Folders::new();
+        let project = folders.root.path().join("plugins");
+        write(&project.join("flag"), content("flag", "0.1.0"));
+        let mut locked = lock(&[]);
+        locked.local.insert(
+            "flag".to_owned(),
+            crate::LocalPlugin {
+                path: "plugins/flag".to_owned(),
+                version: semver::Version::new(0, 1, 0),
+                other: Map::new(),
+            },
+        );
+        let context = folders.context(Some(locked));
+        // The project's folder as `celesta.config.json` writes it.
+        let written = folders.root.path().join(".").join("plugins");
+        let (found, errors) = context.discover(
+            vec![SearchPath {
+                path: written,
+                source: PluginSource::Project,
+            }],
+            &UserSettings::default(),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let flag = running(&found, "flag");
+        assert_eq!(flag.source, PluginSource::Project);
+        assert_eq!(flag.replaces, None);
+        assert_eq!(
+            found
+                .iter()
+                .filter(|entry| entry.manifest.id == "flag")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_local_entry_outside_the_project_is_reported() {
+        let folders = Folders::new();
+        let mut locked = lock(&[]);
+        locked.local.insert(
+            "flag".to_owned(),
+            crate::LocalPlugin {
+                path: "../flag".to_owned(),
+                version: semver::Version::new(0, 1, 0),
+                other: Map::new(),
+            },
+        );
+        let (_, errors) =
+            folders.discover(&folders.context(Some(locked)), &UserSettings::default());
+        assert!(
+            errors.iter().any(|error| matches!(error,
+                DiscoveryError::LockUnsatisfied { id, reason, .. }
+                    if id == "flag" && reason == "its path \"../flag\" is not inside the project")),
+            "{errors:?}"
+        );
     }
 
     #[test]

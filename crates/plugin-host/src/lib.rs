@@ -38,7 +38,9 @@ pub use locations::{
     PluginSource, SearchPath, bundled_plugin_dir, registry_cache_dir, registry_store_dir,
     search_paths, unsafe_reason, user_plugin_dir,
 };
-pub use lock::{LOCK_FILE, LOCK_FORMAT, LockError, LockedArtifact, LockedPlugin, Lockfile};
+pub use lock::{
+    LOCK_FILE, LOCK_FORMAT, LocalPlugin, LockError, LockedArtifact, LockedPlugin, Lockfile,
+};
 pub use lock_check::{LockProblem, check_lock};
 pub use manifest::{
     CELESTA_VERSION, ComponentInfo, ComponentSource, DiscoveryError, InstalledPlugins, MANIFEST,
@@ -52,9 +54,9 @@ pub use media::{
     RESERVED_PLUGIN_ID, SkippedMedia, codec_family,
 };
 pub use project::{
-    PROJECT_CONFIG, ProjectConfigError, ProjectDependencies, RELEASE_TARGETS, has_project_config,
-    mark_project_root, project_dependencies, project_plugin_paths, project_root,
-    project_root_of_dir,
+    ListedPluginFolders, PROJECT_CONFIG, ProjectConfigError, ProjectDependencies, RELEASE_TARGETS,
+    has_project_config, listed_project_plugin_paths, mark_project_root, project_dependencies,
+    project_plugin_paths, project_root, project_root_of_dir,
 };
 pub use registry::{ProjectLock, RegistryContext, is_build, probe_registry_plugin};
 pub use settings::{

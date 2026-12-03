@@ -1,16 +1,18 @@
 //! The project and global operations the `celesta` command and the desktop
 //! app call: resolving a project's dependencies into `celesta.lock` and
 //! installing them, installing what a lock names without changing it, and
-//! installing a plugin for the user alone.
+//! installing a plugin for the user alone. A dependency that a plugin in
+//! the project's own folders (`plugins.paths`) satisfies is locked from
+//! there, without the registry ([`local_dependencies`]).
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use celesta_plugin_host::{
-    LockError, LockProblem, LockedArtifact, Lockfile, PluginEntry, PluginSource,
-    ProjectConfigError, RegistryPlugin, SearchPath, SettingsError, UserSettings, check_lock,
-    discover_in, is_build, project_dependencies,
+    LocalPlugin, LockError, LockProblem, LockedArtifact, Lockfile, MANIFEST, PluginEntry,
+    PluginSource, ProjectConfigError, RegistryPlugin, SearchPath, SettingsError, UserSettings,
+    check_lock, discover_in, is_build, listed_project_plugin_paths, project_dependencies,
 };
 use celesta_registry_format::{AdvisoryList, Artifact, Hash, Index, Target};
 use semver::{Version, VersionReq};
@@ -116,13 +118,196 @@ pub enum ProjectError {
     LockMismatch { id: String, version: Version },
     #[error("{0}")]
     Settings(#[from] SettingsError),
+    /// A dependency neither the registry nor a project folder has.
+    #[error("{id} is not in the registry, and {local}")]
+    NotFound {
+        id: String,
+        /// What the project's folders hold of it.
+        local: String,
+    },
 }
 
-/// Resolves the project's dependencies (fetching their indexes), writes
-/// `celesta.lock`, and installs each locked version's build for the host
-/// (else its `any` build) that the store or a bundled copy does not
-/// already hold. A locked version with no such build, such as a pinned
-/// media plugin for another OS, is left out quietly.
+/// The dependencies of the project in `root` that a plugin in its own
+/// folders (`plugins.paths`, searched as discovery does) satisfies: for
+/// each id, the plugin that takes the id there, when its version meets
+/// the requirement. They are locked from there rather than the registry,
+/// so a project's own plugin is never replaced by a registry plugin of
+/// the same id. Only manifests are read; nothing runs.
+pub fn local_dependencies(
+    root: &Path,
+    dependencies: &BTreeMap<String, VersionReq>,
+) -> Result<BTreeMap<String, LocalPlugin>, ProjectError> {
+    let mut local = BTreeMap::new();
+    for entry in project_plugins(root)? {
+        let id = &entry.manifest.id;
+        let Some(requirement) = dependencies.get(id) else {
+            continue;
+        };
+        let Ok(version) = Version::parse(&entry.manifest.version) else {
+            continue;
+        };
+        if !requirement.matches(&version) {
+            continue;
+        }
+        let Some(path) = relative_path(root, &entry.directory) else {
+            continue;
+        };
+        local.insert(
+            id.clone(),
+            LocalPlugin {
+                path,
+                version,
+                other: Default::default(),
+            },
+        );
+    }
+    Ok(local)
+}
+
+/// Whether `lock` already pins every dependency of the project in `root`
+/// that its own folders satisfy now, at the folder and version they hold.
+/// A plugin rebuilt there at another version within its requirement, or
+/// one built there for a dependency the registry satisfied, is not locked
+/// yet: discovery would refuse it until the lock is written again. A
+/// folder not built yet changes nothing here; discovery reports it.
+pub fn local_lock_is_current(
+    root: &Path,
+    lock: &Lockfile,
+    dependencies: &BTreeMap<String, VersionReq>,
+) -> Result<bool, ProjectError> {
+    Ok(local_dependencies(root, dependencies)?
+        .iter()
+        .all(|(id, found)| {
+            lock.local
+                .get(id)
+                .is_some_and(|locked| locked.path == found.path && locked.version == found.version)
+        }))
+}
+
+/// The dependencies locked from the project's folders: those the folders
+/// satisfy now ([`local_dependencies`]), and those `previous` took from a
+/// folder that is not built yet ([`unbuilt_local`]).
+pub(crate) fn locked_local(
+    root: &Path,
+    previous: Option<&Lockfile>,
+    dependencies: &BTreeMap<String, VersionReq>,
+) -> Result<BTreeMap<String, LocalPlugin>, ProjectError> {
+    let mut local = local_dependencies(root, dependencies)?;
+    local.extend(unbuilt_local(root, previous, dependencies, &local)?);
+    Ok(local)
+}
+
+/// The entries of `previous`'s `local` that stay locked though their
+/// folder is not built yet, as in a fresh checkout: the folder is still
+/// one discovery searches for the project's plugin folders
+/// (`plugins.paths`: a listed folder, or a child of one), and the locked
+/// version still meets the dependency's requirement. Without them, locking there would hand the id
+/// to a registry plugin of the same id. `found` are those the folders
+/// satisfy now, which take precedence. A folder that exists without the
+/// plugin, or one discovery no longer searches (deeper than a child of a
+/// listed folder), keeps nothing.
+fn unbuilt_local(
+    root: &Path,
+    previous: Option<&Lockfile>,
+    dependencies: &BTreeMap<String, VersionReq>,
+    found: &BTreeMap<String, LocalPlugin>,
+) -> Result<BTreeMap<String, LocalPlugin>, ProjectError> {
+    let Some(previous) = previous.filter(|previous| !previous.local.is_empty()) else {
+        return Ok(BTreeMap::new());
+    };
+    let listed = listed_project_plugin_paths(root)?;
+    // Where discovery would look for it: a listed folder itself, or a
+    // child of one that is not itself a plugin (discovery reads such a
+    // folder alone, without its children).
+    let searched = |folder: &Path| {
+        listed
+            .existing
+            .iter()
+            .chain(listed.missing.iter().map(|(path, _)| path))
+            .any(|path| {
+                folder == path
+                    || (folder.parent() == Some(path.as_path()) && !path.join(MANIFEST).is_file())
+            })
+    };
+    Ok(previous
+        .local
+        .iter()
+        .filter(|(id, locked)| {
+            !found.contains_key(*id)
+                && dependencies
+                    .get(*id)
+                    .is_some_and(|requirement| requirement.matches(&locked.version))
+                && locked
+                    .directory(root)
+                    .is_some_and(|folder| !folder.exists() && searched(&folder))
+        })
+        .map(|(id, locked)| (id.clone(), locked.clone()))
+        .collect())
+}
+
+/// The plugins in the project's own folders, one for each id, as discovery
+/// finds them there. A folder not made yet (unbuilt output in a fresh
+/// checkout) holds none, so it does not stop the registry's dependencies.
+fn project_plugins(root: &Path) -> Result<Vec<PluginEntry>, ProjectError> {
+    let folders: Vec<SearchPath> = listed_project_plugin_paths(root)?
+        .existing
+        .into_iter()
+        .map(|path| SearchPath {
+            path,
+            source: PluginSource::Project,
+        })
+        .collect();
+    Ok(discover_in(&folders).0)
+}
+
+/// `directory` relative to `root`, its parts joined by `/` (`.` for the root
+/// itself); `None` when it is not under `root` or a part is not text.
+fn relative_path(root: &Path, directory: &Path) -> Option<String> {
+    let parts = directory
+        .strip_prefix(root)
+        .ok()?
+        .components()
+        .filter_map(|part| match part {
+            Component::Normal(part) => Some(part.to_str()),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(if parts.is_empty() {
+        ".".to_owned()
+    } else {
+        parts.join("/")
+    })
+}
+
+/// Why the project's folders do not satisfy `id` at `requirement`, for a
+/// dependency the registry does not have either.
+fn not_found(root: &Path, id: &str, requirement: &VersionReq) -> ProjectError {
+    let found = project_plugins(root)
+        .ok()
+        .and_then(|entries| entries.into_iter().find(|entry| entry.manifest.id == id));
+    let local = match found {
+        Some(entry) => format!(
+            "{} holds version {}, which {requirement} does not allow",
+            relative_path(root, &entry.directory)
+                .unwrap_or_else(|| entry.directory.display().to_string()),
+            entry.manifest.version
+        ),
+        None => "no plugin folder of the project (plugins.paths) holds it".to_owned(),
+    };
+    ProjectError::NotFound {
+        id: id.to_owned(),
+        local,
+    }
+}
+
+/// Resolves the project's dependencies, writes `celesta.lock`, and
+/// installs each locked version's build for the host (else its `any`
+/// build) that the store or a bundled copy does not already hold. A
+/// dependency a project folder satisfies ([`local_dependencies`]) is
+/// locked from there and needs neither the registry nor an install; the
+/// others are resolved from their indexes, fetched here. A locked version
+/// with no such build, such as a pinned media plugin for another OS, is
+/// left out quietly.
 pub fn lock_project(
     env: &Environment,
     root: &Path,
@@ -130,14 +315,20 @@ pub fn lock_project(
 ) -> Result<LockOutcome, ProjectError> {
     let project = project_dependencies(root)?;
     let previous = Lockfile::load(root)?;
-    let indexes = project
-        .dependencies
-        .keys()
-        .map(|id| Ok((id.clone(), env.registry.index(id, env.now)?)))
-        .collect::<Result<BTreeMap<_, _>, ClientError>>()?;
+    let local = locked_local(root, previous.as_ref(), &project.dependencies)?;
+    let mut registered = project.dependencies.clone();
+    registered.retain(|id, _| !local.contains_key(id));
+    let indexes = registered
+        .iter()
+        .map(|(id, requirement)| match env.registry.index(id, env.now) {
+            Ok(index) => Ok((id.clone(), index)),
+            Err(ClientError::NoSuchPlugin(_)) => Err(not_found(root, id, requirement)),
+            Err(error) => Err(error.into()),
+        })
+        .collect::<Result<BTreeMap<_, _>, ProjectError>>()?;
     let advisories = env.registry.cached_advisories()?;
     let resolution = resolve(&ResolveInput {
-        dependencies: &project.dependencies,
+        dependencies: &registered,
         indexes: &indexes,
         advisories: advisories.as_ref(),
         celesta: env.celesta,
@@ -147,7 +338,8 @@ pub fn lock_project(
         previous: previous.as_ref(),
         update,
     })?;
-    let lock = resolution.lock;
+    let mut lock = resolution.lock;
+    lock.local = local;
     lock.save(root)?;
     // Before the installs, so a failed one still leaves the project known.
     let record_error = record_error(env, root);
@@ -192,7 +384,8 @@ pub fn lock_project(
 /// when the cached advisories block a locked version, held or not. Then
 /// each locked version's build for the host (else its `any` build) is
 /// installed unless the store or a bundled copy already holds it; one with
-/// no such build is skipped. A version the registry no longer lists or
+/// no such build is skipped. A dependency locked from a project folder
+/// (`local`) has nothing to install. A version the registry no longer lists or
 /// withdrew fails, as does one whose hashes the registry contradicts.
 /// `offline` fails on the first version not already held rather than
 /// fetch anything.

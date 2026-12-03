@@ -168,8 +168,10 @@ export interface ProjectPlugins {
   root: string;
   /** The ids `plugins.dependencies` in its `celesta.config.json` declares. */
   declared: string[];
-  /** The ids its `celesta.lock` names, `'none'` without one, `'unreadable'` when it is not a lock. */
+  /** The ids its `celesta.lock` names, from the registry or a project folder; `'none'` without one, `'unreadable'` when it is not a lock. */
   locked: string[] | 'none' | 'unreadable';
+  /** The folder, relative to `root`, of each id the lock takes from a project folder (its `local` entries). */
+  local: Record<string, string>;
 }
 
 /** The keys of `value`'s object `key`, or none when it is not an object. */
@@ -200,12 +202,20 @@ export async function readProjectPlugins(directory: string): Promise<ProjectPlug
   const plugins = typeof config === 'object' && config !== null ? (config as Record<string, unknown>).plugins : undefined;
   const declared = keysOf(plugins, 'dependencies');
   let locked: ProjectPlugins['locked'];
+  const local: Record<string, string> = {};
   try {
-    locked = keysOf(JSON.parse(await readFile(path.join(root, PROJECT_LOCK), 'utf8')), 'plugins');
+    const lock: unknown = JSON.parse(await readFile(path.join(root, PROJECT_LOCK), 'utf8'));
+    const entries = typeof lock === 'object' && lock !== null ? (lock as Record<string, unknown>).local : undefined;
+    for (const id of keysOf(lock, 'local')) {
+      const entry = (entries as Record<string, unknown>)[id];
+      const folder = typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>).path : undefined;
+      if (typeof folder === 'string') local[id] = folder;
+    }
+    locked = [...keysOf(lock, 'plugins'), ...Object.keys(local)];
   } catch (error) {
     locked = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'none' : 'unreadable';
   }
-  return { root, declared, locked };
+  return { root, declared, locked, local };
 }
 
 /**
@@ -223,6 +233,10 @@ function projectHint(id: string, project: ProjectPlugins): string | undefined {
   }
   if (!project.locked.includes(id)) {
     return `${PROJECT_CONFIG} declares it, but ${PROJECT_LOCK} does not lock it yet; choose Update Plugins… in the This project section of the Celesta app's Plugins tab, or ${install}`;
+  }
+  const folder = project.local[id];
+  if (folder !== undefined) {
+    return `${PROJECT_LOCK} takes it from the project folder ${folder}, but no plugin there can run; build it there (Problems in the Celesta app says why when it cannot run), then trust the project and allow it in the Plugins tab`;
   }
   return `${PROJECT_LOCK} names it, but no copy that can run is on this computer; in the Celesta app, trust the project and choose Download (Problems says why when a copy cannot run), or ${install}`;
 }

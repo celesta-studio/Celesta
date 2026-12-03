@@ -785,6 +785,7 @@ mod tests {
     /// tree hash of the test registry's files for it.
     fn lock(plugins: &[(&str, &str, &[&Target])]) -> Lockfile {
         Lockfile {
+            local: Default::default(),
             celesta: version(celesta_plugin_host::CELESTA_VERSION),
             plugins: plugins
                 .iter()

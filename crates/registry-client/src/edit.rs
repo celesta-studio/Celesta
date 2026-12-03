@@ -12,7 +12,7 @@ use celesta_registry_format::Index;
 use crate::config::{ConfigError, ProjectConfig, restore_config, restore_file};
 use crate::error::ClientError;
 use crate::offer::{NoOffer, OfferInput, OfferScope, offered_requirement, offered_version};
-use crate::project::{Environment, LockOutcome, ProjectError, lock_project};
+use crate::project::{Environment, LockOutcome, ProjectError, lock_project, locked_local};
 use crate::resolve::{ResolveError, ResolveInput, Update, resolve};
 
 /// Why a project could not be edited.
@@ -149,9 +149,10 @@ pub fn remove_dependency(root: &Path, id: &str) -> Result<(), EditError> {
         return Err(not_a_dependency());
     }
     let mut lock = Lockfile::load(root).map_err(ProjectError::from)?;
-    let lock_changed = lock
-        .as_mut()
-        .is_some_and(|lock| lock.plugins.remove(id).is_some());
+    let lock_changed = lock.as_mut().is_some_and(|lock| {
+        let registered = lock.plugins.remove(id).is_some();
+        lock.local.remove(id).is_some() || registered
+    });
 
     project.save(root)?;
     if let Some(lock) = lock.filter(|_| lock_changed)
@@ -184,12 +185,19 @@ pub fn plan_update(
     let targets = project.project_targets();
     let advisories = env.registry.cached_advisories()?;
     let written = ProjectConfig::load(root)?.map(|(config, _)| config);
+    // A project folder's plugin is updated by building it, not here, even
+    // before that folder is built.
+    let previous = Lockfile::load(root).map_err(ProjectError::from)?;
+    let local = locked_local(root, previous.as_ref(), &project.dependencies)?;
     let mut rewrites = Vec::new();
     for id in ids {
         let requirement = project
             .dependencies
             .get(id)
             .ok_or_else(|| EditError::NotADependency { id: id.clone() })?;
+        if local.contains_key(id) {
+            continue;
+        }
         let index = env.registry.index(id, env.now)?;
         let dependencies = BTreeMap::from([(id.clone(), requirement.clone())]);
         let indexes = BTreeMap::from([(id.clone(), index)]);
@@ -476,19 +484,26 @@ mod tests {
         assert!(matches!(error, Err(EditError::NotADependency { .. })));
     }
 
-    /// A project locked at `vrm 0.10.0-alpha.3` and `code 1.0.0`, whose
-    /// registry then gained `vrm 0.11.0` and `code 1.1.0`, for Celesta
-    /// 0.11.0.
+    /// A project locked on Celesta 0.10.0 at `vrm 0.10.0-alpha.3` and
+    /// `code 1.0.0`, whose registry then gained `vrm 0.11.0` and
+    /// `code 1.1.0`, for Celesta 0.11.0. Every Celesta range is written out,
+    /// so the fixture does not move with this crate's own version.
     fn moved_on() -> (TestRegistry, TempDir, Machine) {
         let registry = TestRegistry::new();
         registry.publish("acme.vrm", "0.10.0-alpha.3", &["any"]);
+        registry.edit("acme.vrm", "0.10.0-alpha.3", |entry| {
+            entry["celesta"] = json!(">=0.10.0-alpha.3, <0.11.0");
+        });
         registry.publish("acme.code", "1.0.0", &["any"]);
+        registry.edit("acme.code", "1.0.0", |entry| {
+            entry["celesta"] = json!(">=0.10.0-alpha.3, <0.12.0");
+        });
         let root = TempDir::new().unwrap();
         write_config(
             root.path(),
             &[("acme.vrm", "^0.10.0-alpha.3"), ("acme.code", "^1.0")],
         );
-        let first = Machine::new(&registry, CELESTA_VERSION);
+        let first = Machine::new(&registry, "0.10.0");
         lock_project(&first.env(), root.path(), &Update::Keep).unwrap();
 
         registry.publish("acme.vrm", "0.11.0", &["any"]);
@@ -496,11 +511,9 @@ mod tests {
             entry["celesta"] = json!(">=0.11.0, <0.12.0");
         });
         registry.publish("acme.code", "1.1.0", &["any"]);
-        for version in ["1.0.0", "1.1.0"] {
-            registry.edit("acme.code", version, |entry| {
-                entry["celesta"] = json!(">=0.10.0-alpha.3, <0.12.0");
-            });
-        }
+        registry.edit("acme.code", "1.1.0", |entry| {
+            entry["celesta"] = json!(">=0.10.0-alpha.3, <0.12.0");
+        });
         let machine = Machine::new(&registry, "0.11.0");
         (registry, root, machine)
     }
@@ -587,6 +600,9 @@ mod tests {
     fn plan_update_pins_a_media_plugin() {
         let registry = TestRegistry::new();
         registry.publish_with_roles("acme.vrm", "0.10.0-alpha.3", &["any"], &["media"]);
+        registry.edit("acme.vrm", "0.10.0-alpha.3", |entry| {
+            entry["celesta"] = json!(">=0.10.0-alpha.3, <0.11.0");
+        });
         let root = TempDir::new().unwrap();
         write_config(root.path(), &[("acme.vrm", "^0.10.0-alpha.3")]);
         registry.publish_with_roles("acme.vrm", "0.11.0", &["macos-aarch64"], &["media"]);

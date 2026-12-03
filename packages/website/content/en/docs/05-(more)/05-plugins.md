@@ -61,7 +61,7 @@ A project can bring plugins in its own folders, listed in `celesta.config.json` 
 }
 ```
 
-Each path is relative to the project root and must stay inside it. The desktop app searches these folders after `CELESTA_PLUGIN_PATH` and before your user plugin folder, once you trust the project. The folder holding `celesta.config.json` is also the project root the trust question names; without the file, the root is the entry's own folder. `celesta-exporter` does not search these folders: pass them with `--plugin-dir`.
+Each path is relative to the project root and must stay inside it. The desktop app searches these folders after `CELESTA_PLUGIN_PATH` and before your user plugin folder, once you trust the project. The folder holding `celesta.config.json` is also the project root the trust question names; without the file, the root is the entry's own folder. `celesta-exporter` does not search these folders, except for the plugins `celesta.lock` locks from them (see [Dependencies a project brings](#dependencies-a-project-brings)): pass the others with `--plugin-dir`.
 
 ## The Plugins tab
 
@@ -181,9 +181,29 @@ celesta: error: no version of acme.codec satisfies *: only pre-releases match; a
 
 An entry without `celesta.config.json` has no registry dependencies: it uses only the plugins installed for every project.
 
+### Dependencies a project brings
+
+A dependency can also be a plugin in one of the project's [own folders](#plugins-that-come-with-a-project), such as one you build next to the composition:
+
+```json
+{
+  "plugins": {
+    "dependencies": {
+      "code": "0.10.0",
+      "flag": "0.1.0"
+    },
+    "paths": ["./plugins"]
+  }
+}
+```
+
+When `celesta plugin install` or `update` (or **Update Plugins…** in the app) locks the project, it first looks in `plugins.paths`, reading only the manifests. A plugin found there whose version meets the requirement is locked from its folder, without the registry: here `flag` from `plugins/flag`, while `code` comes from the registry. A project's own plugin is used even when the registry has a plugin with the same id. A dependency that neither has fails, and says what the folders hold: `flag is not in the registry, and plugins/flag holds version 0.2.0, which ^0.1.0 does not allow`.
+
+Such a plugin has nothing to download, and its folder may be build output that you do not commit: build it on each computer before you open or export the project. It is still a project plugin, so it waits for your approval in the app as any project plugin does; `celesta-exporter` and the MCP server find it in its folder without `--plugin-dir`, and run it once you have approved it in the app or pass `--allow-plugin <id>`. When you change the plugin's version, run `celesta plugin install` again to lock the new one. A folder in `plugins.paths` that does not exist yet, as in a fresh checkout before the build, holds no plugin, so `celesta plugin install` still installs the registry's dependencies, and a plugin the lock already takes from that folder stays locked from it rather than from the registry; build the folder and run it again to lock its plugins.
+
 ### `celesta.lock`
 
-The commands write `celesta.lock` beside `celesta.config.json`. It records each plugin's exact version, the registry it came from, the hashes of its build for every target, and the Celesta version it was resolved with. Commit it with the project and do not edit it: the same lock gives the same plugins on every computer that runs the same Celesta minor version (0.9.x, say).
+The commands write `celesta.lock` beside `celesta.config.json`. It records each plugin's exact version, the registry it came from, the hashes of its build for every target, and the Celesta version it was resolved with. A plugin locked from a project folder is recorded under `local`, with its folder and exact version but no hashes. Commit it with the project and do not edit it: the same lock gives the same plugins on every computer that runs the same Celesta minor version (0.9.x, say).
 
 Celesta looks for a locked version in its download folder right after the folders of `--plugin-dir` and `CELESTA_PLUGIN_PATH`, before every other folder in the [search order](#install-a-plugin), including the one that comes with Celesta. A downloaded plugin runs without the approval question, but only while its files are the ones that were installed. `celesta`, `celesta-exporter`, and the MCP server read a project's lock whether or not you trusted the project in the app.
 
@@ -275,6 +295,7 @@ A publisher can deprecate a version, which still installs with a warning that na
 | `` the project declares registry plugins but has no celesta.lock; run `celesta plugin install` `` | Run `celesta plugin install`, and commit the lock it writes. |
 | `` celesta.lock does not match celesta.config.json for acme.charts; run `celesta plugin install` `` | A requirement changed, or the lock names a plugin the project no longer declares. Run `celesta plugin install`. |
 | `` the project's locked plugins are not installed: acme.charts 1.2.3 (it is not installed); run `celesta plugin install` `` | The locked version is not downloaded on this computer, or its files changed (`its installed files differ from the lock`). Run `celesta plugin install`. When the reason is `it is blocked by advisory …`, run `celesta plugin update <id>` instead; when it is `it does not load with Celesta …`, run `celesta plugin update`. |
+| `` the project's locked plugins are not installed: flag 0.1.0 (there is no plugin in plugins/flag); run `celesta plugin install` `` | A plugin the lock takes from a project folder is not in that folder. Build it there. When the reason is `plugins/flag holds version 0.2.0; …`, the folder holds another version than the lock: run `celesta plugin install` to lock it. |
 | `` <project>/celesta.config.json: plugins.dependencies entry "acme.charts": … `` (or another message naming `celesta.config.json`) | The file is not valid JSON, or a requirement or target in `plugins` is not valid. Fix what the message names. |
 | `` the project's celesta.lock could not be read: … `` | The lock is not valid JSON, or a newer Celesta wrote it in a lock format this one does not read (`… does not read; update Celesta`). Do not edit it: restore it from your version control, or update Celesta when the message says so. |
 | `` celesta.lock was resolved with Celesta 0.9.0, and this is Celesta 0.10.0; acme.charts cannot load with it. Run `celesta plugin update` to resolve them again `` | The lock was made with another Celesta minor version. `celesta plugin update` chooses versions for this Celesta and rewrites the lock; commit it. |

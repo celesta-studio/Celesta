@@ -1,8 +1,9 @@
 {
   "plugins": {
     "dependencies": {
-      "code": "0.10.0-alpha.3",
-      "lottie": "0.10.0-alpha.3"
+      "code": "0.11.0",
+      "lottie": "0.11.0",
+      "score": "0.11.0"
     },
     "paths": ["./plugins"]
   }

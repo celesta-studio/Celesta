@@ -1,11 +1,12 @@
 //! `celesta.lock`: the registry plugins a project resolved, at exact
 //! versions, with the hashes of what was downloaded and installed, so every
-//! machine that opens the project gets the same plugins. It sits beside
+//! machine that opens the project gets the same plugins, and the
+//! dependencies its own plugin folders satisfy (`local`). It sits beside
 //! `celesta.config.json` and is committed with the project, written whole
 //! and replaced atomically. It keeps keys this build does not know so that
 //! a newer build's lock survives a round trip.
 
-use crate::manifest::CELESTA_VERSION;
+use crate::manifest::{CELESTA_VERSION, is_contained_path, manifest_path};
 use celesta_registry_format::{Hash, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -24,6 +25,11 @@ pub const LOCK_FORMAT: u32 = 1;
 pub struct Lockfile {
     /// The Celesta it was resolved with.
     pub celesta: semver::Version,
+    /// The dependencies a plugin in the project's own folders
+    /// (`plugins.paths`) satisfies, by id; absent from the file when there
+    /// are none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub local: BTreeMap<String, LocalPlugin>,
     pub plugins: BTreeMap<String, LockedPlugin>,
     /// The project's targets, sorted.
     pub targets: Vec<Target>,
@@ -46,6 +52,29 @@ pub struct LockedPlugin {
     /// Keys a newer build wrote, kept as they were.
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+/// A dependency a plugin in one of the project's own folders satisfies:
+/// the folder, and the version its manifest named when it was locked. No
+/// hashes are recorded, as such folders are often build output that
+/// differs from one machine to the next.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LocalPlugin {
+    /// The plugin's folder, relative to the project root, with `/`
+    /// between its parts, such as `plugins/flag`.
+    pub path: String,
+    pub version: semver::Version,
+    /// Keys a newer build wrote, kept as they were.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
+}
+
+impl LocalPlugin {
+    /// The plugin's folder under `root`; `None` when `path` does not stay
+    /// inside it by its text, so a lock never points discovery elsewhere.
+    pub fn directory(&self, root: &Path) -> Option<PathBuf> {
+        is_contained_path(&self.path).then(|| manifest_path(root, &self.path))
+    }
 }
 
 /// The hashes of one target's download.
@@ -166,6 +195,20 @@ impl Lockfile {
         })
     }
 
+    /// Whether the lock pins `id`, from the registry or a project folder.
+    pub fn contains(&self, id: &str) -> bool {
+        self.plugins.contains_key(id) || self.local.contains_key(id)
+    }
+
+    /// The version the lock pins `id` at, from the registry or a project
+    /// folder.
+    pub fn version(&self, id: &str) -> Option<&semver::Version> {
+        self.plugins
+            .get(id)
+            .map(|locked| &locked.version)
+            .or_else(|| self.local.get(id).map(|local| &local.version))
+    }
+
     /// The ids whose locked range leaves `celesta` out, sorted.
     pub fn unloadable(&self, celesta: &semver::Version) -> Vec<String> {
         self.plugins
@@ -218,6 +261,7 @@ mod tests {
     fn lock(plugins: Vec<(&str, LockedPlugin)>) -> Lockfile {
         Lockfile {
             celesta: "0.9.0".parse().unwrap(),
+            local: BTreeMap::new(),
             targets: vec![target("linux-x86_64"), target("macos-aarch64")],
             plugins: plugins
                 .into_iter()
@@ -397,5 +441,65 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names, [std::ffi::OsString::from(LOCK_FILE)]);
+    }
+
+    fn local(path: &str, version: &str) -> LocalPlugin {
+        LocalPlugin {
+            path: path.to_owned(),
+            version: version.parse().unwrap(),
+            other: Map::new(),
+        }
+    }
+
+    #[test]
+    fn local_entries_are_written_between_celesta_and_plugins() {
+        let mut locked = lock(vec![(
+            "acme/charts",
+            plugin("1.2.3", ">=0.9.0, <0.10.0", &[("any", 1)]),
+        )]);
+        locked
+            .local
+            .insert("flag".to_owned(), local("plugins/flag", "0.1.0"));
+        let text = String::from_utf8(locked.to_bytes()).unwrap();
+        let expected = r#"{
+  "format": 1,
+  "celesta": "0.9.0",
+  "local": {
+    "flag": {
+      "path": "plugins/flag",
+      "version": "0.1.0"
+    }
+  },
+  "plugins": {"#;
+        assert!(text.starts_with(expected), "{text}");
+        let parsed = Lockfile::parse(text.as_bytes(), &path()).unwrap();
+        assert_eq!(parsed, locked);
+        assert!(parsed.contains("flag") && parsed.contains("acme/charts"));
+        assert_eq!(parsed.version("flag"), Some(&"0.1.0".parse().unwrap()));
+        assert_eq!(
+            parsed.version("acme/charts"),
+            Some(&"1.2.3".parse().unwrap())
+        );
+        assert!(!parsed.contains("other"));
+    }
+
+    #[test]
+    fn a_lock_without_local_entries_has_no_local_key() {
+        let text = String::from_utf8(lock(vec![]).to_bytes()).unwrap();
+        assert!(!text.contains("\"local\""), "{text}");
+        let parsed = Lockfile::parse(text.as_bytes(), &path()).unwrap();
+        assert!(parsed.local.is_empty());
+    }
+
+    #[test]
+    fn a_local_path_stays_inside_the_root() {
+        let root = Path::new("/project");
+        assert_eq!(
+            local("plugins/flag", "0.1.0").directory(root),
+            Some(root.join("plugins").join("flag"))
+        );
+        for outside in ["../flag", "/flag", "plugins/../../flag", "C:/flag", ""] {
+            assert_eq!(local(outside, "0.1.0").directory(root), None, "{outside}");
+        }
     }
 }

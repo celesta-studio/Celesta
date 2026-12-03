@@ -4,3 +4,4 @@ node_modules/
 *.srt
 *.vtt
 /plugins/
+delta-*.gif
