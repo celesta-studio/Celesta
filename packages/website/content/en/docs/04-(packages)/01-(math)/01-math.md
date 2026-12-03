@@ -92,5 +92,5 @@ const particles = Array.from({ length: 120 }, (_, i) => {
 ```
 
 > [!NOTE]
-> **Keep the seed, change the look**
+> **Change the seed, change the look**
 > When a random layout is almost right, change the seed’s prefix (`star-` to `sky-`) and the whole field rearranges. Because every value is repeatable, the version you liked in the preview is the version you export.

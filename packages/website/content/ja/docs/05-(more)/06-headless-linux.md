@@ -168,13 +168,12 @@ celesta export --react film.tsx film.mp4 --overwrite --json
 
 ## ビルドせずに使う: Docker イメージ
 
-`packaging/linux/Dockerfile` は、`celesta`、標準の `ffmpeg` プラグイン、lavapipe、フォントの入ったイメージを作るので、ほかに準備しなくても PNG、MOV、WebM を書き出せます。H.264 のプラグインは入っていないので、MP4 には `ffmpeg-x264` をマウントして `--plugin-dir` で指定します。既定のエントリポイントは `celesta-exporter` なので、`celesta` のサブコマンドは `--entrypoint /opt/celesta/celesta` を付けて実行します。
+`packaging/linux/Dockerfile` は、`celesta`、標準の `ffmpeg` プラグインと独立した GPL の `ffmpeg-x264` プラグイン、lavapipe、フォントの入ったイメージを作ります。そのため、コーデックの追加やマウントをしなくても PNG、MOV、WebM、MP4（H.264）を書き出せます。イメージのエントリポイントは `export`、`doctor`、`info`、`init`、`plugin` などの統合 `celesta` サブコマンドを自動で `/opt/celesta/celesta` へ振り分けるため、`--entrypoint` の指定は不要です（サブコマンドを省いた従来の呼び出しでは引き続き `celesta-exporter` が動きます）。
 
-```sh title="イメージで MOV を書き出す"
-docker build -f packaging/linux/Dockerfile -t celesta-exporter ~/celesta
-docker run --rm -u "$(id -u):$(id -g)" -v "$HOME/qs/film:/work" -w /work \
-  --entrypoint /opt/celesta/celesta celesta-exporter \
-  export --react film.tsx film.mov --json
+```sh title="イメージで MP4 を書き出す"
+docker build -f ~/celesta/packaging/linux/Dockerfile -t celesta-exporter ~/celesta
+docker run --rm --user "$(id -u):$(id -g)" -v "$HOME/qs/film:/work" celesta-exporter \
+  export --react film.tsx film.mp4 --json
 ```
 
 イメージは Ubuntu 26.04 をもとにしているので、そのプラグインはホストの glibc に依存しません。ほかの例は [Linux コンテナの README](https://github.com/mika-f/Celesta/blob/main/packaging/linux/README.md#unified-cli) にあります。
