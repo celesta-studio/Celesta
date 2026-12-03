@@ -168,13 +168,12 @@ Failures keep the same shape, with an error code the caller can branch on and a 
 
 ## Without building: the Docker image
 
-`packaging/linux/Dockerfile` builds an image with `celesta`, the standard `ffmpeg` plugin, lavapipe, and fonts, so it exports PNG, MOV, and WebM with no other setup. It has no H.264 plugin, so MP4 needs `ffmpeg-x264` mounted and passed with `--plugin-dir`. Its default entry point is `celesta-exporter`; run `celesta` subcommands with `--entrypoint /opt/celesta/celesta`:
+`packaging/linux/Dockerfile` builds an image with `celesta`, both the standard `ffmpeg` plugin and the separate GPL `ffmpeg-x264` plugin, lavapipe, and fonts, so it exports PNG, MOV, WebM, and MP4 (H.264) with no other setup or mounted codec plugin. Its entry point routes unified `celesta` subcommands (`export`, `doctor`, `info`, `init`, `plugin`, and so on) to `/opt/celesta/celesta` automatically, so no `--entrypoint` override is needed (invocations without a subcommand still run `celesta-exporter`):
 
-```sh title="Export a MOV with the image"
-docker build -f packaging/linux/Dockerfile -t celesta-exporter ~/celesta
-docker run --rm -u "$(id -u):$(id -g)" -v "$HOME/qs/film:/work" -w /work \
-  --entrypoint /opt/celesta/celesta celesta-exporter \
-  export --react film.tsx film.mov --json
+```sh title="Export an MP4 with the image"
+docker build -f ~/celesta/packaging/linux/Dockerfile -t celesta-exporter ~/celesta
+docker run --rm --user "$(id -u):$(id -g)" -v "$HOME/qs/film:/work" celesta-exporter \
+  export --react film.tsx film.mp4 --json
 ```
 
 The image is based on Ubuntu 26.04, so its plugins need nothing from the host's glibc. The [Linux container README](https://github.com/celesta-studio/Celesta/blob/main/packaging/linux/README.md#unified-cli) has more examples.
