@@ -4,7 +4,9 @@ Celesta のリリースごとに「前のバージョンから何が変わった
 インク黒とオレンジ、Bebas Neue の見出し、Space Grotesk の本文、JetBrains Mono のコードで、
 各機能をリリースノートの 1 ページのように見せます。見出し、何ができるか、それを使う差分、マージされた PR、そしてその場で動くデモです。
 
-- `film-0.10.0.tsx` — v0.9.0 → v0.10.0 の 84 秒「PATCH」（エントリ）。Celesta の File → Open… で開きます。
+- `film-0.11.0.tsx` — v0.10.0 → v0.11.0 の 60 秒「FINAL」（エントリ）。Celesta の File → Open… で開きます。
+- `shorts-0.11.0.tsx` — 同じ 60 秒を 1080×1920 に組み直したショート版（エントリ）。
+- `film-0.10.0.tsx` — v0.9.0 → v0.10.0 の 84 秒「PATCH」（エントリ）。
   サンプルプラグインの `flag` と `turntable` を使います。`examples/delta` で `pnpm run plugins` を一度実行すると `plugins/` にビルドされ、
   `celesta.config.json` の `plugins.paths` がそのフォルダーを宣言しているので、プロジェクトを信頼して Plugins タブで 2 つを許可すれば開けます（下の「書き出し」）。
 - `film-0.9.0.tsx` — v0.8.0 → main の 91 秒「ON AIR」（エントリ）。
@@ -14,18 +16,104 @@ Celesta のリリースごとに「前のバージョンから何が変わった
 - `film-0.7.0.tsx`・`shorts-0.7.0.tsx` — v0.6.0 → v0.7.0 の 91 秒と、そのショート版。
 - `film-0.6.0.tsx` — v0.5.0 → v0.6.0 の 62 秒。
 - `components/` — シリーズ共通の見た目。配色・書体（`theme.ts`）、章のページ（`ChapterShell.tsx`）、右上の進行表示（`Hud.tsx`）、差分パネル（`DiffPanel.tsx`）、WGSL シェーダー（`shaders.ts`）、背景のドット（`Backdrop.tsx`）、Δ マーク（`Delta.tsx`）。0.7.0 は BGM のメーター付きの `Hud.tsx` を `v0.7.0/` に持ちます。
-- `v0.10.0/`・`v0.9.0/`・`v0.8.0/`・`v0.7.0/`・`v0.6.0/` — 各リリースの中身。冒頭（`Open.tsx`）、章の一覧（`chapters.tsx`）とデモ（`demos/`）、アウトロ（`Outro.tsx`）、リリースノートの PR 一覧（`prs.ts`）、テンポと章の位置（`timeline.ts`）。
+- `v0.11.0/`・`v0.10.0/`・`v0.9.0/`・`v0.8.0/`・`v0.7.0/`・`v0.6.0/` — 各リリースの中身。冒頭（`Open.tsx`）、章の一覧（`chapters.tsx`）とデモ（`demos/`）、アウトロ（`Outro.tsx`）、リリースノートの PR 一覧（`prs.ts`）、テンポと章の位置（`timeline.ts`）。
   0.7.0 以降は 2 つのエントリが同じカット（`reel.tsx`）を、それぞれのキャンバスに組んで再生します。
   0.8.0 は章をページとして切り替える代わりに、1 枚の紙（`sheet.ts`・`tiles.tsx`）をカメラが読む構成で、冒頭は `open.tsx` です。
   0.9.0 は放送の構成で、マルチビューアー（`multiview.tsx`）と、機能ごとの番組（`program.tsx`、縦長は `ShortProgram.tsx`）、音のミックス（`mix.ts`・`voices.ts`）を持ちます。
   0.10.0 はモジュラーラックの構成で、ラック（`rack.tsx`）と、モジュールのパネル（`module.tsx`）、機能ごとのページ（`program.tsx`）を持ちます。
-- `make-score-<version>.py` — BGM を生成する Python スクリプト。標準ライブラリのみ。
-- `poster-0.10.0.jpg`・`poster-0.9.0.jpg`・`poster-0.8.0.jpg`・`poster-0.7.0.jpg`・`poster.jpg` — 0.10.0 から 0.7.0 は `poster` コンポジションの書き出し（0.10.0 から 0.8.0 は JPEG で直接）、0.6.0 は映像のアウトロから抽出した静止画。
+  0.11.0 はラフカットから仕上げまでの構成で、シーンごとの色面のパレット（`theme.tsx`）、シーン一覧のボード（`board.tsx`）、機能ごとのページ（`page.tsx`）、キャンバスごとの配置（`layout.ts`）、
+  パレット（`theme.tsx`）、データで書いた BGM（`score.ts`）を持ちます。
+- `make-score-<version>.py` — BGM を生成する Python スクリプト。標準ライブラリのみ。 0.10.0 までの映像が使います（0.11.0 の BGM は `v0.11.0/score.ts` で、score プラグインが合成します）。
+- `poster-0.11.0.jpg`・`poster-0.10.0.jpg`・`poster-0.9.0.jpg`・`poster-0.8.0.jpg`・`poster-0.7.0.jpg`・`poster.jpg` — 0.11.0 から 0.7.0 は `poster` コンポジションの書き出し（0.11.0 から 0.8.0 は JPEG で直接）、0.6.0 は映像のアウトロから抽出した静止画。
 
 次のリリースは `film-<version>.tsx` と `v<version>/` を足し、`components/` を使い回します。
 `components/` は v0.6.0 の API だけで書かれており、0.6.0 の映像はそのまま v0.6.0 で動きます。
 
-![poster](poster-0.10.0.jpg)
+![poster](poster-0.11.0.jpg)
+
+## 構成（v0.11.0）
+
+v0.10.0 のタグから v0.11.0 のタグまでの差分です（リリースノートのプルリクエスト 69 本、356 コミット）。
+
+0.11.0 で増えたのは、映像を作る工程そのものの機能です。ターミナルからプロジェクトを始め、ラフカットで構成を決め、キーフレームと文字で動かし、
+パレットで色を決め、音をデータで書き、コメントでレビューし、書き出す前に確かめます。そこで映像は、仕上げ途中の 1 本の映像です。
+冒頭ではこの映像自身のシーン一覧が、黒地の上にラフカットのカード（本物の `<ScenePlaceholder>`）として 1 枚ずつ並び、1 枚ずつ裏返ってそのシーンの色になります。
+
+見た目は、シーンごとに 1 色で塗った色面と、画面の幅いっぱいに組んだ機能名です（`useFitText()` で枠に合わせた大きさ）。色面は 6 色（オレンジ・ライム・青・黄・ピンク・ティール）で、
+文字はすべて黒 1 色。デモは黒い板の上に置き、板の中のアクセントはその章の色になります。各ページも最初の 8 フレームは板がそのシーンのラフカットのカードで、
+拍に合わせてデモに切り替わります。板の下の 10 分割のバーが進行で、キャプションは 1 語ずつ反転します。カットごとに、次のシーンの色の帯が番号と一緒に画面を横切ります。
+締めはシリーズのスローガン「Every update is a diff.」を画面いっぱいに組んだエンドカードです。
+
+1920×1080、30 fps、120 BPM（1 拍 = 15 フレーム、1 小節 = 60 フレーム。シリーズの `components/theme.ts` の格子そのまま）。
+冒頭 4 小節、10 の機能が 2 小節ずつ、MORE が 2 小節、締め 4 小節で 60 秒です。
+
+| 時間 | 内容 |
+| --- | --- |
+| 0–2 秒 | シーン一覧の 13 枚が、ラフカットのカードとして 16 分音符ごとに 1 枚ずつ並ぶ |
+| 2–4 秒 | タイトル「DELTA 0.11.0 FINAL」 |
+| 4–6 秒 | カードが 16 分音符ごとに 1 枚ずつ裏返り、そのシーンの色になる |
+| 6–8 秒 | カメラが最初の機能のカードに入り、その色が画面全体になる |
+| 8–16 秒 | Δ01 INIT・Δ02 ROUGH CUT。各 4 秒 |
+| 16–28 秒 | Δ03 KEYFRAMES・Δ04 EASINGS・Δ05 TEXT REVEAL |
+| 28–36 秒 | Δ06 PALETTES・Δ07 SCORE |
+| 36–48 秒 | Δ08 REVIEW・Δ09 LINT・Δ10 EXPORT |
+| 48–52 秒 | MORE — DOCTOR / YUV ON THE GPU / PREFETCH / ERROR BOUNDARY / DRAG AND DROP / MESH BLENDS / LINUX / --JSON が 8 分音符ごとに 1 行ずつ |
+| 52–60 秒 | エンドカード。「EVERY UPDATE IS A DIFF.」が 1 語ずつ入り、10 の機能がそれぞれの色のチップで並ぶ |
+
+BGM は A マイナー（Am – F – C – G）。4 つ打ちのキック、2・4 拍のクラップ、ハイハット、ベース、マリンバのアルペジオで、SCORE からグロッケンのリードが入り、
+REVIEW の最初の小節はブレイクです。カードが並ぶ音、裏返る音、カットに向かうホワイプ、ステージが完成版になるポップ、INIT のターミナルの打鍵音も同じスコアの中にあります。
+
+## 新機能で作っている部分（v0.11.0）
+
+- **音**: BGM と効果音は `v0.11.0/score.ts` の `defineScore()` で、score プラグイン（`@celesta-plugin/score`）が `prepare()` で合成します。音声ファイルも Python スクリプトもありません。
+  INIT の打鍵音は `typewriterFrames()` が返すフレームに鳴らしています。SCORE のデモは、いま鳴っている 2 小節の `score.events` をそのまま描いたものです。
+- **色**: `v0.11.0/theme.tsx` の `definePalettes()` が色面ごとに 1 つのパレット（`ground` = 板、`main` = 色面、`second` = 板の上の文字）と、`mix()`・`alpha()` のブレンドを定義し、
+  シーンは自分の色面のパレットだけで描いています（緑と赤の信号色、共有の差分パネルを除く）。デモは `useP()` でその章のパレットを受け取るので、同じデモが章の色で描かれます。
+  PALETTES のデモは、同じカードを `<Theme palette>` で `ink`・`paper`・`night` に切り替えています。
+- **構成**: `v0.11.0/timeline.ts` のシーン一覧は各シーンの `desc` を持ち、`<Scenes>` が再生します。ボードとページの最初の 8 フレームのカードは本物の `<ScenePlaceholder>` です。
+- **動き**: 冒頭のカメラ、KEYFRAMES と ROUGH CUT のデモは `keyframes()`（ホールド中の `drift`、`Easings.whip`、`Easings.back()`）、EASINGS の曲線は 4 つのファクトリーが返す関数そのものです。
+- **文字**: タイトル、機能名、見出し、スローガンは `<TextReveal unit>`（`grapheme`・`word`）。TEXT REVEAL のデモは 3 つの単位と、`pauses` を持つ `useTypewriter()` です。
+- **乱数**: LINT のデモの数値は、そのフレームで呼んだ本物の `Math.random()` です。フレームの時刻から決まるので、どの書き出しでも同じ値になります。
+  このため書き出しは `nondeterministic_render` の警告を 1 つ出します（決定性ガードそのものの表示です）。
+- **書き出し**: `celesta export` に、メディアプラグインが宣言する公式プリセット（`YouTube 1080p`・`YouTube Shorts`）を渡しています。
+
+## ショート版（v0.11.0）
+
+`shorts-0.11.0.tsx` は本編と同じ 60 秒・同じ BGM・同じカットを 1080×1920 で再生する縦長版です（YouTube Shorts 向け）。
+横長の画面を縮めるのではなく、場面ごとに縦長のキャンバスへ組み直しています（`v0.11.0/layout.ts` の `useLayout()`）。
+
+- **ボード**: カードはキャンバスと同じ 9:16 で、5 列 × 3 段。`<ScenePlaceholder>` はコンポジションの大きさから自分を組むので、縦長のカードになります。
+- **ページ**: 上から機能名（2 語の名前は 1 語 1 行）、番号、見出し、板（デモは本編と同じ 1000×640 を等倍で）、進行のバー、1 語ずつ反転するキャプションの順に積みます。差分とマージされた PR の行は省いています。
+- **セーフエリア**: 読ませる文字は `'vertical-social'`（上 192・右 200・下 384・左 72 px）の内側にあります。色面は画面全体を塗り、板の絵は右端がセーフエリアを越えますが、絵なのでそのままにしています。
+- **補助線**: `<DebugOverlay safeArea="vertical-social" />` を入れてあり、アプリのプレビューと `--debug-guides` 付きの PNG にだけ描かれます（MP4 には描かれません）。
+
+## 書き出し（v0.11.0）
+
+レジストリのプラグイン（`code`・`score`・`lottie`、`celesta.lock` で 0.11.0 に固定）を入れてから書き出します。
+
+```sh
+cd examples/delta
+celesta plugin install
+celesta export --react --loudness streaming --preset 'YouTube 1080p' ./film-0.11.0.tsx delta-0.11.0.mp4 \
+  --subtitles 'delta-0.11.0.{lang}.srt' --subtitles 'delta-0.11.0.{lang}.vtt'
+celesta export --react --loudness streaming --preset 'YouTube Shorts' ./shorts-0.11.0.tsx delta-0.11.0-shorts.mp4
+celesta export --react --composition poster ./film-0.11.0.tsx --frame 0 --quality 85 poster-0.11.0.jpg
+celesta export --react --from 0 --to 239 --video-option scale=25 --video-option frameRate=15 ./film-0.11.0.tsx delta-0.11.0.gif
+```
+
+`package.json` の `export`・`export:shorts`・`poster`・`export:gif` が同じコマンドです。リポジトリのチェックアウトから書き出すときは、
+ビルドした `celesta`（`cargo build -p celesta-cli --release`）と、メディアプラグイン（`node scripts/plugins/build.mts plugins/ffmpeg plugins/avfoundation` のあと `--plugin-dir ../../plugins/dist`）を使います。
+
+`celesta.config.json` と `celesta.lock` は 0.11.0 のプラグインに上げたので、0.10.0 以前の映像も Celesta 0.11.0 で開きます。
+
+## 本物と演出（v0.11.0）
+
+- **実際の機能**: 上に挙げたもののほか、INIT のテンプレート名と `init` の出力は `celesta templates`・`celesta init` が出す文面（テンプレートの説明と絶対パスは省略）、
+  LINT の 4 つの警告は、わざと悪く作ったテスト用のコンポジションに `--check-quality` が出したもの（文を短くしています。コードと数値はそのまま）、
+  EXPORT のプリセット名とビットレートは `plugins/ffmpeg/plugin.json` の `media.presets` の値です。
+- **説明のための描画**: REVIEW のタイムラインと Comments タブ、EXPORT の進行バー（フレーム数はこの映像の長さ、速度はきりのよい値）と GIF の枠は、
+  各 PR の handoff の記述に合わせて描いたものです。KEYFRAMES のカメラ枠、ROUGH CUT の「THE CARD」も図解です。
+- **数値**: PR の数はリリースノートの一覧、コミットの数は `git rev-list --count v0.10.0..v0.11.0` です。
 
 ## 構成（v0.10.0）
 

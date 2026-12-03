@@ -1,0 +1,53 @@
+import { Easings, Group, Rect, Text, interpolate, useTextMetrics } from '@celesta.studio/react';
+import { FONT, solid } from '../../components/theme';
+import { useP } from '../theme';
+
+// What the demos share: text styles, an eased rise, typed text, a terminal.
+
+export interface DemoProps {
+  /** Chapter frame: 0 on the scene's downbeat. */
+  frame: number;
+}
+
+export const mono = (size: number, color: string, weight = 400) =>
+  ({ fontFamily: FONT.mono, fontSize: size, fontWeight: weight, fill: solid(color) }) as const;
+export const sans = (size: number, color: string, weight = 500) =>
+  ({ fontFamily: FONT.sans, fontSize: size, fontWeight: weight, fill: solid(color) }) as const;
+export const display = (size: number, color: string) =>
+  ({ fontFamily: FONT.display, fontSize: size, fill: solid(color) }) as const;
+
+/** 0 → 1 over `duration` frames from `start`, eased out. */
+export const rise = (f: number, start: number, duration = 8) =>
+  interpolate(f, [start, start + duration], [0, 1], { easing: Easings.easeOutCubic, extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+
+/** Typed text: the first `n` characters, with a block caret while `caret`. */
+export function Typed({ x = 0, y = 0, text, n, style, caret = true }: {
+  x?: number; y?: number; text: string; n: number; style: ReturnType<typeof mono>; caret?: boolean;
+}) {
+  const P = useP();
+  const shown = text.slice(0, Math.max(0, Math.min(text.length, Math.floor(n))));
+  const advance = 0.6 * style.fontSize;
+  // The caret covers a capital, baseline to cap height, and a tenth of an em either way.
+  const { ascent, capHeight } = useTextMetrics('M', style);
+  const cap = capHeight || 0.73 * style.fontSize;
+  const pad = 0.1 * style.fontSize;
+  return (
+    <Group x={x} y={y}>
+      {shown ? <Text y={ascent} anchorY="baseline" style={style}>{shown}</Text> : null}
+      {caret ? <Rect x={shown.length * advance + 2} y={ascent - cap - pad} width={advance * 0.9} height={cap + 2 * pad} fill={P.main} /> : null}
+    </Group>
+  );
+}
+
+/** A window's title band across the top of the stage. */
+export function TitleBand({ title, right, width = 1000 }: { title: string; right?: string; width?: number }) {
+  const P = useP();
+  return (
+    <Group>
+      <Rect width={width} height={46} fill={P.raised} />
+      <Rect y={46} width={width} height={1} fill={P.line} />
+      <Text x={22} y={23} anchorY={0.5} style={mono(17, P.grey)}>{title}</Text>
+      {right ? <Text x={width - 22} y={23} anchorX={1} anchorY={0.5} style={mono(17, P.dim)}>{right}</Text> : null}
+    </Group>
+  );
+}

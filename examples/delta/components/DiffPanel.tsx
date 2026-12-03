@@ -21,7 +21,10 @@ export function DiffPanel({ x, y, width, file, code, language = 'tsx', typed }: 
   typed: number;
 }) {
   const lines = highlightCode(code, { language, theme });
-  const { ascent } = useTextMetrics('M', CODE);
+  const { ascent, capHeight } = useTextMetrics('M', CODE);
+  // The caret covers a capital, baseline to cap height, and 4 px either way.
+  const base = ascent + 6;
+  const cap = capHeight || 0.73 * CODE.fontSize;
   const height = HEAD + lines.length * CODE.lineHeight + 10;
   const label = { fontFamily: FONT.mono, fontSize: 19 };
   // The caret sits on the line being typed.
@@ -42,14 +45,14 @@ export function DiffPanel({ x, y, width, file, code, language = 'tsx', typed }: 
           <Group key={i} y={top}>
             <Rect x={2} width={width - 4} height={CODE.lineHeight - 4} y={2} fill="#3DDC8414" />
             <Rect x={2} width={4} height={CODE.lineHeight - 4} y={2} fill={C.green} />
-            <Text x={PAD} y={ascent + 6} anchorY="baseline" style={{ ...CODE, fill: solid(C.green) }}>+</Text>
+            <Text x={PAD} y={base} anchorY="baseline" style={{ ...CODE, fill: solid(C.green) }}>+</Text>
             {line.text ? (
-              <Text x={PAD + 34} y={ascent + 6} anchorY="baseline" style={{
+              <Text x={PAD + 34} y={base} anchorY="baseline" style={{
                 ...CODE, fill: solid(theme.foreground), colorRuns: line.runs, visibleCharacters: visible,
               }}>{line.text}</Text>
             ) : null}
             {i === current || (current < 0 && i === lines.length - 1) ? (
-              <Rect x={PAD + 34 + visible * ADVANCE + 2} y={9} width={ADVANCE} height={CODE.lineHeight - 18} fill={C.orange} />
+              <Rect x={PAD + 34 + visible * ADVANCE + 2} y={base - cap - 4} width={ADVANCE} height={cap + 8} fill={C.orange} />
             ) : null}
           </Group>
         );
