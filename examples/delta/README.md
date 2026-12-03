@@ -98,7 +98,7 @@ celesta export --react --loudness streaming --preset 'YouTube 1080p' ./film-0.11
   --subtitles 'delta-0.11.0.{lang}.srt' --subtitles 'delta-0.11.0.{lang}.vtt'
 celesta export --react --loudness streaming --preset 'YouTube Shorts' ./shorts-0.11.0.tsx delta-0.11.0-shorts.mp4
 celesta export --react --composition poster ./film-0.11.0.tsx --frame 0 --quality 85 poster-0.11.0.jpg
-celesta export --react --from 0 --to 239 --video-option scale=25 --video-option frameRate=15 ./film-0.11.0.tsx delta-0.11.0.gif
+celesta export --react --from 0 --to 8 --video-option scale=25 --video-option frameRate=15 ./film-0.11.0.tsx delta-0.11.0.gif
 ```
 
 `package.json` の `export`・`export:shorts`・`poster`・`export:gif` が同じコマンドです。リポジトリのチェックアウトから書き出すときは、

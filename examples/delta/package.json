@@ -2,9 +2,9 @@
   "name": "@celesta.studio/example-delta",
   "private": true,
   "scripts": {
-    "export": "celesta export --json --react --overwrite --loudness streaming --preset 'YouTube 1080p' ./film-0.11.0.tsx delta-0.11.0.mp4 --subtitles 'delta-0.11.0.{lang}.srt' --subtitles 'delta-0.11.0.{lang}.vtt'",
-    "export:shorts": "celesta export --json --react --overwrite --loudness streaming --preset 'YouTube Shorts' ./shorts-0.11.0.tsx delta-0.11.0-shorts.mp4",
-    "export:gif": "celesta export --json --react --overwrite --from 0 --to 239 --video-option scale=25 --video-option frameRate=15 ./film-0.11.0.tsx delta-0.11.0.gif",
+    "export": "celesta export --json --react --overwrite --loudness streaming --preset \"YouTube 1080p\" ./film-0.11.0.tsx delta-0.11.0.mp4 --subtitles \"delta-0.11.0.{lang}.srt\" --subtitles \"delta-0.11.0.{lang}.vtt\"",
+    "export:shorts": "celesta export --json --react --overwrite --loudness streaming --preset \"YouTube Shorts\" ./shorts-0.11.0.tsx delta-0.11.0-shorts.mp4",
+    "export:gif": "celesta export --json --react --overwrite --from 0 --to 8 --video-option scale=25 --video-option frameRate=15 ./film-0.11.0.tsx delta-0.11.0.gif",
     "poster": "celesta export --json --react --overwrite --composition poster ./film-0.11.0.tsx --frame 0 --quality 85 poster-0.11.0.jpg",
     "score:0.10.0": "python3 make-score-0.10.0.py",
     "plugins": "node ../../scripts/plugins/build.mts ../plugins/flag ../plugins/turntable --out plugins",

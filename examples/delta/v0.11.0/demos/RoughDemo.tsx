@@ -37,8 +37,9 @@ function Card({ frame }: { frame: number }) {
 export function RoughDemo({ frame }: DemoProps) {
   const P = useP();
   const { width, height } = useVideoConfig();
-  // The placeholder is sized from the composition: fit its width to the stage.
-  const k = STAGE.width / width;
+  // The placeholder is sized from the composition: fit the whole card in the stage.
+  const k = Math.min(STAGE.width / width, STAGE.height / height);
+  const left = (STAGE.width - width * k) / 2;
   const top = (STAGE.height - height * k) / 2;
   const built = frame >= BUILT;
   const flash = interpolate(frame, [BUILT, BUILT + 14], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
@@ -46,7 +47,7 @@ export function RoughDemo({ frame }: DemoProps) {
     <Group>
       <Rect width={STAGE.width} height={STAGE.height} fill="#17191d" />
       {built ? <Card frame={frame - BUILT} /> : (
-        <Group y={top} scale={k}>
+        <Group x={left} y={top} scale={k}>
           <Sequence durationInFrames={LENGTH}>
             <ScenePlaceholder name="The card" desc="A card slides in from the right." index={1} count={4} durationInFrames={LENGTH} />
           </Sequence>

@@ -63,12 +63,13 @@ function Stage({ chapter, index, frame }: { chapter: Chapter; index: number; fra
   const { width, height } = useVideoConfig();
   const { Demo } = chapter;
   const feature = FEATURES[index];
-  const k = STAGE.width / width;
+  // The placeholder is sized from the composition: fit the whole card in the slab.
+  const k = Math.min(STAGE.width / width, STAGE.height / height);
   return (
     <Group clip={{ width: STAGE.width, height: STAGE.height }}>
       <Rect width={STAGE.width} height={STAGE.height} fill={P.ground} />
       {frame >= FINAL_AT ? <Demo frame={frame} /> : (
-        <Group y={(STAGE.height - height * k) / 2} scale={k}>
+        <Group x={(STAGE.width - width * k) / 2} y={(STAGE.height - height * k) / 2} scale={k}>
           <ScenePlaceholder name={feature.name} desc={feature.desc} index={index + 1} count={SCENE_COUNT} durationInFrames={CHAPTER_LENGTH} />
         </Group>
       )}
