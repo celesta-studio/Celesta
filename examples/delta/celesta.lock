@@ -1,28 +1,39 @@
 {
   "format": 1,
-  "celesta": "0.10.0-alpha.4",
+  "celesta": "0.11.0",
   "plugins": {
     "code": {
-      "celesta": ">=0.10.0-alpha.4, <0.11.0",
+      "celesta": ">=0.11.0, <0.12.0",
       "registry": "https://registry.celesta.studio",
       "targets": {
         "any": {
-          "sha256": "sha256:7196aebb71133d4b4574861e0dd57204f8ace15510e28928395e846dc6a953a8",
-          "treeHash": "sha256:ee3e8448ba5cd393d3e182aeac2a20ff2bf3a196f2fac9f969af4b97d822bffa"
+          "sha256": "sha256:c828de0dd57e9d07e268721641fc234ce23bf309be3a0d28b7349fdac4f3e6b4",
+          "treeHash": "sha256:664146cf4aa8f7404379524cbeb1c47a2e03ba63377a1d6de19d0769bc89bca7"
         }
       },
-      "version": "0.10.0-alpha.4"
+      "version": "0.11.0"
     },
     "lottie": {
-      "celesta": ">=0.10.0-alpha.4, <0.11.0",
+      "celesta": ">=0.11.0, <0.12.0",
       "registry": "https://registry.celesta.studio",
       "targets": {
         "any": {
-          "sha256": "sha256:ba363cc552ef33a0c36a611341f50c42ffe29caabeb4c2e6a982ada516c7ac62",
-          "treeHash": "sha256:2ab40144e594cb7d01f1dff01a93f1950c313820b731f02f95f05c578611e4d4"
+          "sha256": "sha256:e9f6430fe8e7064d01f1394364658d68f8246ffabecefb0093adbd3aaf545431",
+          "treeHash": "sha256:a71b02a0a45c6b4ec467a8a22e3484d123a6528ab1c7d3239bb526913538d183"
         }
       },
-      "version": "0.10.0-alpha.4"
+      "version": "0.11.0"
+    },
+    "score": {
+      "celesta": ">=0.11.0, <0.12.0",
+      "registry": "https://registry.celesta.studio",
+      "targets": {
+        "any": {
+          "sha256": "sha256:dd9124f65b882cded5d82486ea1841c015a01fa2d5410bcc6faf911f1502b2b5",
+          "treeHash": "sha256:0d29fe68b400cee40c60df3e058a9fea33d2df3e8271622adf003812a144c377"
+        }
+      },
+      "version": "0.11.0"
     }
   },
   "targets": [
