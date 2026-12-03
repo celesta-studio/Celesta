@@ -1346,6 +1346,33 @@ impl InstalledPlugins {
             let reason = unused_reason(&kept, id, &locked.version, folder.as_deref());
             unsatisfied.push((id.clone(), locked.version.to_string(), reason));
         }
+        // The same for a plugin locked from a project folder that discovery
+        // dropped (an advisory stops it, or it would replace a bundled media
+        // plugin). One waiting for approval stays out, as any project
+        // plugin does: its import fails with that error.
+        for (id, local) in lock.iter().flat_map(|lock| &lock.local) {
+            let waiting = kept.iter().any(|error| {
+                matches!(error, DiscoveryError::WaitsForApproval { id: named, .. } if named == id)
+            });
+            if waiting
+                || has(id, &[PluginSource::Project, PluginSource::Explicit])
+                || unsatisfied.iter().any(|(named, ..)| named == id)
+            {
+                continue;
+            }
+            let turned_off = disabled
+                .iter()
+                .any(|entry| entry.manifest.id == *id && entry.source == PluginSource::Project);
+            if turned_off {
+                kept.push(DiscoveryError::LockTurnedOff {
+                    id: id.clone(),
+                    version: local.version.to_string(),
+                });
+                continue;
+            }
+            let reason = unused_reason(&kept, id, &local.version, local.directory(root).as_deref());
+            unsatisfied.push((id.clone(), local.version.to_string(), reason));
+        }
         if !unsatisfied.is_empty() {
             return Err(LockProblem::Unsatisfied {
                 plugins: unsatisfied,
@@ -2612,6 +2639,39 @@ pub(crate) mod tests {
             .find(|entry| entry.manifest.id == LOCKED_ID)
             .unwrap_or_else(|| panic!("{errors:?}"));
         assert_eq!(entry.source, PluginSource::Explicit);
+    }
+
+    #[test]
+    fn a_blocked_local_plugin_stops_discovery() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut registry = local_project(folder.path(), Some("1.0.0"));
+        let advisories = serde_json::json!({
+            "format": 1, "generated": "2026-11-10T00:00:00Z",
+            "advisories": [{
+                "id": "CEL-2026-0001", "plugin": LOCKED_ID, "versions": ">=1.0.0, <1.0.1",
+                "title": "Reads files outside the project", "description": "Details.",
+                "published": "2026-11-01T00:00:00Z",
+            }],
+        });
+        registry.advisories = Some(AdvisoryList::parse(advisories.to_string().as_bytes()).unwrap());
+        let root = registry.project.as_ref().unwrap().root.clone();
+        assert_eq!(
+            InstalledPlugins::find_for_project_with(
+                &root,
+                &[],
+                &[LOCKED_ID.to_owned()],
+                &UserSettings::default(),
+                registry,
+            )
+            .err(),
+            Some(LockProblem::Unsatisfied {
+                plugins: vec![(
+                    LOCKED_ID.to_owned(),
+                    "1.0.0".to_owned(),
+                    "it is blocked by advisory CEL-2026-0001".to_owned()
+                )]
+            })
+        );
     }
 
     /// Settings with [`LOCKED_ID`] 0.9.0 installed globally in `folder`'s

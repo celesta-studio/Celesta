@@ -12,7 +12,7 @@ use std::path::{Component, Path};
 use celesta_plugin_host::{
     LocalPlugin, LockError, LockProblem, LockedArtifact, Lockfile, PluginEntry, PluginSource,
     ProjectConfigError, RegistryPlugin, SearchPath, SettingsError, UserSettings, check_lock,
-    discover_in, is_build, project_dependencies, project_plugin_paths,
+    discover_in, existing_project_plugin_paths, is_build, project_dependencies,
 };
 use celesta_registry_format::{AdvisoryList, Artifact, Hash, Index, Target};
 use semver::{Version, VersionReq};
@@ -164,10 +164,31 @@ pub fn local_dependencies(
     Ok(local)
 }
 
+/// Whether `lock` already pins every dependency of the project in `root`
+/// that its own folders satisfy now, at the folder and version they hold.
+/// A plugin rebuilt there at another version within its requirement, or
+/// one built there for a dependency the registry satisfied, is not locked
+/// yet: discovery would refuse it until the lock is written again. A
+/// folder not built yet changes nothing here; discovery reports it.
+pub fn local_lock_is_current(
+    root: &Path,
+    lock: &Lockfile,
+    dependencies: &BTreeMap<String, VersionReq>,
+) -> Result<bool, ProjectError> {
+    Ok(local_dependencies(root, dependencies)?
+        .iter()
+        .all(|(id, found)| {
+            lock.local
+                .get(id)
+                .is_some_and(|locked| locked.path == found.path && locked.version == found.version)
+        }))
+}
+
 /// The plugins in the project's own folders, one for each id, as discovery
-/// finds them there.
+/// finds them there. A folder not made yet (unbuilt output in a fresh
+/// checkout) holds none, so it does not stop the registry's dependencies.
 fn project_plugins(root: &Path) -> Result<Vec<PluginEntry>, ProjectError> {
-    let folders: Vec<SearchPath> = project_plugin_paths(root)?
+    let folders: Vec<SearchPath> = existing_project_plugin_paths(root)?
         .into_iter()
         .map(|path| SearchPath {
             path,
@@ -177,8 +198,8 @@ fn project_plugins(root: &Path) -> Result<Vec<PluginEntry>, ProjectError> {
     Ok(discover_in(&folders).0)
 }
 
-/// `directory` relative to `root`, its parts joined by `/`; `None` when it
-/// is not under `root` or a part is not text.
+/// `directory` relative to `root`, its parts joined by `/` (`.` for the root
+/// itself); `None` when it is not under `root` or a part is not text.
 fn relative_path(root: &Path, directory: &Path) -> Option<String> {
     let parts = directory
         .strip_prefix(root)
@@ -189,7 +210,11 @@ fn relative_path(root: &Path, directory: &Path) -> Option<String> {
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
-    (!parts.is_empty()).then(|| parts.join("/"))
+    Some(if parts.is_empty() {
+        ".".to_owned()
+    } else {
+        parts.join("/")
+    })
 }
 
 /// Why the project's folders do not satisfy `id` at `requirement`, for a

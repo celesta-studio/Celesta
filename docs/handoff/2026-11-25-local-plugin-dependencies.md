@@ -123,6 +123,42 @@ Not checked: the desktop app's GUI, `examples/delta` itself (its lock was
 written by hand in the format above; its plugins were not built), the
 first-party plugins' workspace, and Linux and Windows.
 
+## Review fixes (2026-12-03)
+
+Devin's review of celesta-studio/Celesta#936 found five problems, fixed here:
+
+- `celesta plugin add` indexed `lock.plugins[id]` for its message and
+  panicked after saving when a project folder took the id. It now prints
+  `locked 0.1.0 from plugins/flag` for such an id (`added_lock`).
+- `celesta plugin install` took a lock as satisfied when a project folder's
+  plugin had been rebuilt at another version within its requirement, so the
+  export kept asking for an install. `install` now writes the lock again
+  unless `local_lock_is_current` (each plugin the folders satisfy is locked
+  at that folder and version). A folder that is not built does not count:
+  discovery reports it.
+- Locking read `plugins.paths` with `project_plugin_paths`, which refuses a
+  folder that does not exist, so a fresh checkout without the build could
+  not install even its registry dependencies.
+  `existing_project_plugin_paths` skips folders that do not exist; an
+  entry outside the project is still refused.
+- `relative_path` gave `None` for a plugin at the project root itself
+  (`plugins.paths: ["."]`), so it was never locked locally. It is `.` now.
+- `find_for_project_with` stopped only for registry entries that discovery
+  dropped quietly. A local entry dropped the same way (an advisory, or a
+  project plugin that would replace a bundled media plugin) let another
+  copy run. Such an entry is now `LockProblem::Unsatisfied` with the
+  reason, unless it waits for approval (its import fails as before), an
+  explicit folder supplies the id, or the user turned it off
+  (`LockTurnedOff`).
+
+Tests: `an_added_dependency_names_where_it_is_locked_from` (cli),
+`a_project_folder_not_built_yet_leaves_the_registry_dependencies_alone`,
+`a_plugin_at_the_project_root_is_locked_as_the_root`,
+`a_local_plugin_rebuilt_within_its_requirement_needs_the_lock_written_again`
+(registry-client), `a_blocked_local_plugin_stops_discovery`, and the
+missing-folder cases in `plugin_paths_stay_inside_the_project`
+(plugin-host).
+
 ## Known gaps
 
 - `celesta plugin add <id>` still asks the registry first, so a project

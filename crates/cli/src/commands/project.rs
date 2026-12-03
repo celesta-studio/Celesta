@@ -9,8 +9,8 @@ use std::process::ExitCode;
 use celesta_plugin_host::{LOCK_FILE, Lockfile, check_lock, project_dependencies};
 use celesta_registry_client::{
     EditError, ProjectError, ResolveInput, ResolveWarning, Update,
-    add_dependency as add_to_project, check_pin, install_locked, lock_project,
-    remove_dependency as remove_from_project, resolve,
+    add_dependency as add_to_project, check_pin, install_locked, local_lock_is_current,
+    lock_project, remove_dependency as remove_from_project, resolve,
 };
 use celesta_registry_format::{AdvisoryList, Index};
 use semver::{Version, VersionReq};
@@ -76,11 +76,22 @@ fn add_dependency(
     report::resolve_warnings(&outcome.warnings);
     println!(
         "added {id} {requirement}, locked {}",
-        outcome.lock.plugins[id].version
+        added_lock(&outcome.lock, id)
     );
     print_installed(&outcome.installed);
     warn_record_error(outcome.record_error.as_deref());
     Ok(())
+}
+
+/// What the lock pins `id` at after adding it: a version from the registry,
+/// or one from a project folder, which a local plugin of the same id that
+/// meets the requirement takes over the registry's.
+fn added_lock(lock: &Lockfile, id: &str) -> String {
+    match (lock.plugins.get(id), lock.local.get(id)) {
+        (Some(locked), _) => locked.version.to_string(),
+        (None, Some(local)) => format!("{} from {}", local.version, local.path),
+        (None, None) => "nothing".to_owned(),
+    }
 }
 
 /// The failure for `error`, warning first about each file that could not
@@ -183,9 +194,12 @@ fn install_project(
 ) -> Result<ExitCode, ProjectError> {
     let lock = Lockfile::load(root)?;
     let checks_out = match &lock {
+        // A project folder's plugin rebuilt at another version needs the
+        // lock written again, though its version is within its requirement.
         Some(lock) => {
             let project = project_dependencies(root)?;
             check_lock(Some(lock), &project, &session.celesta).is_ok()
+                && local_lock_is_current(root, lock, &project.dependencies)?
         }
         None => false,
     };
@@ -463,6 +477,21 @@ mod tests {
             ["locked flag 0.2.0 from plugins/flag"]
         );
         assert_eq!(changes(Some(&next), &lock(&[])), ["unlocked flag 0.2.0"]);
+    }
+
+    #[test]
+    fn an_added_dependency_names_where_it_is_locked_from() {
+        let mut locked = lock(&[("acme.a", "1.0.0")]);
+        locked.local.insert(
+            "flag".to_owned(),
+            celesta_plugin_host::LocalPlugin {
+                path: "plugins/flag".to_owned(),
+                version: Version::new(0, 1, 0),
+                other: Default::default(),
+            },
+        );
+        assert_eq!(added_lock(&locked, "acme.a"), "1.0.0");
+        assert_eq!(added_lock(&locked, "flag"), "0.1.0 from plugins/flag");
     }
 
     #[test]

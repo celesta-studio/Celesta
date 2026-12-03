@@ -97,7 +97,10 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
   without `--plugin-dir` and run it once allowed (the app's Plugins tab,
   or `--allow-plugin <id>`). A dependency neither the registry nor a
   project folder has fails with `<id> is not in the registry, and …`,
-  naming what the folders hold.
+  naming what the folders hold. After the plugin is rebuilt at another
+  version, `celesta plugin install` locks the new one; a folder that does
+  not exist yet (unbuilt) holds nothing and does not stop the registry's
+  dependencies from installing.
 - The `celesta` command manages them: `Celesta-cli` beside
   `Celesta-export` in the packages (`Celesta-cli.exe` on Windows),
   `celesta` in the Linux image, `cargo run -p celesta-cli --` in a source

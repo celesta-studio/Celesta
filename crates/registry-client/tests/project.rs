@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 
 use celesta_plugin_host::{
     CELESTA_VERSION, LOCK_FILE, LockProblem, Lockfile, PROJECT_CONFIG, UserSettings,
+    project_dependencies,
 };
 use celesta_registry_client::{
     ClientError, Environment, PROJECTS_FILE, ProjectError, Registry, Store, Transport,
-    TransportError, Update, install_global, install_locked, lock_project,
+    TransportError, Update, install_global, install_locked, local_lock_is_current, lock_project,
 };
 use celesta_registry_format::{Hash, Target, tree_hash};
 use common::{BASE, TestRegistry, at, plugin_files, tree_of, write_files};
@@ -618,4 +619,65 @@ fn a_dependency_neither_has_names_what_the_project_folder_holds() {
         error.to_string(),
         "flag is not in the registry, and no plugin folder of the project (plugins.paths) holds it"
     );
+}
+
+#[test]
+fn a_project_folder_not_built_yet_leaves_the_registry_dependencies_alone() {
+    let registry = TestRegistry::new();
+    registry.publish(ID, "1.0.0", &RELEASE);
+    let root = project_with_local(&[(ID, "1")], &[]);
+    // A fresh checkout: plugins.paths names build output that is not there.
+    fs::remove_dir(root.path().join("plugins")).unwrap();
+    let machine = Machine::new(&registry);
+    let outcome = lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    assert_eq!(outcome.installed, [(ID.to_owned(), v("1.0.0"))]);
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert!(lock.local.is_empty());
+}
+
+#[test]
+fn a_plugin_at_the_project_root_is_locked_as_the_root() {
+    let registry = TestRegistry::new();
+    let root = TempDir::new().unwrap();
+    write_files(root.path(), &plugin_files("flag", "0.1.0", MAC));
+    fs::write(
+        root.path().join(PROJECT_CONFIG),
+        serde_json::to_vec(&json!({
+            "plugins": { "dependencies": { "flag": "0.1" }, "paths": ["."] }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let machine = Machine::offline(&registry);
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert_eq!(lock.local["flag"].path, ".");
+    assert_eq!(
+        lock.local["flag"].directory(root.path()),
+        Some(root.path().to_path_buf())
+    );
+}
+
+#[test]
+fn a_local_plugin_rebuilt_within_its_requirement_needs_the_lock_written_again() {
+    let registry = TestRegistry::new();
+    let root = project_with_local(&[("flag", "0.1")], &[("flag", "0.1.0")]);
+    let machine = Machine::offline(&registry);
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    let dependencies = project_dependencies(root.path()).unwrap().dependencies;
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert!(local_lock_is_current(root.path(), &lock, &dependencies).unwrap());
+
+    let folder = root.path().join("plugins").join("flag");
+    fs::remove_dir_all(&folder).unwrap();
+    write_files(&folder, &plugin_files("flag", "0.1.1", MAC));
+    assert!(!local_lock_is_current(root.path(), &lock, &dependencies).unwrap());
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert_eq!(lock.local["flag"].version, v("0.1.1"));
+    assert!(local_lock_is_current(root.path(), &lock, &dependencies).unwrap());
+
+    // A folder not built yet is discovery's to report, not a reason to lock.
+    fs::remove_dir_all(&folder).unwrap();
+    assert!(local_lock_is_current(root.path(), &lock, &dependencies).unwrap());
 }
