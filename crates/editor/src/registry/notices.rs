@@ -393,6 +393,7 @@ mod tests {
 
     fn lock(plugins: &[(&str, &str)]) -> Lockfile {
         Lockfile {
+            local: Default::default(),
             celesta: version(celesta_plugin_host::CELESTA_VERSION),
             plugins: plugins
                 .iter()

@@ -12,7 +12,7 @@ use celesta_registry_format::Index;
 use crate::config::{ConfigError, ProjectConfig, restore_config, restore_file};
 use crate::error::ClientError;
 use crate::offer::{NoOffer, OfferInput, OfferScope, offered_requirement, offered_version};
-use crate::project::{Environment, LockOutcome, ProjectError, lock_project};
+use crate::project::{Environment, LockOutcome, ProjectError, lock_project, locked_local};
 use crate::resolve::{ResolveError, ResolveInput, Update, resolve};
 
 /// Why a project could not be edited.
@@ -149,9 +149,10 @@ pub fn remove_dependency(root: &Path, id: &str) -> Result<(), EditError> {
         return Err(not_a_dependency());
     }
     let mut lock = Lockfile::load(root).map_err(ProjectError::from)?;
-    let lock_changed = lock
-        .as_mut()
-        .is_some_and(|lock| lock.plugins.remove(id).is_some());
+    let lock_changed = lock.as_mut().is_some_and(|lock| {
+        let registered = lock.plugins.remove(id).is_some();
+        lock.local.remove(id).is_some() || registered
+    });
 
     project.save(root)?;
     if let Some(lock) = lock.filter(|_| lock_changed)
@@ -184,12 +185,19 @@ pub fn plan_update(
     let targets = project.project_targets();
     let advisories = env.registry.cached_advisories()?;
     let written = ProjectConfig::load(root)?.map(|(config, _)| config);
+    // A project folder's plugin is updated by building it, not here, even
+    // before that folder is built.
+    let previous = Lockfile::load(root).map_err(ProjectError::from)?;
+    let local = locked_local(root, previous.as_ref(), &project.dependencies)?;
     let mut rewrites = Vec::new();
     for id in ids {
         let requirement = project
             .dependencies
             .get(id)
             .ok_or_else(|| EditError::NotADependency { id: id.clone() })?;
+        if local.contains_key(id) {
+            continue;
+        }
         let index = env.registry.index(id, env.now)?;
         let dependencies = BTreeMap::from([(id.clone(), requirement.clone())]);
         let indexes = BTreeMap::from([(id.clone(), index)]);

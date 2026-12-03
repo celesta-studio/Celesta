@@ -9,8 +9,8 @@ use std::process::ExitCode;
 use celesta_plugin_host::{LOCK_FILE, Lockfile, check_lock, project_dependencies};
 use celesta_registry_client::{
     EditError, ProjectError, ResolveInput, ResolveWarning, Update,
-    add_dependency as add_to_project, check_pin, install_locked, lock_project,
-    remove_dependency as remove_from_project, resolve,
+    add_dependency as add_to_project, check_pin, install_locked, local_lock_is_current,
+    lock_project, remove_dependency as remove_from_project, resolve,
 };
 use celesta_registry_format::{AdvisoryList, Index};
 use semver::{Version, VersionReq};
@@ -76,11 +76,22 @@ fn add_dependency(
     report::resolve_warnings(&outcome.warnings);
     println!(
         "added {id} {requirement}, locked {}",
-        outcome.lock.plugins[id].version
+        added_lock(&outcome.lock, id)
     );
     print_installed(&outcome.installed);
     warn_record_error(outcome.record_error.as_deref());
     Ok(())
+}
+
+/// What the lock pins `id` at after adding it: a version from the registry,
+/// or one from a project folder, which a local plugin of the same id that
+/// meets the requirement takes over the registry's.
+fn added_lock(lock: &Lockfile, id: &str) -> String {
+    match (lock.plugins.get(id), lock.local.get(id)) {
+        (Some(locked), _) => locked.version.to_string(),
+        (None, Some(local)) => format!("{} from {}", local.version, local.path),
+        (None, None) => "nothing".to_owned(),
+    }
 }
 
 /// The failure for `error`, warning first about each file that could not
@@ -183,9 +194,12 @@ fn install_project(
 ) -> Result<ExitCode, ProjectError> {
     let lock = Lockfile::load(root)?;
     let checks_out = match &lock {
+        // A project folder's plugin rebuilt at another version needs the
+        // lock written again, though its version is within its requirement.
         Some(lock) => {
             let project = project_dependencies(root)?;
             check_lock(Some(lock), &project, &session.celesta).is_ok()
+                && local_lock_is_current(root, lock, &project.dependencies)?
         }
         None => false,
     };
@@ -357,22 +371,44 @@ fn update_project(session: &Session, root: &Path, update: &Update) -> Result<(),
 }
 
 /// What moved from `previous` to `lock`: `{id} {old} -> {new}` for each
-/// version that changed, `locked {id} {new}` for each id newly locked, and
+/// version that changed, `locked {id} {new}` for each id newly locked
+/// (with ` from {path}` for one locked from a project folder), and
 /// `unlocked {id} {old}` for each id no longer locked.
 fn changes(previous: Option<&Lockfile>, lock: &Lockfile) -> Vec<String> {
-    let before = |id: &str| previous.and_then(|previous| previous.plugins.get(id));
+    let before = |id: &str| previous.and_then(|previous| previous.version(id));
+    let registered = lock
+        .plugins
+        .iter()
+        .map(|(id, locked)| (id, &locked.version, None));
+    let local = lock
+        .local
+        .iter()
+        .map(|(id, local)| (id, &local.version, Some(&local.path)));
+    let mut now: Vec<_> = registered.chain(local).collect();
+    now.sort_by_key(|(id, ..)| *id);
     let mut changes = Vec::new();
-    for (id, locked) in &lock.plugins {
-        let new = &locked.version;
+    for (id, new, path) in now {
+        let from = path.map(|path| format!(" from {path}")).unwrap_or_default();
         match before(id) {
-            Some(old) if old.version == *new => {}
-            Some(old) => changes.push(format!("{id} {} -> {new}", old.version)),
-            None => changes.push(format!("locked {id} {new}")),
+            Some(old) if old == new => {}
+            Some(old) => changes.push(format!("{id} {old} -> {new}{from}")),
+            None => changes.push(format!("locked {id} {new}{from}")),
         }
     }
-    for (id, old) in previous.iter().flat_map(|previous| &previous.plugins) {
-        if !lock.plugins.contains_key(id) {
-            changes.push(format!("unlocked {id} {}", old.version));
+    let previously = previous.into_iter().flat_map(|previous| {
+        let registered = previous
+            .plugins
+            .iter()
+            .map(|(id, locked)| (id, &locked.version));
+        let local = previous
+            .local
+            .iter()
+            .map(|(id, local)| (id, &local.version));
+        registered.chain(local)
+    });
+    for (id, old) in previously {
+        if !lock.contains(id) {
+            changes.push(format!("unlocked {id} {old}"));
         }
     }
     changes
@@ -400,6 +436,7 @@ mod tests {
 
     fn lock(plugins: &[(&str, &str)]) -> Lockfile {
         Lockfile {
+            local: Default::default(),
             celesta: Version::new(0, 9, 0),
             plugins: plugins
                 .iter()
@@ -417,6 +454,44 @@ mod tests {
             targets: Vec::new(),
             other: Default::default(),
         }
+    }
+
+    #[test]
+    fn changes_name_where_a_local_entry_is_locked_from() {
+        let previous = lock(&[("flag", "0.1.0")]);
+        let mut next = lock(&[]);
+        next.local.insert(
+            "flag".to_owned(),
+            celesta_plugin_host::LocalPlugin {
+                path: "plugins/flag".to_owned(),
+                version: Version::new(0, 2, 0),
+                other: Default::default(),
+            },
+        );
+        assert_eq!(
+            changes(Some(&previous), &next),
+            ["flag 0.1.0 -> 0.2.0 from plugins/flag"]
+        );
+        assert_eq!(
+            changes(None, &next),
+            ["locked flag 0.2.0 from plugins/flag"]
+        );
+        assert_eq!(changes(Some(&next), &lock(&[])), ["unlocked flag 0.2.0"]);
+    }
+
+    #[test]
+    fn an_added_dependency_names_where_it_is_locked_from() {
+        let mut locked = lock(&[("acme.a", "1.0.0")]);
+        locked.local.insert(
+            "flag".to_owned(),
+            celesta_plugin_host::LocalPlugin {
+                path: "plugins/flag".to_owned(),
+                version: Version::new(0, 1, 0),
+                other: Default::default(),
+            },
+        );
+        assert_eq!(added_lock(&locked, "acme.a"), "1.0.0");
+        assert_eq!(added_lock(&locked, "flag"), "0.1.0 from plugins/flag");
     }
 
     #[test]

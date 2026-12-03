@@ -746,6 +746,7 @@ mod tests {
         FoundPlugins {
             project: Some(PathBuf::from("/projects/demo")),
             lock: Some(Lockfile {
+                local: Default::default(),
                 celesta: version("0.10.0-alpha.3"),
                 plugins: plugins
                     .into_iter()

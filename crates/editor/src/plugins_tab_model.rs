@@ -932,6 +932,7 @@ mod tests {
 
     fn lockfile(plugins: Vec<(&str, LockedPlugin)>) -> Lockfile {
         Lockfile {
+            local: Default::default(),
             celesta: version(LOCKED_WITH),
             plugins: plugins
                 .into_iter()

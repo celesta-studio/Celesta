@@ -166,6 +166,7 @@ fn locked(version: &str, celesta: &str) -> LockedPlugin {
 
 fn lock(celesta: &str, plugins: Vec<(&str, LockedPlugin)>) -> Lockfile {
     Lockfile {
+        local: Default::default(),
         celesta: v(celesta),
         targets: project(),
         plugins: plugins

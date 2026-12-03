@@ -226,6 +226,7 @@ mod tests {
     fn project_locking(plugins: &[(&str, &str)]) -> TempDir {
         let root = TempDir::new().unwrap();
         let lock = Lockfile {
+            local: Default::default(),
             celesta: v("0.9.0"),
             plugins: plugins
                 .iter()
