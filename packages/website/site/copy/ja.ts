@@ -51,10 +51,10 @@ export const ja: Copy = {
     '03Export': '03 書き出す',
     videoGifAndStillsFrom: (s0: Slot) => h(Fragment, null, '動画も、静止画も。', s0('MP4、透過 MOV / WebM、GIF、静止画に対応。アプリや CLI、ブラウザから書き出せます。')),
     '04Extend': '04 拡張',
-    pluginsAndMcpOpenSource: (s0: Slot) => h(Fragment, null, 'プラグインと MCP。', s0('Rust 製のオープンソースエンジン。プラグインや CLI・MCP サーバーで表現と作業を広げられます。')),
+    pluginsAndMcpOpenSource: (s0: Slot) => h(Fragment, null, 'プラグインと MCP。', s0('Rust 製のオープンソースエンジン。プラグインや CLI・MCP サーバで表現と作業を広げられます。')),
     whyCelesta: 'Celesta の特長',
     everyFrameIsAFunctionCall: (s0: Slot, s1: Slot) => h(Fragment, null, 'どの瞬間も、', s0(), s1('コードで描く。')),
-    givesYouANumberPositionOpacityAnd: (s0: Slot) => h(Fragment, null, s0(), ' で現在のフレーム番号を取得し、その値をもとに位置や透明度、テキストを変えられます。各フレームを個別に描画できるので、好きな位置でのプレビューも、動画の書き出しも同じコードで行えます。'),
+    givesYouANumberPositionOpacityAnd: (s0: Slot) => h(Fragment, null, s0(), ' で現在のフレーム番号を取得し、その値をもとに位置や不透明度、テキストを変えられます。各フレームを個別に描画できるので、好きな位置でのプレビューも、動画の書き出しも同じコードで行えます。'),
     yournextidea: (s0: Slot, s1: Slot, s2: Slot) => s0(h(Fragment, null, s1('<'), 'YourNextIdea ', s2('/>'))),
     '01Compose': '01 — シーンを作る',
     componentsAndHooks: '部品を組み合わせて、シーンに。',
@@ -154,7 +154,7 @@ export const ja: Copy = {
     desktop: 'アプリで実行',
     run: '実行・編集',
     editTitle: '自分の作品にしてみよう。',
-    editHint: 'ファイルを選んで、1行変えてみよう。',
+    editHint: 'ファイルを選んで、1 行変えてみよう。',
     sourceFile: 'ソースファイル',
     reset: 'サンプルをリセット',
     editionNote: 'ブラウザ版には生成音源を含みません。どのソースファイルも編集でき、変更は自動で再コンパイルされます。変更を残すには、編集したファイルをそれぞれダウンロードしてください。',
@@ -167,7 +167,7 @@ export const ja: Copy = {
         description: '動くタイポグラフィ、手続き的なフィールド、コードから生まれるタイトルシーケンス。',
       },
       'apex': {
-        description: '投影した立体図形、軌道を描くリング、拍に合わせて動く1分間の作品。',
+        description: '投影した立体図形、軌道を描くリング、拍に合わせて動く 1 分間の作品。',
       },
       'afterimage': {
         description: '紙、インク、赤、ねじれたリボンによる視覚的な実験。',
@@ -176,7 +176,7 @@ export const ja: Copy = {
         description: 'フレームカウンターから生成的な図形へと展開するモーショングラフィック。',
       },
       'spectra': {
-        description: '粒子、グラデーション、パス、タイポグラフィ、コードのハイライトを60 FPSで描画。',
+        description: '粒子、グラデーション、パス、タイポグラフィ、コードのハイライトを 60 FPS で描画。',
       },
       '36-days': {
         description: 'Celesta 自身の Git 履歴から作ったデータ映像。',
@@ -186,12 +186,12 @@ export const ja: Copy = {
         limitation: 'PSD の描画と、ローカルで用意した音声が必要です。オリジナルの作品をアプリで開いてください。',
       },
       'feature-tour': {
-        description: 'React、モーション、レイアウト、タイポグラフィ、音声を紹介する9つのチャプター。',
+        description: 'React、モーション、レイアウト、タイポグラフィ、音声を紹介する 9 つのチャプター。',
         limitation: 'PSD の描画、ローカルで用意した音声、音量アニメーションが必要です。オリジナルの作品をアプリで開いてください。',
       },
       'versus': {
-        description: '1つのシーンを3つのエンジンで描画し、記録済みのベンチマーク結果を比較。',
-        limitation: '生成済みのベンチマーク動画3本が必要です。ベンチマークを実行してから、オリジナルの作品をアプリで開いてください。',
+        description: '1 つのシーンを 3 つのエンジンで描画し、記録済みのベンチマーク結果を比較。',
+        limitation: '生成済みのベンチマーク動画 3 本が必要です。ベンチマークを実行してから、オリジナルの作品をアプリで開いてください。',
       },
     },
   },

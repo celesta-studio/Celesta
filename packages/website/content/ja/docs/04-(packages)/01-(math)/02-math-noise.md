@@ -1,4 +1,4 @@
-ノイズは滑らかな乱数です。近い入力は近い出力になるので、跳ねずに揺れます。漂い、手持ちの揺れ、浮かぶ粒子、有機的な質感に使えます。[`@celesta.studio/math`](/ja/docs/math/) のほかの関数と同じく、シードと座標が同じなら毎回同じ値です。
+ノイズは滑らかな乱数です。近い入力は近い出力になるため、跳ねずに連続的に変化します。漂い、揺れ、手持ちカメラ風のブレ、浮かぶ粒子、有機的な質感に使えます。[`@celesta.studio/math`](/ja/docs/math/) のほかの関数と同じく決定論的で、シードと座標が同じなら毎回同じ値を返します。
 
 ## 時間に沿った 1D ノイズ
 
@@ -25,13 +25,13 @@ function Floating({ children }: { children: React.ReactNode }) {
 
 > [!NOTE]
 > **カメラの揺れ**
-> [`Camera`](/ja/docs/text-camera-lines/) の `shake` は手持ち風の揺れ向けです。カメラ以外を揺らしたり、自分で揺れを整形する場合は `noise` を直接使います。
+> [`Camera`](/ja/docs/text-camera-lines/) の `shake` は手持ち風の揺れ向けです。カメラ以外を揺らしたり、揺れ方を自分で調整したりしたい場合は `noise` を直接使います。
 
 ## 2D と 3D のノイズ
 
-`noise2D(seed, x, y)` は平面上の滑らかな場を取得します。`x / 200` のように座標を縮めると模様が伸びます。除数が小さいほど細かく変化します。`noise3D(seed, x, y, z)` の 3 つ目の座標を時間として使うと、場を滑らかに動かせます。
+`noise2D(seed, x, y)` は平面上の滑らかなフィールドをサンプリングします。`x / 200` のように座標を縮めると模様が伸び、除数が小さいほど細かく変化するフィールドになります。`noise3D(seed, x, y, z)` は 3 つ目の座標を追加し、時間として使うことでフィールドを滑らかにアニメーションできます。
 
-```tsx title="呼吸する点の場"
+```tsx title="呼吸するように動く点のフィールド"
 import { noise3D } from '@celesta.studio/math';
 
 function Field() {
@@ -39,7 +39,7 @@ function Field() {
   const dots = [];
   for (let row = 0; row < 12; row++) {
     for (let col = 0; col < 20; col++) {
-      // Two coordinates for position, the third for time.
+      // 最初の 2 座標は位置、3 つ目は時間
       const n = noise3D('field', col / 6, row / 6, frame / 60);
       const size = 28 + n * 20;
       dots.push(<Rect key={`${row}-${col}`} x={140 + col * 82} y={100 + row * 80}
@@ -51,7 +51,7 @@ function Field() {
 }
 ```
 
-結果はすべて `[-1, 1]` です。サイズや透明度などに変えるには、[`remap`](/ja/docs/math-shaping/) または上の計算を使います。`0.5 + n * 0.5` は `[0, 1]` に変換します。
+結果はすべて `[-1, 1]` の範囲です。サイズや不透明度などに変換するには、[`remap`](/ja/docs/math-shaping/) または上の計算を使います。`0.5 + n * 0.5` は `[0, 1]` に変換します。
 
 ## ノイズを重ねる（fbm）
 
@@ -61,9 +61,9 @@ function Field() {
 
 | API | 用途 |
 | --- | --- |
-| `octaves` | 重ねる層数。1 以上の整数で、既定は `4`。増やすと細部が増え、呼び出しの負荷も少し増えます。 |
-| `lacunarity` | 次の層の細かさ。既定の `2` は周波数を 2 倍にします。 |
-| `gain` | 次の層の弱さ。0 以上の有限数で、既定は `0.5`。小さいほど滑らか、大きいほど粗くなります。 |
+| `octaves` | 重ねる層数を指定します。1 以上の整数で、既定値は `4` です。増やすと細部が増えますが、呼び出しあたりの負荷も少し増えます。 |
+| `lacunarity` | 前の層に対する細かさの倍率です。既定値の `2` では各層で周波数が 2 倍になります。 |
+| `gain` | 各層の振幅の倍率（前の層に対する強さ）です。0 以上の有限数で、既定値は `0.5` です。小さいほど滑らかに、大きいほど粗くなります。 |
 
 ```tsx title="凹凸のある地平線"
 import { fbm } from '@celesta.studio/math';
@@ -85,7 +85,7 @@ const points: [number, number][] = Array.from({ length: 97 }, (_, i) => [
 ```tsx title="ループする揺れ"
 import { loopNoise } from '@celesta.studio/math';
 
-const LOOP = 384; // the composition's durationInFrames
+const LOOP = 384; // コンポジションの durationInFrames
 
 function Sway({ children }: { children: React.ReactNode }) {
   const frame = useCurrentFrame();
@@ -93,7 +93,7 @@ function Sway({ children }: { children: React.ReactNode }) {
 }
 ```
 
-## どれを使う？
+## 使い分け
 
 **ノイズ関数の選び方**
 

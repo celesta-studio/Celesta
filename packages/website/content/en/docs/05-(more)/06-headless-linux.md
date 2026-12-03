@@ -81,7 +81,7 @@ celesta plugin install --global ffmpeg-x264 --json
 
 > [!NOTE]
 > **MP4 on Ubuntu 22.04 with Celesta 0.10.0**
-> The registry's `ffmpeg-x264` 0.10.0 for `linux-x86_64` needs glibc 2.38 (Ubuntu 24.04 or later). On Ubuntu 22.04 it installs and `celesta plugin audit` reports no problems, but it cannot start, and an MP4 export fails with `component_unavailable` and ``GLIBC_2.38' not found``. Releases after 0.10.0 build it for glibc 2.35. Until then, build both FFmpeg plugins from the checkout as below.
+> The registry's `ffmpeg-x264` 0.10.0 for `linux-x86_64` needs glibc 2.38 (Ubuntu 24.04 or later). On Ubuntu 22.04 it installs, but it cannot start: `celesta plugin audit` reports a launch failure, and an MP4 export fails with `component_unavailable` and ``GLIBC_2.38' not found``. Releases after 0.10.0 build it for glibc 2.35. Until then, build both FFmpeg plugins from the checkout as below.
 
 This builds FFmpeg twice in the checkout, stages both plugins in `~/celesta-plugins`, and returns to the project:
 
@@ -98,7 +98,7 @@ cd ~/qs/film
 
 Celesta searches `CELESTA_PLUGIN_PATH` before the registry plugins, so these are used even with the registry's `ffmpeg-x264` installed. `--plugin-dir ~/celesta-plugins` on a single `celesta export` or `celesta doctor` works too.
 
-`celesta plugin audit` checks the installed plugins against the registry's security advisories and withdrawn versions; it does not start them. To know whether a plugin can actually run here, test the render you plan with `celesta doctor` (next step).
+`celesta plugin audit` checks the installed plugins against the registry's security advisories and withdrawn versions, and starts verified, enabled plugin executables to check that they launch. To test the full render path, including plugins from `CELESTA_PLUGIN_PATH` or `--plugin-dir`, run `celesta doctor` on the render you plan (next step).
 
 ## 6. Test the planned render
 

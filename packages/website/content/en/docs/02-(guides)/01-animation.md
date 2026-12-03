@@ -174,7 +174,7 @@ The result of a frame does not depend on which frames were drawn before it, and 
 </Trail>
 ```
 
-The newest copy is drawn at `trailOpacity` and each older one fades by the same step. A copy fades as a `Group` with that opacity does, so overlapping layers within one copy show through each other. Copies from before the enclosing `Sequence` began are not drawn. Inside a copy, `useCurrentFrame()` and the rules for video, audio, and characters are those of `MotionBlur`; the children on top are the live ones.
+The newest copy is drawn at `trailOpacity` and each older one fades by the same step. A copy fades as a `Group` with that opacity does, so overlapping layers within one copy do not show through each other. Copies from before the enclosing `Sequence` began are not drawn. Inside a copy, `useCurrentFrame()` and the rules for video, audio, and characters are those of `MotionBlur`; the children on top are the live ones.
 
 ## Ready-made entrances and exits
 
@@ -205,13 +205,3 @@ Celesta holds every frame to this while it renders, in the preview, in exports, 
 - When the composition (or a package or plugin it uses) calls one of them while rendering, Celesta warns once: `nondeterministic_render: the entry calls Math.random() …`. The app lists it with the preview’s warnings in **Problems**, and `celesta-exporter` prints it (`warnings` in `--json`).
 
 Module scope and `prepare()` run before any frame, with the real clock and `Math.random()`. Read today’s date or time a request there, and keep the result in a module variable so every frame reads the same value.
-
-## Hold a scene at one frame
-
-`<FreezeFrame frame={60}>` draws its children at root composition frame 60, even when wrapped in a Sequence. Child hooks, video, lip sync, and blinking follow that time; nested sequences still apply their own offsets. Audio inside FreezeFrame is muted.
-
-```tsx title="FreezeFrame"
-<FreezeFrame frame={60}>
-  <AnimatedTitle />
-</FreezeFrame>
-```

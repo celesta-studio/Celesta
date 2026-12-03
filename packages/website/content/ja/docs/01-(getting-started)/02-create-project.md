@@ -1,12 +1,12 @@
-React コンポジション、メディア、npm の依存関係を置くフォルダを初期化します。Celesta には、ひな形のプレビューと書き出しに必要なランタイムが含まれます。
+React コンポジション、メディア、npm の依存関係を置くフォルダを初期化します。Celesta には、ひな形シーンのプレビューと書き出しに必要なランタイムが含まれます。
 
 ## アプリから
 
-**File → Create New Project…**、ツールバーの **Create New Project…**、または macOS の `⌘ N` / Windows・Linux の `Ctrl N` を使います。プロジェクトのフォルダを選びます。選択画面で新規作成もできます。Celesta がそのフォルダを初期化し、`film.tsx` を開きます。
+**File → Create New Project…**、ツールバーの **Create New Project…** ボタン、または macOS の `⌘ N` / Windows・Linux の `Ctrl N` を使います。プロジェクトのフォルダを選びます（フォルダ選択画面で新規作成もできます）。Celesta がそのフォルダを初期化し、`film.tsx` を開きます。
 
 ## コマンドラインから
 
-PATH にある `celesta` の `init` で初期化します。ウィンドウは開かず、ディスプレイサーバーは不要です。フォルダを省略すると現在のディレクトリを初期化します。
+PATH に通った `celesta` の `init` コマンドでプロジェクトを作成できます。ウィンドウは開かず、ディスプレイサーバも不要です。フォルダを省略すると現在のディレクトリを初期化します。
 
 ```sh title="プロジェクトを初期化して開く"
 celesta init my-video
@@ -19,9 +19,9 @@ celesta export --react film.tsx output.mov
 celesta init
 ```
 
-`celesta templates` で利用可能なテンプレートを確認し、`celesta init my-video --template slideshow` のように指定できます。テンプレートを明示すると、そのテンプレートが作成するファイルを上書きしません。`--template` を省略すると、空のひな形を使い、生成される `.celesta/` 以外の既存ファイルはそのまま残します。
+`celesta templates` で利用可能なテンプレートを確認し、`celesta init my-video --template slideshow` のように指定できます。テンプレートを明示した場合、そのテンプレートが作成するファイルがすでにあると上書きを拒否します。`--template` を省略すると空のひな形を使い、生成される `.celesta/` 以外の既存ファイルはそのまま残します。
 
-デスクトップ版の実行ファイル名は `Celesta`、`Celesta-export`、`Celesta-cli` です（Windows では `.exe` 付き）。`celesta-editor`、`celesta-exporter`、`celesta` の代わりにインストール先のパスを使ってください。必要に応じて生成されたスクリプト内も変更します。デスクトップエディターの従来の `--init` と `--list-templates` も引き続き使えます。
+デスクトップ版の実行ファイル名は `Celesta`、`Celesta-export`、`Celesta-cli` です（Windows では `.exe` 付き）。`celesta-editor`、`celesta-exporter`、`celesta` の代わりにインストール先のパスを使ってください。必要に応じて生成されたスクリプト内も変更します。デスクトップエディターの従来の `--init` と `--list-templates` も引き続き使えます。統合 CLI を使う例は次のとおりです。
 
 ::::tabs[プロジェクトを初期化する OS]{default="macOS"}
 :::tab[macOS]
@@ -48,12 +48,12 @@ PowerShell を使い、`C:\path\to\Celesta` をアプリのインストール先
 
 ## 初期化で生成されるもの
 
-- `film.tsx`：1920 × 1080、30 fps、5 秒のコンポジション。背景とタイトルは `<Group>` の中にあり、エディタの Add メニューはそこへ新しいレイヤーを書き込みます。
-- `fonts/`：タイトルに使う Inter フォント（`Inter-Regular.woff2`）、そのライセンス（`OFL.txt`）、これを `Inter` ファミリーとして宣言する `inter.css`。`film.tsx` がこのスタイルシートを `<Font>` で読み込むので、別のバージョンの Inter がインストールされていてもこのファイルが使われ、フォントが入っていない Linux サーバーも含め、どのコンピューターでもタイトルは同じ見た目になります。
-- `package.json`：開発依存として TypeScript `^7.0.2` と 3 つのスクリプトを持つ非公開プロジェクト。`preview` はエディターを開き（`celesta-editor film.tsx`）、`export` は `output.mov` を書き出し（`celesta export --react --overwrite film.tsx output.mov`）、`typecheck` は `tsc` を実行します。
-- `tsconfig.json` と `.celesta/`：Celesta の同梱ランタイムに対応する設定と型宣言。
+- `film.tsx`：1920 × 1080、30 fps、5 秒間のコンポジションです。背景とタイトルは `<Group>` の中に配置されており、エディターの **Add** メニューはこのグループに新しいレイヤーを挿入します。
+- `fonts/`：タイトルに使う Inter フォント（`Inter-Regular.woff2`）、そのライセンス（`OFL.txt`）、これを `Inter` ファミリーとして宣言する `inter.css` が入っています。`film.tsx` がこのスタイルシートを `<Font>` で読み込むため、別のバージョンの Inter がインストールされていてもこのファイルが使われ、フォントが入っていない Linux サーバも含め、どのコンピューターでもタイトルは同じ見た目になります。
+- `package.json`：`"private": true` に設定されたプロジェクトマニフェストです。開発依存として TypeScript `^7.0.2` と 3 つのスクリプトを含みます。`preview` はエディターを開き（`celesta-editor film.tsx`）、`export` は `output.mov` を書き出し（`celesta export --react --overwrite film.tsx output.mov`）、`typecheck` は `tsc` を実行します。
+- `tsconfig.json` と `.celesta/`：Celesta の同梱ランタイムに対応する TypeScript 設定と型宣言です。
 - `.gitignore`：`node_modules/` と `output.mov` を除外します。生成される `.celesta/` ディレクトリは自身を除外します。
-- `celesta.config.json`：このフォルダーがプロジェクトのルートであることを示します。これがあるので、エディタはプロジェクトを信頼したことを記憶できます。[プロジェクトに同梱するプラグイン](/ja/docs/plugins/#プロジェクトに同梱するプラグイン)を書くこともできます。
+- `celesta.config.json`：このフォルダがプロジェクトのルートであることを示します。これにより、エディターはプロジェクトを信頼したことを記憶できます。[プロジェクトに同梱するプラグイン](/ja/docs/plugins/#プロジェクトに同梱するプラグイン)を記述することもできます。
 
 プレビューと書き出しはパッケージをインストールせずに動作します。プロジェクトの TypeScript コンパイラを使うには、Node.js と pnpm を別途インストールし、プロジェクトのフォルダで以下を実行します。
 
@@ -76,7 +76,7 @@ pnpm add ag-psd
 
 プレビューと書き出しでは、読み込み元のプロジェクトの `node_modules` から外部パッケージを解決します。すべての `@celesta.studio/*` パッケージと React はランタイムに含まれているため、外部プロジェクトに追加する必要はありません。
 
-Node の素材準備スクリプトも同じ依存関係を使います。`package.json` の隣に `prepare-assets.mjs` として保存し、同じフォルダに `portrait.psd` を置きます。
+Node の素材準備スクリプトも同じ依存関係を使います。以下を `package.json` と同じフォルダに `prepare-assets.mjs` として保存し、同じフォルダに `portrait.psd` を置きます。
 
 ```tsx title="prepare-assets.mjs"
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -112,6 +112,4 @@ cargo run -p celesta-exporter --release -- --react examples/versus/film.tsx outp
 
 [最初の React コンポジション](/ja/docs/react-compositions/)、[プレビュー操作](/ja/docs/preview/)、[MP4 の書き出し](/ja/docs/export/)へ進みましょう。
 
-生成される `export` スクリプトは標準プラグインで ProRes／MOV を書き出します。
-MP4 には同梱のネイティブ H.264 エンコーダーか `ffmpeg-x264` を使います。
-[書き出し](/ja/docs/export/)もご覧ください。
+生成される `export` スクリプトは標準プラグインで ProRes/MOV を書き出します。MP4 を書き出すには、インストール済みのネイティブ H.264 エンコーダーまたは `ffmpeg-x264` ダウンロード版を使用します。詳しくは[書き出し](/ja/docs/export/)をご覧ください。

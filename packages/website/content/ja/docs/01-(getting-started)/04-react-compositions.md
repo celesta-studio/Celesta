@@ -1,8 +1,8 @@
-インストールしたアプリには React ランタイムが含まれています。アプリまたは CLI で[プロジェクトを作成](/ja/docs/create-project/)すると、ひな形の `film.tsx` と TypeScript 設定を取得できます。ひな形はパッケージのインストールやビルドなしでプレビュー・書き出しできます。追加の npm 依存関係はプロジェクトのフォルダに入れてください。
+インストールしたアプリには React ランタイムが含まれています。アプリまたは CLI で[プロジェクトを作成](/ja/docs/create-project/)すると、ひな形の `film.tsx` と TypeScript 設定が用意されます。ひな形はパッケージのインストールやビルドなしでプレビュー・書き出しできます。追加の npm 依存関係はプロジェクトのフォルダにインストールしてください。
 
 ## 最初のシーンを作る
 
-自分のプロジェクトに `first-scene.tsx` を作ります。このサンプルは 1920 × 1080、30 fps のコンポジションです。タイトルが 30 フレームかけてフェードインし、そのまま 5 秒の終了まで表示されます。
+自分のプロジェクトに `first-scene.tsx` を作ります。このサンプルは 1920 × 1080、30 fps、5 秒間のコンポジションです。タイトルが 30 フレームかけてフェードインし、そのままコンポジションの終了まで表示されます。
 
 ```tsx file=examples/first-scene.tsx title="first-scene.tsx"
 ```
@@ -13,7 +13,7 @@ Celesta の **File → Open…** で `first-scene.tsx` を選び、`Space` で�
 
 ## コンポジションの構成
 
-- ファイルの **default export** は、サイズ・フレームレート・長さを持つ1つ以上のルート `<Composition>` を返します。
+- ファイルの `default export` は、サイズ・フレームレート・長さを持つ 1 つ以上のルート `<Composition>` を返します。
 - 内側は順番に描画され、後のレイヤーが前のレイヤーの上に重なります。
 - 自作コンポーネントは通常の React 関数コンポーネントです。props、`.map()`、条件分岐もいつもどおり使えます。
 - 任意の名前付きエクスポート `prepare()` は、最初のフレームの前に一度だけ実行されます。[データ・プロパティ・コンポーネント](/ja/docs/data/)をご覧ください。
@@ -35,7 +35,7 @@ export default () => <>
 </>;
 ```
 
-アプリのタイトルバーにある **Composition: landscape** で、プレビューと書き出しページの書き出し対象を切り替えます。`Celesta film.tsx --composition portrait` で特定の ID を開くこともできます。
+アプリのタイトルバーにある **Composition: landscape** で、プレビュー対象と書き出しページで出力するコンポジションを切り替えられます。`Celesta film.tsx --composition portrait` で特定の ID を指定して開くこともできます。
 
 ```sh
 Celesta-export --react film.tsx --composition portrait output.mp4 --json
@@ -48,9 +48,9 @@ node skills/celesta/scripts/inspect.mjs film.tsx --composition portrait --json
 
 React コンポジションを開き、**File → Set Up TypeScript** を選びます。Celesta がすべての `@celesta.studio/*` パッケージ、React、Node.js の対応する型宣言をローカルの `.celesta/` ディレクトリにコピーします。
 
-`.celesta/` と `tsconfig.json` は、プロジェクトのルートに置きます。ルートは、コンポジションのあるフォルダーから上にたどって最も近い、`celesta.config.json` があるフォルダーです。なければコンポジションのあるフォルダーです。上のフォルダーにある `package.json` や `tsconfig.json` は見ないので、プロジェクトの外に書き込むことはありません。`--init` や **Create New Project** で作ったプロジェクトには、コンポジションの隣に `celesta.config.json` がすでにあります。
+Celesta は `.celesta/` と `tsconfig.json` をプロジェクトのルートに配置します。ルートになるのは、コンポジションがあるフォルダから親フォルダをたどって最も近い `celesta.config.json` があるフォルダで、見つからない場合はコンポジションがあるフォルダ自身です。親フォルダにある `package.json` や `tsconfig.json` はルートとみなされないため、Celesta がプロジェクトの外に書き込むことはありません。`--init` や **Create New Project** で作ったプロジェクトには、コンポジションと同じフォルダに `celesta.config.json` があらかじめ配置されています。
 
-まだコンポジションがない新規プロジェクトや、コンポジションを `src/` などのサブフォルダーに置くプロジェクトでは、**File → Set Up TypeScript in Folder…** でプロジェクトのフォルダーを選びます。Celesta はそこに型を用意し、`celesta.config.json` がなければ空のものを置きます。これで、サブフォルダーにあるコンポジションもそのフォルダーをルートにします。このような形のプロジェクトで、以前のバージョンでプロジェクトのフォルダーに TypeScript を設定していた場合は、一度これを実行すると、その `.celesta/` がまた更新されるようになります。
+まだコンポジションがない新規プロジェクトや、コンポジションを `src/` などのサブフォルダに置くプロジェクトでは、**File → Set Up TypeScript in Folder…** でプロジェクトのフォルダを選びます。Celesta はそこに型宣言を用意し、`celesta.config.json` がなければ空のファイルを配置します。これにより、サブフォルダにあるコンポジションもそのフォルダをルートとして扱います。このような構成のプロジェクトで、以前のバージョンでプロジェクトのフォルダに TypeScript を設定していた場合は、一度この操作を実行すると、その `.celesta/` が再び更新されるようになります。
 
 `tsconfig.json` がなければ Celesta が作成します。既存の設定がある場合は、ほかの設定を残して以下の `extends` を追加します。
 
@@ -60,13 +60,13 @@ React コンポジションを開き、**File → Set Up TypeScript** を選び�
 }
 ```
 
-この設定に必要な型宣言を npm から入れる必要はありません。新しいアプリでプロジェクトを開くと `.celesta/` が更新されます。このディレクトリは Git から自身を除外します。
+この設定に必要な型宣言を npm からインストールする必要はありません。新しいアプリでプロジェクトを開くと `.celesta/` が更新されます。このディレクトリは Git から自身を除外します。
 
 ## `@celesta/*` を読み込むプロジェクト
 
-Celesta のパッケージ名は `@celesta/*` から `@celesta.studio/*`（`@celesta.studio/react` など）に変わりました。旧名を読み込むコンポジションもそのまま動きます。アプリ、CLI、ウェブエディタは `@celesta/react` を `@celesta.studio/react` として解決し、`.celesta/tsconfig.json` は両方の名前を同じ型宣言に対応づけます。旧名を読み込むファイルごとに `scenes/Intro.tsx imports @celesta/react, an old name; import @celesta.studio/react instead` のような警告が出ます。表示先は、アプリの **Problems** タブ、`Celesta-export` の出力（`--json` レポートの `warnings` を含む）、ウェブエディタのブラウザコンソールです。新しいコード、テンプレート、アプリによる編集は `@celesta.studio/*` を使います。
+Celesta のパッケージ名は `@celesta/*` から `@celesta.studio/*`（`@celesta.studio/react` など）に変わりました。旧名をインポートするコンポジションもそのまま動作します。アプリ、CLI、Web エディターは `@celesta/react` を `@celesta.studio/react` として解決し、`.celesta/tsconfig.json` は両方の名前を同じ型宣言に対応づけます。旧名をインポートするファイルごとに `scenes/Intro.tsx imports @celesta/react, an old name; import @celesta.studio/react instead` のような警告が出ます。表示先は、アプリの **Problems** タブ、`Celesta-export` の出力（`--json` レポートの `warnings` を含む）、Web エディターのブラウザコンソールです。新しいコード、テンプレート、アプリによる編集では `@celesta.studio/*` を使います。
 
-プロジェクト内のインポートをまとめて書き換えるには、Celesta スキルの移行スクリプトを実行します。書き換えたファイルと同じ場所にある `package.json` の `@celesta/*` 依存関係も改名します。
+プロジェクト内のインポートをまとめて書き換えるには、Celesta スキルの移行スクリプトを実行します。書き換えたファイルと同じフォルダにある `package.json` の `@celesta/*` 依存関係のパッケージ名も書き換えます。
 
 ```sh
 node skills/celesta/scripts/migrate-packages.mjs path/to/project --dry-run
