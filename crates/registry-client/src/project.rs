@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
 use celesta_plugin_host::{
-    LocalPlugin, LockError, LockProblem, LockedArtifact, Lockfile, PluginEntry, PluginSource,
-    ProjectConfigError, RegistryPlugin, SearchPath, SettingsError, UserSettings, check_lock,
-    discover_in, is_build, listed_project_plugin_paths, project_dependencies,
+    LocalPlugin, LockError, LockProblem, LockedArtifact, Lockfile, MANIFEST, PluginEntry,
+    PluginSource, ProjectConfigError, RegistryPlugin, SearchPath, SettingsError, UserSettings,
+    check_lock, discover_in, is_build, listed_project_plugin_paths, project_dependencies,
 };
 use celesta_registry_format::{AdvisoryList, Artifact, Hash, Index, Target};
 use semver::{Version, VersionReq};
@@ -199,12 +199,13 @@ pub(crate) fn locked_local(
 
 /// The entries of `previous`'s `local` that stay locked though their
 /// folder is not built yet, as in a fresh checkout: the folder is still
-/// under one of the project's plugin folders (`plugins.paths`) that does
-/// not exist or lacks it, and the locked version still meets the
-/// dependency's requirement. Without them, locking there would hand the id
+/// one discovery searches for the project's plugin folders
+/// (`plugins.paths`: a listed folder, or a child of one), and the locked
+/// version still meets the dependency's requirement. Without them, locking there would hand the id
 /// to a registry plugin of the same id. `found` are those the folders
 /// satisfy now, which take precedence. A folder that exists without the
-/// plugin, or one `plugins.paths` no longer lists, keeps nothing.
+/// plugin, or one discovery no longer searches (deeper than a child of a
+/// listed folder), keeps nothing.
 fn unbuilt_local(
     root: &Path,
     previous: Option<&Lockfile>,
@@ -215,12 +216,18 @@ fn unbuilt_local(
         return Ok(BTreeMap::new());
     };
     let listed = listed_project_plugin_paths(root)?;
-    let under_listed = |folder: &Path| {
-        listed.existing.iter().any(|path| folder.starts_with(path))
-            || listed
-                .missing
-                .iter()
-                .any(|(path, _)| folder.starts_with(path))
+    // Where discovery would look for it: a listed folder itself, or a
+    // child of one that is not itself a plugin (discovery reads such a
+    // folder alone, without its children).
+    let searched = |folder: &Path| {
+        listed
+            .existing
+            .iter()
+            .chain(listed.missing.iter().map(|(path, _)| path))
+            .any(|path| {
+                folder == path
+                    || (folder.parent() == Some(path.as_path()) && !path.join(MANIFEST).is_file())
+            })
     };
     Ok(previous
         .local
@@ -232,7 +239,7 @@ fn unbuilt_local(
                     .is_some_and(|requirement| requirement.matches(&locked.version))
                 && locked
                     .directory(root)
-                    .is_some_and(|folder| !folder.exists() && under_listed(&folder))
+                    .is_some_and(|folder| !folder.exists() && searched(&folder))
         })
         .map(|(id, locked)| (id.clone(), locked.clone()))
         .collect())

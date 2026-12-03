@@ -150,6 +150,12 @@ Devin's review of celesta-studio/Celesta#936 found five problems, fixed here:
   still under a `plugins.paths` entry, while its version meets the
   requirement (`unbuilt_local`). A folder that exists without the plugin,
   or one `plugins.paths` no longer lists, keeps nothing.
+- A third round found that "under a `plugins.paths` entry" reached deeper
+  than discovery, which reads a listed folder itself or its children (the
+  children only when the folder is not a plugin). An entry is now kept
+  only for such a folder, so with `plugins/legacy` dropped from
+  `["plugins", "plugins/legacy"]`, `plugins/legacy/flag` goes to the
+  registry.
 - `relative_path` gave `None` for a plugin at the project root itself
   (`plugins.paths: ["."]`), so it was never locked locally. It is `.` now.
 - `find_for_project_with` stopped only for registry entries that discovery
@@ -164,7 +170,8 @@ Tests: `an_added_dependency_names_where_it_is_locked_from` (cli),
 `a_project_folder_not_built_yet_leaves_the_registry_dependencies_alone`,
 `a_plugin_at_the_project_root_is_locked_as_the_root`,
 `a_local_plugin_rebuilt_within_its_requirement_needs_the_lock_written_again`,
-`an_update_before_the_build_keeps_a_local_entry_from_the_registry`
+`an_update_before_the_build_keeps_a_local_entry_from_the_registry`,
+`a_local_entry_discovery_no_longer_searches_goes_to_the_registry`
 (registry-client), `a_blocked_local_plugin_stops_discovery`, and the
 missing-folder cases in `plugin_paths_stay_inside_the_project`
 (plugin-host).

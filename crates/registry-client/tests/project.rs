@@ -717,3 +717,40 @@ fn an_update_before_the_build_keeps_a_local_entry_from_the_registry() {
     assert!(lock.local.is_empty());
     assert_eq!(lock.plugins["flag"].version, v("0.1.0"));
 }
+
+#[test]
+fn a_local_entry_discovery_no_longer_searches_goes_to_the_registry() {
+    let registry = TestRegistry::new();
+    registry.publish("flag", "0.1.0", &RELEASE);
+    let root = TempDir::new().unwrap();
+    let config = |paths: &[&str]| {
+        fs::write(
+            root.path().join(PROJECT_CONFIG),
+            serde_json::to_vec(&json!({
+                "plugins": { "dependencies": { "flag": "0.1" }, "paths": paths }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    };
+    config(&["plugins", "plugins/legacy"]);
+    fs::create_dir_all(root.path().join("plugins")).unwrap();
+    write_files(
+        &root.path().join("plugins").join("legacy").join("flag"),
+        &plugin_files("flag", "0.1.0", MAC),
+    );
+    let machine = Machine::new(&registry);
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert_eq!(lock.local["flag"].path, "plugins/legacy/flag");
+
+    // Unbuilt, and plugins/legacy is no longer listed: discovery reads only
+    // plugins and its children, so plugins/legacy/flag is never searched.
+    fs::remove_dir_all(root.path().join("plugins").join("legacy")).unwrap();
+    config(&["plugins"]);
+    let only = Update::Only(["flag".to_owned()].into_iter().collect());
+    lock_project(&machine.env(), root.path(), &only).unwrap();
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert!(lock.local.is_empty(), "{:?}", lock.local);
+    assert_eq!(lock.plugins["flag"].version, v("0.1.0"));
+}
