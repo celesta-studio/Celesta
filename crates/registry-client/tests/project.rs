@@ -681,3 +681,39 @@ fn a_local_plugin_rebuilt_within_its_requirement_needs_the_lock_written_again() 
     fs::remove_dir_all(&folder).unwrap();
     assert!(local_lock_is_current(root.path(), &lock, &dependencies).unwrap());
 }
+
+#[test]
+fn an_update_before_the_build_keeps_a_local_entry_from_the_registry() {
+    let registry = TestRegistry::new();
+    registry.publish(ID, "1.0.0", &RELEASE);
+    // The registry also has a plugin with the local one's id.
+    registry.publish("flag", "0.1.0", &RELEASE);
+    let root = project_with_local(&[(ID, "1"), ("flag", "0.1")], &[("flag", "0.1.0")]);
+    let machine = Machine::new(&registry);
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    let committed = Lockfile::load(root.path()).unwrap().unwrap();
+    assert_eq!(committed.local["flag"].path, "plugins/flag");
+
+    // A fresh checkout: plugins.paths still lists the build output, which
+    // is not there yet, and another dependency is updated.
+    fs::remove_dir_all(root.path().join("plugins")).unwrap();
+    let only = Update::Only([ID.to_owned()].into_iter().collect());
+    lock_project(&machine.env(), root.path(), &only).unwrap();
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert_eq!(lock.local, committed.local);
+    assert!(!lock.plugins.contains_key("flag"), "{:?}", lock.plugins);
+
+    // Once plugins.paths no longer lists the folder, the registry has it.
+    fs::write(
+        root.path().join(PROJECT_CONFIG),
+        serde_json::to_vec(&json!({
+            "plugins": { "dependencies": { ID: "1", "flag": "0.1" } }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert!(lock.local.is_empty());
+    assert_eq!(lock.plugins["flag"].version, v("0.1.0"));
+}

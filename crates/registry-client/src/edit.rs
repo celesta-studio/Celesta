@@ -12,7 +12,7 @@ use celesta_registry_format::Index;
 use crate::config::{ConfigError, ProjectConfig, restore_config, restore_file};
 use crate::error::ClientError;
 use crate::offer::{NoOffer, OfferInput, OfferScope, offered_requirement, offered_version};
-use crate::project::{Environment, LockOutcome, ProjectError, local_dependencies, lock_project};
+use crate::project::{Environment, LockOutcome, ProjectError, lock_project, locked_local};
 use crate::resolve::{ResolveError, ResolveInput, Update, resolve};
 
 /// Why a project could not be edited.
@@ -185,8 +185,10 @@ pub fn plan_update(
     let targets = project.project_targets();
     let advisories = env.registry.cached_advisories()?;
     let written = ProjectConfig::load(root)?.map(|(config, _)| config);
-    // A project folder's plugin is updated by building it, not here.
-    let local = local_dependencies(root, &project.dependencies)?;
+    // A project folder's plugin is updated by building it, not here, even
+    // before that folder is built.
+    let previous = Lockfile::load(root).map_err(ProjectError::from)?;
+    let local = locked_local(root, previous.as_ref(), &project.dependencies)?;
     let mut rewrites = Vec::new();
     for id in ids {
         let requirement = project

@@ -223,27 +223,35 @@ pub fn project_dependencies(root: &Path) -> Result<ProjectDependencies, ProjectC
 /// by its text and with links resolved, and must exist: the project named
 /// it, so a mistyped folder is reported rather than skipped.
 pub fn project_plugin_paths(root: &Path) -> Result<Vec<PathBuf>, ProjectConfigError> {
-    plugin_folders(root, Missing::Refuse)
+    let folders = listed_project_plugin_paths(root)?;
+    match folders.missing.first() {
+        Some((_, entry)) => Err(ProjectConfigError::Missing {
+            path: root.join(PROJECT_CONFIG),
+            entry: entry.clone(),
+        }),
+        None => Ok(folders.existing),
+    }
 }
 
-/// [`project_plugin_paths`] without the folders that do not exist yet,
-/// such as build output in a fresh checkout: they hold no plugin, which is
-/// all locking needs to know. An entry outside the project is still refused.
-pub fn existing_project_plugin_paths(root: &Path) -> Result<Vec<PathBuf>, ProjectConfigError> {
-    plugin_folders(root, Missing::Skip)
+/// The plugin folders a project lists, split by whether they exist yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListedPluginFolders {
+    /// The folders that exist, absolute, in order.
+    pub existing: Vec<PathBuf>,
+    /// The folders not made yet, such as build output in a fresh checkout,
+    /// absolute, each with its entry as written.
+    pub missing: Vec<(PathBuf, String)>,
 }
 
-/// What [`plugin_folders`] does with a listed folder that does not exist.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Missing {
-    Refuse,
-    Skip,
-}
-
-fn plugin_folders(root: &Path, missing: Missing) -> Result<Vec<PathBuf>, ProjectConfigError> {
+/// [`project_plugin_paths`] with the folders that do not exist yet set
+/// apart rather than refused: they hold no plugin, which is all locking
+/// needs to know, but a lock may still name one it took a plugin from. An
+/// entry outside the project is still refused.
+pub fn listed_project_plugin_paths(root: &Path) -> Result<ListedPluginFolders, ProjectConfigError> {
     let path = root.join(PROJECT_CONFIG);
+    let mut folders = ListedPluginFolders::default();
     let Some(config) = read_config(&path)? else {
-        return Ok(Vec::new());
+        return Ok(folders);
     };
     // Without the root's own resolved path, links out of it could not be
     // told apart, so the folders are refused rather than trusted.
@@ -252,39 +260,30 @@ fn plugin_folders(root: &Path, missing: Missing) -> Result<Vec<PathBuf>, Project
             path: root.to_path_buf(),
             source,
         })?;
-    config
-        .plugins
-        .paths
-        .into_iter()
-        .filter_map(|entry| {
-            let outside = || ProjectConfigError::Outside {
-                path: path.clone(),
-                entry: entry.clone(),
-            };
-            if !is_contained_path(&entry) {
-                return Some(Err(outside()));
+    for entry in config.plugins.paths {
+        let outside = || ProjectConfigError::Outside {
+            path: path.clone(),
+            entry: entry.clone(),
+        };
+        if !is_contained_path(&entry) {
+            return Err(outside());
+        }
+        let folder = root.join(&entry);
+        match std::fs::canonicalize(&folder) {
+            Ok(resolved) if resolved.starts_with(&canonical_root) => folders.existing.push(folder),
+            Ok(_) => return Err(outside()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                folders.missing.push((folder, entry));
             }
-            let folder = root.join(&entry);
-            let resolved = match std::fs::canonicalize(&folder) {
-                Ok(resolved) => resolved,
-                Err(error)
-                    if missing == Missing::Skip && error.kind() == std::io::ErrorKind::NotFound =>
-                {
-                    return None;
-                }
-                Err(_) => {
-                    return Some(Err(ProjectConfigError::Missing {
-                        path: path.clone(),
-                        entry: entry.clone(),
-                    }));
-                }
-            };
-            if !resolved.starts_with(&canonical_root) {
-                return Some(Err(outside()));
+            Err(_) => {
+                return Err(ProjectConfigError::Missing {
+                    path: path.clone(),
+                    entry: entry.clone(),
+                });
             }
-            Some(Ok(folder))
-        })
-        .collect()
+        }
+    }
+    Ok(folders)
 }
 
 #[cfg(test)]
@@ -360,8 +359,11 @@ mod tests {
         // Locking only needs the ones that exist, such as unbuilt output.
         std::fs::create_dir_all(project.join("plugins")).unwrap();
         assert_eq!(
-            existing_project_plugin_paths(project).unwrap(),
-            [project.join("plugins")]
+            listed_project_plugin_paths(project).unwrap(),
+            ListedPluginFolders {
+                existing: vec![project.join("plugins")],
+                missing: vec![(project.join("vendor/more"), "vendor/more".to_owned())],
+            }
         );
         std::fs::create_dir_all(project.join("vendor/more")).unwrap();
         assert_eq!(
@@ -379,7 +381,7 @@ mod tests {
             );
             assert!(
                 matches!(
-                    existing_project_plugin_paths(project),
+                    listed_project_plugin_paths(project),
                     Err(ProjectConfigError::Outside { .. })
                 ),
                 "{outside}"

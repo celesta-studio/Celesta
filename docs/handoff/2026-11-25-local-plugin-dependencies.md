@@ -139,8 +139,17 @@ Devin's review of celesta-studio/Celesta#936 found five problems, fixed here:
 - Locking read `plugins.paths` with `project_plugin_paths`, which refuses a
   folder that does not exist, so a fresh checkout without the build could
   not install even its registry dependencies.
-  `existing_project_plugin_paths` skips folders that do not exist; an
-  entry outside the project is still refused.
+  `listed_project_plugin_paths` sets folders that do not exist apart
+  (`ListedPluginFolders::missing`), and locking reads only the existing
+  ones; an entry outside the project is still refused.
+- A second review round found that this handed an unbuilt folder's
+  plugin to the registry: `celesta plugin update <another id>` in a fresh
+  checkout re-resolved it, and a registry plugin of the same id took the
+  lock. `lock_project` and `plan_update` now use `locked_local`, which
+  keeps a previous `local` entry whose folder does not exist yet but is
+  still under a `plugins.paths` entry, while its version meets the
+  requirement (`unbuilt_local`). A folder that exists without the plugin,
+  or one `plugins.paths` no longer lists, keeps nothing.
 - `relative_path` gave `None` for a plugin at the project root itself
   (`plugins.paths: ["."]`), so it was never locked locally. It is `.` now.
 - `find_for_project_with` stopped only for registry entries that discovery
@@ -154,7 +163,8 @@ Devin's review of celesta-studio/Celesta#936 found five problems, fixed here:
 Tests: `an_added_dependency_names_where_it_is_locked_from` (cli),
 `a_project_folder_not_built_yet_leaves_the_registry_dependencies_alone`,
 `a_plugin_at_the_project_root_is_locked_as_the_root`,
-`a_local_plugin_rebuilt_within_its_requirement_needs_the_lock_written_again`
+`a_local_plugin_rebuilt_within_its_requirement_needs_the_lock_written_again`,
+`an_update_before_the_build_keeps_a_local_entry_from_the_registry`
 (registry-client), `a_blocked_local_plugin_stops_discovery`, and the
 missing-folder cases in `plugin_paths_stay_inside_the_project`
 (plugin-host).

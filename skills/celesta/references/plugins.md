@@ -100,7 +100,8 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
   naming what the folders hold. After the plugin is rebuilt at another
   version, `celesta plugin install` locks the new one; a folder that does
   not exist yet (unbuilt) holds nothing and does not stop the registry's
-  dependencies from installing.
+  dependencies from installing; a plugin the lock already takes from it
+  stays locked from it, not from the registry.
 - The `celesta` command manages them: `Celesta-cli` beside
   `Celesta-export` in the packages (`Celesta-cli.exe` on Windows),
   `celesta` in the Linux image, `cargo run -p celesta-cli --` in a source

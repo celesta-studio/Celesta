@@ -12,7 +12,7 @@ use std::path::{Component, Path};
 use celesta_plugin_host::{
     LocalPlugin, LockError, LockProblem, LockedArtifact, Lockfile, PluginEntry, PluginSource,
     ProjectConfigError, RegistryPlugin, SearchPath, SettingsError, UserSettings, check_lock,
-    discover_in, existing_project_plugin_paths, is_build, project_dependencies,
+    discover_in, is_build, listed_project_plugin_paths, project_dependencies,
 };
 use celesta_registry_format::{AdvisoryList, Artifact, Hash, Index, Target};
 use semver::{Version, VersionReq};
@@ -184,11 +184,66 @@ pub fn local_lock_is_current(
         }))
 }
 
+/// The dependencies locked from the project's folders: those the folders
+/// satisfy now ([`local_dependencies`]), and those `previous` took from a
+/// folder that is not built yet ([`unbuilt_local`]).
+pub(crate) fn locked_local(
+    root: &Path,
+    previous: Option<&Lockfile>,
+    dependencies: &BTreeMap<String, VersionReq>,
+) -> Result<BTreeMap<String, LocalPlugin>, ProjectError> {
+    let mut local = local_dependencies(root, dependencies)?;
+    local.extend(unbuilt_local(root, previous, dependencies, &local)?);
+    Ok(local)
+}
+
+/// The entries of `previous`'s `local` that stay locked though their
+/// folder is not built yet, as in a fresh checkout: the folder is still
+/// under one of the project's plugin folders (`plugins.paths`) that does
+/// not exist or lacks it, and the locked version still meets the
+/// dependency's requirement. Without them, locking there would hand the id
+/// to a registry plugin of the same id. `found` are those the folders
+/// satisfy now, which take precedence. A folder that exists without the
+/// plugin, or one `plugins.paths` no longer lists, keeps nothing.
+fn unbuilt_local(
+    root: &Path,
+    previous: Option<&Lockfile>,
+    dependencies: &BTreeMap<String, VersionReq>,
+    found: &BTreeMap<String, LocalPlugin>,
+) -> Result<BTreeMap<String, LocalPlugin>, ProjectError> {
+    let Some(previous) = previous.filter(|previous| !previous.local.is_empty()) else {
+        return Ok(BTreeMap::new());
+    };
+    let listed = listed_project_plugin_paths(root)?;
+    let under_listed = |folder: &Path| {
+        listed.existing.iter().any(|path| folder.starts_with(path))
+            || listed
+                .missing
+                .iter()
+                .any(|(path, _)| folder.starts_with(path))
+    };
+    Ok(previous
+        .local
+        .iter()
+        .filter(|(id, locked)| {
+            !found.contains_key(*id)
+                && dependencies
+                    .get(*id)
+                    .is_some_and(|requirement| requirement.matches(&locked.version))
+                && locked
+                    .directory(root)
+                    .is_some_and(|folder| !folder.exists() && under_listed(&folder))
+        })
+        .map(|(id, locked)| (id.clone(), locked.clone()))
+        .collect())
+}
+
 /// The plugins in the project's own folders, one for each id, as discovery
 /// finds them there. A folder not made yet (unbuilt output in a fresh
 /// checkout) holds none, so it does not stop the registry's dependencies.
 fn project_plugins(root: &Path) -> Result<Vec<PluginEntry>, ProjectError> {
-    let folders: Vec<SearchPath> = existing_project_plugin_paths(root)?
+    let folders: Vec<SearchPath> = listed_project_plugin_paths(root)?
+        .existing
         .into_iter()
         .map(|path| SearchPath {
             path,
@@ -253,7 +308,7 @@ pub fn lock_project(
 ) -> Result<LockOutcome, ProjectError> {
     let project = project_dependencies(root)?;
     let previous = Lockfile::load(root)?;
-    let local = local_dependencies(root, &project.dependencies)?;
+    let local = locked_local(root, previous.as_ref(), &project.dependencies)?;
     let mut registered = project.dependencies.clone();
     registered.retain(|id, _| !local.contains_key(id));
     let indexes = registered
