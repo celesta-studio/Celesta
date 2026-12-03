@@ -66,7 +66,7 @@ function Body() {
 
 ## プレビューのチャプター
 
-`<Composition>` の `chapters` に渡した区間は、エディターでチャプターとして表示されます。タイムラインではトラックの上に **Chapters** 行が、**React Preview** タブには開始位置と長さを並べた **Chapters** 一覧が表示されます。現在のチャプターは強調表示され、どちらもクリックするとそのチャプターの先頭へシークします。渡せるのは `defineScenes` の一覧、ダイアログ計画（その `scenes`）、またはコンポジションのフレームで記述した `{ id, name?, from, durationInFrames }` の配列です。ツリーからの推論はしないため、`chapters` のないコンポジションはこれまでどおりプレビューできます。
+`<Composition>` の `chapters` に渡した区間は、エディターでチャプターとして表示されます。タイムラインではトラックの上に **Chapters** 行が、**React Preview** タブには開始位置と長さを並べた **Chapters** 一覧が表示されます。現在のチャプターは強調表示され、どちらもクリックするとそのチャプターの先頭へシークします。渡せるのは `defineScenes` の一覧、台詞プラン（その `scenes`）、またはコンポジションのフレームで記述した `{ id, name?, from, durationInFrames }` の配列です。ツリーからの推論はしないため、`chapters` のないコンポジションはこれまでどおりプレビューできます。
 
 ```tsx title="シーンをプレビューのチャプターにする"
 <Composition width={1920} height={1080} fps={30} durationInFrames={SCENES.durationInFrames} chapters={SCENES}>

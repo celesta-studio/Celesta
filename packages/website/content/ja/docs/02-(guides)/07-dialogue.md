@@ -40,7 +40,7 @@
 
 `prepare()` で `planDialogue(lines, { fps, gap, sceneLeadIn })` を呼び出すと、各音声ファイルの長さを計測して台詞を順に並べます。`durationInFrames` を指定した台詞は計測されません。`gap` と `leadIn` は秒単位、`durationInFrames` はフレーム単位です。各台詞には `audio` または正の `durationInFrames` が必要です。`Composition` の `durationInFrames` には `plan` から得た長さを設定し、`DialogueSeries` の `views` で話者名と表示先を対応付けます。他の演出のタイミングには、`plan` の `line()`、`startOf()`、`range()`、`scene()` を利用できます。
 
-長い台詞は、音声とリップシンクを 1 本のまま再生し続けながら、字幕だけをページ単位で切り替えて表示できます。台詞の開始からのフレーム数で `subtitlePages`（`{ from, durationInFrames?, text }` の配列。全ページを連結すると台詞の `text` になる）を指定するか、`prepare()` で `paginateSubtitles(lines, { fps, style, maxWidth, maxLines })` を呼んで実際の文字計測に基づいて自動分割します。`emphasis`（書記素クラスタ単位の範囲と色・太さ、または話者の `subtitle.emphasisStyles` に定義した名前）は、どのページにまたがっても該当の語句を強調します。`subtitle.render` には現在のページ、その強調情報、台詞全体で共通のクロックが渡されるため、ページが切り替わっても字幕帯の登場アニメーションが最初からやり直されることはありません。
+長い台詞は、音声とリップシンクを 1 本のまま再生し続けながら、字幕だけをページ単位で切り替えて表示できます。台詞の開始からのフレーム数で `subtitlePages`（`{ from, durationInFrames?, text }` の配列。全ページを連結すると台詞の `text` になる）を指定するか、`prepare()` で `paginateSubtitles(lines, { fps, style, maxWidth, maxLines })` を呼んで実際の文字計測に基づいて自動分割します。`emphasis`（書記素クラスタ単位の範囲と色・太さ、または話者の `subtitle.emphasisStyles` に定義した名前）は、どのページに配置されても該当の語句を強調します。`subtitle.render` には現在のページ、その強調情報、台詞全体で共通のクロックが渡されるため、ページが切り替わっても字幕帯の登場アニメーションが最初からやり直されることはありません。
 
 ```tsx file=examples/dialogue-series.tsx title="dialogue-series.tsx"
 ```

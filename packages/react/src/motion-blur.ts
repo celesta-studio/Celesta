@@ -218,7 +218,7 @@ export function MotionBlur(props: MotionBlurProps): React.ReactElement {
  * `{(frame) => …}` for props computed here. `<Video>` and animated images
  * keep the frame's picture in every copy. Audio and subtitles come from the
  * children only. A copy fades as a `<Group>` with that opacity does: overlapping
- * layers within it show through each other.
+ * layers within it do not show through each other.
  */
 export function Trail(props: TrailProps): React.ReactElement {
   const context = requireRuntime('Trail');

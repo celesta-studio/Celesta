@@ -50,7 +50,7 @@ PowerShell を使い、`C:\path\to\Celesta` をアプリのインストール先
 
 - `film.tsx`：1920 × 1080、30 fps、5 秒間のコンポジションです。背景とタイトルは `<Group>` の中に配置されており、エディターの **Add** メニューはこのグループに新しいレイヤーを挿入します。
 - `fonts/`：タイトルに使う Inter フォント（`Inter-Regular.woff2`）、そのライセンス（`OFL.txt`）、これを `Inter` ファミリーとして宣言する `inter.css` が入っています。`film.tsx` がこのスタイルシートを `<Font>` で読み込むため、別のバージョンの Inter がインストールされていてもこのファイルが使われ、フォントが入っていない Linux サーバも含め、どのコンピューターでもタイトルは同じ見た目になります。
-- `package.json`：`private: true` に設定されたプロジェクトマニフェストです。開発依存として TypeScript `^7.0.2` と 3 つのスクリプトを含みます。`preview` はエディターを開き（`celesta-editor film.tsx`）、`export` は `output.mov` を書き出し（`celesta export --react --overwrite film.tsx output.mov`）、`typecheck` は `tsc` を実行します。
+- `package.json`：`"private": true` に設定されたプロジェクトマニフェストです。開発依存として TypeScript `^7.0.2` と 3 つのスクリプトを含みます。`preview` はエディターを開き（`celesta-editor film.tsx`）、`export` は `output.mov` を書き出し（`celesta export --react --overwrite film.tsx output.mov`）、`typecheck` は `tsc` を実行します。
 - `tsconfig.json` と `.celesta/`：Celesta の同梱ランタイムに対応する TypeScript 設定と型宣言です。
 - `.gitignore`：`node_modules/` と `output.mov` を除外します。生成される `.celesta/` ディレクトリは自身を除外します。
 - `celesta.config.json`：このフォルダがプロジェクトのルートであることを示します。これにより、エディターはプロジェクトを信頼したことを記憶できます。[プロジェクトに同梱するプラグイン](/ja/docs/plugins/#プロジェクトに同梱するプラグイン)を記述することもできます。

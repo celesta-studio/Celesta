@@ -73,8 +73,9 @@ English docs where existing text contradicted the implementation.
   - `05-(more)/06-headless-linux.md`: modifier order on Ubuntu 22.04 container,
     `optional` vs required phrasing, and `withdrawn` vs `yanked`.
 - **English documentation factual fixes** (matched in Japanese):
-  - `packages/website/content/en/docs/02-(guides)/01-animation.md`: aligned
-    `<Trail>` copy isolation with isolated `<Group>` rendering
+  - `packages/website/content/en/docs/02-(guides)/01-animation.md` and
+    `packages/react/src/motion-blur.ts`: aligned `<Trail>` copy isolation (and
+    its TSDoc) with isolated `<Group>` rendering
     (`packages/react/src/source-chain.ts` and `04-layout.md`), and removed the
     duplicate `## Hold a scene at one frame` section.
   - `packages/website/content/en/docs/02-(guides)/09-export.md`: updated browser
@@ -83,6 +84,15 @@ English docs where existing text contradicted the implementation.
   - `packages/website/content/en/docs/05-(more)/06-headless-linux.md`: aligned
     `celesta plugin audit` launch-check behavior with `05-plugins.md` and
     `crates/cli/src/commands/registry.rs`.
+- **Review follow-up refinements**: removed over-enumerated `drawn_props` names
+  in `05-plugins.md`, restored linear fade step (`同じ幅ずつ`) for `<Trail>`,
+  tightened trusted-project scope in the four plugin NOTE blocks, distinguished
+  warning codes from error codes in `09-export.md`, specified `report` on
+  `matchVoiceLevels` in `01-reference.md`, restored `variant="plain"` in
+  `06-media.md`, fixed `s.note` / `CELESTA_PLUGIN_PATH` in `06-score.md`,
+  clarified `onWarning` per-feature notification in `05-lottie.md`, unified
+  `台詞プラン`, fixed subject grammar in `03-preview.md` L616, and fixed
+  `"private": true` JSON syntax in `02-create-project.md`.
 
 ## Checks
 

@@ -8,7 +8,7 @@
 > celesta plugin add score
 > ```
 >
-> プラグインのバージョンは Celesta 本体に連動しています。プレリリース版の Celesta を使う場合は、`celesta plugin add score@0.10.0-alpha.4` のようにプレリリースバージョンを明示してください。リリースに含まれるまでは、リポジトリのチェックアウト先で `node scripts/plugins/build.mts plugins/score` を実行してビルドし、`Celesta-export` に `--plugin-dir plugins/dist` を渡すか、そのフォルダを `CELESTA_PLUGIN_PATH` に設定してください。
+> プラグインのバージョンは Celesta 本体に連動しています。プレリリース版の Celesta を使う場合は、`celesta plugin add score@0.10.0-alpha.4` のようにプレリリースバージョンを明示してください。リリースに含まれるまでは、リポジトリのチェックアウト先で `node scripts/plugins/build.mts plugins/score` を実行してビルドし、`Celesta-export` に `--plugin-dir plugins/dist` を渡すか、そのフォルダを `CELESTA_PLUGIN_PATH` に追加してください。
 
 スコアは Node のファイルシステムを使って書き出すため、動作するのはデスクトップアプリと `Celesta-export` です。ブラウザのプレイグラウンド（`@celesta.studio/web`）では動作しません。
 
@@ -73,7 +73,7 @@ export default function Film() {
 | 呼び出し | 記録するもの |
 | --- | --- |
 | `s.program(track, patch, { gain, pan, reverb, bright })` | トラックに音色を割り当てます。音符は記録した時点のトラックの設定を使います。 |
-| `s.note(track, pitch, { …time, …length, vel })` | 音符を 1 つ記録します。`time` と `length` には時刻・長さキーを指定します。音高は MIDI 番号（60 が C4）か、`'C4'`・`'F#3'`・`'Bb2'` のような音名です。 |
+| `s.note(track, pitch, { …time, …length, vel })` | 音符を 1 つ記録します。音高は MIDI 番号（60 が C4）か、`'C4'`・`'F#3'`・`'Bb2'` のような音名です。 |
 | `s.chord(track, pitches, { …time, …length, vel })` | 複数の音符を同時に発音する和音を記録します。 |
 | `s.run(track, pitches, { …time, step, cresc, vel })` | 等間隔に並ぶ音符を記録します。`step` の単位は開始時刻と同じで、`frame` ならフレーム、`t` なら秒、`beat` なら拍です。`cresc` は最初の音符から最後の音符にかけて徐々に `vel` に加算されます。 |
 | `s.pattern(track, 'x.X.o.xx', { …time, step, repeat, pitch, beats, vel })` | 1 文字を `step` 拍（既定値は半拍）としてパターンを記録します。`x` は音符、`X` はアクセント、`o` はゴースト、`.` と `-` は休符で、スペースと `\|` は無視されます。`pitch` にリストを渡すと順に使います。 |

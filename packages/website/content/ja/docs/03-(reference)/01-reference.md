@@ -63,7 +63,7 @@ Celesta は Remotion のようにパッケージに分かれています。コ�
 | `DialogueSeries` / `planDialogue` | `@celesta.studio/character` | 音声の長さからタイミングを計算し、台詞のシーケンスを描画します。[キャラクターの台詞](/ja/docs/dialogue/)を参照してください。 |
 | `importVoiceFolder` | `@celesta.studio/character` | 音声合成ツールが書き出した `.wav` と `.txt` の組を含むフォルダを台詞の列として読み込みます。[キャラクターの台詞](/ja/docs/dialogue/)を参照してください。 |
 | `matchVoiceLevels` / `analyzeVoiceLevel` / `scaleVolume` | `@celesta.studio/character` | `prepare()` でローカルの WAV 音声を測定し、各台詞の音量に倍率を掛けて声の大きさをそろえます。[キャラクターの台詞](/ja/docs/dialogue/)を参照してください。 |
-| `duckingVolume` / `speechIntervals` | `@celesta.studio/character` | `duckingVolume(plan, duck, { levels?, origin? })` は、台詞プランの音声に合わせて音量を下げる BGM 用の音量カーブを作成します。`matchVoiceLevels` の結果を渡すと、実際に発話している区間に合わせて調整します。`speechIntervals(plan, { levels? })` はその発話区間を秒単位で返します。カーブは `<Audio duck>` と同じものです。 |
+| `duckingVolume` / `speechIntervals` | `@celesta.studio/character` | `duckingVolume(plan, duck, { levels?, origin? })` は、台詞プランの音声に合わせて音量を下げる BGM 用の音量カーブを作成します。`matchVoiceLevels` の `report` を渡すと、実際に発話している区間に合わせて調整します。`speechIntervals(plan, { levels? })` はその発話区間を秒単位で返します。カーブは `<Audio duck>` と同じものです。 |
 | `duckEnvelope` | `@celesta.studio/media-utils` | `duckEnvelope(intervals, duck, { origin? })` は、秒単位の区間から `<Audio duck>` と同じ既定値でダッキングカーブを音量キーフレームとして返します。`origin` は秒単位です（`duckingVolume` ではフレーム単位）。`duck.volume` でカーブ全体をスケーリングできます。 |
 | `Dialogue` | `@celesta.studio/character` | 台詞を字幕として表示し、`audio` を再生して、有効な間の表情を変更します。台詞の途中のキュー時刻で表情を切り替えることもできます。 |
 | `expressionAt` | `@celesta.studio/character` | 台詞の `expression`（表情名、または `{ at, expression }` のキュー）から、台詞内の指定時刻における表情を返します。 |

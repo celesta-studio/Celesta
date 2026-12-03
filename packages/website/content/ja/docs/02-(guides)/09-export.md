@@ -517,7 +517,7 @@ Celesta は[メディアプラグイン](/ja/docs/plugins/#メディアプラグ
 
 ## 点滅・コントラスト・テンポを確かめる
 
-どの書き出しも、`--info` も、評価したレイヤーから読み取れる問題を追加の手間なく警告します。1 秒より短いシーン（最も外側の `<Composition chapters>` の項目、または JSON プロジェクトの映像トラックのアイテム）、ベタ塗りの長方形しか映っていないフレーム 0（フレーム 0 はサムネイルであり動画の最初のフレームです）、背後にあるベタ塗りの長方形と色が近すぎるテキストです。どの警告も `warning: short_scene: chapter "intro" lasts 0.50 s …` のように、安定したエラーコードで始まります。
+どの書き出しも、`--info` も、評価したレイヤーから読み取れる問題を追加の手間なく警告します。1 秒より短いシーン（最も外側の `<Composition chapters>` の項目、または JSON プロジェクトの映像トラックのアイテム）、ベタ塗りの長方形しか映っていないフレーム 0（フレーム 0 はサムネイルであり動画の最初のフレームです）、背後にあるベタ塗りの長方形と色が近すぎるテキストです。どの警告も `warning: short_scene: chapter "intro" lasts 0.50 s …` のように、安定したコードで始まります。
 
 `--check-quality` は全フレーム（または `--from`/`--to` の範囲）を描画してピクセルを測り、ファイルは書き出しません。動画を描画するのと同じくらいの時間がかかり、何か見つかると終了コード 1 で終わります。
 
@@ -572,7 +572,7 @@ Celesta は[メディアプラグイン](/ja/docs/plugins/#メディアプラグ
 
 スクリプトや AI エージェント向けには `--json` を追加します。進捗は表示されず、完了時に JSON を 1 行だけ出力します。状態、生成ファイル、警告、読み込み後のサイズ・fps・フレーム数、失敗時のエラーコードとメッセージが含まれます。生成ファイルのうち動画には `"muxer"`（`"ffmpeg/mp4"` など）、`"video"` と `"audio"`（エンコーダーの `"component"` と書き出したコーデック文字列の `"codec"`、たとえば `"avc1.64001F"`。音声のない動画では `"audio"` は `null`）、`"alpha"`（`true` または `false`）、マルチプレクサーが書いたすべてのファイルの `"files"` が付きます。音声のある動画には `"loudness"`（`"integratedLufs"`、`"truePeakDbtp"`、`--loudness` を付けたときは掛けたゲインの `"gainDb"`）も付きます。コンポーネントに関するエラーコードは、`unsupported_output`（出力の拡張子を書けるマルチプレクサーがない）、`component_unavailable`（コンポーネントがインストールされていないか、ここでは使えない。理由付き）、`incompatible_components`（マルチプレクサーがエンコーダーのコーデックを受け付けない）、`invalid_option`（エンコーダーにない設定や受け付けない値）、`unknown_preset`（その名前のプリセットがどのプリセットファイルにも組み込みにもない）、`invalid_presets`（プリセットファイルを読めないか、プリセットファイルではない）です。引数が拒否された場合は、状態とエラーのみです。
 
-スクリプトが対応したい警告は `"codedWarnings"` にも入ります。各項目は安定したエラーコード `"code"` と `"message"` を持ちます（該当がなければキーはありません）。`nondeterministic_render` は、コンポジションが描画中に `Math.random()` や、現在時刻を取得する `Date.now()` などの関数を呼び出したことを表します（[アニメーション](/ja/docs/animation/)を参照）。`rough_scenes` は、書き出した範囲にラフカットのシーン（`<Composition chapters>` で `status: 'rough'` のもの。[シーン・キュー・拍](/ja/docs/motion-toolkit/)を参照）があり、仮のカードのまま動画に入ったことを表します。代わりに書き出しを止めるには `--final` を付けます。このとき何も書き出さず、エラーコード `rough_scenes` で失敗します。MCP の `export_video` ツールと `@celesta.studio/exporter` も `final` を受け付け、`codedWarnings` を返します。
+スクリプトが対応したい警告は `"codedWarnings"` にも入ります。各項目は安定したコード `"code"` と `"message"` を持ちます（該当がなければキーはありません）。`nondeterministic_render` は、コンポジションが描画中に `Math.random()` や、現在時刻を取得する `Date.now()` などの関数を呼び出したことを表します（[アニメーション](/ja/docs/animation/)を参照）。`rough_scenes` は、書き出した範囲にラフカットのシーン（`<Composition chapters>` で `status: 'rough'` のもの。[シーン・キュー・拍](/ja/docs/motion-toolkit/)を参照）があり、仮のカードのまま動画に入ったことを表します。代わりに書き出しを止めるには `--final` を付けます。このとき何も書き出さず、エラーコード `rough_scenes` で失敗します。MCP の `export_video` ツールと `@celesta.studio/exporter` も `final` を受け付け、`codedWarnings` を返します。
 
 描画を初期化すると、テキスト出力の `graphics:` 行に、実際に選ばれたバックエンドとアダプタ名、ソフトウェア描画かハードウェア描画かが表示されます。最終的な `--json` の結果では、同じ情報が `graphics` に入ります（例：`{"backend":"vulkan","adapter":"llvmpipe","software":true}`）。`--info` など、描画を初期化しないコマンドでは省略されます。
 
