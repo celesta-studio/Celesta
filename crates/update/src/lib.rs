@@ -8,5 +8,7 @@
 //! when they are compiled ([`install_kind`]).
 
 mod kind;
+mod state;
 
 pub use kind::*;
+pub use state::*;
