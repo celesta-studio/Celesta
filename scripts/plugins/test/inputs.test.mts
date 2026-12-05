@@ -12,6 +12,7 @@ import {
   covers,
   githubOutputs,
   type PluginInputs,
+  pluginModulePackages,
   repositoryPath,
   repositoryPlugins,
   SHARED_INPUTS,
@@ -489,6 +490,18 @@ describe('repositoryPlugins in a scratch pnpm workspace', () => {
 });
 
 describe("the repository's plugins", () => {
+  it('name the packages their modules are made from, which plugin modules bundle', () => {
+    expect([...pluginModulePackages(root)].sort()).toEqual([
+      '@celesta.studio/aivis-speech',
+      '@celesta.studio/code',
+      '@celesta.studio/lottie',
+      '@celesta.studio/score',
+      '@celesta.studio/sharevox',
+      '@celesta.studio/voicevox',
+      'celesta-plugin-vrm-js',
+    ]);
+  });
+
   it('are found with their inputs', () => {
     const plugins = repositoryPlugins(root);
     expect(plugins.map(({ id }) => id)).toEqual([
@@ -500,10 +513,11 @@ describe("the repository's plugins", () => {
       'lottie',
       'mediafoundation',
       'score',
+      'sharevox',
       'voicevox',
       'vrm',
     ]);
-    const [aivis, avfoundation, code, ffmpeg, gpl, lottie, mediafoundation, score, voicevox, vrm] = plugins;
+    const [aivis, avfoundation, code, ffmpeg, gpl, lottie, mediafoundation, score, sharevox, voicevox, vrm] = plugins;
 
     // The component-only plugins are made from the workspace packages their
     // modules are in.
@@ -515,11 +529,13 @@ describe("the repository's plugins", () => {
     expect(lottie.inputs).toEqual(expect.arrayContaining(['plugins/lottie', 'packages/lottie', 'packages/shapes']));
     expect(score).toMatchObject({ jsPackage: '@celesta.studio/score' });
     expect(score.inputs).toEqual(expect.arrayContaining(['plugins/score', 'packages/score', 'packages/react']));
-    for (const [plugin, name] of [[aivis, 'aivis-speech'], [voicevox, 'voicevox']] as const) {
+    for (const [plugin, name] of [[aivis, 'aivis-speech'], [sharevox, 'sharevox'], [voicevox, 'voicevox']] as const) {
       expect(plugin).toMatchObject({ jsPackage: `@celesta.studio/${name}` });
       expect(plugin.inputs).toEqual(expect.arrayContaining([`plugins/${name}`, `packages/${name}`, 'packages/character']));
     }
     for (const input of ['crates/media', 'plugins/ffmpeg']) expect(code.inputs).not.toContain(input);
+    // sharevox's module bundles the voicevox package, so it is tested when that changes too.
+    expect(sharevox.inputs).toEqual(expect.arrayContaining(['packages/voicevox']));
 
     expect(vrm).toMatchObject({
       directory: 'plugins/vrm',

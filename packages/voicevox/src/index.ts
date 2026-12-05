@@ -11,12 +11,15 @@ export type {
   VoicevoxTiming,
   VoicevoxTimingOptions,
 } from './timing.js';
-export { NarrationError, prepareNarration } from './narration.js';
+export { NarrationError, prepareNarration, prepareNarrationWith } from './narration.js';
 export type {
+  EngineNarrationOptions,
   NarratedLine,
   NarrationAsset,
+  NarrationEngine,
   NarrationLine,
   NarrationStage,
+  NarrationVoice,
   PrepareNarrationOptions,
   VoicevoxQuerySettings,
   VoicevoxVoice,

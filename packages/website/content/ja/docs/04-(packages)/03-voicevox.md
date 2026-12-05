@@ -1,4 +1,4 @@
-`@celesta-plugin/voicevox` は、VOICEVOX の音声合成に使った `AudioQuery` から、各モーラ・音素・間が WAV のどこにあるかを求め、その時刻から `LipSyncTrack` を作成します。ローカルの VOICEVOX Engine で台本全体を音声合成し、その音声をキャッシュすることもできます。会話のコンポーネント、WAV ベースのリップシンク、`LipSyncTrack` は `@celesta.studio/character` にあります。`@celesta-plugin/voicevox` のアダプタはこのパッケージから直接インポートしてください。`@celesta.studio/character` からは再エクスポートされません。
+`@celesta-plugin/voicevox` は、VOICEVOX の音声合成に使った `AudioQuery` から、各モーラ・音素・間が WAV のどこにあるかを求め、その時刻から `LipSyncTrack` を作成します。ローカルの VOICEVOX Engine で台本全体を音声合成し、その音声をキャッシュすることもできます。会話のコンポーネント、WAV ベースのリップシンク、`LipSyncTrack` は `@celesta.studio/character` にあります。`@celesta-plugin/voicevox` のアダプタはこのパッケージから直接インポートしてください。`@celesta.studio/character` からは再エクスポートされません。SHAREVOX の音声には、このプラグインを基にした [@celesta-plugin/sharevox](/ja/docs/sharevox/) を、AivisSpeech には [@celesta-plugin/aivis-speech](/ja/docs/aivis-speech/) を使います。
 
 > [!NOTE]
 > **プラグインを追加する**

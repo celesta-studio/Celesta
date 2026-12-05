@@ -45,6 +45,7 @@ import { parseArgs } from 'node:util';
 
 import { cargoMetadata } from './cargo.mts';
 import { ffmpegEnvironment, isFfmpegPackage } from './ffmpeg.mts';
+import { pluginModulePackages } from './inputs.mts';
 import { licenseFiles } from './licenses.mts';
 import { buildsOn, celestaRange, checkPluginSource, pluginManifest, pluginVersion } from './manifest.mts';
 import type { Built, PluginManifest, PluginSource } from './manifest.mts';
@@ -181,6 +182,7 @@ if (buildsModules && !existsSync(join(projectTypes, 'tsconfig.json'))) {
   fail(`${projectTypes} is missing; run pnpm install && pnpm run build:runtime in ${root}`);
 }
 const fromRuntime = createRequire(join(runtime, 'package.json'));
+const pluginPackages = pluginModulePackages(root);
 
 /**
  * The plugin's process: built with Cargo in the workspace the plugin's
@@ -257,14 +259,26 @@ async function buildModule(source: string, out: string, module: string): Promise
   rmSync(types, { recursive: true, force: true });
 
   // `react`, `@celesta.studio/*`, and Node's modules stay imports: the CLI points
-  // them at its own runtime when it bundles the module into an entry.
+  // them at its own runtime when it bundles the module into an entry. The
+  // packages first-party plugins are made from (`@celesta.studio/voicevox`) are
+  // bundled instead: they are plugins, and the runtime serves them only for
+  // entries written before they moved, with a warning.
   await fromRuntime('esbuild').build({
     entryPoints: [entry],
     outfile: join(out, 'js', 'index.js'),
     bundle: true,
     format: 'esm',
     platform: 'node',
-    external: ['react', 'react/*', '@celesta.studio/*'],
+    plugins: [
+      {
+        name: 'runtime-imports',
+        setup(build: { onResolve: (options: { filter: RegExp }, callback: (args: { path: string }) => unknown) => void }) {
+          build.onResolve({ filter: /^(react(\/.*)?|@celesta\.studio\/.+)$/ }, ({ path }) =>
+            pluginPackages.has(path.split('/').slice(0, 2).join('/')) ? undefined : { path, external: true },
+          );
+        },
+      },
+    ],
     logLevel: 'warning',
   });
 }

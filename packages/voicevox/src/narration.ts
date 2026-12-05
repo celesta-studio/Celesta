@@ -21,7 +21,7 @@ import { mkdir, readFile, rm } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { readWavHeader, writeFileAtomic } from '@celesta.studio/character';
-import type { DialogueLine } from '@celesta.studio/character';
+import type { DialogueLine, LipSyncTrack } from '@celesta.studio/character';
 
 import { lipSyncFromVoicevox } from './lipsync.js';
 import type { VoicevoxAudioQuery } from './query.js';
@@ -144,6 +144,50 @@ export interface PrepareNarrationOptions {
   frameRate?: number | null;
 }
 
+/**
+ * A VOICEVOX-compatible engine for `prepareNarrationWith()`. The packages of
+ * engines that serve VOICEVOX's API (`@celesta.studio/sharevox`) build their
+ * `prepareNarration()` on it; compositions call those, not this.
+ */
+export interface NarrationEngine {
+  /**
+   * Part of every cache key, so two engines' voices with the same style id
+   * and text never share an entry. `prepareNarration()` uses 'voicevox'.
+   */
+  readonly id: string;
+  /** Names the engine in errors, e.g. 'VOICEVOX Engine'. */
+  readonly name: string;
+  /** The `baseUrl` of a speaker that gives none; without it, every speaker needs one. */
+  readonly defaultBaseUrl?: string;
+  /** Throws `fail(message)` for a setting the engine does not support. Runs before any request. */
+  check?(settings: VoicevoxVoiceSettings, fail: (message: string) => Error): void;
+  /**
+   * The line's lip sync, from the query it was synthesized from and the WAV
+   * the engine returned for it. `frameRate` is `PrepareNarrationOptions`'s.
+   */
+  lipSync(
+    query: VoicevoxAudioQuery,
+    wav: Uint8Array,
+    options: { interrogativeUpspeak: boolean; frameRate?: number | null },
+  ): LipSyncTrack;
+}
+
+/** A speaker of `prepareNarrationWith()`; `baseUrl` may fall back to the engine's default. */
+export interface NarrationVoice extends VoicevoxVoiceSettings {
+  baseUrl?: string;
+}
+
+/** `PrepareNarrationOptions` for `prepareNarrationWith()`. */
+export interface EngineNarrationOptions extends Omit<PrepareNarrationOptions, 'speakers'> {
+  speakers: Readonly<Record<string, NarrationVoice>>;
+}
+
+const VOICEVOX_ENGINE: NarrationEngine = {
+  id: 'voicevox',
+  name: 'VOICEVOX Engine',
+  lipSync: (query, _wav, options) => lipSyncFromVoicevox(query, options),
+};
+
 /** Where a line failed. */
 export type NarrationStage = 'config' | 'audio_query' | 'synthesis' | 'write';
 
@@ -215,9 +259,22 @@ interface EntryFile {
  * with a `NarrationError` once the lines in flight settle; lines that
  * succeeded stay cached, so running again redoes only the failed ones.
  */
-export async function prepareNarration<L extends NarrationLine>(
+export function prepareNarration<L extends NarrationLine>(
   lines: readonly L[],
   options: PrepareNarrationOptions,
+): Promise<NarratedLine<L>[]> {
+  return prepareNarrationWith(VOICEVOX_ENGINE, lines, options);
+}
+
+/**
+ * `prepareNarration()` for another engine that serves VOICEVOX's API: the
+ * same cache, requests, and errors, with the engine's key, default
+ * `baseUrl`, setting checks, and lip sync.
+ */
+export async function prepareNarrationWith<L extends NarrationLine>(
+  engine: NarrationEngine,
+  lines: readonly L[],
+  options: EngineNarrationOptions,
 ): Promise<NarratedLine<L>[]> {
   const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
   if (!Number.isInteger(concurrency) || concurrency < 1) {
@@ -255,8 +312,9 @@ export async function prepareNarration<L extends NarrationLine>(
       const known = Object.keys(options.speakers).map((name) => `"${name}"`).join(', ') || 'none';
       throw fail(`the speaker is not in \`speakers\` (known: ${known})`);
     }
-    if (typeof voice.baseUrl !== 'string' || !/^https?:\/\/./i.test(voice.baseUrl)) {
-      throw fail('the speaker needs a `baseUrl` such as http://127.0.0.1:50021');
+    const baseUrl = voice.baseUrl ?? engine.defaultBaseUrl;
+    if (typeof baseUrl !== 'string' || !/^https?:\/\/./i.test(baseUrl)) {
+      throw fail(`the speaker needs a \`baseUrl\` such as ${engine.defaultBaseUrl ?? 'http://127.0.0.1:50021'}`);
     }
     const text = line.spokenText ?? line.text;
     if (typeof text !== 'string') {
@@ -266,24 +324,35 @@ export async function prepareNarration<L extends NarrationLine>(
       throw fail('the spoken text is empty');
     }
     const settings = resolveSettings(voice, line.voice, fail);
-    const key = cacheKey(text, settings, options.revision);
+    engine.check?.(
+      {
+        styleId: settings.styleId,
+        query: settings.query,
+        interrogativeUpspeak: settings.interrogativeUpspeak,
+        ...(settings.katakanaEnglish === undefined ? {} : { katakanaEnglish: settings.katakanaEnglish }),
+        ...(settings.revision === undefined ? {} : { revision: settings.revision }),
+      },
+      fail,
+    );
+    const key = cacheKey(engine.id, text, settings, options.revision);
     const redo = refresh === true || (Array.isArray(refresh) && refresh.includes(line.id));
     const existing = jobs.get(key);
     if (existing) {
       existing.refresh ||= redo;
     } else {
-      jobs.set(key, { key, text, baseUrl: voice.baseUrl.replace(/\/+$/, ''), settings, refresh: redo, line });
+      jobs.set(key, { key, text, baseUrl: baseUrl.replace(/\/+$/, ''), settings, refresh: redo, line });
     }
     return key;
   });
 
   const limit = semaphore(concurrency);
   const versions = new Map<string, Promise<string | null>>();
-  const results = new Map<string, Promise<NarrationAsset>>();
+  const results = new Map<string, Promise<JobResult>>();
+  const frameRate = options.frameRate;
   for (const job of jobs.values()) {
     results.set(
       job.key,
-      runJob(job, { cacheDir, timeout, signal: options.signal, limit, versions }),
+      runJob(job, { engine, frameRate, cacheDir, timeout, signal: options.signal, limit, versions }),
     );
   }
   const settled = await Promise.allSettled(results.values());
@@ -292,32 +361,27 @@ export async function prepareNarration<L extends NarrationLine>(
     throw failed.reason;
   }
 
-  const assets = new Map<string, NarrationAsset>();
+  const assets = new Map<string, JobResult>();
   [...results.keys()].forEach((key, index) => {
-    assets.set(key, (settled[index] as PromiseFulfilledResult<NarrationAsset>).value);
+    assets.set(key, (settled[index] as PromiseFulfilledResult<JobResult>).value);
   });
   return lines.map((line, index): NarratedLine<L> => {
     const key = keys[index];
     if (key === undefined) {
       return line as NarratedLine<L>;
     }
-    const asset = assets.get(key)!;
+    const { asset, lipSync } = assets.get(key)!;
     return {
       ...line,
       audio: asset.audio,
-      lipSync:
-        line.lipSync ??
-        lipSyncFromVoicevox(asset.query, {
-          interrogativeUpspeak: asset.interrogativeUpspeak,
-          ...(options.frameRate === undefined ? {} : { frameRate: options.frameRate }),
-        }),
+      lipSync: line.lipSync ?? lipSync(),
       narration: asset,
     };
   });
 }
 
 function resolveSettings(
-  voice: VoicevoxVoice,
+  voice: NarrationVoice,
   override: Partial<VoicevoxVoiceSettings> | undefined,
   fail: (message: string) => Error,
 ): ResolvedSettings {
@@ -343,10 +407,15 @@ function resolveSettings(
   };
 }
 
-function keyInput(text: string, settings: ResolvedSettings, revision: string | undefined): Record<string, unknown> {
+function keyInput(
+  engine: string,
+  text: string,
+  settings: ResolvedSettings,
+  revision: string | undefined,
+): Record<string, unknown> {
   return {
     format: CACHE_FORMAT,
-    engine: 'voicevox',
+    engine,
     text,
     styleId: settings.styleId,
     query: Object.fromEntries(Object.entries(settings.query).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
@@ -357,11 +426,19 @@ function keyInput(text: string, settings: ResolvedSettings, revision: string | u
   };
 }
 
-function cacheKey(text: string, settings: ResolvedSettings, revision: string | undefined): string {
-  return sha256(JSON.stringify(keyInput(text, settings, revision))).slice(0, 32);
+function cacheKey(engine: string, text: string, settings: ResolvedSettings, revision: string | undefined): string {
+  return sha256(JSON.stringify(keyInput(engine, text, settings, revision))).slice(0, 32);
+}
+
+/** A job's asset, and its lip sync, built once and only for lines without their own. */
+interface JobResult {
+  asset: NarrationAsset;
+  lipSync: () => LipSyncTrack;
 }
 
 interface RunContext {
+  engine: NarrationEngine;
+  frameRate: number | null | undefined;
   cacheDir: string;
   timeout: number;
   signal: AbortSignal | undefined;
@@ -369,14 +446,29 @@ interface RunContext {
   versions: Map<string, Promise<string | null>>;
 }
 
-async function runJob(job: Job, context: RunContext): Promise<NarrationAsset> {
+async function runJob(job: Job, context: RunContext): Promise<JobResult> {
+  const result = (asset: NarrationAsset, wav: Uint8Array): JobResult => {
+    let track: LipSyncTrack | undefined;
+    return {
+      asset,
+      lipSync: () =>
+        (track ??= context.engine.lipSync(asset.query, wav, {
+          interrogativeUpspeak: asset.interrogativeUpspeak,
+          ...(context.frameRate === undefined ? {} : { frameRate: context.frameRate }),
+        })),
+    };
+  };
   const { line } = job;
   const wavPath = path.join(context.cacheDir, `${job.key}.wav`);
   const jsonPath = path.join(context.cacheDir, `${job.key}.json`);
   if (!job.refresh) {
     const hit = await readEntry(job.key, wavPath, jsonPath);
     if (hit) {
-      return { ...hit, spokenText: job.text, interrogativeUpspeak: job.settings.interrogativeUpspeak, cached: true };
+      const { wav, ...entry } = hit;
+      return result(
+        { ...entry, spokenText: job.text, interrogativeUpspeak: job.settings.interrogativeUpspeak, cached: true },
+        wav,
+      );
     }
   }
   return context.limit(async () => {
@@ -426,7 +518,7 @@ async function runJob(job: Job, context: RunContext): Promise<NarrationAsset> {
     const entry: EntryFile = {
       format: CACHE_FORMAT,
       key: job.key,
-      input: keyInput(job.text, settings, undefined),
+      input: keyInput(context.engine.id, job.text, settings, undefined),
       engine: { baseUrl, version: await version },
       wav: { bytes: wav.byteLength, sha256: sha256(wav) },
       duration,
@@ -441,16 +533,19 @@ async function runJob(job: Job, context: RunContext): Promise<NarrationAsset> {
     } catch (error) {
       throw fail('write', `could not write the cache entry in ${context.cacheDir}: ${messageOf(error)}`, error);
     }
-    return {
-      audio: wavPath,
-      metadata: jsonPath,
-      duration,
-      query,
-      spokenText: job.text,
-      interrogativeUpspeak: settings.interrogativeUpspeak,
-      key: job.key,
-      cached: false,
-    };
+    return result(
+      {
+        audio: wavPath,
+        metadata: jsonPath,
+        duration,
+        query,
+        spokenText: job.text,
+        interrogativeUpspeak: settings.interrogativeUpspeak,
+        key: job.key,
+        cached: false,
+      },
+      wav,
+    );
   });
 }
 
@@ -459,7 +554,7 @@ async function readEntry(
   key: string,
   wavPath: string,
   jsonPath: string,
-): Promise<Omit<NarrationAsset, 'spokenText' | 'interrogativeUpspeak' | 'cached'> | undefined> {
+): Promise<(Omit<NarrationAsset, 'spokenText' | 'interrogativeUpspeak' | 'cached'> & { wav: Uint8Array }) | undefined> {
   let entry: EntryFile;
   let wav: Uint8Array;
   try {
@@ -484,7 +579,7 @@ async function readEntry(
   } catch {
     return undefined;
   }
-  return { audio: wavPath, metadata: jsonPath, duration, query: entry.query, key };
+  return { audio: wavPath, metadata: jsonPath, duration, query: entry.query, key, wav };
 }
 
 async function request(
@@ -515,7 +610,7 @@ async function request(
       if (timedOut) throw fail(`${where} did not answer within ${context.timeout} ms`, error);
       if (context.signal?.aborted) throw fail('cancelled', context.signal.reason);
       throw fail(
-        `could not reach the VOICEVOX Engine at ${url.origin} (${messageOf(error)}); start the engine or fix the speaker's baseUrl`,
+        `could not reach the ${context.engine.name} at ${url.origin} (${messageOf(error)}); start the engine or fix the speaker's baseUrl`,
         error,
       );
     }

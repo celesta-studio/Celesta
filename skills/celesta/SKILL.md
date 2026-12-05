@@ -253,6 +253,7 @@ These come from Celesta's plugin registry (see
 | `@celesta-plugin/lottie` | `Lottie` (Lottie/Bodymovin JSON animations), `inspectLottie`, `lottieFrameAt`, and the Lottie file types |
 | `@celesta-plugin/voicevox` | `prepareNarration` (synthesize and cache a script's voices with VOICEVOX Engine), `NarrationError`, `lipSyncFromVoicevox`, `timingFromVoicevox`, `voicevoxVowelShape`, and their types |
 | `@celesta-plugin/aivis-speech` | `lipSyncFromAivisSpeech`, `timingFromAivisSpeech`, and their types |
+| `@celesta-plugin/sharevox` | `prepareNarration` (synthesize and cache a script's voices with SHAREVOX Engine, default port 50025), `NarrationError`, `lipSyncFromSharevox`, `timingFromSharevox`, `SHAREVOX_DEFAULT_URL`, and their types |
 | `@celesta-plugin/score` | `defineScore` (sound effects, drums, and simple music written as data, rendered in `prepare()` to the same WAV every run), `ScoreAudio`, `PATCH_NAMES`/`DRUM_NAMES`/`EFFECT_NAMES`, and their types |
 | `@celesta-plugin/vrm` | `Vrm` (VRM 1.0 avatars in 3D; a program per system) |
 
@@ -297,7 +298,7 @@ Load only the one you need; each is self-contained.
 | Seeded random, noise, clamp/lerp/remap, waves, angles, points (`@celesta.studio/math`) | [math.md](references/math.md) |
 | A seamless loop (Shorts, TikTok): loop length from beats and bars, periodic motion, looping noise, folding the music's tail back, `inspect.mjs --loop`, exporting with `--loop` | [loops.md](references/loops.md) |
 | Custom WGSL filters: ripples, glitches, color grades (`@celesta.studio/shader`, the `shader` prop); ordering built-in filters among them | [shader.md](references/shader.md) |
-| Characters, portraits, subtitles (incl. custom `subtitle.render` bands and name plates), voices, `planDialogue`/`DialogueSeries`, voice-tool export folders (`importVoiceFolder`), voice level matching and BGM ducking (`matchVoiceLevels`, `duckingVolume`; `<Audio duck>` in react-core.md), VOICEVOX synthesis with `prepareNarration`, lip sync (WAV, VOICEVOX, or AivisSpeech), PSD portraits, blinking, in React and JSON | [dialogue.md](references/dialogue.md) |
+| Characters, portraits, subtitles (incl. custom `subtitle.render` bands and name plates), voices, `planDialogue`/`DialogueSeries`, voice-tool export folders (`importVoiceFolder`), voice level matching and BGM ducking (`matchVoiceLevels`, `duckingVolume`; `<Audio duck>` in react-core.md), VOICEVOX and SHAREVOX synthesis with `prepareNarration`, lip sync (WAV, VOICEVOX, AivisSpeech, or SHAREVOX), PSD portraits, blinking, in React and JSON | [dialogue.md](references/dialogue.md) |
 | `.celesta.json` schema, time values, tracks, item types, transforms, keyframes, easing names, validation rules, full example | [project-json.md](references/project-json.md) |
 | Template inputs (`defineProjectProperties`, `useProjectProperty`, `getProjectProperty`, `props.json`, `--props`/`--props-file`), React reading a project, `<ProjectTimeline />`, `registerComponent` | [project-data.md](references/project-data.md) |
 | `inspect.mjs`, PNG frames, contact sheets, checking JSON and audio | [verify.md](references/verify.md) |

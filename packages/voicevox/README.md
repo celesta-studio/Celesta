@@ -3,7 +3,8 @@
 VOICEVOX AudioQuery timing, lip sync, and cached script synthesis for Celesta
 React compositions, for VOICEVOX Engine. Engines that accept the same query
 but choose their own phoneme lengths are not timed exactly; for AivisSpeech,
-use `@celesta.studio/aivis-speech`.
+use `@celesta.studio/aivis-speech`. For SHAREVOX, use `@celesta.studio/sharevox`,
+which is built on this package.
 Dialogue components, WAV lip sync, and `LipSyncTrack` are in `@celesta.studio/character`.
 
 ```tsx
@@ -85,10 +86,18 @@ the shape `@celesta.studio/aivis-speech` returns too (with `exact: false`), so c
 that reads timings takes either engine's. Its mouth rules are
 `lipSyncFromSpeechTiming`'s, and `voicevoxVowelShape` is `speechVowelShape`.
 
-Exports: `prepareNarration`, `NarrationError`, `timingFromVoicevox`,
+`prepareNarrationWith(engine, lines, options)` is `prepareNarration()` for
+another engine that serves VOICEVOX's API: a `NarrationEngine` gives the id
+in its cache keys, its name in errors, a default `baseUrl`, a check of the
+settings it lacks, and how to build the lip sync from the query and the WAV.
+It is for the packages of such engines (`@celesta.studio/sharevox`), not for
+compositions.
+
+Exports: `prepareNarration`, `prepareNarrationWith`, `NarrationError`, `timingFromVoicevox`,
 `lipSyncFromVoicevox`, `voicevoxVowelShape`, the narration types
 `NarrationLine`, `NarratedLine`, `NarrationAsset`, `NarrationStage`,
-`PrepareNarrationOptions`, `VoicevoxVoice`, `VoicevoxVoiceSettings`,
+`PrepareNarrationOptions`, `NarrationEngine`, `NarrationVoice`,
+`EngineNarrationOptions`, `VoicevoxVoice`, `VoicevoxVoiceSettings`,
 `VoicevoxQuerySettings`, and the types `VoicevoxAudioQuery`, `VoicevoxAccentPhrase`, `VoicevoxMora`,
 `VoicevoxTiming`, `VoicevoxTimedAccentPhrase`, `VoicevoxTimedMora`,
 `VoicevoxTimedPause`, `VoicevoxTimedPhoneme`, `VoicevoxSpan`,
