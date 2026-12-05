@@ -102,8 +102,10 @@ export function timingFromSharevox(
     // A mora shown closed (ん, っ) cannot open early.
     if (speechVowelShape(mora.vowel.phoneme) === 'closed') return;
     const onset = voiced(mora.start, mora.end);
-    if (onset === undefined || onset - mora.start < MIN_SHIFT_SECONDS) return;
     const target = timing.moras[moraIndex];
+    // Against the returned start, which a coarse `frameRate` can put well
+    // before the engine's.
+    if (onset === undefined || onset - target.start < MIN_SHIFT_SECONDS) return;
     const { frameRate } = options;
     const onGrid = typeof frameRate === 'number' ? Math.round(onset * frameRate) / frameRate : onset;
     const start = Math.min(onGrid, target.end);

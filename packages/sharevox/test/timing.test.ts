@@ -113,6 +113,19 @@ test('with a coarse frame rate, the voice is still found where the engine put it
   }
 });
 
+test('a voice on time is not opened early by a coarse frame rate', () => {
+  const ami = recordedVoice('ami');
+  const rounded = timingFromVoicevox(ami.query, { frameRate: 30 });
+  const ho = rounded.moras.findIndex((mora) => mora.text === 'ホ');
+  // 30 Hz rounding starts ホ about 90 ms before the engine does.
+  assert.ok(timingFromVoicevox(ami.query).moras[ho].start - rounded.moras[ho].start > 0.05);
+  const timing = timingFromSharevox(ami.query, wavOf(ami), { frameRate: 30 });
+  assert.equal(timing.exact, false);
+  assert.ok(timing.moras[ho].start > 2.4, `ホ at ${timing.moras[ho].start} s`);
+  assert.equal(lipSyncFromSharevox(timing).mouthAtSeconds(2.35), 'closed');
+  assert.notEqual(lipSyncFromVoicevox(ami.query, { frameRate: 30 }).mouthAtSeconds(2.35), 'closed');
+});
+
 test('lipSyncFromSharevox takes a timing, and refuses missing or misplaced arguments', () => {
   const black = recordedVoice('black');
   const timing = timingFromSharevox(black.query, audioOf(black));
