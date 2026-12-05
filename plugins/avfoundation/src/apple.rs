@@ -3,21 +3,27 @@
 //! takes. A list a framework will not give is an error naming the call and
 //! its status, which leaves its components unavailable with that reason.
 
-use crate::components::AAC_FORMAT;
+use crate::components::{AAC_FORMAT, ListedEncoder};
 use objc2_audio_toolbox::{
     AudioFormatGetProperty, AudioFormatGetPropertyInfo, AudioFormatPropertyID,
     kAudioFormatProperty_AvailableEncodeSampleRates, kAudioFormatProperty_Encoders,
 };
 use objc2_core_audio_types::{AudioClassDescription, AudioValueRange};
-use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
-use objc2_video_toolbox::{VTCopyVideoEncoderList, kVTVideoEncoderList_CodecType};
+use objc2_core_foundation::{
+    CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType,
+};
+use objc2_video_toolbox::{
+    VTCopyVideoEncoderList, kVTVideoEncoderList_CodecType,
+    kVTVideoEncoderList_IsHardwareAccelerated,
+};
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr::{NonNull, null};
 
-/// The codec type (`CMVideoCodecType`) of every encoder
-/// `VTCopyVideoEncoderList` lists, hardware and software, in its order.
-pub(crate) fn video_encoder_types() -> Result<Vec<u32>, String> {
+/// Every encoder `VTCopyVideoEncoderList` lists, hardware and software, in
+/// its order: its codec type (`CMVideoCodecType`), and whether it is
+/// hardware accelerated.
+pub(crate) fn video_encoders() -> Result<Vec<ListedEncoder>, String> {
     let mut list: *const CFArray = null();
     // SAFETY: `list` is a valid place for the array's pointer; no options.
     let status = unsafe { VTCopyVideoEncoderList(None, NonNull::from(&mut list)) };
@@ -34,14 +40,46 @@ pub(crate) fn video_encoder_types() -> Result<Vec<u32>, String> {
     if status != 0 {
         return Err(failed("VTCopyVideoEncoderList", status));
     }
-    // SAFETY: an immutable static CFString VideoToolbox defines.
-    let key = unsafe { kVTVideoEncoderList_CodecType };
+    // SAFETY: immutable static CFStrings VideoToolbox defines.
+    let (codec_key, hardware_key) = unsafe {
+        (
+            kVTVideoEncoderList_CodecType,
+            kVTVideoEncoderList_IsHardwareAccelerated,
+        )
+    };
     Ok(list
         .iter()
         .filter_map(|encoder| {
-            let codec_type = encoder.get(key)?.downcast::<CFNumber>().ok()?.as_i64()?;
-            u32::try_from(codec_type).ok()
+            let codec_type = encoder
+                .get(codec_key)?
+                .downcast::<CFNumber>()
+                .ok()?
+                .as_i64()?;
+            // Software encoders leave the key out; a hardware one's is a
+            // boolean, read as a number too in case it is one.
+            let hardware = encoder.get(hardware_key).is_some_and(|value| {
+                match value.downcast::<CFBoolean>() {
+                    Ok(value) => value.as_bool(),
+                    Err(value) => value
+                        .downcast::<CFNumber>()
+                        .ok()
+                        .and_then(|value| value.as_i64())
+                        .is_some_and(|value| value != 0),
+                }
+            });
+            Some(ListedEncoder {
+                codec_type: u32::try_from(codec_type).ok()?,
+                hardware,
+            })
         })
+        .collect())
+}
+
+/// The codec types of [`video_encoders`], in its order.
+pub(crate) fn video_encoder_types() -> Result<Vec<u32>, String> {
+    Ok(video_encoders()?
+        .iter()
+        .map(|encoder| encoder.codec_type)
         .collect())
 }
 
@@ -155,6 +193,20 @@ mod tests {
         assert!(audio.contains(&AAC_FORMAT), "{audio:x?}");
         let video = video_encoder_types().unwrap();
         assert!(video.contains(&VideoCodec::H264.codec_type()), "{video:x?}");
+    }
+
+    /// VideoToolbox's software H.264 encoder is on every macOS, so
+    /// `hardware=false` opens it whatever the Mac.
+    #[test]
+    fn every_mac_lists_a_software_h264_encoder() {
+        let video = video_encoders().unwrap();
+        let h264 = VideoCodec::H264.codec_type();
+        assert!(
+            video
+                .iter()
+                .any(|encoder| encoder.codec_type == h264 && !encoder.hardware),
+            "{video:x?}"
+        );
     }
 
     #[test]

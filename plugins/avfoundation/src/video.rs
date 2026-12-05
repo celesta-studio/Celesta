@@ -50,6 +50,7 @@ use objc2_video_toolbox::{
     kVTProfileLevel_H264_Baseline_AutoLevel, kVTProfileLevel_H264_High_AutoLevel,
     kVTProfileLevel_H264_Main_AutoLevel, kVTProfileLevel_HEVC_Main_AutoLevel,
     kVTProfileLevel_HEVC_Main10_AutoLevel,
+    kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder,
 };
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -210,9 +211,14 @@ fn set_property(
 }
 
 /// Sets the properties `settings` give, BT.709 colour, offline encoding,
-/// and the frame rate `rate` (frames a second) on `session`.
+/// and the frame rate `rate` (frames a second) on `session`, a `codec`
+/// session opened with `hardware`. A session without `Quality`
+/// (VideoToolbox's software H.264 encoder) refuses constant quality as a
+/// setting.
 fn configure(
     session: &VTCompressionSession,
+    codec: VideoCodec,
+    hardware: bool,
     settings: &[VtSetting],
     rate: f64,
 ) -> Result<(), MediaError> {
@@ -226,12 +232,20 @@ fn configure(
                 unsafe { kVTCompressionPropertyKey_ProfileLevel },
                 profile_level(name)?,
             )?,
-            VtSetting::Quality(quality) => set_property(
-                session,
-                "Quality",
-                unsafe { kVTCompressionPropertyKey_Quality },
-                &CFNumber::new_f32(quality),
-            )?,
+            VtSetting::Quality(quality) => {
+                // SAFETY: as in `set_property`.
+                let status = unsafe {
+                    VTSessionSetProperty(
+                        session,
+                        kVTCompressionPropertyKey_Quality,
+                        Some(&CFNumber::new_f32(quality)),
+                    )
+                };
+                if status == PROPERTY_NOT_SUPPORTED {
+                    return Err(components::no_constant_quality(codec, hardware));
+                }
+                check("VTSessionSetProperty(Quality)", status)?;
+            }
             VtSetting::AverageBitRate(bitrate) => set_property(
                 session,
                 "AverageBitRate",
@@ -424,6 +438,18 @@ fn buffer_attributes(format: u32, width: i32, height: i32) -> CFRetained<CFDicti
     unsafe { CFRetained::cast_unchecked::<CFDictionary>(attributes) }
 }
 
+/// The encoder specification that lets VideoToolbox use the Mac's media
+/// engine when `hardware` (falling back to its software encoder when the
+/// engine has none or is busy), or keeps it to the software encoder.
+fn encoder_specification(hardware: bool) -> CFRetained<CFDictionary> {
+    // SAFETY: an immutable static CFString VideoToolbox defines.
+    let key = unsafe { kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder };
+    let value: &CFType = CFBoolean::new(hardware);
+    let specification = CFDictionary::<CFString, CFType>::from_slices(&[key], &[value]);
+    // SAFETY: a dictionary is a dictionary whatever its keys and values.
+    unsafe { CFRetained::cast_unchecked::<CFDictionary>(specification) }
+}
+
 /// Opens `codec` for `request`: the session, the input it chose, and
 /// whether it keeps alpha.
 pub(crate) fn open(
@@ -433,8 +459,12 @@ pub(crate) fn open(
     let settings = checked_settings(codec, request.settings)?;
     let hq = codec == VideoCodec::ProRes && prores_hq(&settings);
     let codec_type = if hq { PRORES_HQ } else { codec.codec_type() };
-    let encoders = apple::video_encoder_types();
-    let listed = encoders.as_deref().map_err(String::as_str);
+    let encoders = apple::video_encoders();
+    let types: Result<Vec<u32>, &str> = match &encoders {
+        Ok(encoders) => Ok(encoders.iter().map(|encoder| encoder.codec_type).collect()),
+        Err(reason) => Err(reason),
+    };
+    let listed = types.as_deref().map_err(|reason| *reason);
     if !listed.is_ok_and(|encoders| encoders.contains(&codec_type)) {
         let reason = match components::video_availability(codec, listed) {
             Err(reason) => reason,
@@ -448,6 +478,23 @@ pub(crate) fn open(
             reason,
         });
     }
+    // H.264 and HEVC take `hardware`; ProRes leaves VideoToolbox its
+    // choice, as before the setting.
+    let hardware = components::hardware(&settings);
+    let specification = match codec {
+        VideoCodec::H264 | VideoCodec::Hevc => {
+            if let Ok(encoders) = &encoders {
+                components::encoder_for(codec, codec_type, hardware, encoders).map_err(
+                    |reason| MediaError::ComponentUnavailable {
+                        component: codec.id().to_owned(),
+                        reason,
+                    },
+                )?;
+            }
+            Some(encoder_specification(hardware))
+        }
+        VideoCodec::ProRes => None,
+    };
     let (input, alpha) = choose_input(
         codec,
         &settings,
@@ -486,7 +533,7 @@ pub(crate) fn open(
             width,
             height,
             codec_type,
-            None,
+            specification.as_deref(),
             Some(&attributes),
             None,
             None,
@@ -522,6 +569,8 @@ pub(crate) fn open(
     // A failure here drops `opened`, which invalidates the session.
     configure(
         &opened.session,
+        codec,
+        hardware,
         &properties,
         f64::from(rate.numerator) / f64::from(rate.denominator),
     )?;
@@ -761,5 +810,98 @@ impl Drop for VideoSession {
     fn drop(&mut self) {
         // SAFETY: the session is valid; invalidating one twice is harmless.
         unsafe { self.session.invalidate() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::ListedEncoder;
+    use celesta_composition::Rational;
+    use celesta_media::{Color, SettingValue, Settings};
+    use objc2_video_toolbox::{
+        VTSessionCopyProperty, kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
+    };
+
+    impl VideoSession {
+        /// Whether VideoToolbox says the session encodes on the media
+        /// engine (`UsingHardwareAcceleratedVideoEncoder`, which software
+        /// encoders may leave unanswered).
+        fn uses_hardware(&self) -> bool {
+            let mut value: *const CFType = std::ptr::null();
+            // SAFETY: the session is valid, and the property is a CFBoolean
+            // the caller owns (the Copy rule) when it is answered.
+            let status = unsafe {
+                VTSessionCopyProperty(
+                    &self.session,
+                    kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
+                    None,
+                    (&raw mut value).cast(),
+                )
+            };
+            let Some(value) = NonNull::new(value.cast_mut()) else {
+                return false;
+            };
+            // SAFETY: as above.
+            let value = unsafe { CFRetained::from_raw(value) };
+            status == 0
+                && value
+                    .downcast::<CFBoolean>()
+                    .is_ok_and(|value| value.as_bool())
+        }
+    }
+
+    fn opened(codec: VideoCodec, hardware: bool) -> VideoSession {
+        // An average bitrate: the software H.264 encoder has no constant
+        // quality.
+        let settings: Settings = [
+            ("hardware".to_owned(), SettingValue::Boolean(hardware)),
+            (
+                "rateControl".to_owned(),
+                SettingValue::String("bitrate".to_owned()),
+            ),
+        ]
+        .into();
+        let request = VideoEncoderRequest {
+            component: codec.id(),
+            settings: &settings,
+            width: 64,
+            height: 36,
+            frame_rate: Rational {
+                numerator: 30,
+                denominator: 1,
+            },
+            timescale: 30,
+            offered: &PixelFormat::OFFERABLE,
+            color: &Color::bt709_limited(),
+        };
+        open(codec, &request).unwrap().0
+    }
+
+    /// `hardware=false` keeps VideoToolbox to its software encoder;
+    /// `hardware=true` takes the media engine whenever the Mac lists one
+    /// (a virtual Mac, such as a CI machine's, does not).
+    #[test]
+    fn hardware_picks_the_encoder() {
+        let encoders = apple::video_encoders().unwrap();
+        for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+            let listed = |hardware| {
+                encoders.contains(&ListedEncoder {
+                    codec_type: codec.codec_type(),
+                    hardware,
+                })
+            };
+            if !listed(false) {
+                println!("skipping {}: no software encoder", codec.id());
+                continue;
+            }
+            assert!(!opened(codec, false).uses_hardware(), "{}", codec.id());
+            assert_eq!(
+                opened(codec, true).uses_hardware(),
+                listed(true),
+                "{}",
+                codec.id()
+            );
+        }
     }
 }

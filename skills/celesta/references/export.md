@@ -290,8 +290,8 @@ muxing, AAC, and ProRes defaults; name other native components explicitly
 
 | Component | Writes | Keys (default) |
 | --- | --- | --- |
-| `avfoundation/h264` | H.264 | `profile` `high`/`main`/`baseline` (`high`); `rateControl` `quality`/`bitrate` (`quality`); `quality` 0–100, higher is better (70); `bitrate` bit/s, at least 100000 (8000000); `keyframeInterval` 1–1000 (250); `bFrames` (`true`; Baseline never reorders) |
-| `avfoundation/hevc` | HEVC | as `h264` without `profile`, plus `bitDepth` `8` (Main) or `10` (Main 10) (`8`) |
+| `avfoundation/h264` | H.264 | `profile` `high`/`main`/`baseline` (`high`); `rateControl` `quality`/`bitrate` (`quality`); `quality` 0–100, higher is better (70); `bitrate` bit/s, at least 100000 (8000000); `keyframeInterval` 1–1000 (250); `bFrames` (`true`; Baseline never reorders); `hardware` (`true`: the media engine when the Mac has one; `false`: VideoToolbox's software encoder, which for H.264 has no constant quality, so give `rateControl=bitrate` or it fails with `invalid_option`) |
+| `avfoundation/hevc` | HEVC | as `h264` without `profile`, plus `bitDepth` `8` (Main) or `10` (Main 10) (`8`); software HEVC (`hardware=false`) takes both rate controls and 10-bit |
 | `avfoundation/prores` | ProRes | `profile` `4444` (alpha) or `hq` (422 HQ, opaque) (`4444`) |
 | `avfoundation/aac` | AAC-LC, constant bitrate | `bitrate` 32000–320000 bit/s (192000) |
 | `avfoundation/mp4` | `.mp4`, `.m4v`: `avc1`/`hvc1` + `mp4a`; defaults `h264` + `aac` | `faststart` (`true`), which the exporter keeps: muxers take their defaults |

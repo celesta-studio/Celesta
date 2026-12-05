@@ -291,10 +291,13 @@ Apple M4 では、VideoToolbox の H.264 と HEVC は、4K の作品を既定の
 | | `bitrate` | ビット毎秒、100000 以上、`rateControl=bitrate` のとき（8000000） |
 | | `keyframeInterval` | 1〜1000、キーフレームの間隔の最大フレーム数（250） |
 | | `bFrames` | `true` または `false`。フレームを並べ替えると圧縮率が上がります。デコードできないプレーヤー向けには無効にします（`true`）。Baseline では常に使いません |
-| `avfoundation/hevc` | `rateControl`、`quality`、`bitrate`、`keyframeInterval`、`bFrames` | `avfoundation/h264` と同じ |
+| | `hardware` | Mac にメディアエンジンがあればそれを使う `true`、または VideoToolbox のソフトウェアエンコーダーを使う `false`（`true`） |
+| `avfoundation/hevc` | `rateControl`、`quality`、`bitrate`、`keyframeInterval`、`bFrames`、`hardware` | `avfoundation/h264` と同じ |
 | | `bitDepth` | Main の `8`、または Main 10 の `10`（`8`） |
 | `avfoundation/prores` | `profile` | `4444`、またはアルファのない 422 HQ の `hq`（`4444`） |
 | `avfoundation/aac` | `bitrate` | 32000〜320000 ビット毎秒（192000） |
+
+`hardware=true` でも、仮想マシンの Mac のようにそのコーデックのメディアエンジンがないときは、VideoToolbox はソフトウェアエンコーダーを使います。VideoToolbox のソフトウェアの H.264 エンコーダーには品質一定のモードがないため、`hardware=false` の `avfoundation/h264` には `rateControl=bitrate` が必要です。既定の `rateControl=quality` のままだと、エラーコード `invalid_option` で失敗します。ソフトウェアの HEVC エンコーダーは、どちらのレート制御も 10 bit も使えます。Apple M4 では、ソフトウェアの HEVC エンコーダーはメディアエンジンの約 10 倍（既定の設定の x264 よりも長い）時間がかかり、ファイルはほぼ同じ画質で約 11% 小さくなりました。ソフトウェアの H.264 エンコーダーは、メディアエンジンと同じビットレートで、1080p ではほぼ同じ時間、4K では約 1.7 倍の時間がかかり、画質はわずかに低くなりました。
 
 AudioToolbox が受け付けるビットレートは、サンプルレートとチャンネル数によってこの範囲より狭くなります。44.1 kHz と 48 kHz では、モノラルが 32000〜256000、ステレオが 64000〜320000 で、それより低いレートではさらに狭くなります。範囲外のビットレートは、音声をミックスし終えてエンコーダーを開くときにエラーコード `invalid_option` で失敗し、メッセージに範囲が示されます。既定値の 192000 は、32 kHz 未満のステレオと 44.1 kHz 未満のモノラルでは高すぎるため、そのレートでミックスする音声には低い `bitrate` を指定します。マルチプレクサーは FFmpeg のものと同じく既定の設定（`faststart` など）のままです。
 
