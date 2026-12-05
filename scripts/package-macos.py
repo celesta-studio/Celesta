@@ -365,6 +365,21 @@ def notarize(path, profile):
         raise RuntimeError(f"Notarization failed: {result}. Retrieve details with xcrun notarytool log.")
 
 
+def cargo_build_env(base, target, updates):
+    """The environment Cargo builds the app's programs in. Only a release
+    package (`updates`) is built with CELESTA_UPDATE_KIND, so only it looks
+    for newer releases; any value in `base` is dropped otherwise."""
+    env = dict(base)
+    env["CARGO_TARGET_DIR"] = str(ROOT / "target")
+    env["CARGO_BUILD_TARGET"] = target
+    # Reserve load-command space for relocating linked Homebrew libraries.
+    env["RUSTFLAGS"] = env.get("RUSTFLAGS", "") + " -C link-arg=-Wl,-headerpad_max_install_names"
+    env.pop("CELESTA_UPDATE_KIND", None)
+    if updates:
+        env["CELESTA_UPDATE_KIND"] = "macos-app"
+    return env
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default="0.0.0")
@@ -373,6 +388,8 @@ def main():
     parser.add_argument("--sign-identity", help="Developer ID Application certificate identity")
     parser.add_argument("--notary-profile", help="Existing notarytool Keychain profile; uploads to Apple")
     parser.add_argument("--skip-build", action="store_true", help="Reuse current native release binaries and React dist")
+    parser.add_argument("--updates", action="store_true",
+                        help="Build a release package that checks GitHub Releases for newer versions")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("Run on macOS; the Apple SDK, signing tools, and hdiutil are required.")
@@ -417,11 +434,7 @@ def main():
     executables = contents / "MacOS"
     for directory in (resources, helpers, executables):
         directory.mkdir(parents=True)
-    build_env = dict(os.environ)
-    build_env["CARGO_TARGET_DIR"] = str(ROOT / "target")
-    build_env["CARGO_BUILD_TARGET"] = target
-    # Reserve load-command space for relocating linked Homebrew libraries.
-    build_env["RUSTFLAGS"] = build_env.get("RUSTFLAGS", "") + " -C link-arg=-Wl,-headerpad_max_install_names"
+    build_env = cargo_build_env(os.environ, target, updates=args.updates)
     if not args.skip_build:
         run("pnpm", "install", "--frozen-lockfile")
         run("pnpm", "--dir", "packages/react", "run", "codegen")

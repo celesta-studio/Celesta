@@ -88,7 +88,9 @@ jobs:
           VERSION: ${{ inputs.version }}
           RELEASE: ${{ inputs.release }}
         run: |
-          pwsh -File scripts/package-windows.ps1 -Version $env:VERSION -IsccPath $env:ISCC_PATH
+          $package = @('-Version', $env:VERSION, '-IsccPath', $env:ISCC_PATH)
+          if ($env:RELEASE -eq 'true') { $package += '-Updates' }
+          pwsh -File scripts/package-windows.ps1 @package
           if ($LASTEXITCODE -ne 0) { throw 'App packaging failed' }
           $arguments = @('scripts/package-media-plugins.py')
           if ($env:RELEASE -eq 'true') { $arguments += @('--version', $env:VERSION) }
@@ -190,10 +192,13 @@ jobs:
           SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: |
           signing=()
+          updates=()
           if [[ "$RELEASE" == "true" ]]; then
             signing=(--sign-identity "$SIGN_IDENTITY" --notary-profile celesta-notary)
+            # Only a release package checks for newer releases.
+            updates=(--updates)
           fi
-          python3 scripts/package-macos.py --version "$VERSION" "${signing[@]}"
+          python3 scripts/package-macos.py --version "$VERSION" "${signing[@]}" "${updates[@]}"
           optional=()
           if [[ "$RELEASE" == "true" ]]; then optional=(--version "$VERSION"); fi
           python3 scripts/package-media-plugins.py "${optional[@]}" "${signing[@]}"
