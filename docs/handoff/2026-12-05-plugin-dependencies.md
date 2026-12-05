@@ -1,0 +1,203 @@
+# Plugins that depend on other plugins (2026-12-05)
+
+Design: [`docs/superpowers/specs/2026-12-05-plugin-dependencies-design.md`](../superpowers/specs/2026-12-05-plugin-dependencies-design.md).
+Plan: [`docs/superpowers/plans/2026-12-05-plugin-dependencies.md`](../superpowers/plans/2026-12-05-plugin-dependencies.md).
+
+## Problem
+
+A plugin could already import another plugin's module
+(`@celesta-plugin/voicevox` from a `sharevox` plugin): a plugin's module is
+bundled into the entry, and its imports go through the entry's resolver. But
+nothing said so. A project that added `sharevox` did not get `voicevox`, the
+lock did not record it, and a missing or wrong `voicevox` failed deep in
+`sharevox`'s module.
+
+## Specification
+
+This records the code as built; where a review ruling refined the design,
+the ruling is what is described.
+
+1. **Manifest.** `plugin.json` and `celesta-plugin.json` take
+   `dependencies`: plugin id to a Cargo version requirement, left out when
+   empty. `celesta_plugin_host::Manifest::dependencies` reads it leniently:
+   an entry it cannot use is left out and reported as
+   `DiscoveryError::BadDependency` (`<manifest>: a dependency was left out:
+   <reason>`), so one bad entry does not hide the plugin. Refused: a key
+   starting with `@` (`runtime packages ship with Celesta; the manifest's
+   celesta range covers them`), `builtin`, the plugin's own id, a key that
+   is not an id, and a value that is not a requirement. Media plugins are
+   refused by resolution, by `build.mts`, and by the registry at publish,
+   since discovery has no registry kind for the target.
+2. **Registry format.** A version entry of `index/<id>.json` gains optional
+   `dependencies` (`VersionEntry::dependencies`, `BTreeMap<String,
+   VersionReq>`); `format` stays 1. The schema's new `$defs/requirement`
+   is the `celesta` pattern. A bad key or requirement is
+   `FormatError::InvalidDependency`. The README's publish contract lists
+   what the registry checks at publish, as a client sees it: each key a
+   registry id other than the plugin's own; each value in the grammar; each
+   id a registered, non-media plugin with a published, not withdrawn
+   version the requirement matches. The graph as a whole is checked by the
+   client.
+3. **Resolution** (`celesta-registry-client::resolve`). Requirements on an
+   id come from the project (`Requirer::Project`), each chosen registry
+   version, and each chosen project-folder plugin (`Requirer::Plugin`).
+   Depth-first, smallest unchosen id first, candidates best first,
+   backtracking on a dead end, bounded by `STEPS` (10 000;
+   `ResolveError::TooComplex`). A project folder's plugin is the first
+   candidate for an id and is taken only within every requirement,
+   including ones that arrive later; otherwise the registry's candidates
+   follow (fetched lazily: `IndexNeeded`, looped on by
+   `resolve_fetching`). A folder plugin that nothing requires is not
+   locked, and its dependencies are not resolved: an author lists a plugin
+   under development in `plugins.dependencies`. Kept entries: a locked
+   version stays unless `update` names it or it no longer meets every
+   requirement. New errors: `Conflict` (`no version of voicevox meets every
+   requirement: the project asks for =0.11.0, sharevox 0.12.0 asks for
+   ^0.12.0[: <why the fitting one was refused>]`), `MediaDependency`,
+   `TooComplex`, `NotFound` (`… is neither in the registry nor in a plugin
+   folder of the project (needed by …)`).
+4. **Lock.** Entries in `plugins` and `local` gain `dependencies`, left out
+   when empty. `format` is 2 when an entry has them, else 1, so locks
+   without them keep their bytes; a Celesta before this change refuses
+   format 2 with its existing "update Celesta" error. `Lockfile::
+   requirements`, `needed_by`, and `retain_needed` compute the closure;
+   `check_lock` requires every id in the closure to be locked within every
+   requirement on it and treats the rest as orphans (`OutOfDate`, message
+   unchanged).
+5. **Discovery.** After discovery settles each id, each running plugin's
+   dependencies are checked against the running plugins, whatever their
+   source, until nothing changes, so a chain skips together
+   (`DiscoveryError::UnmetDependency`, `DependencyState`):
+   - `<dir> was skipped: it needs voicevox ^0.12.0, and no plugin voicevox can run`
+     (missing, turned off, or itself skipped);
+   - `…, and voicevox 0.11.0 is the one that runs`;
+   - `…, and voicevox waits for your approval`.
+
+   For the locked copy the message ends `` ; run `celesta plugin update
+   <id>` `` and the plugin is `LockProblem::Unsatisfied`, so the exporter and
+   the MCP server stop before rendering.
+6. **Project commands.** `add`, `install`, and `update` lock what the
+   project's plugins need without writing it into `celesta.config.json`.
+   `add` and `install` print `locked voicevox 0.12.0 (needed by sharevox)`
+   for each transitive entry they lock; `update`'s change lines end
+   `(needed by …)`; `list` marks entries `(needed by …)` and `--json` gives
+   `neededBy`; `info` prints `dependencies:` and one `  <id> <req>` line
+   for the highest version, in text only (`info` has no JSON output). `remove`
+   drops the id from the config, then every lock entry outside the closure;
+   an id still needed stays locked and the command prints `voicevox stays
+   locked: sharevox needs it`. A media plugin a project lists stays locked
+   from its folder outside resolution, as before.
+7. **Global installs.** `install_global` resolves the asked-for plugin and
+   its dependencies for the host. Each dependency is recorded in
+   `settings.json`'s `registryPlugins` with `for` (`RegistryPlugin::
+   needed_for`; unknown keys are now kept). An installed global version that
+   fits is preferred (`prefer`). The installed manifests of the other global
+   plugins constrain any id that gets chosen (`constraints`), so an install
+   that would move a dependency another global plugin needs fails with
+   `Conflict` naming that plugin. Installing a plugin by name empties its
+   `for`; `update_global` (the editor's Update) keeps it. `uninstall_global`
+   refuses while another global plugin's installed manifest needs the id
+   (`ProjectError::NeededBy`: `voicevox is needed by sharevox; uninstall
+   sharevox first`), and uninstalls the entries whose `for` empties,
+   keeping any that a staying plugin still needs. `install --global` prints
+   `installed voicevox 0.12.0 for sharevox` only for a dependency it
+   installed or moved; `--json` lists every dependency first, `installed`
+   or `kept`, with `neededBy`.
+8. **JSON error codes.** `dependency_conflict`, `media_dependency`,
+   `resolution_too_complex`, `plugin_not_found` (resolution's `NotFound`,
+   alongside the existing project `NotFound`), and `plugin_needed`
+   (`NeededBy`). The `celesta` command has no uninstall, so today only the
+   editor can produce `NeededBy`; the code is mapped for completeness.
+9. **Editor.** This project rows say `Needed by sharevox`, with no Remove
+   when the config does not list the id (a listed and needed row keeps
+   Remove). Global rows say `Installed for sharevox`, and keep Uninstall,
+   whose refusal is the feedback. `requirement_unmet` treats a `Conflict`
+   with a project requirement as liftable by a config rewrite. The plugin
+   page shows the latest version's dependencies under Dependencies, each a
+   link to that plugin's page. The footer's offer stays without fetching
+   (`IndexNeeded` counts as offerable); install reports dependency problems.
+10. **Scripts.** `build.mts` checks `dependencies` (registry id rule, the
+    requirement grammar without build metadata, no `@` key, no `builtin`,
+    not itself, no media plugin), keeps `@celesta-plugin/*` external, and
+    type-checks a module against each dependency's declarations: those it
+    emits from source for the plugin folder of that id beside the plugin's,
+    else the installed copy on `CELESTA_PLUGIN_PATH`. A plugin in
+    `FOLLOWS_CELESTA` may write `"workspace"` for another such plugin, which
+    becomes `celestaRange`. `inputs.mts` adds a plugin's dependencies'
+    inputs to its own, so `affected.mts` tests dependents.
+    `publish-plugins.py` sends plugins in dependency order and fails on a
+    cycle before sending anything.
+11. **Project types.** No change: the existing project-types refresh stages
+    the declarations of every discovered plugin, transitive ones included,
+    in `.celesta/plugins/<id>/` (see End to end).
+
+## Implementation
+
+| Commit | Change |
+| --- | --- |
+| `26b4e2a5` Carry plugin dependencies in the registry index | `crates/registry-format`: `VersionEntry::dependencies`, schema `$defs/requirement`, `InvalidDependency`, fixtures, README publish contract. |
+| `6b89f41a` Read plugin dependencies in manifests and the lock | `crates/plugin-host`: `Manifest::dependencies`, `BadDependency`, lock `dependencies` and format 2, `Requirer`, closure in `check_lock`, `RegistryPlugin::needed_for` and kept keys. |
+| `f9675914` Stop a plugin whose dependency cannot run | `crates/plugin-host/src/approval.rs`, `manifest.rs`: the unmet-dependency pass and `UnmetDependency`; locked copies become `Unsatisfied`. |
+| `09c73489`, `1357c9a2` Resolve plugin dependencies transitively | `crates/registry-client/src/resolve.rs`: the backtracking search, folder candidates, new errors. |
+| `1184f73b` Lock the plugins a project's plugins need | `project.rs`, `edit.rs`, `offer.rs`: `resolve_fetching`, `project_folders`, `remove_dependency` pruning (`RemoveOutcome`). |
+| `38a8555c`, `9fee2775`, `42131cab` Global installs | `project.rs`: `install_global`, `update_global`, `uninstall_global`, `NeededBy`; `resolve.rs`: `prefer` and `constraints`; editor state wiring. |
+| `f5d246b0`, `2131794c` The `celesta` command | `crates/cli`: transitive lock lines, `stays locked`, `list` marks and `neededBy`, `info` dependencies, `install --global` lines and JSON, error codes. |
+| `9ea11c1f` The editor | `plugins_tab_model.rs`, `plugins_panel.rs`, `plugin_page/`, `registry/state.rs`. |
+| `b232fbed` Scripts | `scripts/plugins/{build,manifest,version,inputs}.mts`, `scripts/publish-plugins.py`, tests. |
+| this change | User guide (en, ja) "Plugins that need other plugins" and updated rows; `skills/celesta/references/{plugins,errors}.md`; this note. |
+
+## Checks
+
+Run in this worktree on macOS (Apple M4), with `PKG_CONFIG_PATH` pointing at
+Homebrew's `ffmpeg@8`, on top of `b232fbed`.
+
+| Command | Result |
+| --- | --- |
+| `pnpm --dir packages/website run check` | No issues (only the existing OGP warnings). |
+| `cargo test -p celesta-registry-format -p celesta-plugin-host -p celesta-registry-client -p celesta-cli -p celesta-editor -p celesta-exporter -p celesta-mcp --locked --no-fail-fast` | First run: 60 failures, while other heavy jobs ran at the same time: `celesta-codec-test` was not built (the exporter's and MCP's codec tests say so), and plugin programs written as shell scripts did not answer within 5 s (`child::tests`, `media::tests::sibling`, the CLI's `audit_reports_an_installed_plugin_that_cannot_launch`). After `cargo build -p celesta-codec-test`, with nothing else running: 2005 passed, 21 failed, all in `celesta-plugin-host`'s `child::tests` and `media::tests::sibling` with the same 5 s timeout (`child.rs` and `media.rs` are unchanged by this work). Rerun alone, `child::tests` passed; `media::tests::sibling` failed 8 of 18 in parallel (including the known flake `a_process_left_holding_stderr_does_not_delay_the_diagnostic`) and passed 18 of 18 with `--test-threads=1`. |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed. |
+| `cargo fmt --all -- --check`, `git diff --check` | Passed. |
+| `pnpm --dir scripts/plugins test` | 346 passed (15 files). |
+| `python3 -m unittest scripts/test_publish_plugins.py` | 19 passed. |
+
+## End to end
+
+With `HOME` set to a scratch folder, so the user's store and settings were
+untouched, and the `celesta` and `celesta-exporter` binaries built from this
+tree (`target/debug`). Two module-only plugins, `dep` 0.1.0 (exports a color)
+and `user` 0.1.0 (`"dependencies": { "dep": "^0.1.0" }`, imports
+`@celesta-plugin/dep` and draws a square in that color), were built by
+`node scripts/plugins/build.mts <src>/dep <src>/user --out <project>/plugins`.
+The built `user/js/index.js` keeps `import { DEP_COLOR } from
+"@celesta-plugin/dep"`, and its manifest carries `dependencies`. The project:
+`plugins.dependencies: { "user": "0.1.0" }`, `plugins.paths: ["./plugins"]`.
+
+- `celesta plugin install` printed `locked dep 0.1.0 from plugins/dep (needed
+  by user)` and `wrote celesta.lock`. The lock is `"format": 2`, with both
+  under `local` and `local.user.dependencies: { "dep": "^0.1.0" }`.
+  `install --locked --offline` then said `celesta.lock is satisfied`.
+- `celesta-exporter --react --allow-plugin user --allow-plugin dep ./film.tsx
+  out.png --frame 0` rendered the square in `dep`'s color.
+- With `plugins/dep` moved away, the same export stopped before rendering:
+  `the project's locked plugins are not installed: dep 0.1.0 (there is no
+  plugin in plugins/dep); user 0.1.0 (<project>/plugins/user was skipped: it
+  needs dep ^0.1.0, and no plugin dep can run; run `celesta plugin update
+  user`); run `celesta plugin install``. Without `--allow-plugin dep` it
+  stopped the same way.
+
+## Not checked
+
+- `.celesta/plugins/` in the e2e project: the command-line tools never stage
+  project types; only the editor does, when it opens a project that ran
+  File > Set Up TypeScript (`refresh_typescript_support` with
+  `FoundPlugins::declared()`, the running and waiting plugins). The folder
+  did not exist after `install` and the export, as expected. The editor
+  could not be launched from this session, so staging both plugins'
+  declarations was not observed. By reading the code: both are staged when
+  both run or both wait; a plugin skipped for an unmet dependency is neither,
+  so its declarations are not staged.
+- The editor's rows (`Needed by`, `Installed for`, the plugin page's
+  Dependencies) were checked by the editor's tests only, not on screen.
+- Global installs and uninstalls with dependencies, and the registry's
+  refusal at publish, were checked by tests against the test registry only,
+  not against `https://registry.celesta.studio`.
