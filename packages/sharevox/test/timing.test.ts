@@ -103,4 +103,22 @@ test('a WAV of another length is refused', () => {
   const black = recordedVoice('black');
   const ami = recordedVoice('ami');
   assert.throws(() => timingFromSharevox(black.query, wavOf(ami)), /the WAV lasts 4\.373 s, but the query gives 3\.691 s/);
+  // Unrounded lip-sync times still check the WAV against the engine's grid.
+  assert.throws(
+    () => timingFromSharevox(black.query, wavOf(ami), { frameRate: null }),
+    /the WAV lasts 4\.373 s, but the query gives 3\.691 s/,
+  );
+});
+
+test('a lip-sync frame rate does not change which WAV is accepted', () => {
+  const black = recordedVoice('black');
+  for (const frameRate of [100, 30, null]) {
+    const timing = timingFromSharevox(black.query, wavOf(black), { frameRate });
+    const expected = timingFromVoicevox(black.query, { frameRate });
+    // Rounded to the given rate, which can end well away from the WAV's length.
+    assert.equal(timing.durationInSeconds, expected.durationInSeconds, `frameRate ${frameRate}`);
+  }
+  assert.ok(
+    Math.abs(timingFromVoicevox(black.query, { frameRate: 100 }).durationInSeconds - black.frames / black.sampleRate) > 0.02,
+  );
 });

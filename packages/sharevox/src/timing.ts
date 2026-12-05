@@ -76,12 +76,16 @@ export function timingFromSharevox(
 ): SharevoxTiming {
   const { pauseLength: _pauseLength, pauseLengthScale: _pauseLengthScale, ...used } = query;
   const timing = timingFromVoicevox(used, options);
+  // The WAV is on SHAREVOX's own 93.75 Hz grid whatever `frameRate` the
+  // timing is rounded to, so its length is checked against that grid.
+  const { frameRate: _frameRate, ...engineOptions } = options;
+  const engine = options.frameRate === undefined ? timing : timingFromVoicevox(used, engineOptions);
   const audio = wav instanceof Uint8Array ? decodeWav(wav) : wav;
   const wavSeconds = audio.samples.length / audio.sampleRate;
-  if (options.frameRate !== null && Math.abs(wavSeconds - timing.durationInSeconds) > LENGTH_TOLERANCE_SECONDS) {
+  if (Math.abs(wavSeconds - engine.durationInSeconds) > LENGTH_TOLERANCE_SECONDS) {
     throw new Error(
       `timingFromSharevox: the WAV lasts ${wavSeconds.toFixed(3)} s, but the query gives ` +
-        `${timing.durationInSeconds.toFixed(3)} s; pass the query and options that synthesized it`,
+        `${engine.durationInSeconds.toFixed(3)} s; pass the query and options that synthesized it`,
     );
   }
 
