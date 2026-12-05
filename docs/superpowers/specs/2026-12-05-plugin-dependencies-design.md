@@ -197,7 +197,11 @@ Installing without a project follows dependencies too (maintainer, 2026-12-05):
   `voicevox is needed by sharevox; uninstall sharevox first`. Uninstalling `sharevox`
   removes it from the `for` of each entry, and uninstalls an entry whose `for` becomes
   empty.
-- An older Celesta ignores `for` and keeps the entries (settings keep unknown keys).
+- Whether a global plugin needs another is read from its installed manifest in the
+  store, so an entry the user asked for still counts.
+- An older Celesta ignores `for`, and drops it when it rewrites the settings; such an
+  entry then counts as one the user asked for. `RegistryPlugin` keeps unknown keys from
+  now on.
 
 ### Editor
 
@@ -246,8 +250,7 @@ The declarations of every locked plugin, transitive ones included, are staged in
 
 ## Rollout
 
-The format change lands first, since the registry pins the format to a commit of this
-repository. The registry starts serving `dependencies` after that.
+The format change lands first; the registry starts serving `dependencies` after it.
 
 An older Celesta that resolves a plugin with dependencies ignores them: it locks the
 plugin alone, and the plugin's import of its dependency fails. Only plugins whose
