@@ -11,7 +11,7 @@ const slugs = [
   'installation', 'create-project', 'preview', 'react-compositions',
   'animation', 'motion-toolkit', 'text-camera-lines', 'layout', 'text-fonts', 'media', 'dialogue', 'data', 'export',
   'reference',
-  'math', 'math-noise', 'math-shaping', 'code', 'code-typing', 'voicevox', 'aivis-speech', 'sharevox', 'lottie', 'score',
+  'math', 'math-noise', 'math-shaping', 'code', 'code-typing', 'voicevox', 'aivis-speech', 'sharevox', 'coeiroink', 'lottie', 'score',
   'examples', 'timelines', 'build-from-source', 'troubleshooting', 'plugins', 'headless-linux',
 ];
 const groups = ['getting-started', 'guides', 'reference', 'packages', 'more'];
@@ -65,6 +65,7 @@ test('sub-pages follow their package page', () => {
     assert.notEqual(dirOf('math'), dirOf('code'), `${locale}: each package has its own directory`);
     assert.equal(dirOf('aivis-speech'), dirOf('voicevox'), `${locale}: aivis-speech is a top-level package page beside voicevox`);
     assert.equal(dirOf('sharevox'), dirOf('voicevox'), `${locale}: sharevox is a top-level package page beside voicevox`);
+    assert.equal(dirOf('coeiroink'), dirOf('voicevox'), `${locale}: coeiroink is a top-level package page beside voicevox`);
   }
 });
 

@@ -7,12 +7,14 @@
  * The plugin folders, relative to the repository root, that give Celesta's
  * version: every first-party plugin the registry publishes. Those with a
  * process give it in their Cargo.toml too; the component-only ones
- * (aivis-speech, code, lottie, score, sharevox, voicevox) have no Cargo.toml.
+ * (aivis-speech, code, coeiroink, lottie, score, sharevox,
+ * voicevox) have no Cargo.toml.
  */
 export const FOLLOWS_CELESTA = [
   'plugins/aivis-speech',
   'plugins/avfoundation',
   'plugins/code',
+  'plugins/coeiroink',
   'plugins/ffmpeg',
   'plugins/ffmpeg-x264',
   'plugins/lottie',

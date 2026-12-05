@@ -40,6 +40,7 @@ const files: Record<string, string> = {
   // Component-only plugins: a plugin.json and no Cargo.toml.
   'plugins/aivis-speech/plugin.json': '{\n  "id": "aivis-speech",\n  "version": "0.9.0"\n}\n',
   'plugins/code/plugin.json': '{\n  "id": "code",\n  "version": "0.9.0"\n}\n',
+  'plugins/coeiroink/plugin.json': '{\n  "id": "coeiroink",\n  "version": "0.9.0"\n}\n',
   'plugins/lottie/plugin.json': '{\n  "id": "lottie",\n  "version": "0.9.0"\n}\n',
   'plugins/score/plugin.json': '{\n  "id": "score",\n  "version": "0.9.0"\n}\n',
   'plugins/sharevox/plugin.json': '{\n  "id": "sharevox",\n  "version": "0.9.0"\n}\n',
@@ -195,7 +196,7 @@ describe('bump-version.mts', () => {
     expect(result.stderr).toContain('could not write plugins/ffmpeg/plugin.json');
     expect(result.stderr).toContain(
       'written: Cargo.toml, plugins/aivis-speech/plugin.json, plugins/avfoundation/Cargo.toml, plugins/avfoundation/plugin.json, ' +
-        'plugins/code/plugin.json, plugins/ffmpeg/Cargo.toml; ' +
+        'plugins/code/plugin.json, plugins/coeiroink/plugin.json, plugins/ffmpeg/Cargo.toml; ' +
         'failed: plugins/ffmpeg/plugin.json; ' +
         'not written: plugins/ffmpeg-x264/Cargo.toml, plugins/ffmpeg-x264/plugin.json, plugins/lottie/plugin.json, ' +
         'plugins/mediafoundation/Cargo.toml, plugins/mediafoundation/plugin.json, plugins/score/plugin.json, ' +
@@ -231,7 +232,8 @@ describe('bump-version.mts', () => {
     expect(result.stderr).toContain('the bump was undone only in part');
     expect(result.stderr).toContain(
       'restored: Cargo.toml, plugins/aivis-speech/plugin.json, plugins/avfoundation/Cargo.toml, plugins/avfoundation/plugin.json, ' +
-        'plugins/code/plugin.json, plugins/ffmpeg/Cargo.toml, plugins/ffmpeg-x264/Cargo.toml, plugins/ffmpeg-x264/plugin.json, ' +
+        'plugins/code/plugin.json, plugins/coeiroink/plugin.json, plugins/ffmpeg/Cargo.toml, plugins/ffmpeg-x264/Cargo.toml, ' +
+        'plugins/ffmpeg-x264/plugin.json, ' +
         'plugins/lottie/plugin.json, plugins/mediafoundation/Cargo.toml, plugins/mediafoundation/plugin.json, ' +
         'plugins/score/plugin.json, plugins/sharevox/plugin.json, plugins/voicevox/plugin.json, plugins/vrm/Cargo.toml, ' +
         'plugins/vrm/plugin.json, Cargo.lock, plugins/Cargo.lock',
