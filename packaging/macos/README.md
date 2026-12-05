@@ -8,11 +8,13 @@ App Sandbox, or App Store provisioning profile is used.
 ## Build on a Mac
 
 Use a native Apple Silicon or Intel Mac, Python 3.9+, the corresponding Rust
-toolchain, Node.js, pnpm, and Xcode Command Line Tools. Install the native build
-and packaging dependencies:
+toolchain, Node.js, pnpm, and Xcode 26 or later. The Command Line Tools alone are
+not enough: the app icon is compiled with Xcode's `actool` (see [App
+icon](#app-icon)). Select Xcode and install the native build and packaging
+dependencies:
 
 ```sh
-xcode-select --install
+sudo xcode-select --switch /Applications/Xcode.app
 brew install pkg-config nasm dylibbundler libvpx opus
 PKG_CONFIG_PATH="$(brew --prefix libvpx)/lib/pkgconfig:$(brew --prefix opus)/lib/pkgconfig" \
   scripts/build-ffmpeg-linux.sh "$PWD/plugins/target/ffmpeg/standard"
@@ -48,7 +50,7 @@ development DMG. This does not satisfy Gatekeeper for a downloaded public releas
 ```text
 Celesta.app/
   Contents/
-    Info.plist
+    Info.plist          (CFBundleIconName, CFBundleIconFile)
     MacOS/
       Celesta
       Celesta-export
@@ -60,6 +62,8 @@ Celesta.app/
     Frameworks/
       (non-system shared libraries Celesta's own executables need, if any)
     Resources/
+      Assets.car        (app icon, macOS 26 and later)
+      AppIcon.icns      (app icon, earlier macOS)
       PlugIns/
         ffmpeg/
           celesta-plugin.json
@@ -100,6 +104,22 @@ AVFoundation) are always built, which costs nothing when `plugins/target` is
 current. Run the normal script once before using it. Downloads
 are cached in `target/package-downloads`; each run gets a new staging directory.
 Existing DMGs are never overwritten.
+
+## App icon
+
+`packaging/macos/AppIcon.icon` is the app icon as an Icon Composer document
+(`icon.json` and the layer images in `Assets/`). Edit it in Icon Composer and
+commit the folder; the compiled files are never committed. The script runs
+`xcrun actool` on it before signing. The result is `Assets.car`, which macOS 26
+and later read through `CFBundleIconName` (with the system's Liquid Glass
+rendering and its light, dark and tinted appearances), and `AppIcon.icns`,
+which earlier releases read through `CFBundleIconFile`. The `.icns` is made
+because the app's minimum macOS (`LSMinimumSystemVersion`) is below 26; the
+script fails if actool leaves out either file the minimum needs.
+
+Keep the document's name `AppIcon.icon`: actool's `--app-icon` and
+`CFBundleIconName` use it. Finder and the Dock cache icons; after replacing an
+installed app, `touch /Applications/Celesta.app` refreshes it.
 
 ## Developer ID signing and notarization
 
