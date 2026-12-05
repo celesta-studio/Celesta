@@ -521,7 +521,6 @@ dependencies = [
  "color_quant",
  "gif",
  "image",
- "png",
  "webp",
 ]
 
