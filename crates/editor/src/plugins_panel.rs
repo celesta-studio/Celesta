@@ -308,8 +308,9 @@ impl EditorView {
         }
     }
 
-    /// One copy: its id and version, then its kind and state, with its one
-    /// action and its ⋯ menu trailing.
+    /// One copy: its id and version, then its kind and state and the
+    /// plugins it is here for, with its one action and its ⋯ menu
+    /// trailing.
     fn tab_row(
         &self,
         section: Section,
@@ -436,6 +437,10 @@ impl EditorView {
                             .children(progress.map(|progress| {
                                 div().font_family(mono).text_color(muted).child(progress)
                             })),
+                    )
+                    .children(
+                        row.needed_by
+                            .map(|text| div().text_sm().text_color(muted).child(text)),
                     )
                     .children(
                         decoder_uses.map(|text| div().text_sm().text_color(muted).child(text)),
@@ -765,6 +770,7 @@ mod tests {
             directory: Some(PathBuf::from(directory)),
             project_folder: false,
             bundled: false,
+            needed_by: None,
         };
         let (store, bundled) = (row("/store/avfoundation"), row("/bundled/avfoundation"));
         assert_ne!(

@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use celesta_plugin_host::{Lockfile, UserSettings};
+use celesta_plugin_host::{Lockfile, Requirer, UserSettings};
 use celesta_registry_client::{
     ClientError, OfferInput, OfferScope, Progress, Registry, ResolveError, Rewrite, TransportError,
     add_dependency, install_global, install_locked, offered_requirement, offered_version,
@@ -852,14 +852,18 @@ fn failure_title(ids: &[String], failure: String, error: &anyhow::Error) -> Stri
 }
 
 /// Whether `error` is a requirement in `celesta.config.json` that no
-/// version meets.
+/// version meets, alone or with what plugins need: rewriting the config's
+/// may lift it. A conflict between plugins' requirements alone is not.
 fn requirement_unmet(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        matches!(
-            cause.downcast_ref::<ResolveError>(),
-            Some(ResolveError::NoVersion { .. })
-        )
-    })
+    error
+        .chain()
+        .any(|cause| match cause.downcast_ref::<ResolveError>() {
+            Some(ResolveError::NoVersion { .. }) => true,
+            Some(ResolveError::Conflict { requirements, .. }) => requirements
+                .iter()
+                .any(|(requirer, _)| matches!(requirer, Requirer::Project)),
+            _ => false,
+        })
 }
 
 /// Whether `error` comes from the registry or an archive not being
@@ -1205,6 +1209,36 @@ mod tests {
         assert!(!root.join(LOCK_FILE).exists());
         assert!(fixture.read(cx, |state| state.failures.is_empty()));
         assert!(!fixture.read(cx, |state| state.project_busy(&root)));
+    }
+
+    #[test]
+    fn a_conflict_with_the_projects_requirement_is_unmet_but_not_one_between_plugins() {
+        let conflict = |requirers: Vec<Requirer>| {
+            let error = ResolveError::Conflict {
+                id: "voicevox".into(),
+                requirements: requirers
+                    .into_iter()
+                    .zip(["^0.11.0", "^0.12.0"])
+                    .map(|(requirer, requirement)| {
+                        (requirer, VersionReq::parse(requirement).unwrap())
+                    })
+                    .collect(),
+                reason: String::new(),
+            };
+            anyhow::Error::new(error).context("Couldn’t update sharevox")
+        };
+        let plugin = |id: &str| Requirer::Plugin {
+            id: id.into(),
+            version: Version::new(0, 3, 0),
+        };
+        assert!(requirement_unmet(&conflict(vec![
+            Requirer::Project,
+            plugin("sharevox"),
+        ])));
+        assert!(!requirement_unmet(&conflict(vec![
+            plugin("sharevox"),
+            plugin("zundamon"),
+        ])));
     }
 
     #[gpui_kit::test]
