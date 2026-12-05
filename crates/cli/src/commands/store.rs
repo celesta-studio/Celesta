@@ -50,7 +50,13 @@ fn list_plugins(
                 let tree_hash = lock
                     .artifact(id, &session.host)
                     .map(|artifact| &artifact.tree_hash);
-                lines.entry(Scope::Project, id, &locked.version, tree_hash)
+                lines.entry(
+                    Scope::Project,
+                    id,
+                    &locked.version,
+                    tree_hash,
+                    lock.needed_by(id),
+                )
             })
         })
         .collect();
@@ -63,6 +69,7 @@ fn list_plugins(
                 &plugin.id,
                 &plugin.version,
                 Some(&plugin.tree_hash),
+                plugin.needed_for.clone(),
             )
         })
         .collect();
@@ -109,6 +116,9 @@ struct ListEntry<'a> {
     advisory: Option<&'a Advisory>,
     yanked: bool,
     deprecated: bool,
+    /// The plugins that need this one; left out when none does.
+    #[serde(rename = "neededBy", skip_serializing_if = "Vec::is_empty")]
+    needed_by: Vec<String>,
 }
 
 impl ListEntry<'_> {
@@ -126,6 +136,9 @@ impl ListEntry<'_> {
         }
         if self.deprecated {
             line.push_str(" deprecated");
+        }
+        if !self.needed_by.is_empty() {
+            line.push_str(&format!(" (needed by {})", self.needed_by.join(", ")));
         }
         line
     }
@@ -152,6 +165,7 @@ impl<'a> Lines<'a> {
         id: &'b str,
         version: &'b Version,
         tree_hash: Option<&Hash>,
+        needed_by: Vec<String>,
     ) -> ListEntry<'b> {
         let advisory = self.advisories.and_then(|list| list.blocking(id, version));
         let session = self.session;
@@ -176,6 +190,7 @@ impl<'a> Lines<'a> {
             advisory,
             yanked: false,
             deprecated: false,
+            needed_by,
         };
         if let Some(index) = self.session.registry.cached_index(id)
             && let Some(entry) = index
@@ -212,10 +227,22 @@ pub(crate) fn install_global_plugin(session: &Session, spec: &str, output: Outpu
             report::resolve_warnings(&outcome.warnings);
             let installed = outcome.plugin;
             if output.json {
+                let dependencies = outcome.dependencies.iter().map(|plugin| {
+                    json!({ "scope": Scope::Global, "id": plugin.id, "version": plugin.version, "status": "installed", "neededBy": plugin.needed_for })
+                });
+                let asked = json!({ "scope": Scope::Global, "id": installed.id, "version": installed.version, "status": "installed" });
                 return output.write(
-                    [json!({ "scope": Scope::Global, "id": installed.id, "version": installed.version, "status": "installed" })],
+                    dependencies.chain([asked]).collect::<Vec<_>>(),
                     serde_json::Value::Null,
                     None,
+                );
+            }
+            for plugin in &outcome.dependencies {
+                println!(
+                    "installed {} {} for {}",
+                    plugin.id,
+                    plugin.version,
+                    plugin.needed_for.join(", ")
                 );
             }
             println!(

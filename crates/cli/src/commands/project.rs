@@ -10,7 +10,7 @@ use celesta_plugin_host::{LOCK_FILE, Lockfile, check_lock, project_dependencies}
 use celesta_registry_client::{
     EditError, ProjectError, ResolveInput, ResolveWarning, Update,
     add_dependency as add_to_project, check_pin, install_locked, local_lock_is_current,
-    lock_project, remove_dependency as remove_from_project, resolve,
+    lock_project, remove_dependency as remove_from_project, resolve_fetching,
 };
 use celesta_registry_format::{AdvisoryList, Index};
 use semver::{Version, VersionReq};
@@ -70,6 +70,7 @@ fn add_dependency(
             newest(session, root, id, index, advisories)?.to_string()
         }
     };
+    let previous = Lockfile::load(root)?;
     let outcome = add_to_project(&session.environment(), root, id, &requirement, pin)
         .map_err(edit_failure)?;
 
@@ -78,6 +79,8 @@ fn add_dependency(
         "added {id} {requirement}, locked {}",
         added_lock(&outcome.lock, id)
     );
+    let direct = project_dependencies(root)?.dependencies;
+    print_transitive_locks(previous.as_ref(), &outcome.lock, &direct);
     print_installed(&outcome.installed);
     warn_record_error(outcome.record_error.as_deref());
     Ok(())
@@ -118,21 +121,24 @@ fn newest(
     let dependencies = BTreeMap::from([(id.to_owned(), VersionReq::STAR)]);
     let indexes = BTreeMap::from([(id.to_owned(), index)]);
     // Its warnings come again from locking the project.
-    let resolution = resolve(&ResolveInput {
-        dependencies: &dependencies,
-        indexes: &indexes,
-        advisories,
-        celesta: &session.celesta,
-        targets: &targets,
-        host: &session.host,
-        registry: session.registry.base(),
-        previous: None,
-        update: &Update::All,
-        local: &BTreeMap::new(),
-        absent: &BTreeSet::new(),
-        prefer: &BTreeMap::new(),
-        constraints: &BTreeMap::new(),
-    })?;
+    let (resolution, _) = resolve_fetching(
+        &session.environment(),
+        ResolveInput {
+            dependencies: &dependencies,
+            indexes: &indexes,
+            advisories,
+            celesta: &session.celesta,
+            targets: &targets,
+            host: &session.host,
+            registry: session.registry.base(),
+            previous: None,
+            update: &Update::All,
+            local: &BTreeMap::new(),
+            absent: &BTreeSet::new(),
+            prefer: &BTreeMap::new(),
+            constraints: &BTreeMap::new(),
+        },
+    )?;
     Ok(resolution.lock.plugins[id].version.clone())
 }
 
@@ -143,8 +149,13 @@ pub fn remove(root: &Path, id: &str) -> ExitCode {
 }
 
 fn remove_dependency(root: &Path, id: &str) -> Result<(), Failure> {
-    remove_from_project(root, id).map_err(edit_failure)?;
+    let outcome = remove_from_project(root, id).map_err(edit_failure)?;
     println!("removed {id}");
+    match outcome.still_needed_by.as_slice() {
+        [] => {}
+        [only] => println!("{id} stays locked: {only} needs it"),
+        several => println!("{id} stays locked: {} need it", several.join(", ")),
+    }
     Ok(())
 }
 
@@ -236,6 +247,8 @@ fn install_project(
                 "written",
             ));
         }
+        let direct = project_dependencies(root)?.dependencies;
+        print_transitive_locks(lock.as_ref(), &outcome.lock, &direct);
         print_installed(&outcome.installed);
         println!("wrote {LOCK_FILE}");
         warn_record_error(outcome.record_error.as_deref());
@@ -377,7 +390,8 @@ fn update_project(session: &Session, root: &Path, update: &Update) -> Result<(),
 /// What moved from `previous` to `lock`: `{id} {old} -> {new}` for each
 /// version that changed, `locked {id} {new}` for each id newly locked
 /// (with ` from {path}` for one locked from a project folder), and
-/// `unlocked {id} {old}` for each id no longer locked.
+/// `unlocked {id} {old}` for each id no longer locked. A line for an id
+/// another locked plugin needs ends ` (needed by {ids})`.
 fn changes(previous: Option<&Lockfile>, lock: &Lockfile) -> Vec<String> {
     let before = |id: &str| previous.and_then(|previous| previous.version(id));
     let registered = lock
@@ -393,10 +407,16 @@ fn changes(previous: Option<&Lockfile>, lock: &Lockfile) -> Vec<String> {
     let mut changes = Vec::new();
     for (id, new, path) in now {
         let from = path.map(|path| format!(" from {path}")).unwrap_or_default();
+        let needed = lock.needed_by(id);
+        let needed = if needed.is_empty() {
+            String::new()
+        } else {
+            format!(" (needed by {})", needed.join(", "))
+        };
         match before(id) {
             Some(old) if old == new => {}
-            Some(old) => changes.push(format!("{id} {old} -> {new}{from}")),
-            None => changes.push(format!("locked {id} {new}{from}")),
+            Some(old) => changes.push(format!("{id} {old} -> {new}{from}{needed}")),
+            None => changes.push(format!("locked {id} {new}{from}{needed}")),
         }
     }
     let previously = previous.into_iter().flat_map(|previous| {
@@ -416,6 +436,54 @@ fn changes(previous: Option<&Lockfile>, lock: &Lockfile) -> Vec<String> {
         }
     }
     changes
+}
+
+/// `locked {id} {version} (needed by {ids})` for each entry of `lock` that
+/// `direct`, the project's own requirements, does not list, and that is
+/// new or at another version than in `previous`.
+fn print_transitive_locks(
+    previous: Option<&Lockfile>,
+    lock: &Lockfile,
+    direct: &BTreeMap<String, VersionReq>,
+) {
+    for line in transitive_locks(previous, lock, direct) {
+        println!("{line}");
+    }
+}
+
+fn transitive_locks(
+    previous: Option<&Lockfile>,
+    lock: &Lockfile,
+    direct: &BTreeMap<String, VersionReq>,
+) -> Vec<String> {
+    let registered = lock
+        .plugins
+        .iter()
+        .map(|(id, locked)| (id, &locked.version, None));
+    let local = lock
+        .local
+        .iter()
+        .map(|(id, local)| (id, &local.version, Some(&local.path)));
+    let mut now: Vec<_> = registered.chain(local).collect();
+    now.sort_by_key(|(id, ..)| *id);
+    now.into_iter()
+        .filter(|(id, version, _)| {
+            !direct.contains_key(*id)
+                && previous.and_then(|previous| previous.version(id)) != Some(*version)
+        })
+        .map(|(id, version, path)| {
+            let from = path.map(|path| format!(" from {path}")).unwrap_or_default();
+            let needed = lock.needed_by(id);
+            if needed.is_empty() {
+                format!("locked {id} {version}{from}")
+            } else {
+                format!(
+                    "locked {id} {version}{from} (needed by {})",
+                    needed.join(", ")
+                )
+            }
+        })
+        .collect()
 }
 
 fn print_installed(installed: &[(String, Version)]) {

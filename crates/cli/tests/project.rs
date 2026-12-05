@@ -604,3 +604,70 @@ fn install_json_reports_a_written_lock_even_if_download_fails() {
         Some("1.2.3")
     );
 }
+
+/// `sharevox` 1.0.0 needing `voicevox` `^0.12.0`, both in `registry`.
+fn publish_sharevox(registry: &celesta_registry_client::testing::TestRegistry) {
+    registry.publish("voicevox", "0.12.0", &["any"]);
+    registry.publish("sharevox", "1.0.0", &["any"]);
+    registry.edit("sharevox", "1.0.0", |entry| {
+        entry["dependencies"] = json!({ "voicevox": "^0.12.0" })
+    });
+}
+
+#[test]
+fn an_added_dependency_names_its_transitive_locks() {
+    let home = Home::new();
+    let registry = registry();
+    publish_sharevox(&registry);
+    let project = home.project("{}\n");
+
+    let output = run(&home, &registry, &project, &["add", "sharevox"]);
+    assert_exit(&output, 0);
+    let stdout = stdout(&output);
+    assert!(
+        stdout.contains("locked voicevox 0.12.0 (needed by sharevox)\n"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("locked sharevox"), "{stdout}");
+    assert_eq!(
+        locked_version(&project, "voicevox").as_deref(),
+        Some("0.12.0")
+    );
+}
+
+#[test]
+fn removing_a_needed_plugin_says_it_stays() {
+    let home = Home::new();
+    let registry = registry();
+    publish_sharevox(&registry);
+    let project = home.project("{}\n");
+    assert_exit(&run(&home, &registry, &project, &["add", "voicevox"]), 0);
+    assert_exit(&run(&home, &registry, &project, &["add", "sharevox"]), 0);
+
+    let output = run(&home, &registry, &project, &["remove", "voicevox"]);
+    assert_exit(&output, 0);
+    assert_eq!(
+        stdout(&output),
+        "removed voicevox\nvoicevox stays locked: sharevox needs it\n"
+    );
+    assert_eq!(
+        locked_version(&project, "voicevox").as_deref(),
+        Some("0.12.0")
+    );
+}
+
+#[test]
+fn install_names_the_transitive_locks_it_writes() {
+    let home = Home::new();
+    let registry = registry();
+    publish_sharevox(&registry);
+    let project = home.project("{ \"plugins\": { \"dependencies\": { \"sharevox\": \"1\" } } }\n");
+
+    let output = run(&home, &registry, &project, &["install"]);
+    assert_exit(&output, 0);
+    let stdout = stdout(&output);
+    assert!(
+        stdout.contains("locked voicevox 0.12.0 (needed by sharevox)\n"),
+        "{stdout}"
+    );
+}

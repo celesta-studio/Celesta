@@ -4,7 +4,7 @@ use std::fmt::Display;
 use std::process::ExitCode;
 
 use celesta_plugin_host::LockProblem;
-use celesta_registry_client::{ClientError, ProjectError};
+use celesta_registry_client::{ClientError, ProjectError, ResolveError};
 use semver::Version;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -129,7 +129,13 @@ impl Error {
                 "plugin_not_found"
             }
             ProjectError::Client(_) => "registry",
-            ProjectError::Resolve(_) => "resolution",
+            ProjectError::Resolve(error) => match error {
+                ResolveError::Conflict { .. } => "dependency_conflict",
+                ResolveError::MediaDependency { .. } => "media_dependency",
+                ResolveError::TooComplex => "resolution_too_complex",
+                ResolveError::NotFound { .. } => "plugin_not_found",
+                _ => "resolution",
+            },
             ProjectError::Install { .. } => "install_failed",
             ProjectError::Missing { .. } => "plugin_missing",
             ProjectError::Withdrawn { .. } => "plugin_withdrawn",
@@ -167,5 +173,44 @@ impl Error {
         } else {
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use celesta_registry_client::ResolveError;
+    use semver::VersionReq;
+
+    use super::*;
+
+    fn code(error: ResolveError) -> &'static str {
+        Error::project(ProjectError::Resolve(error), Scope::Project).code
+    }
+
+    #[test]
+    fn json_codes_for_dependency_errors() {
+        let conflict = ResolveError::Conflict {
+            id: "voicevox".to_owned(),
+            requirements: Vec::new(),
+            reason: String::new(),
+        };
+        assert_eq!(code(conflict), "dependency_conflict");
+        let media = ResolveError::MediaDependency {
+            id: "acme.codec".to_owned(),
+            needed_by: "sharevox".to_owned(),
+        };
+        assert_eq!(code(media), "media_dependency");
+        assert_eq!(code(ResolveError::TooComplex), "resolution_too_complex");
+        let not_found = ResolveError::NotFound {
+            id: "voicevox".to_owned(),
+            needed_by: Vec::new(),
+        };
+        assert_eq!(code(not_found), "plugin_not_found");
+        let no_version = ResolveError::NoVersion {
+            id: "voicevox".to_owned(),
+            requirement: VersionReq::STAR,
+            reason: String::new(),
+        };
+        assert_eq!(code(no_version), "resolution");
     }
 }
