@@ -7,10 +7,12 @@
 //! release packages ask at all: their packaging sets `CELESTA_UPDATE_KIND`
 //! when they are compiled ([`install_kind`]).
 
+mod check;
 mod kind;
 mod release;
 mod state;
 
+pub use check::*;
 pub use kind::*;
 pub use release::*;
 pub use state::*;
