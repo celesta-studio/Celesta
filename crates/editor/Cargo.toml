@@ -8,7 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 # `bundled/` holds the repository files `build.rs` embeds when the crate is
 # built outside the repository (scripts/bundle-crate-files.mjs).
-include = ["/build.rs", "/bundled", "/src", "/tests"]
+include = ["/build.rs", "/bundled", "/resources", "/src", "/tests"]
 
 [dependencies]
 # `gpui-kit` re-exports GPUI (as `gpui_kit::*`) from `gpui-pre` 0.3.x — a newer zed
@@ -45,6 +45,10 @@ unicode-segmentation = "1.13.3"
 anyhow.workspace = true
 thiserror.workspace = true
 time = "0.3.55"
+
+[build-dependencies]
+# Compiles resources/windows/celesta.rc (the app icon) into the Windows executable.
+embed-resource = "3.0.12"
 
 [dev-dependencies]
 # GPUI's test context, for the export page's tests in a headless window.

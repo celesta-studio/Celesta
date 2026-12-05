@@ -5,6 +5,7 @@ fn main() {
         println!("cargo:rustc-link-lib=mfuuid");
         println!("cargo:rustc-link-lib=mfplat");
         reserve_main_thread_stack();
+        embed_app_icon();
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         embed_info_plist();
@@ -53,6 +54,20 @@ fn reserve_main_thread_stack() {
     } else {
         println!("cargo:rustc-link-arg-bins=-Wl,--stack,{STACK_SIZE}");
     }
+}
+
+/// Explorer, shortcuts and the taskbar show the executable's first icon
+/// group, and GPUI gives its windows icon resource 1; `celesta.rc` declares
+/// the app icon as that resource. The manifest that GPUI's own build script
+/// embeds is a different resource type, so the two do not collide.
+fn embed_app_icon() {
+    let directory = std::path::Path::new("resources/windows");
+    let rc = directory.join("celesta.rc");
+    println!("cargo::rerun-if-changed={}", rc.display());
+    println!("cargo::rerun-if-changed={}", directory.join("celesta.ico").display());
+    embed_resource::compile(rc, embed_resource::ParamsIncludeDirs([directory]))
+        .manifest_optional()
+        .expect("the app icon resource compiles");
 }
 
 /// An unbundled macOS executable (`cargo run`) shows its file name,

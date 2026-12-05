@@ -23,8 +23,9 @@ held no icon file, so Finder and the Dock showed the generic app icon.
 - **Requirement change.** Building the DMG now needs Xcode 26 or later, not
   only the Command Line Tools. Building Celesta with Cargo does not; the
   website's build-from-source page covers only that and is unchanged.
-- Windows and Linux packages still have no icon. An `.icon` document is Apple's
-  format only; their icons need PNG or `.ico` files exported separately.
+- An `.icon` document is Apple's format only. The Windows and Linux icons are
+  separate files; see
+  [`2026-12-05-windows-linux-app-icons.md`](2026-12-05-windows-linux-app-icons.md).
 
 ## Implementation
 

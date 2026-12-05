@@ -1,0 +1,4 @@
+// The app icon. GPUI loads icon resource 1 for its window class, and Explorer
+// shows the first icon group, so this one icon serves the window, the taskbar,
+// shortcuts and the file itself.
+1 ICON "celesta.ico"
