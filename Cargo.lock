@@ -1103,6 +1103,7 @@ dependencies = [
  "chrono",
  "clap",
  "dunce",
+ "embed-resource",
  "fnv",
  "gpui-kit",
  "gpui-pre",

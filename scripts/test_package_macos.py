@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import plistlib
 from pathlib import Path
 import sys
 import tempfile
@@ -226,6 +227,43 @@ class MacPackageValidationTests(unittest.TestCase):
                 with self.subTest(executable=executable), self.assertRaises(RuntimeError):
                     (plugin / "celesta-plugin.json").write_text(json.dumps({"executable": executable}))
                     packaging.plugin_program(plugin)
+
+    def test_the_app_icon_names_only_images_it_carries(self):
+        document = json.loads((packaging.APP_ICON / "icon.json").read_text())
+        images = [layer["image-name"] for group in document["groups"] for layer in group["layers"]]
+        self.assertTrue(images)
+        for image in images:
+            self.assertTrue((packaging.APP_ICON / "Assets" / image).is_file(), image)
+
+    def test_actool_icon_outputs_are_installed_with_their_info_plist_keys(self):
+        with tempfile.TemporaryDirectory() as directory:
+            compiled, resources = Path(directory) / "icon", Path(directory) / "Resources"
+            compiled.mkdir()
+            resources.mkdir()
+            partial = compiled / "partial.plist"
+
+            def outputs(keys, files):
+                for path in compiled.iterdir():
+                    path.unlink()
+                for name in files:
+                    (compiled / name).write_bytes(b"x")
+                partial.write_bytes(plistlib.dumps(keys))
+
+            both = {"CFBundleIconName": "AppIcon", "CFBundleIconFile": "AppIcon"}
+            outputs(both, ["Assets.car", "AppIcon.icns"])
+            self.assertEqual(packaging.install_app_icon(compiled, partial, "AppIcon", resources, (11, 0)), both)
+            self.assertEqual(sorted(path.name for path in resources.iterdir()), ["AppIcon.icns", "Assets.car"])
+
+            # macOS 26 and later read Assets.car alone.
+            outputs({"CFBundleIconName": "AppIcon"}, ["Assets.car"])
+            self.assertEqual(packaging.install_app_icon(compiled, partial, "AppIcon", resources, (26, 0)),
+                             {"CFBundleIconName": "AppIcon"})
+            # An earlier release needs the .icns, and every release Assets.car.
+            with self.assertRaisesRegex(RuntimeError, "no .icns"):
+                packaging.install_app_icon(compiled, partial, "AppIcon", resources, (11, 0))
+            outputs(both, ["AppIcon.icns"])
+            with self.assertRaisesRegex(RuntimeError, "Assets.car"):
+                packaging.install_app_icon(compiled, partial, "AppIcon", resources, (11, 0))
 
 
 if __name__ == "__main__":

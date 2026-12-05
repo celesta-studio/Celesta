@@ -33,3 +33,6 @@ node_modules/
 
 # Python bytecode
 __pycache__/
+
+# macOS Finder metadata (for example inside packaging/macos/AppIcon.icon)
+.DS_Store

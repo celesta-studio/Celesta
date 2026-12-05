@@ -55,7 +55,13 @@ Existing output files are never overwritten. `-SkipBuild` reuses already-built
 current sources. A custom Cargo target directory is not supported.
 
 The installer installs for the current user without elevation, adds a Start menu
-shortcut, and registers an uninstaller. It does not change PATH, install Node.js
+shortcut, and registers an uninstaller.
+
+`Celesta.exe` carries the app icon as icon resource 1
+(`crates/editor/resources/windows/celesta.ico`, compiled in by
+`crates/editor/build.rs`), which Explorer, the shortcut, the taskbar and the
+window use. The installer (`SetupIconFile`) and the uninstall entry show the
+same icon. Replace the `.ico` to change it; keep its sizes from 16 to 256 pixels. It does not change PATH, install Node.js
 globally, or associate project file extensions.
 
 ## Verification

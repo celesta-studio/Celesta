@@ -34,6 +34,12 @@ FFMPEG_LIBRARY = re.compile(r"lib(?:avcodec|avdevice|avfilter|avformat|avutil|po
 # What dylibbundler leaves to the system: /usr/lib by default, and
 # /System/Library through `-i`.
 SYSTEM_LIBRARIES = ("/usr/lib/", "/System/Library/")
+# The app icon, made with Icon Composer. actool (Xcode 26 or later) compiles it
+# into Assets.car, which macOS 26 and later read through CFBundleIconName, and
+# an .icns file, which earlier releases read through CFBundleIconFile.
+APP_ICON = ROOT / "packaging/macos/AppIcon.icon"
+# The first macOS release that reads the app icon from Assets.car.
+ASSET_CATALOG_ICON_MACOS = 26
 MACHO_MAGIC = {
     b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf",
     b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
@@ -281,6 +287,50 @@ def copy_formula_notices(formula, prefix, destination):
         shutil.copy2(path, destination / path.name)
 
 
+def xcode_major_version():
+    """The selected Xcode's major version, or None when only the Command Line Tools are selected."""
+    try:
+        output = run("xcodebuild", "-version", capture=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    match = re.match(r"Xcode (\d+)\.", output)
+    return int(match.group(1)) if match else None
+
+
+def compile_app_icon(icon, resources, minimum, work):
+    """Compile an Icon Composer icon into Resources and return its Info.plist keys."""
+    work.mkdir()
+    partial = work / "partial.plist"
+    run("xcrun", "actool", icon, "--compile", work, "--app-icon", icon.stem, "--include-all-app-icons",
+        "--platform", "macosx", "--target-device", "mac", "--minimum-deployment-target", ".".join(map(str, minimum)),
+        "--enable-on-demand-resources", "NO", "--development-region", "en",
+        "--output-partial-info-plist", partial, "--output-format", "human-readable-text", "--errors", "--warnings")
+    return install_app_icon(work, partial, icon.stem, resources, minimum)
+
+
+def install_app_icon(compiled, partial, name, resources, minimum):
+    """Copy actool's icon outputs into Resources; return CFBundleIconName and CFBundleIconFile.
+
+    An app that also runs on a release before macOS 26 must carry the .icns
+    fallback, or those releases show a generic icon.
+    """
+    keys = plistlib.loads(partial.read_bytes()) if partial.is_file() else {}
+    catalog = compiled / "Assets.car"
+    if keys.get("CFBundleIconName") != name or not catalog.is_file():
+        raise RuntimeError(f"actool did not compile the {name} app icon into Assets.car")
+    icon_file = keys.get("CFBundleIconFile")
+    icns = compiled / (icon_file if str(icon_file).endswith(".icns") else f"{icon_file}.icns")
+    if minimum[0] < ASSET_CATALOG_ICON_MACOS and (not icon_file or not icns.is_file()):
+        raise RuntimeError(f"actool made no .icns for macOS {'.'.join(map(str, minimum))}, "
+                           f"which predates icons in Assets.car")
+    shutil.copy2(catalog, resources / catalog.name)
+    installed = {"CFBundleIconName": name}
+    if icon_file and icns.is_file():
+        shutil.copy2(icns, resources / icns.name)
+        installed["CFBundleIconFile"] = icon_file
+    return installed
+
+
 def notarize(path, profile):
     result = json.loads(run("xcrun", "notarytool", "submit", path, "--keychain-profile", profile,
                             "--wait", "--output-format", "json", capture=True))
@@ -315,6 +365,10 @@ def main():
     for tool in ("cargo", "rustc", "node", "pnpm", "brew", "dylibbundler", "otool", "lipo", "codesign", "hdiutil", "xcrun"):
         if not shutil.which(tool):
             parser.error(f"Missing required tool: {tool}")
+    if (xcode_major_version() or 0) < 26:
+        parser.error("Select Xcode 26 or later with xcode-select; its actool compiles the Icon Composer app icon")
+    if not (APP_ICON / "icon.json").is_file():
+        parser.error(f"Missing app icon: {APP_ICON}")
     if f"host: {target}" not in run("rustc", "-vV", capture=True).splitlines():
         parser.error(f"Use the native {target} Rust toolchain (no Rosetta or cross-compilation)")
     if run("node", "-p", "process.arch", capture=True) != arch:
@@ -424,13 +478,14 @@ def main():
         run("lipo", binary, "-verify_arch", platform.machine())
         validate_dependencies(binary, contents, run("otool", "-arch", platform.machine(), "-L", binary, capture=True))
         minimum = max(minimum, minimum_version(run("otool", "-arch", platform.machine(), "-l", binary, capture=True)))
+    icon_keys = compile_app_icon(APP_ICON, resources, minimum, stage / "icon")
     with (contents / "Info.plist").open("wb") as file:
         plistlib.dump({
             "CFBundleIdentifier": args.bundle_id, "CFBundleName": "Celesta",
             "CFBundleDisplayName": "Celesta", "CFBundleExecutable": "Celesta",
             "CFBundlePackageType": "APPL", "CFBundleVersion": args.version,
             "CFBundleShortVersionString": args.version, "NSHighResolutionCapable": True,
-            "LSMinimumSystemVersion": ".".join(map(str, minimum)),
+            "LSMinimumSystemVersion": ".".join(map(str, minimum)), **icon_keys,
         }, file)
 
     run("xattr", "-cr", app)

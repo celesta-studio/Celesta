@@ -21,6 +21,9 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\Celesta.exe
+; The app icon Celesta.exe also carries (crates/editor/build.rs), for the
+; installer and its uninstaller. Relative to this script's folder.
+SetupIconFile=..\..\crates\editor\resources\windows\celesta.ico
 CloseApplications=yes
 
 [Files]
