@@ -4,6 +4,7 @@ actions!(
     celesta_editor,
     [
         AboutCelesta,
+        CheckForUpdates,
         CreateNewProject,
         OpenProject,
         ReloadProject,

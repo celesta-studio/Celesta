@@ -33,6 +33,7 @@ celesta-project.workspace = true
 celesta-react-bridge.workspace = true
 celesta-renderer.workspace = true
 celesta-source-edit.workspace = true
+celesta-update.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap.workspace = true
 dunce = "1.0.5"
@@ -57,3 +58,5 @@ gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] 
 celesta-codec-test.workspace = true
 # A signed registry served from a temporary folder.
 celesta-registry-client = { workspace = true, features = ["testing"] }
+# `datetime!` for the update check's tests.
+time = { version = "0.3.55", features = ["macros"] }

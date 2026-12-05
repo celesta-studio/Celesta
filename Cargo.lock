@@ -1100,6 +1100,7 @@ dependencies = [
  "celesta-remote",
  "celesta-renderer",
  "celesta-source-edit",
+ "celesta-update",
  "chrono",
  "clap",
  "dunce",

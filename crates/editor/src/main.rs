@@ -78,18 +78,19 @@ mod timing;
 mod toast;
 mod transform_drag;
 mod transform_handles;
+mod updates;
 mod view;
 mod waveform;
 mod widgets;
 mod worker;
 
 use actions::{
-    AboutCelesta, AddComment, ClearExportRange, CloseWindow, CreateNewProject, ExportProject,
-    FindPlugins, GoToEnd, GoToIn, GoToOut, GoToStart, JumpBackward, JumpForward, NextEditPoint,
-    NextFrame, OpenProject, PausePlayback, PlayForward, PreviousEditPoint, PreviousFrame, Quit,
-    Redo, ReloadPlugins, ReloadProject, SetExportIn, SetExportOut, SetUpTypeScript,
-    SetUpTypeScriptInFolder, ShowProblems, ToggleInteractive, ToggleLoop, TogglePlayback,
-    ToggleSafeAreas, Undo, ZoomTimelineIn, ZoomTimelineOut, ZoomTimelineToFit,
+    AboutCelesta, AddComment, CheckForUpdates, ClearExportRange, CloseWindow, CreateNewProject,
+    ExportProject, FindPlugins, GoToEnd, GoToIn, GoToOut, GoToStart, JumpBackward, JumpForward,
+    NextEditPoint, NextFrame, OpenProject, PausePlayback, PlayForward, PreviousEditPoint,
+    PreviousFrame, Quit, Redo, ReloadPlugins, ReloadProject, SetExportIn, SetExportOut,
+    SetUpTypeScript, SetUpTypeScriptInFolder, ShowProblems, ToggleInteractive, ToggleLoop,
+    TogglePlayback, ToggleSafeAreas, Undo, ZoomTimelineIn, ZoomTimelineOut, ZoomTimelineToFit,
 };
 use inline_text_view::EditEvent;
 use source::PropertyArgs;
@@ -285,6 +286,7 @@ fn run() -> anyhow::Result<()> {
         // A text edited on the canvas is written first.
         cx.on_action(|_: &Quit, cx| lifecycle::quit_after_inline_commits(cx));
         about::init(cx);
+        updates::init(cx);
         // macOS shows these in the system menu bar; elsewhere the title bar's
         // `AppMenuBar` renders the same list.
         cx.set_menus(app_menus());
@@ -373,6 +375,8 @@ fn run() -> anyhow::Result<()> {
         )
         .expect("could not open the Celesta window");
         cx.activate(true);
+        // Once a window is there to tell the user.
+        updates::check_on_launch(cx);
     });
     Ok(())
 }
@@ -381,6 +385,7 @@ fn app_menus() -> Vec<Menu> {
     vec![
         Menu::new("Celesta").items([
             MenuItem::action("About Celesta", AboutCelesta),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::separator(),
             MenuItem::action("Quit Celesta", Quit),
         ]),
