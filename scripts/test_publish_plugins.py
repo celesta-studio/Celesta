@@ -133,6 +133,72 @@ class Request(unittest.TestCase):
         self.assertEqual(text.count("<details>"), 1)
 
 
+def plugin(plugin_id, dependencies=None):
+    """A plugin as main() reads it, whose manifest has `dependencies` when given."""
+    manifest = {"id": plugin_id, "version": "0.12.0"}
+    if dependencies is not None:
+        manifest["dependencies"] = dependencies
+    return json.dumps(manifest).encode(), plugin_id, "0.12.0", []
+
+
+class Order(unittest.TestCase):
+    def ids(self, plugins):
+        return [plugin_id for _, plugin_id, *_ in publishing.publish_order(plugins)]
+
+    def test_dependencies_go_first_then_by_id(self):
+        plugins = [plugin("aivis-speech"), plugin("sharevox", {"voicevox": ">=0.12.0, <0.13.0"}),
+                   plugin("voicevox"), plugin("vrm")]
+        self.assertEqual(self.ids(plugins), ["aivis-speech", "voicevox", "sharevox", "vrm"])
+
+    def test_dependencies_go_first_transitively(self):
+        plugins = [plugin("a", {"b": "1"}), plugin("b", {"c": "1"}), plugin("c")]
+        self.assertEqual(self.ids(plugins), ["c", "b", "a"])
+
+    def test_a_dependency_outside_the_release_is_already_published(self):
+        self.assertEqual(self.ids([plugin("b", {"elsewhere": "1"}), plugin("a")]), ["a", "b"])
+
+    def test_a_cycle_is_refused(self):
+        plugins = [plugin("a", {"b": "1"}), plugin("b", {"c": "1"}), plugin("c", {"a": "1"}), plugin("d")]
+        with self.assertRaisesRegex(publishing.PublishFailure, "the dependencies of a, b, c lead in a circle"):
+            publishing.publish_order(plugins)
+
+    def test_a_cycle_fails_before_anything_is_sent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            digests = []
+            for plugin_id, other in (("sharevox", "voicevox"), ("voicevox", "sharevox")):
+                (root / "dist" / plugin_id).mkdir(parents=True)
+                path = root / "dist" / plugin_id / "linux-x86_64.zip"
+                manifest = json.dumps({"id": plugin_id, "version": "0.12.0", "dependencies": {other: "0.12"}}).encode()
+                archive(path, manifest=manifest)
+                digests.append(hashlib.sha256(path.read_bytes()).hexdigest())
+            (root / "bundle.json").write_bytes(bundle(*digests))
+            argv = ["publish-plugins.py", str(root / "dist"), "--attestation", str(root / "bundle.json")]
+            with unittest.mock.patch("sys.argv", argv), \
+                 unittest.mock.patch.object(publishing, "publish") as sent:
+                with self.assertRaisesRegex(publishing.PublishFailure, "lead in a circle"):
+                    publishing.main()
+            sent.assert_not_called()
+
+    def test_main_sends_dependencies_first(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            digests = []
+            for plugin_id, dependencies in (("sharevox", {"voicevox": "0.12"}), ("voicevox", {})):
+                (root / "dist" / plugin_id).mkdir(parents=True)
+                path = root / "dist" / plugin_id / "linux-x86_64.zip"
+                archive(path, manifest=json.dumps({"id": plugin_id, "version": "0.12.0", "dependencies": dependencies}).encode())
+                digests.append(hashlib.sha256(path.read_bytes()).hexdigest())
+            (root / "bundle.json").write_bytes(bundle(*digests))
+            argv = ["publish-plugins.py", str(root / "dist"), "--attestation", str(root / "bundle.json")]
+            with unittest.mock.patch("sys.argv", argv), \
+                 unittest.mock.patch.object(publishing, "publish", return_value=("published", "{}")) as sent:
+                self.assertEqual(publishing.main(), 0)
+            sent_ids = [json.loads(call.args[2].split(b"\r\n\r\n", 1)[1].split(b"\r\n--", 1)[0])["id"]
+                        for call in sent.call_args_list]
+            self.assertEqual(sent_ids, ["voicevox", "sharevox"])
+
+
 class DryRun(unittest.TestCase):
     def test_an_archive_the_bundle_does_not_name_is_refused(self):
         with tempfile.TemporaryDirectory() as temporary:

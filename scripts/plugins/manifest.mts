@@ -4,6 +4,7 @@
 // are bumped together, and a plugin whose versions differ is refused. The
 // manifest's `celesta` range comes from the Celesta the plugin was built
 // against, so it does not drift by hand.
+import { readFileSync } from 'node:fs';
 
 /** plugin.json: what a plugin's source has. */
 export interface PluginSource {
@@ -31,6 +32,11 @@ export interface PluginSource {
   components?: object[];
   /** What a media plugin offers: its decoders, copied as they are. */
   media?: object;
+  /**
+   * The plugins whose modules it imports (`@celesta-plugin/<id>`), by id, to
+   * Cargo version requirements; see {@link checkDependencies}.
+   */
+  dependencies?: Record<string, string>;
   /**
    * The operating systems it builds for, as `std::env::consts::OS` names
    * (such as `["macos"]`); on any other the build skips it. Absent, it builds
@@ -77,6 +83,8 @@ export interface PluginManifest {
   types?: 'js/index.d.ts';
   components?: object[];
   media?: object;
+  /** The plugins it needs, by id, to the versions it works with; left out when there are none. */
+  dependencies?: Record<string, string>;
 }
 
 /** The keys plugin.json may have, as PluginSource lists them. */
@@ -92,6 +100,7 @@ const PLUGIN_SOURCE_KEYS = [
   'licenseRefs',
   'components',
   'media',
+  'dependencies',
   'os',
 ];
 
@@ -168,6 +177,81 @@ export function checkPluginSource(source: PluginSource, sourcePath: string): voi
   }
   if (source.module === undefined && source.cargoPackage === undefined) {
     throw new Error(`${sourcePath}: it has neither a module nor a cargoPackage to build`);
+  }
+}
+
+/**
+ * The registry index's schema (`crates/registry-format/schema/v1/index.schema.json`),
+ * whose `id` and `requirement` patterns the dependencies are checked with, so
+ * the build refuses what the registry would.
+ */
+const indexSchema: { $defs: Record<string, { pattern: string }> } = JSON.parse(
+  readFileSync(new URL('../../crates/registry-format/schema/v1/index.schema.json', import.meta.url), 'utf8'),
+);
+
+/** The registry's rule for an id (`is_registry_id`): one part, or two joined by `.`. */
+const REGISTRY_ID = new RegExp(indexSchema.$defs.id.pattern);
+
+/**
+ * A Cargo version requirement (`semver::VersionReq`) as the registry takes
+ * one: no `||`, hyphen ranges, or build metadata.
+ */
+const REQUIREMENT = new RegExp(indexSchema.$defs.requirement.pattern);
+
+/**
+ * The requirement a plugin that follows Celesta's version gives for another
+ * such plugin; the build writes {@link celestaRange} in its place.
+ */
+const WORKSPACE = 'workspace';
+
+/**
+ * Checks the `dependencies` of the plugin `source` (read from `sourcePath`,
+ * which errors name): an object whose keys are plugin ids, by Celesta's rule
+ * and the registry's (at most one `.`), other than `builtin` and the plugin's
+ * own, and whose values are Cargo version requirements the registry takes. A
+ * key starting with `@` names a runtime package, which a plugin does not
+ * depend on. `"workspace"` is taken only from a plugin in `followers` (the
+ * ids of the plugins that follow Celesta's version) for another one there.
+ */
+export function checkDependencies(
+  source: Pick<PluginSource, 'id' | 'dependencies'>,
+  sourcePath: string,
+  followers: ReadonlySet<string>,
+): void {
+  // plugin.json is read as JSON, so `dependencies` may be anything at all.
+  const dependencies: unknown = source.dependencies;
+  if (dependencies === undefined) return;
+  if (typeof dependencies !== 'object' || dependencies === null || Array.isArray(dependencies)) {
+    throw new Error(`${sourcePath}: dependencies must be an object of plugin ids to version requirements`);
+  }
+  for (const [id, requirement] of Object.entries(dependencies)) {
+    if (id.startsWith('@')) {
+      throw new Error(
+        `${sourcePath}: dependencies has ${id}: runtime packages ship with Celesta; the manifest's celesta range covers them`,
+      );
+    }
+    if (!PLUGIN_ID.test(id) || !REGISTRY_ID.test(id)) {
+      throw new Error(
+        `${sourcePath}: dependencies has ${JSON.stringify(id)}, which is not a plugin id: lowercase ASCII letters, digits, -, and _, starting with a letter or digit, in one part or two joined by .`,
+      );
+    }
+    if (id === 'builtin') {
+      throw new Error(`${sourcePath}: dependencies has builtin, the components Celesta has built in, which need no dependency`);
+    }
+    if (id === source.id) {
+      throw new Error(`${sourcePath}: dependencies has ${id}, the plugin itself`);
+    }
+    if (requirement === WORKSPACE) {
+      if (!followers.has(source.id) || !followers.has(id)) {
+        throw new Error(
+          `${sourcePath}: dependencies.${id} is "${WORKSPACE}", which only a plugin that follows Celesta's version gives, for another such plugin`,
+        );
+      }
+    } else if (typeof requirement !== 'string' || !REQUIREMENT.test(requirement)) {
+      throw new Error(
+        `${sourcePath}: dependencies.${id} is ${JSON.stringify(requirement)}, which is not a Cargo version requirement such as "0.2" or ">=0.2.1, <0.4" (no ||, hyphen ranges, or build metadata)`,
+      );
+    }
   }
 }
 
@@ -282,19 +366,29 @@ export function buildsOn(source: PluginSource, os: string): boolean {
 
 /**
  * The manifest of the plugin `source` (read from `sourcePath`, which errors
- * name) once `built`.
+ * name) once `built`. Its dependencies are checked with `followers`, the ids
+ * of the plugins that follow Celesta's version (see
+ * {@link checkDependencies}), and each `"workspace"` among them becomes the
+ * manifest's `celesta` range.
  */
 export function pluginManifest(
   source: PluginSource,
   { celestaVersion, cargoVersion, executable }: Built,
   sourcePath: string,
+  followers: ReadonlySet<string> = new Set(),
 ): PluginManifest {
   checkPluginSource(source, sourcePath);
+  checkDependencies(source, sourcePath, followers);
+  const celesta = celestaRange(celestaVersion);
+  const dependencies = Object.entries(source.dependencies ?? {}).map(([id, requirement]) => [
+    id,
+    requirement === WORKSPACE ? celesta : requirement,
+  ]);
   return {
     id: source.id,
     version: pluginVersion(source, cargoVersion, sourcePath),
     protocol: source.roles?.includes('media') ? 2 : 1,
-    celesta: celestaRange(celestaVersion),
+    celesta,
     ...(source.name !== undefined ? { name: source.name } : {}),
     ...(source.license !== undefined ? { license: source.license } : {}),
     ...(source.licenseRefs !== undefined && Object.keys(source.licenseRefs).length > 0 ? { licenseRefs: source.licenseRefs } : {}),
@@ -303,6 +397,7 @@ export function pluginManifest(
     ...(source.module !== undefined ? { module: 'js/index.js', types: 'js/index.d.ts' } : {}),
     ...(source.components ? { components: source.components } : {}),
     ...(source.media ? { media: source.media } : {}),
+    ...(dependencies.length > 0 ? { dependencies: Object.fromEntries(dependencies) } : {}),
   };
 }
 

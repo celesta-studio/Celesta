@@ -298,3 +298,119 @@ describe('build.mts', () => {
     expect(result.stderr).toMatch(/build\.mts: .* build --release .* failed \(signal SIGKILL\)/);
   });
 });
+
+// Real builds of modules, which need the runtime built first (pnpm install &&
+// pnpm run build:runtime at the repository root): `tsc` and `esbuild` come
+// from it, and the declarations are checked against its project types.
+describe('build.mts with a module that depends on another plugin', () => {
+  const ENTRY = "import { greeting } from '@celesta-plugin/dep';\nexport const loud: string = greeting.toUpperCase();\n";
+
+  // demo imports dep's module; the run builds demo alone.
+  beforeEach(() => {
+    rmSync(join(tree, 'dist'), { recursive: true, force: true });
+    writeFileSync(
+      join(plugin, 'plugin.json'),
+      JSON.stringify({ id: 'demo', version: '0.1.0', module: 'index.ts', dependencies: { dep: '0.1' } }),
+    );
+    writeFileSync(join(plugin, 'index.ts'), ENTRY);
+  });
+
+  function sibling(module = "export const greeting: string = 'hello';\n") {
+    mkdirSync(join(tree, 'dep'), { recursive: true });
+    writeFileSync(join(tree, 'dep', 'plugin.json'), JSON.stringify({ id: 'dep', version: '0.1.0', module: 'index.ts' }));
+    writeFileSync(join(tree, 'dep', 'index.ts'), module);
+  }
+
+  function buildModule(pluginPath = '') {
+    return spawnSync(process.execPath, [script, 'demo', '--out', 'dist'], {
+      cwd: tree,
+      encoding: 'utf8',
+      env: { ...process.env, CELESTA_PLUGIN_PATH: pluginPath },
+    });
+  }
+
+  it("leaves the dependency's module out of the bundle, and writes the dependency", () => {
+    sibling();
+    const result = buildModule();
+    expect(result.status, result.stderr).toBe(0);
+    const bundle = readFileSync(join(out, 'js', 'index.js'), 'utf8');
+    expect(bundle).toMatch(/from ["']@celesta-plugin\/dep["']/);
+    expect(bundle).not.toContain('hello');
+    expect(readFileSync(join(out, 'js', 'index.d.ts'), 'utf8')).toContain('export declare const loud: string;');
+    expect(manifest().dependencies).toEqual({ dep: '0.1' });
+    expect(existsSync(join(out, '.dependencies'))).toBe(false);
+  }, 60_000);
+
+  it("type-checks against a sibling plugin folder's declarations", () => {
+    sibling('export const greeting: number = 7;\n');
+    const result = buildModule();
+    expect(result.status).toBe(1);
+    expect(result.stdout).toMatch(/index\.ts.*Property 'toUpperCase' does not exist on type 'number'/);
+  }, 60_000);
+
+  it("type-checks against the declarations of a plugin directory on CELESTA_PLUGIN_PATH", () => {
+    const installed = join(tree, 'installed');
+    mkdirSync(join(installed, 'dep', 'js'), { recursive: true });
+    writeFileSync(
+      join(installed, 'dep', 'celesta-plugin.json'),
+      JSON.stringify({ id: 'dep', version: '0.1.0', protocol: 1, celesta: range, module: 'js/index.js', types: 'js/index.d.ts' }),
+    );
+    writeFileSync(join(installed, 'dep', 'js', 'index.d.ts'), 'export declare const greeting: string;\n');
+    const result = buildModule(installed);
+    expect(result.status, result.stderr).toBe(0);
+    expect(manifest().dependencies).toEqual({ dep: '0.1' });
+
+    writeFileSync(join(installed, 'dep', 'js', 'index.d.ts'), 'export declare const greeting: number;\n');
+    const mismatched = buildModule(installed);
+    expect(mismatched.status).toBe(1);
+    expect(mismatched.stdout).toMatch(/Property 'toUpperCase' does not exist on type 'number'/);
+  }, 60_000);
+
+  it("emits a sibling dependency's own dependencies first", () => {
+    sibling("import { name } from '@celesta-plugin/base';\nexport const greeting: string = `hello ${name}`;\n");
+    writeFileSync(
+      join(tree, 'dep', 'plugin.json'),
+      JSON.stringify({ id: 'dep', version: '0.1.0', module: 'index.ts', dependencies: { base: '1' } }),
+    );
+    mkdirSync(join(tree, 'base'));
+    writeFileSync(join(tree, 'base', 'plugin.json'), JSON.stringify({ id: 'base', version: '1.0.0', module: 'index.ts' }));
+    writeFileSync(join(tree, 'base', 'index.ts'), "export const name: string = 'base';\n");
+    const result = buildModule();
+    expect(result.status, result.stderr).toBe(0);
+  }, 60_000);
+
+  it('refuses a dependency it finds in neither place, naming both, before building', () => {
+    const installed = join(tree, 'installed');
+    mkdirSync(installed);
+    const result = buildModule(installed);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      `${join(plugin, 'plugin.json')}: the dependency dep is neither a plugin folder at ${join(tree, 'dep')} ` +
+        `nor a plugin directory in a folder on CELESTA_PLUGIN_PATH (${installed})`,
+    );
+    expect(existsSync(join(out, 'js'))).toBe(false);
+  });
+
+  it('refuses a media plugin as a dependency', () => {
+    sibling();
+    writeFileSync(
+      join(tree, 'dep', 'plugin.json'),
+      JSON.stringify({ id: 'dep', version: '0.1.0', cargoPackage: 'dep', roles: ['media'] }),
+    );
+    const result = buildModule();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`${join(plugin, 'plugin.json')}: the dependency dep is a media plugin, which no plugin can depend on`);
+  });
+
+  it('refuses a "workspace" requirement from a plugin that does not follow Celesta\'s version, before building', () => {
+    sibling();
+    writeFileSync(
+      join(plugin, 'plugin.json'),
+      JSON.stringify({ id: 'demo', version: '0.1.0', module: 'index.ts', dependencies: { dep: 'workspace' } }),
+    );
+    const result = buildModule();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('dependencies.dep is "workspace"');
+    expect(existsSync(join(out, 'js'))).toBe(false);
+  });
+});

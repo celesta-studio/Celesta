@@ -56,6 +56,7 @@ describe('affectedPlugins', () => {
       workspace: 'plugins',
       cargoPackage: 'a',
       jsPackage: null,
+      dependencies: [],
       inputs: ['crates/x', 'plugins/a'],
     },
     {
@@ -64,6 +65,7 @@ describe('affectedPlugins', () => {
       workspace: 'plugins',
       cargoPackage: 'b',
       jsPackage: null,
+      dependencies: [],
       inputs: ['LICENSE-GPL-2.0', 'crates/y', 'plugins/b'],
     },
   ];
@@ -302,16 +304,51 @@ describe('repositoryPlugins in a scratch tree', () => {
   it('an excluded plugin reads its own Cargo.lock', () => {
     excludedPluginTree();
     expect(repositoryPlugins(tree)).toEqual([
-      { id: 'a', directory: 'plugins/a', workspace: 'plugins', cargoPackage: 'a', jsPackage: null, inputs: ['plugins/a'] },
+      { id: 'a', directory: 'plugins/a', workspace: 'plugins', cargoPackage: 'a', jsPackage: null, dependencies: [], inputs: ['plugins/a'] },
       {
         id: 'b',
         directory: 'plugins/b',
         workspace: 'plugins/b',
         cargoPackage: 'b',
         jsPackage: null,
+        dependencies: [],
         inputs: ['NOTICE', 'crates/x', 'plugins/b'],
       },
     ]);
+  }, 60_000);
+
+  // c depends on b, which depends on a, whose Cargo package uses crates/x.
+  function dependentPluginTree() {
+    file('Cargo.toml', '[workspace]\nresolver = "2"\nmembers = ["crates/x"]\nexclude = ["plugins"]\n');
+    crate('crates/x', 'x');
+    file('plugins/Cargo.toml', '[workspace]\nresolver = "2"\nmembers = ["a", "b", "c"]\n');
+    crate('plugins/a', 'a', { dependencies: 'x = { path = "../../crates/x" }\n' });
+    plugin('a');
+    crate('plugins/b', 'b');
+    plugin('b', { dependencies: { a: '0.1' } });
+    crate('plugins/c', 'c');
+    plugin('c', { dependencies: { b: '0.1' }, licenses: ['../../NOTICE'] });
+    file('NOTICE', 'notice\n');
+    lock('.', 'plugins');
+  }
+
+  it("a plugin's inputs include those of the plugins it depends on, transitively", () => {
+    dependentPluginTree();
+    const plugins = repositoryPlugins(tree);
+    expect(plugins.map(({ id, dependencies, inputs }) => ({ id, dependencies, inputs }))).toEqual([
+      { id: 'a', dependencies: [], inputs: ['crates/x', 'plugins/a'] },
+      { id: 'b', dependencies: ['a'], inputs: ['crates/x', 'plugins/a', 'plugins/b'] },
+      { id: 'c', dependencies: ['b'], inputs: ['NOTICE', 'crates/x', 'plugins/a', 'plugins/b', 'plugins/c'] },
+    ]);
+    // A change to a tests the plugins that depend on it.
+    expect(affectedPlugins(plugins, ['crates/x/src/lib.rs'], []).map(({ id }) => id)).toEqual(['a', 'b', 'c']);
+    expect(affectedPlugins(plugins, ['plugins/b/plugin.json'], []).map(({ id }) => id)).toEqual(['b', 'c']);
+  }, 60_000);
+
+  it('a dependency that is no plugin under plugins/ is an error', () => {
+    dependentPluginTree();
+    plugin('c', { dependencies: { b: '0.1', ghost: '1' } });
+    expect(() => repositoryPlugins(tree)).toThrow('plugins/c/plugin.json: dependencies has ghost, which is no plugin under plugins/');
   }, 60_000);
 
   it('a module without a package.json above it is an error', () => {
@@ -457,6 +494,7 @@ describe('repositoryPlugins in a scratch pnpm workspace', () => {
         workspace: null,
         cargoPackage: null,
         jsPackage: 'a-js',
+        dependencies: [],
         inputs: ['Cargo.lock', 'crates/project', 'gen', 'packages/lib', 'plugins/a', 'plugins/a/js'],
       },
     ]);
@@ -472,6 +510,7 @@ describe('repositoryPlugins in a scratch pnpm workspace', () => {
       workspace: null,
       cargoPackage: null,
       jsPackage: 'lib',
+      dependencies: [],
       inputs: ['Cargo.lock', 'crates/project', 'gen', 'packages/lib', 'plugins/b'],
     });
   }, 60_000);
@@ -612,6 +651,10 @@ describe("the repository's plugins", () => {
       for (const input of inputs) expect(input).not.toContain('\\');
     }
   }, 60_000);
+
+  it('share the index schema, whose requirement and id rules the build checks dependencies with', () => {
+    expect(SHARED_INPUTS).toContain('crates/registry-format/schema/v1/index.schema.json');
+  });
 
   it.each(SHARED_INPUTS)('share %s, which exists', (input) => {
     expect(existsSync(join(root, input))).toBe(true);

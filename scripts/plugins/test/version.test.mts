@@ -1,6 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
-import { bumpCargoToml, bumpPluginJson, workspaceVersion } from '../version.mts';
+import { bumpCargoToml, bumpPluginJson, followerIds, FOLLOWS_CELESTA, workspaceVersion } from '../version.mts';
+
+const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 const rootToml = `[workspace]
 resolver = "3"
@@ -121,5 +127,16 @@ describe('bumpPluginJson', () => {
     expect(() => bumpPluginJson(stale, '0.9.0', '0.10.0', 'plugins/ffmpeg/plugin.json')).toThrow(
       "plugins/ffmpeg/plugin.json: version 0.8.0 is not Celesta's 0.9.0",
     );
+  });
+});
+
+describe('followerIds', () => {
+  it("gives the ids in the plugin.json of each plugin that follows Celesta's version", () => {
+    const ids = followerIds(repository);
+    expect([...ids].sort()).toEqual(
+      FOLLOWS_CELESTA.map((folder) => JSON.parse(readFileSync(join(repository, folder, 'plugin.json'), 'utf8')).id).sort(),
+    );
+    expect(ids.has('voicevox')).toBe(true);
+    for (const folder of FOLLOWS_CELESTA) expect(ids.has(basename(folder))).toBe(true);
   });
 });

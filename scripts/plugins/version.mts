@@ -2,6 +2,8 @@
 // the plugins that give it too: each such plugin's Cargo package and its
 // plugin.json carry Celesta's version, and bump-version.mts bumps them all
 // together. The rewrites are line by line, so every other byte stays.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /**
  * The plugin folders, relative to the repository root, that give Celesta's
@@ -24,6 +26,22 @@ export const FOLLOWS_CELESTA = [
   'plugins/voicevox',
   'plugins/vrm',
 ];
+
+/**
+ * The ids of the plugins in {@link FOLLOWS_CELESTA}, from their plugin.json
+ * under `root` (the repository's folder): those that may give `"workspace"`
+ * for a dependency on one another.
+ */
+export function followerIds(root: string): Set<string> {
+  return new Set(
+    FOLLOWS_CELESTA.map((folder) => {
+      const path = join(root, folder, 'plugin.json');
+      const { id }: { id?: unknown } = JSON.parse(readFileSync(path, 'utf8'));
+      if (typeof id !== 'string' || id === '') throw new Error(`${path}: id must be a non-empty string`);
+      return id;
+    }),
+  );
+}
 
 const HEADER = /^\s*\[\[?\s*([^\]]*?)\s*\]\]?\s*(?:#.*)?$/;
 const VERSION = /^(\s*version\s*=\s*")([^"]*)(".*)$/s;
