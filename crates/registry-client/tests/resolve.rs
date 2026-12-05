@@ -1160,3 +1160,180 @@ fn the_step_bound_gives_too_complex() {
         "the plugins' requirements are too tangled to resolve within 10000 steps"
     );
 }
+
+/// `sharevox 0.12.0` needs any `voicevox` and `zeta ^1`, and `zeta 1.0.0`
+/// needs `voicevox ^0.12`; a project folder has `voicevox 0.11.0`.
+fn later_requirement(voicevox_index: Option<Index>) -> Case {
+    let mut list = vec![
+        build(
+            "sharevox",
+            &[],
+            vec![needs(
+                version("0.12.0", "*", &all()),
+                &[("voicevox", "*"), ("zeta", "^1")],
+            )],
+        ),
+        build(
+            "zeta",
+            &[],
+            vec![needs(
+                version("1.0.0", "*", &all()),
+                &[("voicevox", "^0.12")],
+            )],
+        ),
+    ];
+    list.extend(voicevox_index);
+    let mut case = Case::new(&[("sharevox", "*")], list);
+    case.local.insert("voicevox".into(), folder("0.11.0", &[]));
+    case
+}
+
+#[test]
+fn a_folder_plugin_gives_way_to_a_later_requirement() {
+    let lock = later_requirement(Some(voicevox(&["0.12.1"])))
+        .run()
+        .unwrap()
+        .lock;
+    assert_eq!(lock.plugins["voicevox"].version, v("0.12.1"));
+    assert!(lock.local.is_empty());
+
+    // The folder was tried first, so the index is asked for only now.
+    assert_eq!(
+        later_requirement(None).run().unwrap_err(),
+        ResolveError::IndexNeeded("voicevox".into())
+    );
+
+    // Without the id in the registry, the folder was the only candidate.
+    let mut absent = later_requirement(None);
+    absent.absent.insert("voicevox".into());
+    assert_eq!(
+        absent.run().unwrap_err(),
+        ResolveError::Conflict {
+            id: "voicevox".into(),
+            requirements: vec![
+                (plugin("sharevox", "0.12.0"), req("*")),
+                (plugin("zeta", "1.0.0"), req("^0.12")),
+            ],
+            reason: String::new(),
+        }
+    );
+}
+
+#[test]
+fn a_project_id_a_folder_has_asks_for_its_index() {
+    let mut case = Case::new(&[("voicevox", "^0.12")], vec![]);
+    case.local.insert("voicevox".into(), folder("0.11.0", &[]));
+    assert_eq!(
+        case.run().unwrap_err(),
+        ResolveError::IndexNeeded("voicevox".into())
+    );
+}
+
+#[test]
+fn an_unmeetable_project_requirement_stops_at_once() {
+    let versions = || {
+        (0..7)
+            .map(|minor| version(&format!("1.{minor}.0"), "*", &all()))
+            .collect::<Vec<_>>()
+    };
+    let mut list: Vec<Index> = ["a", "b", "c", "d", "e"]
+        .iter()
+        .map(|id| build(id, &[], versions()))
+        .collect();
+    list.push(build("f", &[], vec![version("1.0.0", "*", &all())]));
+    let case = Case::new(
+        &[
+            ("a", "*"),
+            ("b", "*"),
+            ("c", "*"),
+            ("d", "*"),
+            ("e", "*"),
+            ("f", "^9"),
+        ],
+        list,
+    );
+    assert_eq!(
+        case.run().unwrap_err(),
+        ResolveError::NoVersion {
+            id: "f".into(),
+            requirement: req("^9"),
+            reason: "no version matches".into(),
+        }
+    );
+}
+
+#[test]
+fn a_dead_end_at_every_check_names_a_conflict() {
+    let case = Case::new(
+        &[("a", "*"), ("b", "*")],
+        vec![
+            build(
+                "a",
+                &[],
+                vec![
+                    needs(version("1.0.0", "*", &all()), &[("b", "^1")]),
+                    needs(version("2.0.0", "*", &all()), &[("b", "^2")]),
+                ],
+            ),
+            build(
+                "b",
+                &[],
+                vec![
+                    needs(version("1.0.0", "*", &all()), &[("a", "^2")]),
+                    needs(version("2.0.0", "*", &all()), &[("a", "^1")]),
+                ],
+            ),
+        ],
+    );
+    assert_eq!(
+        case.run().unwrap_err(),
+        ResolveError::Conflict {
+            id: "a".into(),
+            requirements: vec![
+                (Requirer::Project, req("*")),
+                (plugin("b", "2.0.0"), req("^1")),
+            ],
+            reason: String::new(),
+        }
+    );
+}
+
+#[test]
+fn a_diamond_without_a_way_out_names_the_conflict() {
+    let case = Case::new(
+        &[("a", "*"), ("b", "*")],
+        vec![
+            build(
+                "a",
+                &[],
+                vec![needs(version("1.0.0", "*", &all()), &[("c", "^1")])],
+            ),
+            build(
+                "b",
+                &[],
+                vec![needs(version("2.0.0", "*", &all()), &[("c", "^2")])],
+            ),
+            build(
+                "c",
+                &[],
+                vec![version("1.0.0", "*", &all()), version("2.0.0", "*", &all())],
+            ),
+        ],
+    );
+    let error = case.run().unwrap_err();
+    assert_eq!(
+        error,
+        ResolveError::Conflict {
+            id: "c".into(),
+            requirements: vec![
+                (plugin("a", "1.0.0"), req("^1")),
+                (plugin("b", "2.0.0"), req("^2")),
+            ],
+            reason: String::new(),
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "no version of c meets every requirement: a 1.0.0 asks for ^1, b 2.0.0 asks for ^2"
+    );
+}

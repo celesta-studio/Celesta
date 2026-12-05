@@ -210,12 +210,16 @@ pub fn resolve_with_bound(input: &ResolveInput, steps: usize) -> Result<Resoluti
         bound: steps,
         steps: 0,
         first: None,
+        clash: None,
     };
     let mut chosen = BTreeMap::new();
     match search.search(&mut chosen) {
         Ok(()) => {}
         Err(Stop::Abort(error)) => return Err(error),
-        Err(Stop::Dead(root)) => return Err(search.first.unwrap_or(root)),
+        Err(Stop::Dead) => {
+            let why = search.first.or(search.clash);
+            return Err(why.expect("every dead end records why"));
+        }
     }
 
     let mut plugins = BTreeMap::new();
@@ -289,8 +293,9 @@ impl Candidate {
 enum Stop {
     /// The search cannot go on at all.
     Abort(ResolveError),
-    /// This branch has no solution; the error says why.
-    Dead(ResolveError),
+    /// This branch has no solution; [`Search::first`] or [`Search::clash`]
+    /// already says why.
+    Dead,
 }
 
 struct Search<'s> {
@@ -302,6 +307,9 @@ struct Search<'s> {
     /// The first id met with no candidate at all, which is what the user
     /// is told when no branch works.
     first: Option<ResolveError>,
+    /// The first chosen version a later requirement left out while another
+    /// version met them all, told when no id was ever left without one.
+    clash: Option<ResolveError>,
 }
 
 impl Search<'_> {
@@ -312,28 +320,65 @@ impl Search<'_> {
         }
         for (id, candidate) in chosen.iter() {
             let requirements = self.required(chosen, id);
-            if !meets(&requirements, candidate.version()) {
-                // `candidates` records the conflict when no version of `id`
-                // meets them all; when one does, backtracking may reach it.
-                self.candidates(id, &requirements)?;
-                return Err(Stop::Dead(self.unmet(id, &requirements)));
+            if meets(&requirements, candidate.version()) {
+                continue;
             }
+            if self.folder(id, &requirements).is_none()
+                && self.registry(id, &requirements)?.is_empty()
+            {
+                return Err(self.no_candidate(id, &requirements));
+            }
+            // Another version meets them all, which backtracking may reach.
+            self.clash.get_or_insert_with(|| ResolveError::Conflict {
+                id: id.clone(),
+                requirements: requirements.clone(),
+                reason: String::new(),
+            });
+            return Err(Stop::Dead);
         }
         let Some(id) = self.next(chosen) else {
             return Ok(());
         };
         let requirements = self.required(chosen, &id);
-        for candidate in self.candidates(&id, &requirements)? {
-            chosen.insert(id.clone(), candidate);
-            match self.search(chosen) {
-                Ok(()) => return Ok(()),
-                Err(Stop::Dead(_)) => {
-                    chosen.remove(&id);
-                }
-                Err(abort) => return Err(abort),
+        // A project folder's plugin goes first, and the registry is read
+        // only when that branch fails, so a folder that works needs no
+        // index.
+        let folder = self.folder(&id, &requirements);
+        let tried_folder = folder.is_some();
+        if let Some(candidate) = folder
+            && self.attempt(chosen, &id, candidate)?
+        {
+            return Ok(());
+        }
+        let candidates = self.registry(&id, &requirements)?;
+        if candidates.is_empty() && !tried_folder {
+            return Err(self.no_candidate(&id, &requirements));
+        }
+        for candidate in candidates {
+            if self.attempt(chosen, &id, candidate)? {
+                return Ok(());
             }
         }
-        Err(Stop::Dead(self.unmet(&id, &requirements)))
+        Err(Stop::Dead)
+    }
+
+    /// Whether choosing `candidate` for `id` leads to a solution; at a dead
+    /// end the choice is taken back.
+    fn attempt(
+        &mut self,
+        chosen: &mut BTreeMap<String, Candidate>,
+        id: &str,
+        candidate: Candidate,
+    ) -> Result<bool, Stop> {
+        chosen.insert(id.to_owned(), candidate);
+        match self.search(chosen) {
+            Ok(()) => Ok(true),
+            Err(Stop::Dead) => {
+                chosen.remove(id);
+                Ok(false)
+            }
+            Err(abort) => Err(abort),
+        }
     }
 
     /// The project's requirement on `id`, then each chosen version's, in
@@ -373,39 +418,48 @@ impl Search<'_> {
             .cloned()
     }
 
-    /// The versions `id` can take within `requirements`, best first: a
-    /// project folder's plugin alone, else the kept or preferred version,
-    /// then the registry's as [`choose`] orders them.
-    fn candidates(
-        &mut self,
-        id: &str,
-        requirements: &Requirements,
-    ) -> Result<Vec<Candidate>, Stop> {
+    /// The project folder's plugin for `id`, when it meets `requirements`.
+    fn folder(&self, id: &str, requirements: &Requirements) -> Option<Candidate> {
+        let local = self
+            .input
+            .local
+            .get(id)
+            .filter(|local| meets(requirements, &local.version))?;
+        Some(Candidate {
+            choice: Choice::Local(LocalPlugin {
+                dependencies: local.dependencies.clone(),
+                path: local.path.clone(),
+                version: local.version.clone(),
+                other: Default::default(),
+            }),
+            warnings: Vec::new(),
+        })
+    }
+
+    /// The registry's versions `id` can take within `requirements`, best
+    /// first: the kept or preferred version, then the others as [`choose`]
+    /// orders them.
+    fn registry(&mut self, id: &str, requirements: &Requirements) -> Result<Vec<Candidate>, Stop> {
         let input = self.input;
-        if let Some(local) = input.local.get(id)
-            && meets(requirements, &local.version)
-        {
-            return Ok(vec![Candidate {
-                choice: Choice::Local(LocalPlugin {
-                    dependencies: local.dependencies.clone(),
-                    path: local.path.clone(),
-                    version: local.version.clone(),
-                    other: Default::default(),
-                }),
-                warnings: Vec::new(),
-            }]);
-        }
         let Some(index) = input.indexes.get(id) else {
-            return Err(if input.dependencies.contains_key(id) {
-                Stop::Abort(ResolveError::NotInIndex(id.to_owned()))
+            return if input.local.contains_key(id) {
+                // A project folder has the id, so the index is fetched
+                // only now that the folder's plugin does not do.
+                if input.absent.contains(id) {
+                    Ok(Vec::new())
+                } else {
+                    Err(Stop::Abort(ResolveError::IndexNeeded(id.to_owned())))
+                }
+            } else if input.dependencies.contains_key(id) {
+                Err(Stop::Abort(ResolveError::NotInIndex(id.to_owned())))
             } else if input.absent.contains(id) {
-                self.dead(ResolveError::NotFound {
+                Err(self.dead(ResolveError::NotFound {
                     id: id.to_owned(),
                     needed_by: requirements.iter().map(|(r, _)| r.clone()).collect(),
-                })
+                }))
             } else {
-                Stop::Abort(ResolveError::IndexNeeded(id.to_owned()))
-            });
+                Err(Stop::Abort(ResolveError::IndexNeeded(id.to_owned())))
+            };
         };
         if index.kind.is_media()
             && let Some((requirer, _)) = requirements
@@ -432,17 +486,24 @@ impl Search<'_> {
             candidates.retain(|c| c.version() != first.version());
             candidates.insert(0, first);
         }
-        if candidates.is_empty() {
-            let error = self.unmet(id, requirements);
-            return Err(self.dead(error));
-        }
         Ok(candidates)
+    }
+
+    /// `id` has no candidate within `requirements`. When the project's
+    /// requirement is the only one, no other choice changes that, so the
+    /// search stops at once; otherwise backtracking may lift a requirement.
+    fn no_candidate(&mut self, id: &str, requirements: &Requirements) -> Stop {
+        let error = self.unmet(id, requirements);
+        if let [(Requirer::Project, _)] = requirements {
+            return Stop::Abort(error);
+        }
+        self.dead(error)
     }
 
     /// Records `error` when it is the first id met with no candidate.
     fn dead(&mut self, error: ResolveError) -> Stop {
-        self.first.get_or_insert_with(|| error.clone());
-        Stop::Dead(error)
+        self.first.get_or_insert(error);
+        Stop::Dead
     }
 
     /// Why no version of `id` meets `requirements`: the project's alone
