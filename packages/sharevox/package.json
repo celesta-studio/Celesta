@@ -1,0 +1,42 @@
+{
+  "name": "@celesta.studio/sharevox",
+  "version": "0.11.0",
+  "private": true,
+  "description": "SHAREVOX AudioQuery and WAV lip sync and cached narration synthesis for Celesta compositions.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -b test && vitest run",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@celesta.studio/voicevox": "workspace:*"
+  },
+  "peerDependencies": {
+    "@celesta.studio/character": "0.0.0"
+  },
+  "devDependencies": {
+    "@celesta.studio/character": "workspace:*",
+    "@types/node": "^26.0.0",
+    "typescript": "^5.7.3",
+    "vitest": "^5.0.3"
+  }
+}

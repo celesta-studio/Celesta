@@ -129,6 +129,33 @@ export function repositoryPlugins(root: string): PluginInputs[] {
 }
 
 /**
+ * The names of the packages the modules of the repository's plugins belong to,
+ * such as `@celesta.studio/voicevox` for plugins/voicevox. They are plugins,
+ * not part of the runtime a module's imports resolve to, so a plugin module
+ * that imports one (`@celesta.studio/sharevox` imports
+ * `@celesta.studio/voicevox`) bundles it.
+ *
+ * @param root The repository's folder.
+ */
+export function pluginModulePackages(root: string): Set<string> {
+  const real = realpathSync(root);
+  const pluginsFolder = join(real, 'plugins');
+  const names = new Set<string>();
+  for (const entry of readdirSync(pluginsFolder, { withFileTypes: true })) {
+    if (holdsNoPlugin(entry.name) || !entry.isDirectory()) continue;
+    const sourcePath = join(pluginsFolder, entry.name, 'plugin.json');
+    if (!existsSync(sourcePath)) continue;
+    const sourceName = repositoryPath(real, sourcePath);
+    const plugin: PluginSource = readJson(sourcePath, sourceName);
+    if (plugin.module === undefined) continue;
+    const packageJson = modulePackage(real, join(pluginsFolder, entry.name, plugin.module), sourceName);
+    const { name }: { name?: unknown } = readJson(packageJson, repositoryPath(real, packageJson));
+    if (typeof name === 'string') names.add(name);
+  }
+  return names;
+}
+
+/**
  * A JSON file's value; a parse error names the file.
  *
  * @param name The file's repository path, for error messages.

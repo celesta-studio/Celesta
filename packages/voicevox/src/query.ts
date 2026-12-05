@@ -1,9 +1,12 @@
 // The parts of a VOICEVOX Engine `audio_query` result that Celesta reads.
-// Engines that share VOICEVOX's API (AivisSpeech, COEIROINK v2, ...) return
-// the same shape, but AivisSpeech ignores the phoneme and pause lengths when
-// synthesizing, so times computed from its queries do not match its WAVs
-// (`@celesta.studio/aivis-speech` times them from the WAV instead).
-// Fields not listed here are allowed and ignored.
+// Engines that share VOICEVOX's API (AivisSpeech, SHAREVOX, COEIROINK v2,
+// ...) return the same shape. AivisSpeech ignores the phoneme and pause
+// lengths when synthesizing, so times computed from its queries do not match
+// its WAVs (`@celesta.studio/aivis-speech` times them from the WAV instead).
+// SHAREVOX (checked with 0.2.1) synthesizes the lengths exactly as VOICEVOX
+// does but has no `pauseLength` or `pauseLengthScale`
+// (`@celesta.studio/sharevox`). Fields not listed here are allowed and
+// ignored.
 
 /** One mora of a VOICEVOX AudioQuery. */
 export interface VoicevoxMora {
