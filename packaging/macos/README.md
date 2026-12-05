@@ -2,12 +2,13 @@
 
 The DMG contains `Celesta.app` and a shortcut to Applications. Open the DMG,
 drag Celesta to Applications, eject the disk image, and launch the installed
-app. This is direct distribution outside the Mac App Store; no `.pkg` installer,
+app. The DMG opens a fixed installer window; see [Installer
+window](#installer-window). This is direct distribution outside the Mac App Store; no `.pkg` installer,
 App Sandbox, or App Store provisioning profile is used.
 
 ## Build on a Mac
 
-Use a native Apple Silicon or Intel Mac, Python 3.9+, the corresponding Rust
+Use a native Apple Silicon or Intel Mac, Python 3.11+, the corresponding Rust
 toolchain, Node.js, pnpm, and Xcode 26 or later. The Command Line Tools alone are
 not enough: the app icon is compiled with Xcode's `actool` (see [App
 icon](#app-icon)). Select Xcode and install the native build and packaging
@@ -102,7 +103,7 @@ with older macOS releases; test on the oldest version you intend to support.
 and the built `packages/*/dist` runtime; the bundled media plugins (FFmpeg and
 AVFoundation) are always built, which costs nothing when `plugins/target` is
 current. Run the normal script once before using it. Downloads
-are cached in `target/package-downloads`; each run gets a new staging directory.
+are cached in `target/package-downloads` and dmgbuild in `target/package-tools`; each run gets a new staging directory.
 Existing DMGs are never overwritten.
 
 ## App icon
@@ -120,6 +121,23 @@ script fails if actool leaves out either file the minimum needs.
 Keep the document's name `AppIcon.icon`: actool's `--app-icon` and
 `CFBundleIconName` use it. Finder and the Dock cache icons; after replacing an
 installed app, `touch /Applications/Celesta.app` refreshes it.
+
+## Installer window
+
+The mounted DMG opens a fixed window: an "Install Celesta" headline with "Drag
+to Applications" under it, the app icon and the Applications shortcut side by
+side with an arrow between them, and the app's `AppIcon.icns` as the volume
+icon (none when the app has only `Assets.car`).
+
+[`artwork.swift`](artwork.swift) draws the window background at 1x and 2x
+with AppKit; the headline, hint, and arrow live there. [dmgbuild](https://github.com/dmgbuild/dmgbuild)
+writes the volume's `.DS_Store` (window size, icon size and positions,
+background) from [`dmg-settings.py`](dmg-settings.py) without scripting
+Finder, so it also works on headless CI runners. The script installs the
+versions and hashes in [`dmgbuild-requirements.txt`](dmgbuild-requirements.txt)
+into a virtual environment under `target/package-tools` and reinstalls it when
+that file changes. The icon centers in `dmg-settings.py` and `artwork.swift`
+must agree; `scripts/test_package_macos.py` checks them.
 
 ## Developer ID signing and notarization
 

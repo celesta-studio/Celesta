@@ -55,18 +55,45 @@ def run(*arguments, capture=False, env=None):
     return result.stdout.strip() if capture else None
 
 
-def create_dmg(image, destination):
+def dmgbuild_python():
+    """The Python of a virtual environment holding the pinned, hash-checked dmgbuild."""
+    requirements = ROOT / "packaging/macos/dmgbuild-requirements.txt"
+    venv = ROOT / "target/package-tools/dmgbuild"
+    python = venv / "bin/python3"
+    installed = venv / "requirements.txt"
+    # bin/python3 links to the Python that made the venv; once that Python is
+    # upgraded away the link dangles, and the venv must be made again.
+    if not python.is_file() or not installed.exists() or installed.read_bytes() != requirements.read_bytes():
+        shutil.rmtree(venv, ignore_errors=True)
+        run(sys.executable, "-m", "venv", venv)
+        run(python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--require-hashes",
+            "--only-binary=:all:", "--no-deps", "-r", requirements)
+        shutil.copy2(requirements, installed)
+    return python
+
+
+def create_dmg(app, volume_icon, stage, destination):
+    """Lay out the drag-to-Applications window: background, icon positions, volume icon.
+
+    `volume_icon` is the app's .icns, or None when the app has only Assets.car."""
+    artwork = stage / "artwork"
+    artwork.mkdir()
+    run("xcrun", "swift", ROOT / "packaging/macos/artwork.swift", "background", artwork)
+    python = dmgbuild_python()
+    defines = ["-D", f"app={app}", "-D", f"background={artwork / 'background.png'}"]
+    if volume_icon:
+        defines += ["-D", f"icon={volume_icon}"]
     # hdiutil intermittently fails with "Resource busy" on CI runners.
     for attempt in range(1, 6):
         try:
-            run("hdiutil", "create", "-volname", "Celesta", "-srcfolder", image,
-                "-fs", "HFS+", "-format", "UDZO", destination)
+            run(python, "-m", "dmgbuild", "-s", ROOT / "packaging/macos/dmg-settings.py", *defines,
+                "Celesta", destination)
             return
         except subprocess.CalledProcessError:
             destination.unlink(missing_ok=True)
             if attempt == 5:
                 raise
-            print(f"hdiutil create failed (attempt {attempt}/5); retrying", file=sys.stderr)
+            print(f"DMG creation failed (attempt {attempt}/5); retrying", file=sys.stderr)
             time.sleep(attempt * 5)
 
 
@@ -349,6 +376,8 @@ def main():
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("Run on macOS; the Apple SDK, signing tools, and hdiutil are required.")
+    if sys.version_info < (3, 11):
+        parser.error("Use Python 3.11 or later; dmgbuild requires it")
     # Celesta's version may carry a pre-release (0.10.0-alpha.1), as release tags do.
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?", args.version):
         parser.error("--version must have the form 1.2.3 or 1.2.3-prerelease")
@@ -500,10 +529,12 @@ def main():
     run("codesign", "--verify", "--deep", "--strict", "--verbose=2", app)
     run(helpers / "node", ROOT / "scripts/test-package.mjs", app)
 
-    (image / "Applications").symlink_to("/Applications", target_is_directory=True)
-    # Only the app and Applications shortcut go on the mounted volume.
+    # Only the app and an Applications shortcut go on the mounted volume; the
+    # app's .icns, when it has one, is also the volume icon.
+    icns = icon_keys.get("CFBundleIconFile")
+    volume_icon = resources / (icns if icns.endswith(".icns") else f"{icns}.icns") if icns else None
     staged_dmg = stage / dmg.name
-    create_dmg(image, staged_dmg)
+    create_dmg(app, volume_icon, stage, staged_dmg)
     if args.sign_identity:
         run("codesign", "--sign", identity, "--timestamp", staged_dmg)
     if args.notary_profile:
