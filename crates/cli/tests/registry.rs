@@ -852,3 +852,44 @@ fn install_global_names_what_a_dependency_was_installed_for() {
         ]
     );
 }
+
+#[test]
+fn install_global_says_nothing_of_a_kept_dependency() {
+    let home = Home::new();
+    let registry = registry();
+    publish_sharevox(&registry);
+    assert_exit(
+        &run(
+            &home,
+            &registry,
+            home.path(),
+            &["install", "--global", "voicevox"],
+        ),
+        0,
+    );
+
+    let output = run(
+        &home,
+        &registry,
+        home.path(),
+        &["install", "--global", "sharevox"],
+    );
+    assert_exit(&output, 0);
+    assert_eq!(
+        lines(&output),
+        ["installed sharevox 1.0.0 for every project"]
+    );
+
+    let output = run(
+        &home,
+        &registry,
+        home.path(),
+        &["install", "--json", "--global", "sharevox"],
+    );
+    assert_exit(&output, 0);
+    let report = json_stdout(&output);
+    assert_eq!(
+        report["plugins"][0],
+        json!({ "scope": "global", "id": "voicevox", "version": "0.12.0", "status": "kept" })
+    );
+}

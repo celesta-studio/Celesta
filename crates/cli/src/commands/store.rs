@@ -217,6 +217,17 @@ pub(crate) fn install_global_plugin(session: &Session, spec: &str, output: Outpu
     };
     let requirement = requirement.unwrap_or(VersionReq::STAR);
     advisories::refresh(session);
+    // What was installed before, to tell a dependency this run installed
+    // or moved from one it kept.
+    let before: std::collections::BTreeMap<String, Version> =
+        match UserSettings::load(&session.settings_path) {
+            Ok(settings) => settings
+                .registry_plugins
+                .into_iter()
+                .map(|plugin| (plugin.id, plugin.version))
+                .collect(),
+            Err(error) => return output.fail(Error::new("settings", error)),
+        };
     match install_global(
         &session.environment(),
         &session.settings_path,
@@ -226,9 +237,17 @@ pub(crate) fn install_global_plugin(session: &Session, spec: &str, output: Outpu
         Ok(outcome) => {
             report::resolve_warnings(&outcome.warnings);
             let installed = outcome.plugin;
+            let changed = |plugin: &celesta_plugin_host::RegistryPlugin| {
+                before.get(&plugin.id) != Some(&plugin.version)
+            };
             if output.json {
                 let dependencies = outcome.dependencies.iter().map(|plugin| {
-                    json!({ "scope": Scope::Global, "id": plugin.id, "version": plugin.version, "status": "installed", "neededBy": plugin.needed_for })
+                    let status = if changed(plugin) { "installed" } else { "kept" };
+                    let mut entry = json!({ "scope": Scope::Global, "id": plugin.id, "version": plugin.version, "status": status });
+                    if !plugin.needed_for.is_empty() {
+                        entry["neededBy"] = json!(plugin.needed_for);
+                    }
+                    entry
                 });
                 let asked = json!({ "scope": Scope::Global, "id": installed.id, "version": installed.version, "status": "installed" });
                 return output.write(
@@ -237,13 +256,17 @@ pub(crate) fn install_global_plugin(session: &Session, spec: &str, output: Outpu
                     None,
                 );
             }
-            for plugin in &outcome.dependencies {
-                println!(
-                    "installed {} {} for {}",
-                    plugin.id,
-                    plugin.version,
-                    plugin.needed_for.join(", ")
-                );
+            for plugin in outcome.dependencies.iter().filter(|plugin| changed(plugin)) {
+                if plugin.needed_for.is_empty() {
+                    println!("installed {} {}", plugin.id, plugin.version);
+                } else {
+                    println!(
+                        "installed {} {} for {}",
+                        plugin.id,
+                        plugin.version,
+                        plugin.needed_for.join(", ")
+                    );
+                }
             }
             println!(
                 "installed {} {} for every project",
