@@ -967,7 +967,8 @@ fn a_rebuilt_local_plugin_with_new_dependencies_needs_the_lock_written_again() {
 /// Installs and uninstalls for the user alone, which follow dependencies.
 mod global {
     use super::*;
-    use celesta_registry_client::uninstall_global;
+    use celesta_plugin_host::Requirer;
+    use celesta_registry_client::{ResolveError, uninstall_global, update_global};
 
     const ANY_HASH: &str =
         "sha256:0000000000000000000000000000000000000000000000000000000000000000";
@@ -1235,6 +1236,176 @@ mod global {
 
         assert_eq!(outcome.removed, ["sharevox"]);
         assert_eq!(recorded(&settings), [entry("voicevox", "0.12.0", &[])]);
+    }
+
+    /// Makes the store manifest of `version` of `id` need `dependencies`,
+    /// as a published build that declares them would.
+    fn declare(machine: &Machine, id: &str, version: &str, dependencies: serde_json::Value) {
+        let manifest = machine
+            .store
+            .path(id, &v(version))
+            .join("celesta-plugin.json");
+        let mut written: serde_json::Value =
+            serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        written["dependencies"] = dependencies;
+        fs::write(&manifest, serde_json::to_vec_pretty(&written).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn uninstalling_keeps_a_dependency_another_global_plugin_needs() {
+        let registry = TestRegistry::new();
+        let machine = Machine::offline(&registry);
+        let settings = machine.home.path().join("settings.json");
+        // An older Celesta installed acme.tool, writing no `for` on what it
+        // needs; this build installed sharevox, and voicevox for it.
+        write_settings(
+            &settings,
+            &[
+                ("acme.tool", "1.0.0", &[]),
+                ("sharevox", "0.12.0", &[]),
+                ("voicevox", "0.12.0", &["sharevox"]),
+                ("acme.core", "1.0.0", &["sharevox"]),
+            ],
+        );
+        let store = |id, version| machine.store.path(id, &v(version));
+        // What a dependency that stays needs stays too.
+        write_plugin(
+            &store("voicevox", "0.12.0"),
+            "voicevox",
+            "0.12.0",
+            json!({ "acme.core": "1" }),
+        );
+        write_plugin(
+            &store("acme.tool", "1.0.0"),
+            "acme.tool",
+            "1.0.0",
+            json!({ "voicevox": "0.12" }),
+        );
+        write_plugin(
+            &store("sharevox", "0.12.0"),
+            "sharevox",
+            "0.12.0",
+            json!({ "voicevox": "^0.12.0" }),
+        );
+
+        let outcome = uninstall_global(&machine.store, &settings, "sharevox").unwrap();
+
+        assert_eq!(outcome.removed, ["sharevox"]);
+        assert_eq!(
+            recorded(&settings),
+            [
+                entry("acme.tool", "1.0.0", &[]),
+                entry("voicevox", "0.12.0", &["acme.tool"]),
+                entry("acme.core", "1.0.0", &["voicevox"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn updating_a_dependency_keeps_its_for() {
+        let registry = sharevox_registry();
+        let machine = Machine::new(&registry);
+        let settings = machine.home.path().join("settings.json");
+        install_global(&machine.env(), &settings, "sharevox", &any_version()).unwrap();
+        registry.publish("voicevox", "0.12.1", &RELEASE);
+
+        let outcome = update_global(
+            &machine.env(),
+            &settings,
+            "voicevox",
+            &VersionReq::parse("=0.12.1").unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(outcome.plugin.needed_for, ["sharevox"]);
+        assert_eq!(
+            recorded(&settings),
+            [
+                entry("sharevox", "0.12.0", &[]),
+                entry("voicevox", "0.12.1", &["sharevox"]),
+            ]
+        );
+
+        // Updating what the user asked for leaves its `for` empty.
+        update_global(&machine.env(), &settings, "sharevox", &any_version()).unwrap();
+        assert_eq!(recorded(&settings)[0], entry("sharevox", "0.12.0", &[]));
+    }
+
+    #[test]
+    fn a_global_install_keeps_what_other_global_plugins_need() {
+        let registry = sharevox_registry();
+        registry.publish("voicevox", "0.11.0", &RELEASE);
+        publish_needing(&registry, "acme.x", "1.0.0", json!({ "voicevox": "^0.11" }));
+        let machine = Machine::new(&registry);
+        let settings = machine.home.path().join("settings.json");
+        install_global(&machine.env(), &settings, "sharevox", &any_version()).unwrap();
+        declare(
+            &machine,
+            "sharevox",
+            "0.12.0",
+            json!({ "voicevox": "^0.12" }),
+        );
+        let before = fs::read(&settings).unwrap();
+
+        let error =
+            install_global(&machine.env(), &settings, "acme.x", &any_version()).unwrap_err();
+
+        let ProjectError::Resolve(ResolveError::Conflict {
+            id, requirements, ..
+        }) = &error
+        else {
+            panic!("{error:?}");
+        };
+        assert_eq!(id, "voicevox");
+        assert!(
+            requirements.contains(&(
+                Requirer::Plugin {
+                    id: "sharevox".to_owned(),
+                    version: v("0.12.0"),
+                },
+                VersionReq::parse("^0.12").unwrap(),
+            )),
+            "{requirements:?}"
+        );
+        assert_eq!(fs::read(&settings).unwrap(), before);
+        assert!(machine.installed("acme.x", "1.0.0").is_none());
+        assert!(machine.installed("voicevox", "0.11.0").is_none());
+    }
+
+    #[test]
+    fn an_update_stays_within_what_other_global_plugins_need() {
+        let registry = sharevox_registry();
+        let machine = Machine::new(&registry);
+        let settings = machine.home.path().join("settings.json");
+        install_global(&machine.env(), &settings, "sharevox", &any_version()).unwrap();
+        declare(
+            &machine,
+            "sharevox",
+            "0.12.0",
+            json!({ "voicevox": "^0.12" }),
+        );
+        registry.publish("voicevox", "0.12.1", &RELEASE);
+        registry.publish("voicevox", "0.13.0", &RELEASE);
+
+        // The editor's Update asks for exactly the version it offers.
+        let error = update_global(
+            &machine.env(),
+            &settings,
+            "voicevox",
+            &VersionReq::parse("=0.13.0").unwrap(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&error, ProjectError::Resolve(ResolveError::Conflict { id, .. }) if id == "voicevox"),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("sharevox"), "{error}");
+        assert!(machine.installed("voicevox", "0.13.0").is_none());
+
+        // A wider requirement takes the newest version sharevox allows.
+        let outcome = update_global(&machine.env(), &settings, "voicevox", &any_version()).unwrap();
+        assert_eq!(outcome.plugin.version, v("0.12.1"));
+        assert_eq!(outcome.plugin.needed_for, ["sharevox"]);
     }
 
     #[test]

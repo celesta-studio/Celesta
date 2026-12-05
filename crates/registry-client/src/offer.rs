@@ -136,6 +136,7 @@ pub fn offered_version(input: &OfferInput) -> Result<Version, NoOffer> {
             local: &BTreeMap::new(),
             absent: &BTreeSet::new(),
             prefer: &BTreeMap::new(),
+            constraints: &BTreeMap::new(),
         });
         match resolved {
             // The version itself can be locked, and only the indexes of

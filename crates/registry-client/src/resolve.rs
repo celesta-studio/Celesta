@@ -52,6 +52,11 @@ pub struct ResolveInput<'a> {
     pub absent: &'a BTreeSet<String>,
     /// The versions to try first, by id, such as those already installed.
     pub prefer: &'a BTreeMap<String, Version>,
+    /// Requirements that hold on an id once something else requires it,
+    /// by id, such as those of plugins installed beside the ones resolved.
+    /// They never require an id by themselves. One whose requirer is an id
+    /// resolution chooses gives way to the chosen version's own.
+    pub constraints: &'a BTreeMap<String, Vec<(Requirer, VersionReq)>>,
 }
 
 /// A plugin in one of the project's own folders that can take its id.
@@ -382,7 +387,7 @@ impl Search<'_> {
     }
 
     /// The project's requirement on `id`, then each chosen version's, in
-    /// id order.
+    /// id order, then the constraints on it from ids not chosen.
     fn required(
         &self,
         chosen: &BTreeMap<String, Candidate>,
@@ -401,7 +406,22 @@ impl Search<'_> {
             };
             Some((requirer, requirement.clone()))
         });
-        project.into_iter().chain(plugins).collect()
+        let constraints = self
+            .input
+            .constraints
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter(|(requirer, _)| match requirer {
+                Requirer::Plugin { id, .. } => !chosen.contains_key(id),
+                Requirer::Project => true,
+            })
+            .cloned();
+        project
+            .into_iter()
+            .chain(plugins)
+            .chain(constraints)
+            .collect()
     }
 
     /// The smallest id something requires that has no version yet.

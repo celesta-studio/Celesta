@@ -7,7 +7,7 @@
 //! without the registry.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use celesta_plugin_host::{
@@ -479,6 +479,7 @@ pub fn lock_project(
             local: &folders.candidates,
             absent: &BTreeSet::new(),
             prefer: &BTreeMap::new(),
+            constraints: &BTreeMap::new(),
         },
     )
     .map_err(|error| with_folders(root, &project.dependencies, error))?;
@@ -634,17 +635,41 @@ fn record_error(env: &Environment, root: &Path) -> Option<String> {
 /// records them in `settings_path`'s `registryPlugins`. Each chosen
 /// version must have a build for the host or `any`, a media plugin's too.
 /// A global plugin already installed at a version that meets every
-/// requirement is kept.
+/// requirement is kept, and the other global plugins' installed manifests
+/// constrain what is chosen: a version one of them cannot use is a
+/// [`ResolveError::Conflict`].
 ///
 /// `id`'s entry is replaced and its `for` emptied, as the user asked for
-/// it. An entry of a dependency with an empty `for` (one the user asked
-/// for) keeps it; any other gains `id` in its `for`. Each entry keeps the
-/// keys this build does not know.
+/// it by name. An entry of a dependency with an empty `for` (one the user
+/// asked for) keeps it; any other gains `id` in its `for`. Each entry keeps
+/// the keys this build does not know.
 pub fn install_global(
     env: &Environment,
     settings_path: &Path,
     id: &str,
     requirement: &VersionReq,
+) -> Result<GlobalOutcome, ProjectError> {
+    install_global_as(env, settings_path, id, requirement, true)
+}
+
+/// [`install_global`] for an update of `id`, which is not asking for it by
+/// name: its entry keeps its `for`.
+pub fn update_global(
+    env: &Environment,
+    settings_path: &Path,
+    id: &str,
+    requirement: &VersionReq,
+) -> Result<GlobalOutcome, ProjectError> {
+    install_global_as(env, settings_path, id, requirement, false)
+}
+
+/// [`install_global`]; `by_name` empties `id`'s `for`.
+fn install_global_as(
+    env: &Environment,
+    settings_path: &Path,
+    id: &str,
+    requirement: &VersionReq,
+    by_name: bool,
 ) -> Result<GlobalOutcome, ProjectError> {
     let mut settings = UserSettings::load(settings_path)?;
     let mut index = env.registry.index(id, env.now)?;
@@ -653,13 +678,30 @@ pub fn install_global(
     index.kind.roles.retain(|role| role != "media");
     let advisories = env.registry.cached_advisories()?;
     let dependencies = BTreeMap::from([(id.to_owned(), requirement.clone())]);
+    let others = || {
+        settings
+            .registry_plugins
+            .iter()
+            .filter(|installed| installed.id != id)
+    };
     // The asked-for plugin takes the newest version it may.
-    let prefer: BTreeMap<String, Version> = settings
-        .registry_plugins
-        .iter()
-        .filter(|installed| installed.id != id)
+    let prefer: BTreeMap<String, Version> = others()
         .map(|installed| (installed.id.clone(), installed.version.clone()))
         .collect();
+    // What the other global plugins need holds on any id chosen.
+    let mut constraints: BTreeMap<String, Vec<(Requirer, VersionReq)>> = BTreeMap::new();
+    for installed in others() {
+        for (dependency, needed) in installed_dependencies(env.store, installed) {
+            let requirer = Requirer::Plugin {
+                id: installed.id.clone(),
+                version: installed.version.clone(),
+            };
+            constraints
+                .entry(dependency)
+                .or_default()
+                .push((requirer, needed));
+        }
+    }
     let (resolution, indexes) = resolve_fetching(
         env,
         ResolveInput {
@@ -675,6 +717,7 @@ pub fn install_global(
             local: &BTreeMap::new(),
             absent: &BTreeSet::new(),
             prefer: &prefer,
+            constraints: &constraints,
         },
     )?;
 
@@ -730,7 +773,9 @@ pub fn install_global(
         entry.version = version.clone();
         entry.tree_hash = artifact.tree_hash;
         if chosen_id == id {
-            entry.needed_for.clear();
+            if by_name {
+                entry.needed_for.clear();
+            }
             plugin = Some(entry.clone());
             continue;
         }
@@ -754,8 +799,9 @@ pub fn install_global(
 /// Drops `id`'s entry from `settings_path`'s `registryPlugins` and takes
 /// `id` out of every other entry's `for`; an entry whose `for` empties so
 /// goes too, in the same way. One whose `for` was empty already, which the
-/// user asked for, stays. The store keeps their files until
-/// `celesta plugin gc`.
+/// user asked for, stays, as does one the installed manifest of a global
+/// plugin that stays needs: its `for` then names those plugins. The store
+/// keeps their files until `celesta plugin gc`.
 ///
 /// Refused when the manifest in `store` of another global plugin needs
 /// `id`, whether that plugin was asked for or installed for another: an
@@ -767,21 +813,31 @@ pub fn uninstall_global(
     id: &str,
 ) -> Result<UninstallOutcome, ProjectError> {
     let mut settings = UserSettings::load(settings_path)?;
-    if !settings
-        .registry_plugins
-        .iter()
-        .any(|installed| installed.id == id)
-    {
+    let plugins = &settings.registry_plugins;
+    if !plugins.iter().any(|installed| installed.id == id) {
         return Ok(UninstallOutcome {
             removed: Vec::new(),
         });
     }
-    let dependents: Vec<String> = settings
-        .registry_plugins
+    let needs: BTreeMap<&str, BTreeSet<String>> = plugins
         .iter()
-        .filter(|installed| installed.id != id && needs(store, installed, id))
-        .map(|installed| installed.id.clone())
+        .map(|installed| {
+            let ids = installed_dependencies(store, installed).into_keys();
+            (installed.id.as_str(), ids.collect())
+        })
         .collect();
+    // The entries other than `of` and those `gone` whose manifests need
+    // `of`, in settings order.
+    let needers = |of: &str, gone: &BTreeSet<String>| -> Vec<String> {
+        plugins
+            .iter()
+            .filter(|other| {
+                other.id != of && !gone.contains(&other.id) && needs[other.id.as_str()].contains(of)
+            })
+            .map(|other| other.id.clone())
+            .collect()
+    };
+    let dependents = needers(id, &BTreeSet::new());
     if !dependents.is_empty() {
         return Err(ProjectError::NeededBy {
             id: id.to_owned(),
@@ -789,38 +845,82 @@ pub fn uninstall_global(
         });
     }
 
-    let mut removed = Vec::new();
-    let mut queue = VecDeque::from([id.to_owned()]);
-    while let Some(next) = queue.pop_front() {
-        settings
-            .registry_plugins
-            .retain(|installed| installed.id != next);
-        for installed in &mut settings.registry_plugins {
-            let needed = !installed.needed_for.is_empty();
-            installed.needed_for.retain(|by| *by != next);
-            if needed && installed.needed_for.is_empty() {
-                queue.push_back(installed.id.clone());
+    // `id` and the entries installed only for what goes, but for those an
+    // entry that stays still needs; keeping one may keep what it needs.
+    let mut kept = BTreeSet::new();
+    let gone = loop {
+        let mut gone = BTreeSet::from([id.to_owned()]);
+        loop {
+            let orphans: Vec<String> = plugins
+                .iter()
+                .filter(|installed| {
+                    !gone.contains(&installed.id)
+                        && !kept.contains(&installed.id)
+                        && !installed.needed_for.is_empty()
+                        && installed.needed_for.iter().all(|by| gone.contains(by))
+                })
+                .map(|installed| installed.id.clone())
+                .collect();
+            if orphans.is_empty() {
+                break;
+            }
+            gone.extend(orphans);
+        }
+        let still_needed: Vec<String> = gone
+            .iter()
+            .filter(|leaving| *leaving != id && !needers(leaving, &gone).is_empty())
+            .cloned()
+            .collect();
+        if still_needed.is_empty() {
+            break gone;
+        }
+        kept.extend(still_needed);
+    };
+    let kept_for: BTreeMap<String, Vec<String>> = kept
+        .iter()
+        .map(|stays| (stays.clone(), needers(stays, &gone)))
+        .collect();
+    let removed: Vec<String> = std::iter::once(id.to_owned())
+        .chain(
+            plugins
+                .iter()
+                .filter(|installed| installed.id != id && gone.contains(&installed.id))
+                .map(|installed| installed.id.clone()),
+        )
+        .collect();
+
+    settings
+        .registry_plugins
+        .retain(|installed| !gone.contains(&installed.id));
+    for installed in &mut settings.registry_plugins {
+        installed.needed_for.retain(|by| !gone.contains(by));
+        for by in kept_for.get(&installed.id).into_iter().flatten() {
+            if !installed.needed_for.contains(by) {
+                installed.needed_for.push(by.clone());
             }
         }
-        removed.push(next);
     }
     settings.save(settings_path)?;
     Ok(UninstallOutcome { removed })
 }
 
-/// Whether `installed`'s manifest in `store` depends on `id`; one missing
-/// or unreadable there needs nothing.
-fn needs(store: &Store, installed: &RegistryPlugin, id: &str) -> bool {
+/// The plugins `installed`'s manifest in `store` depends on; none when it
+/// is missing or unreadable there.
+fn installed_dependencies(
+    store: &Store,
+    installed: &RegistryPlugin,
+) -> BTreeMap<String, VersionReq> {
     // An id that is not one path part could name a folder outside the
     // store.
     if !is_plugin_id(&installed.id) {
-        return false;
+        return BTreeMap::new();
     }
     let path = store.path(&installed.id, &installed.version).join(MANIFEST);
     std::fs::read(path)
         .ok()
         .and_then(|text| serde_json::from_slice::<Manifest>(&text).ok())
-        .is_some_and(|manifest| manifest.dependencies.contains_key(id))
+        .map(|manifest| manifest.dependencies)
+        .unwrap_or_default()
 }
 
 /// Whether `store` or a bundled copy already holds the build of `version`

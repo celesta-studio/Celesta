@@ -105,6 +105,7 @@ struct Case {
     local: BTreeMap<String, LocalCandidate>,
     absent: BTreeSet<String>,
     prefer: BTreeMap<String, Version>,
+    constraints: BTreeMap<String, Vec<(Requirer, VersionReq)>>,
 }
 
 impl Case {
@@ -121,6 +122,7 @@ impl Case {
             local: BTreeMap::new(),
             absent: BTreeSet::new(),
             prefer: BTreeMap::new(),
+            constraints: BTreeMap::new(),
         }
     }
 
@@ -142,6 +144,7 @@ impl Case {
             local: &self.local,
             absent: &self.absent,
             prefer: &self.prefer,
+            constraints: &self.constraints,
         }
     }
 }
@@ -1127,6 +1130,66 @@ fn a_preferred_version_is_tried_first() {
     // A preferred version outside a requirement is passed over.
     case.prefer.insert("voicevox".into(), v("0.11.0"));
     assert_eq!(locked_version(&case, "voicevox"), v("0.12.2"));
+}
+
+#[test]
+fn a_constraint_alone_does_not_pull_an_id_in() {
+    let mut case = Case::new(
+        &[("acme.x", "*")],
+        vec![build("acme.x", &[], vec![version("1.0.0", "*", &all())])],
+    );
+    case.constraints.insert(
+        "voicevox".into(),
+        vec![(plugin("sharevox", "0.12.0"), req("^0.12"))],
+    );
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins.keys().collect::<Vec<_>>(), ["acme.x"]);
+}
+
+#[test]
+fn a_constraint_holds_on_an_id_something_requires() {
+    let mut case = Case::new(
+        &[("sharevox", "*")],
+        vec![
+            sharevox(">=0.11"),
+            voicevox(&["0.11.0", "0.12.0", "0.13.0"]),
+        ],
+    );
+    case.constraints.insert(
+        "voicevox".into(),
+        vec![(plugin("acme.tool", "1.0.0"), req("^0.12"))],
+    );
+    assert_eq!(locked_version(&case, "voicevox"), v("0.12.0"));
+
+    case.constraints.insert(
+        "voicevox".into(),
+        vec![(plugin("acme.tool", "1.0.0"), req("^0.10"))],
+    );
+    let error = case.run().unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            ResolveError::Conflict { id, requirements, .. }
+                if id == "voicevox"
+                    && requirements.contains(&(plugin("acme.tool", "1.0.0"), req("^0.10")))
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_constraint_from_a_chosen_id_gives_way_to_its_chosen_version() {
+    // Installed sharevox needed voicevox ^0.11; the sharevox chosen now
+    // needs ^0.12, and only that counts.
+    let mut case = Case::new(
+        &[("sharevox", "*")],
+        vec![sharevox("^0.12"), voicevox(&["0.11.0", "0.12.0"])],
+    );
+    case.constraints.insert(
+        "voicevox".into(),
+        vec![(plugin("sharevox", "0.11.0"), req("^0.11"))],
+    );
+    assert_eq!(locked_version(&case, "voicevox"), v("0.12.0"));
 }
 
 #[test]

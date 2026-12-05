@@ -239,6 +239,7 @@ pub fn plan_update(
                 local: &folders.candidates,
                 absent: &BTreeSet::new(),
                 prefer: &BTreeMap::new(),
+                constraints: &BTreeMap::new(),
             },
         );
         match resolved {

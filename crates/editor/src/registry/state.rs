@@ -16,6 +16,7 @@ use celesta_registry_client::{
     ClientError, OfferInput, OfferScope, Progress, Registry, ResolveError, Rewrite, TransportError,
     add_dependency, install_global, install_locked, offered_requirement, offered_version,
     prereleases_by_default, remove_dependency, uninstall_global, update_dependencies,
+    update_global,
 };
 use celesta_registry_format::{Index, SearchList};
 use gpui_kit::{Context, EventEmitter, Task};
@@ -487,7 +488,7 @@ impl RegistryState {
                     });
                     match offered {
                         Ok(offered) if installed.is_none_or(|installed| offered > installed) => {
-                            install_global(
+                            update_global(
                                 &env,
                                 client.settings_path(),
                                 &plugin,

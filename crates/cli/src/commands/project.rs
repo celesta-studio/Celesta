@@ -131,6 +131,7 @@ fn newest(
         local: &BTreeMap::new(),
         absent: &BTreeSet::new(),
         prefer: &BTreeMap::new(),
+        constraints: &BTreeMap::new(),
     })?;
     Ok(resolution.lock.plugins[id].version.clone())
 }
