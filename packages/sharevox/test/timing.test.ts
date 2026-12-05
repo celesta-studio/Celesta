@@ -85,6 +85,34 @@ test('the first mora after a silence starts where the voice does', () => {
   assert.equal(lipSyncFromVoicevox(black.query).mouthAtSeconds(silent), 'o');
 });
 
+test('with a coarse frame rate, the voice is still found where the engine put it', () => {
+  const black = recordedVoice('black');
+  const query = timingFromVoicevox(black.query);
+  const engine = timingFromSharevox(black.query, wavOf(black));
+  // The moras after the three pauses: ソ, デ, ホ.
+  const moved = engine.moras.flatMap((mora, index) => (mora.start > query.moras[index].start ? [index] : []));
+  assert.deepEqual(moved.map((index) => engine.moras[index].text), ['ソ', 'デ', 'ホ']);
+  for (const frameRate of [22, 30]) {
+    const timing = timingFromSharevox(black.query, wavOf(black), { frameRate });
+    assertContiguous(timing);
+    const lipSync = lipSyncFromSharevox(timing);
+    for (const index of moved) {
+      const voice = engine.moras[index].start;
+      const mora = timing.moras[index];
+      const label = `${mora.text} at ${mora.start} s, voice at ${voice} s (${frameRate} Hz)`;
+      // The start is the voice's, on the frame grid, unless the rounded mora
+      // ends before that; then the mora is left empty at its end.
+      assert.ok(Math.abs(mora.start - Math.min(Math.round(voice * frameRate) / frameRate, mora.end)) < 1e-9, label);
+      assert.ok(Math.abs(mora.start * frameRate - Math.round(mora.start * frameRate)) < 1e-9, label);
+      // Closed through the pause, up to a frame before the voice.
+      const pause = timing.phonemes[timing.phonemes.indexOf(mora.consonant ?? mora.vowel) - 1];
+      for (let seconds = pause.start; seconds < voice - 1 / frameRate; seconds += 0.01) {
+        assert.equal(lipSync.mouthAtSeconds(seconds), 'closed', `${label}, open at ${seconds} s`);
+      }
+    }
+  }
+});
+
 test('lipSyncFromSharevox takes a timing, and refuses missing or misplaced arguments', () => {
   const black = recordedVoice('black');
   const timing = timingFromSharevox(black.query, audioOf(black));

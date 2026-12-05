@@ -41,7 +41,8 @@ export type SharevoxTimingOptions = VoicevoxTimingOptions;
 /**
  * A `SpeechTiming` shaped like `VoicevoxTiming`. `exact` is true when every
  * boundary is the engine's, and false when the start of a mora after a
- * silence was moved to where the WAV's voice begins (measured in 5 ms steps).
+ * silence was moved to where the WAV's voice begins (measured in 5 ms steps,
+ * then placed on the `frameRate` grid when one is given).
  */
 export interface SharevoxTiming extends Omit<VoicevoxTiming, 'exact'> {
   readonly exact: boolean;
@@ -90,18 +91,23 @@ export function timingFromSharevox(
   }
 
   const voiced = voicedFrom(audio);
-  // The new start of each mora that follows a silence, by mora.
+  // The new start of each mora that follows a silence, by mora of `timing`.
+  // The voice is looked for in the engine's own span of the mora, where it
+  // is in the WAV; its start is then placed on `timing`'s frame grid.
   const starts = new Map<VoicevoxTimedMora, number>();
-  const firstPhoneme = new Map<SpeechPhoneme, VoicevoxTimedMora>(
-    timing.moras.map((mora) => [mora.consonant ?? mora.vowel, mora]),
-  );
-  timing.phonemes.forEach((phoneme, index) => {
-    const mora = firstPhoneme.get(phoneme);
-    if (index === 0 || mora === undefined || !SILENCE.has(timing.phonemes[index - 1].phoneme)) return;
+  const phonemeIndex = new Map<SpeechPhoneme, number>(engine.phonemes.map((phoneme, index) => [phoneme, index]));
+  engine.moras.forEach((mora, moraIndex) => {
+    const index = phonemeIndex.get(mora.consonant ?? mora.vowel)!;
+    if (index === 0 || !SILENCE.has(engine.phonemes[index - 1].phoneme)) return;
     // A mora shown closed (ん, っ) cannot open early.
     if (speechVowelShape(mora.vowel.phoneme) === 'closed') return;
     const onset = voiced(mora.start, mora.end);
-    if (onset !== undefined && onset - mora.start >= MIN_SHIFT_SECONDS) starts.set(mora, onset);
+    if (onset === undefined || onset - mora.start < MIN_SHIFT_SECONDS) return;
+    const target = timing.moras[moraIndex];
+    const { frameRate } = options;
+    const onGrid = typeof frameRate === 'number' ? Math.round(onset * frameRate) / frameRate : onset;
+    const start = Math.min(onGrid, target.end);
+    if (start > target.start) starts.set(target, start);
   });
   if (starts.size === 0) return timing;
   return moveStarts(timing, starts);
