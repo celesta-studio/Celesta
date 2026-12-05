@@ -291,5 +291,33 @@ class MacPackageValidationTests(unittest.TestCase):
         self.assertGreaterEqual(window("height"), height)
 
 
+    def test_the_dmgbuild_venv_is_made_again_only_when_stale_or_broken(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            requirements = root / "packaging/macos/dmgbuild-requirements.txt"
+            requirements.parent.mkdir(parents=True)
+            requirements.write_text("dmgbuild==2.0.0")
+            venv = root / "target/package-tools/dmgbuild"
+
+            def fake_run(*arguments, **_):
+                if arguments[1:3] == ("-m", "venv"):
+                    (venv / "bin").mkdir(parents=True)
+                    (venv / "bin/python3").touch()
+
+            def make_venv():
+                with patch.object(packaging, "ROOT", root), patch.object(packaging, "run", side_effect=fake_run) as run:
+                    self.assertEqual(packaging.dmgbuild_python(), venv / "bin/python3")
+                return [call.args[1:3] for call in run.call_args_list]
+
+            self.assertEqual(make_venv(), [("-m", "venv"), ("-m", "pip")])
+            self.assertEqual(make_venv(), [])
+            requirements.write_text("dmgbuild==2.0.1")
+            self.assertEqual(make_venv(), [("-m", "venv"), ("-m", "pip")])
+            # The Python the venv links to was removed; the requirements still match.
+            (venv / "bin/python3").unlink()
+            (venv / "bin/python3").symlink_to(root / "removed-python")
+            self.assertEqual(make_venv(), [("-m", "venv"), ("-m", "pip")])
+
+
 if __name__ == "__main__":
     unittest.main()

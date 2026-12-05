@@ -61,7 +61,9 @@ def dmgbuild_python():
     venv = ROOT / "target/package-tools/dmgbuild"
     python = venv / "bin/python3"
     installed = venv / "requirements.txt"
-    if not installed.exists() or installed.read_bytes() != requirements.read_bytes():
+    # bin/python3 links to the Python that made the venv; once that Python is
+    # upgraded away the link dangles, and the venv must be made again.
+    if not python.is_file() or not installed.exists() or installed.read_bytes() != requirements.read_bytes():
         shutil.rmtree(venv, ignore_errors=True)
         run(sys.executable, "-m", "venv", venv)
         run(python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--require-hashes",
