@@ -754,3 +754,212 @@ fn a_local_entry_discovery_no_longer_searches_goes_to_the_registry() {
     assert!(lock.local.is_empty(), "{:?}", lock.local);
     assert_eq!(lock.plugins["flag"].version, v("0.1.0"));
 }
+
+/// Writes a built plugin `id` at `version` into `folder`, needing
+/// `dependencies`, with `roles` as its kind.
+fn write_plugin(folder: &Path, id: &str, version: &str, dependencies: serde_json::Value) {
+    write_plugin_with_roles(folder, id, version, dependencies, &["content"]);
+}
+
+fn write_plugin_with_roles(
+    folder: &Path,
+    id: &str,
+    version: &str,
+    dependencies: serde_json::Value,
+    roles: &[&str],
+) {
+    let manifest = json!({
+        "id": id,
+        "version": version,
+        "name": "Tool",
+        "protocol": if roles.contains(&"media") { 2 } else { 1 },
+        "celesta": common::celesta_range(),
+        "roles": roles,
+        "dependencies": dependencies,
+    });
+    if folder.exists() {
+        fs::remove_dir_all(folder).unwrap();
+    }
+    write_files(
+        folder,
+        &[(
+            "celesta-plugin.json".to_owned(),
+            serde_json::to_vec_pretty(&manifest).unwrap(),
+        )],
+    );
+}
+
+/// Publishes `version` of `id` for every release target, needing
+/// `dependencies`.
+fn publish_needing(
+    registry: &TestRegistry,
+    id: &str,
+    version: &str,
+    dependencies: serde_json::Value,
+) {
+    registry.publish(id, version, &RELEASE);
+    registry.edit(id, version, |entry| entry["dependencies"] = dependencies);
+}
+
+#[test]
+fn a_project_folder_plugin_brings_its_registry_dependency() {
+    let registry = TestRegistry::new();
+    registry.publish("voicevox", "0.12.0", &RELEASE);
+    registry.publish("acme.extra", "1.0.0", &RELEASE);
+    let root = project_with_local(&[("sharevox", "1")], &[]);
+    let plugins = root.path().join("plugins");
+    write_plugin(
+        &plugins.join("sharevox"),
+        "sharevox",
+        "1.0.0",
+        json!({ "voicevox": "^0.12.0" }),
+    );
+    // A folder plugin nothing requires brings nothing.
+    write_plugin(
+        &plugins.join("unlisted"),
+        "unlisted",
+        "1.0.0",
+        json!({ "acme.extra": "1" }),
+    );
+    let machine = Machine::new(&registry);
+
+    let outcome = lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+
+    assert_eq!(outcome.installed, [("voicevox".to_owned(), v("0.12.0"))]);
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert_eq!(lock.plugins.keys().collect::<Vec<_>>(), ["voicevox"]);
+    assert_eq!(lock.local.keys().collect::<Vec<_>>(), ["sharevox"]);
+    let sharevox = &lock.local["sharevox"];
+    assert_eq!(sharevox.path, "plugins/sharevox");
+    assert_eq!(
+        sharevox.dependencies,
+        [("voicevox".to_owned(), VersionReq::parse("^0.12.0").unwrap())].into()
+    );
+}
+
+#[test]
+fn a_project_folder_plugin_that_stays_keeps_its_unknown_fields() {
+    let registry = TestRegistry::new();
+    let root = project_with_local(&[("flag", "0.1")], &[("flag", "0.1.0")]);
+    let machine = Machine::offline(&registry);
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    let path = root.path().join(LOCK_FILE);
+    let mut written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    written["local"]["flag"]["note"] = json!("kept");
+    fs::write(&path, serde_json::to_vec_pretty(&written).unwrap()).unwrap();
+
+    write_plugin(
+        &root.path().join("plugins").join("flag"),
+        "flag",
+        "0.1.1",
+        json!({}),
+    );
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert_eq!(lock.local["flag"].version, v("0.1.1"));
+    assert_eq!(lock.local["flag"].other["note"], json!("kept"));
+}
+
+#[test]
+fn a_plugin_cannot_take_a_media_plugin_from_a_project_folder() {
+    let registry = TestRegistry::new();
+    registry.publish_with_roles("acme.codec", "1.0.0", &RELEASE, &["media"]);
+    let root = project_with_local(&[("sharevox", "1")], &[]);
+    let plugins = root.path().join("plugins");
+    write_plugin(
+        &plugins.join("sharevox"),
+        "sharevox",
+        "1.0.0",
+        json!({ "acme.codec": "1" }),
+    );
+    write_plugin_with_roles(
+        &plugins.join("codec"),
+        "acme.codec",
+        "1.0.0",
+        json!({}),
+        &["media"],
+    );
+    let machine = Machine::new(&registry);
+
+    let error = lock_project(&machine.env(), root.path(), &Update::Keep).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "sharevox 1.0.0 depends on acme.codec, which is a media plugin; a plugin cannot depend on one"
+    );
+
+    // The project itself still takes it from its folder.
+    write_config_with_paths(root.path(), &[("acme.codec", "1")]);
+    let machine = Machine::offline(&registry);
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert!(lock.plugins.is_empty(), "{:?}", lock.plugins);
+    assert_eq!(lock.local["acme.codec"].path, "plugins/codec");
+}
+
+fn write_config_with_paths(root: &Path, dependencies: &[(&str, &str)]) {
+    let dependencies: serde_json::Map<_, _> = dependencies
+        .iter()
+        .map(|(id, req)| ((*id).to_owned(), json!(req)))
+        .collect();
+    fs::write(
+        root.join(PROJECT_CONFIG),
+        serde_json::to_vec(&json!({
+            "plugins": { "dependencies": dependencies, "paths": ["./plugins"] }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn install_locked_accepts_a_lock_with_transitive_entries() {
+    let registry = TestRegistry::new();
+    registry.publish("voicevox", "0.12.0", &RELEASE);
+    publish_needing(
+        &registry,
+        "sharevox",
+        "0.12.0",
+        json!({ "voicevox": "^0.12.0" }),
+    );
+    let root = project(&[("sharevox", "^0.12.0")]);
+    lock_project(&Machine::new(&registry).env(), root.path(), &Update::Keep).unwrap();
+
+    let machine = Machine::new(&registry);
+    let outcome = install_locked(&machine.env(), root.path(), false).unwrap();
+
+    assert_eq!(
+        outcome.installed,
+        [
+            ("sharevox".to_owned(), v("0.12.0")),
+            ("voicevox".to_owned(), v("0.12.0")),
+        ]
+    );
+}
+
+#[test]
+fn a_rebuilt_local_plugin_with_new_dependencies_needs_the_lock_written_again() {
+    let registry = TestRegistry::new();
+    registry.publish(ID, "1.0.0", &RELEASE);
+    let root = project_with_local(&[("flag", "0.1")], &[("flag", "0.1.0")]);
+    let machine = Machine::new(&registry);
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    let dependencies = project_dependencies(root.path()).unwrap().dependencies;
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert!(local_lock_is_current(root.path(), &lock, &dependencies).unwrap());
+
+    // Rebuilt at the same version, now needing a registry plugin.
+    write_plugin(
+        &root.path().join("plugins").join("flag"),
+        "flag",
+        "0.1.0",
+        json!({ ID: "1" }),
+    );
+    assert!(!local_lock_is_current(root.path(), &lock, &dependencies).unwrap());
+
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert_eq!(lock.plugins[ID].version, v("1.0.0"));
+    assert!(lock.local["flag"].dependencies.contains_key(ID));
+    assert!(local_lock_is_current(root.path(), &lock, &dependencies).unwrap());
+}

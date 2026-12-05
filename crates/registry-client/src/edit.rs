@@ -12,8 +12,10 @@ use celesta_registry_format::Index;
 use crate::config::{ConfigError, ProjectConfig, restore_config, restore_file};
 use crate::error::ClientError;
 use crate::offer::{NoOffer, OfferInput, OfferScope, offered_requirement, offered_version};
-use crate::project::{Environment, LockOutcome, ProjectError, lock_project, locked_local};
-use crate::resolve::{ResolveError, ResolveInput, Update, resolve};
+use crate::project::{
+    Environment, LockOutcome, ProjectError, lock_project, project_folders, resolve_fetching,
+};
+use crate::resolve::{ResolveError, ResolveInput, Update};
 
 /// Why a project could not be edited.
 #[derive(Debug, thiserror::Error)]
@@ -138,9 +140,18 @@ pub fn add_dependency(
         .map_err(|error| put_back(root, config_bytes.as_deref(), lock_bytes.as_deref(), error))
 }
 
-/// Removes `id` from the project's dependencies and from `celesta.lock`,
-/// without the registry.
-pub fn remove_dependency(root: &Path, id: &str) -> Result<(), EditError> {
+/// What [`remove_dependency`] left locked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoveOutcome {
+    /// The locked plugins that still need the id removed, sorted, which
+    /// keep it locked; empty when it left the lock.
+    pub still_needed_by: Vec<String>,
+}
+
+/// Removes `id` from the project's dependencies, and from `celesta.lock`
+/// every entry the project no longer needs: `id` unless another locked
+/// plugin needs it, and what only it needed. Without the registry.
+pub fn remove_dependency(root: &Path, id: &str) -> Result<RemoveOutcome, EditError> {
     let not_a_dependency = || EditError::NotADependency { id: id.to_owned() };
     let Some((mut project, config_bytes)) = ProjectConfig::load(root)? else {
         return Err(not_a_dependency());
@@ -148,15 +159,27 @@ pub fn remove_dependency(root: &Path, id: &str) -> Result<(), EditError> {
     if !project.remove_dependency(id) {
         return Err(not_a_dependency());
     }
-    let mut lock = Lockfile::load(root).map_err(ProjectError::from)?;
-    let lock_changed = lock.as_mut().is_some_and(|lock| {
-        let registered = lock.plugins.remove(id).is_some();
-        lock.local.remove(id).is_some() || registered
+    let lock = Lockfile::load(root).map_err(ProjectError::from)?;
+    // What the project needs, read as discovery reads it once the config
+    // is saved.
+    let mut dependencies = project_dependencies(root)
+        .map_err(ProjectError::from)?
+        .dependencies;
+    dependencies.remove(id);
+    let pruned = lock.as_ref().map(|lock| {
+        let mut pruned = lock.clone();
+        pruned.retain_needed(&dependencies);
+        pruned
     });
+    let still_needed_by = pruned
+        .as_ref()
+        .filter(|pruned| pruned.version(id).is_some())
+        .map(|pruned| pruned.needed_by(id))
+        .unwrap_or_default();
 
     project.save(root)?;
-    if let Some(lock) = lock.filter(|_| lock_changed)
-        && let Err(error) = lock.save(root)
+    if let Some(pruned) = pruned.filter(|pruned| Some(pruned) != lock.as_ref())
+        && let Err(error) = pruned.save(root)
     {
         // The lock was replaced whole or not at all, so only the settings
         // changed.
@@ -169,7 +192,7 @@ pub fn remove_dependency(root: &Path, id: &str) -> Result<(), EditError> {
             },
         });
     }
-    Ok(())
+    Ok(RemoveOutcome { still_needed_by })
 }
 
 /// For each of `ids`, whether it resolves within its requirement; for each
@@ -188,37 +211,40 @@ pub fn plan_update(
     // A project folder's plugin is updated by building it, not here, even
     // before that folder is built.
     let previous = Lockfile::load(root).map_err(ProjectError::from)?;
-    let local = locked_local(root, previous.as_ref(), &project.dependencies)?;
+    let folders = project_folders(root, previous.as_ref(), &project.dependencies)?;
     let mut rewrites = Vec::new();
     for id in ids {
         let requirement = project
             .dependencies
             .get(id)
             .ok_or_else(|| EditError::NotADependency { id: id.clone() })?;
-        if local.contains_key(id) {
+        if folders.takes(id, requirement) {
             continue;
         }
         let index = env.registry.index(id, env.now)?;
         let dependencies = BTreeMap::from([(id.clone(), requirement.clone())]);
         let indexes = BTreeMap::from([(id.clone(), index)]);
-        let resolved = resolve(&ResolveInput {
-            dependencies: &dependencies,
-            indexes: &indexes,
-            advisories: advisories.as_ref(),
-            celesta: env.celesta,
-            targets: &targets,
-            host: env.host,
-            registry: env.registry.base(),
-            previous: None,
-            update: &Update::All,
-            local: &BTreeMap::new(),
-            absent: &BTreeSet::new(),
-            prefer: &BTreeMap::new(),
-        });
+        let resolved = resolve_fetching(
+            env,
+            ResolveInput {
+                dependencies: &dependencies,
+                indexes: &indexes,
+                advisories: advisories.as_ref(),
+                celesta: env.celesta,
+                targets: &targets,
+                host: env.host,
+                registry: env.registry.base(),
+                previous: None,
+                update: &Update::All,
+                local: &folders.candidates,
+                absent: &BTreeSet::new(),
+                prefer: &BTreeMap::new(),
+            },
+        );
         match resolved {
             Ok(_) => continue,
-            Err(ResolveError::NoVersion { .. }) => {}
-            Err(error) => return Err(ProjectError::from(error).into()),
+            Err(ProjectError::Resolve(ResolveError::NoVersion { .. })) => {}
+            Err(error) => return Err(error.into()),
         }
         let index = &indexes[id];
         let scope = if index.kind.is_media() {
@@ -618,6 +644,135 @@ mod tests {
 
         assert_eq!(plan.len(), 1);
         assert_eq!(plan[0].to, "^0.11.0");
+    }
+
+    /// Publishes `version` of `id` for `any`, needing `dependencies`.
+    fn publish_needing(
+        registry: &TestRegistry,
+        id: &str,
+        version: &str,
+        dependencies: &[(&str, &str)],
+    ) {
+        registry.publish(id, version, &["any"]);
+        let dependencies: serde_json::Map<_, _> = dependencies
+            .iter()
+            .map(|(id, req)| ((*id).to_owned(), json!(req)))
+            .collect();
+        registry.edit(id, version, |entry| {
+            entry["dependencies"] = json!(dependencies);
+        });
+    }
+
+    #[test]
+    fn adding_a_plugin_locks_and_installs_its_dependency() {
+        let registry = TestRegistry::new();
+        publish_needing(&registry, "voicevox", "0.12.0", &[]);
+        publish_needing(&registry, "sharevox", "0.12.0", &[("voicevox", "^0.12.0")]);
+        let machine = Machine::new(&registry, CELESTA_VERSION);
+        let root = TempDir::new().unwrap();
+
+        let outcome =
+            add_dependency(&machine.env(), root.path(), "sharevox", "^0.12.0", false).unwrap();
+
+        let version = Version::new(0, 12, 0);
+        let written = config_of(root.path());
+        assert_eq!(
+            written["plugins"]["dependencies"],
+            json!({ "sharevox": "^0.12.0" })
+        );
+        let lock = lock_of(root.path());
+        assert_eq!(lock.plugins["voicevox"].version, version);
+        assert_eq!(
+            lock.plugins["sharevox"].dependencies["voicevox"].to_string(),
+            "^0.12.0"
+        );
+        assert_eq!(
+            outcome.installed,
+            [
+                ("sharevox".to_owned(), version.clone()),
+                ("voicevox".to_owned(), version.clone()),
+            ]
+        );
+        assert!(machine.store.path("voicevox", &version).is_dir());
+    }
+
+    #[test]
+    fn removing_a_dependent_drops_what_only_it_needed() {
+        let registry = TestRegistry::new();
+        publish_needing(&registry, "voicevox", "0.12.0", &[]);
+        publish_needing(&registry, "sharevox", "0.12.0", &[("voicevox", "^0.12.0")]);
+        publish_needing(&registry, "acme.a", "1.0.0", &[]);
+        let machine = Machine::new(&registry, CELESTA_VERSION);
+        let root = TempDir::new().unwrap();
+        write_config(root.path(), &[("sharevox", "^0.12.0"), ("acme.a", "1")]);
+        lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+
+        let outcome = remove_dependency(root.path(), "sharevox").unwrap();
+
+        assert!(outcome.still_needed_by.is_empty());
+        let lock = lock_of(root.path());
+        assert_eq!(lock.plugins.keys().collect::<Vec<_>>(), ["acme.a"]);
+    }
+
+    #[test]
+    fn removing_a_needed_dependency_keeps_it_locked() {
+        let registry = TestRegistry::new();
+        publish_needing(&registry, "voicevox", "0.12.0", &[]);
+        publish_needing(&registry, "sharevox", "0.12.0", &[("voicevox", "^0.12.0")]);
+        let machine = Machine::new(&registry, CELESTA_VERSION);
+        let root = TempDir::new().unwrap();
+        write_config(
+            root.path(),
+            &[("sharevox", "^0.12.0"), ("voicevox", "0.12")],
+        );
+        lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+        let before = lock_of(root.path());
+
+        let outcome = remove_dependency(root.path(), "voicevox").unwrap();
+
+        assert_eq!(outcome.still_needed_by, ["sharevox"]);
+        assert_eq!(
+            config_of(root.path())["plugins"]["dependencies"],
+            json!({ "sharevox": "^0.12.0" })
+        );
+        assert_eq!(lock_of(root.path()), before);
+    }
+
+    #[test]
+    fn plan_update_moves_a_dependency_only_when_needed() {
+        let registry = TestRegistry::new();
+        publish_needing(&registry, "voicevox", "0.12.0", &[]);
+        publish_needing(&registry, "sharevox", "1.0.0", &[("voicevox", "^0.12.0")]);
+        let root = TempDir::new().unwrap();
+        write_config(root.path(), &[("sharevox", "1")]);
+        lock_project(
+            &Machine::new(&registry, CELESTA_VERSION).env(),
+            root.path(),
+            &Update::Keep,
+        )
+        .unwrap();
+        let sharevox = ids(&["sharevox"]);
+        let update = |machine: &Machine| {
+            let plan = plan_update(&machine.env(), root.path(), &sharevox, false).unwrap();
+            assert!(plan.is_empty(), "{plan:?}");
+            update_dependencies(&machine.env(), root.path(), &sharevox, &plan).unwrap();
+            let lock = lock_of(root.path());
+            (
+                lock.plugins["sharevox"].version.to_string(),
+                lock.plugins["voicevox"].version.to_string(),
+            )
+        };
+
+        // The new sharevox still works with the locked voicevox.
+        publish_needing(&registry, "voicevox", "0.12.1", &[]);
+        publish_needing(&registry, "sharevox", "1.1.0", &[("voicevox", "^0.12.0")]);
+        let machine = Machine::new(&registry, CELESTA_VERSION);
+        assert_eq!(update(&machine), ("1.1.0".into(), "0.12.0".into()));
+
+        // This one needs a newer voicevox.
+        publish_needing(&registry, "sharevox", "1.2.0", &[("voicevox", "^0.12.1")]);
+        let machine = Machine::new(&registry, CELESTA_VERSION);
+        assert_eq!(update(&machine), ("1.2.0".into(), "0.12.1".into()));
     }
 
     #[test]
