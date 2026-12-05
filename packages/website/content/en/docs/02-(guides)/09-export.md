@@ -292,10 +292,13 @@ Their settings in this release (`--describe avfoundation/hevc` shows them too):
 | | `bitrate` | bits per second, at least 100000, with `rateControl=bitrate` (8000000) |
 | | `keyframeInterval` | 1–1000, the most frames between keyframes (250) |
 | | `bFrames` | `true` or `false`: reordered frames compress better; turn them off for players that cannot decode them (`true`). Baseline never has them |
-| `avfoundation/hevc` | `rateControl`, `quality`, `bitrate`, `keyframeInterval`, `bFrames` | as for `avfoundation/h264` |
+| | `hardware` | `true` to use the Mac's media engine when it has one, or `false` for VideoToolbox's software encoder (`true`) |
+| `avfoundation/hevc` | `rateControl`, `quality`, `bitrate`, `keyframeInterval`, `bFrames`, `hardware` | as for `avfoundation/h264` |
 | | `bitDepth` | `8` for Main, or `10` for Main 10 (`8`) |
 | `avfoundation/prores` | `profile` | `4444`, or `hq` for 422 HQ without alpha (`4444`) |
 | `avfoundation/aac` | `bitrate` | 32000–320000 bits per second (192000) |
+
+With `hardware=true`, VideoToolbox uses its software encoder when the Mac has no media engine for the codec, as in a virtual Mac. VideoToolbox's software H.264 encoder has no constant quality mode, so `avfoundation/h264` with `hardware=false` needs `rateControl=bitrate`: with the default `rateControl=quality` the export fails with `invalid_option`. Its software HEVC encoder takes both rate controls and 10-bit. On an Apple M4, the software HEVC encoder took about ten times as long as the media engine, longer than x264 with its defaults, for files about 11% smaller at about the same quality; the software H.264 encoder, at the same bitrate as the media engine, took about as long at 1080p and about 1.7 times as long at 4K, at slightly lower quality.
 
 AudioToolbox takes fewer bitrates than the setting's range, depending on the sample rate and the channels: at 44.1 and 48 kHz, 32000–256000 for mono and 64000–320000 for stereo, and less at lower rates. A bitrate outside them fails with `invalid_option` when the encoder opens, once the soundtrack is mixed, and the message gives the range. The default, 192000, is too high for stereo below 32 kHz and for mono below 44.1 kHz, so give a soundtrack mixed at such a rate a lower `bitrate`. The muxers keep their defaults, `faststart` among them, as FFmpeg's do.
 

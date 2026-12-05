@@ -100,6 +100,7 @@ impl VideoCodec {
                     "high",
                 )];
                 settings.extend(compression_settings());
+                settings.push(hardware_setting());
                 settings
             }
             Self::Hevc => {
@@ -110,6 +111,7 @@ impl VideoCodec {
                     &[("8", "8-bit (Main)"), ("10", "10-bit (Main 10)")],
                     "8",
                 ));
+                settings.push(hardware_setting());
                 settings
             }
             Self::ProRes => vec![select(
@@ -157,6 +159,73 @@ fn whole(settings: &Settings, key: &str) -> Option<i64> {
     match settings.get(key) {
         Some(SettingValue::Number(value)) => Some(*value as i64),
         _ => None,
+    }
+}
+
+/// Whether `settings` let VideoToolbox use the Mac's media engine
+/// (`hardware`, on unless turned off). ProRes has no such setting, so it
+/// always may.
+pub(crate) fn hardware(settings: &Settings) -> bool {
+    settings.get("hardware") != Some(&SettingValue::Boolean(false))
+}
+
+/// An encoder `VTCopyVideoEncoderList` lists: its codec type, and whether
+/// it is hardware accelerated (`kVTVideoEncoderList_IsHardwareAccelerated`,
+/// which software encoders leave out).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ListedEncoder {
+    pub(crate) codec_type: u32,
+    pub(crate) hardware: bool,
+}
+
+/// `Ok` when `encoders` have one of `codec_type` that `hardware` lets
+/// VideoToolbox open: any when it is on, a software one when it is off;
+/// else why not, for a component `codec` that is otherwise available.
+pub(crate) fn encoder_for(
+    codec: VideoCodec,
+    codec_type: u32,
+    hardware: bool,
+    encoders: &[ListedEncoder],
+) -> Result<(), String> {
+    if encoders
+        .iter()
+        .any(|encoder| encoder.codec_type == codec_type && (hardware || !encoder.hardware))
+    {
+        Ok(())
+    } else if hardware {
+        Err(format!(
+            "VideoToolbox has no {} encoder on this Mac",
+            codec.display_name()
+        ))
+    } else {
+        Err(format!(
+            "VideoToolbox has no software {} encoder on this Mac; turn Hardware on",
+            codec.display_name()
+        ))
+    }
+}
+
+/// The refusal of a `codec` session that has no constant quality
+/// (VideoToolbox's software H.264 encoder has no `Quality`): the user can
+/// choose an average bitrate, or, when `hardware` is off, the media engine.
+pub(crate) fn no_constant_quality(codec: VideoCodec, hardware: bool) -> MediaError {
+    let (encoder, hint) = if hardware {
+        (
+            format!(
+                "VideoToolbox's {} encoder on this Mac",
+                codec.display_name()
+            ),
+            "",
+        )
+    } else {
+        (
+            format!("VideoToolbox's software {} encoder", codec.display_name()),
+            ", or turn Hardware on",
+        )
+    };
+    MediaError::InvalidSettings {
+        key: "rateControl".to_owned(),
+        message: format!("{encoder} has no constant quality mode; choose Average bitrate{hint}"),
     }
 }
 
@@ -489,6 +558,22 @@ fn compression_settings() -> Vec<SettingField> {
             .to_owned(),
     );
     vec![rate_control, quality, bitrate, keyframe_interval, b_frames]
+}
+
+/// Whether VideoToolbox may use the Mac's media engine.
+fn hardware_setting() -> SettingField {
+    let mut hardware = field(
+        "hardware",
+        "Hardware encoder",
+        SettingValue::Boolean(true),
+        SettingKind::Boolean,
+    );
+    hardware.advanced = true;
+    hardware.description = Some(
+        "Use the Mac's media engine when it has one; off uses VideoToolbox's software encoder."
+            .to_owned(),
+    );
+    hardware
 }
 
 fn field(key: &str, label: &str, default: SettingValue, kind: SettingKind) -> SettingField {
@@ -1074,7 +1159,8 @@ mod tests {
                 "quality",
                 "bitrate",
                 "keyframeInterval",
-                "bFrames"
+                "bFrames",
+                "hardware"
             ]
         );
         assert_eq!(
@@ -1100,8 +1186,11 @@ mod tests {
                 ("quality", SettingValue::Number(70.0)),
                 ("keyframeInterval", SettingValue::Number(250.0)),
                 ("bFrames", SettingValue::Boolean(true)),
+                ("hardware", SettingValue::Boolean(true)),
             ])
         );
+        assert!(field(&h264, "hardware").advanced);
+        assert_eq!(field(&h264, "hardware").label, "Hardware encoder");
         let given = settings(&[("rateControl", text("bitrate"))]);
         assert_eq!(
             validate(&h264, &given).unwrap()["bitrate"],
@@ -1125,7 +1214,8 @@ mod tests {
                 "bitrate",
                 "keyframeInterval",
                 "bFrames",
-                "bitDepth"
+                "bitDepth",
+                "hardware"
             ]
         );
         assert_eq!(
@@ -1136,6 +1226,7 @@ mod tests {
                 ("keyframeInterval", SettingValue::Number(250.0)),
                 ("bFrames", SettingValue::Boolean(true)),
                 ("bitDepth", text("8")),
+                ("hardware", SettingValue::Boolean(true)),
             ])
         );
         assert!(validate(&hevc, &settings(&[("bitDepth", text("10"))])).is_ok());
@@ -1180,5 +1271,85 @@ mod tests {
                 settings(&[("faststart", SettingValue::Boolean(true))])
             );
         }
+    }
+
+    #[test]
+    fn hardware_is_on_unless_turned_off() {
+        assert!(hardware(&Settings::new()));
+        assert!(hardware(&filled(&VideoCodec::H264.settings())));
+        assert!(hardware(&filled(&VideoCodec::ProRes.settings())));
+        assert!(!hardware(&settings(&[(
+            "hardware",
+            SettingValue::Boolean(false)
+        )])));
+        // The setting sets no session property: it picks the encoder.
+        let off = settings(&[("hardware", SettingValue::Boolean(false))]);
+        assert_eq!(
+            vt_settings(VideoCodec::H264, &off).unwrap(),
+            vt_settings(VideoCodec::H264, &Settings::new()).unwrap()
+        );
+    }
+
+    #[test]
+    fn hardware_off_needs_a_software_encoder() {
+        let avc1 = VideoCodec::H264.codec_type();
+        let hvc1 = VideoCodec::Hevc.codec_type();
+        let listed = |codec_type, hardware| ListedEncoder {
+            codec_type,
+            hardware,
+        };
+        // An Apple silicon Mac: both, for each codec.
+        let both = [
+            listed(avc1, true),
+            listed(avc1, false),
+            listed(hvc1, true),
+            listed(hvc1, false),
+        ];
+        for hardware in [true, false] {
+            assert_eq!(encoder_for(VideoCodec::Hevc, hvc1, hardware, &both), Ok(()));
+        }
+        // A Mac with no media engine, such as a virtual one: software only.
+        let software = [listed(avc1, false)];
+        for hardware in [true, false] {
+            assert_eq!(
+                encoder_for(VideoCodec::H264, avc1, hardware, &software),
+                Ok(())
+            );
+        }
+        let hardware_only = [listed(hvc1, true)];
+        assert_eq!(
+            encoder_for(VideoCodec::Hevc, hvc1, true, &hardware_only),
+            Ok(())
+        );
+        assert_eq!(
+            encoder_for(VideoCodec::Hevc, hvc1, false, &hardware_only),
+            Err(
+                "VideoToolbox has no software HEVC encoder on this Mac; turn Hardware on"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            encoder_for(VideoCodec::Hevc, hvc1, true, &software),
+            Err("VideoToolbox has no HEVC encoder on this Mac".to_owned())
+        );
+    }
+
+    #[test]
+    fn no_constant_quality_points_at_rate_control() {
+        let message = |codec, hardware| match no_constant_quality(codec, hardware) {
+            MediaError::InvalidSettings { key, message } => {
+                assert_eq!(key, "rateControl");
+                message
+            }
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            message(VideoCodec::H264, false),
+            "VideoToolbox's software H.264 encoder has no constant quality mode; choose Average bitrate, or turn Hardware on"
+        );
+        assert_eq!(
+            message(VideoCodec::H264, true),
+            "VideoToolbox's H.264 encoder on this Mac has no constant quality mode; choose Average bitrate"
+        );
     }
 }

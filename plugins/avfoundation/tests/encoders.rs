@@ -416,6 +416,85 @@ fn h264_from_nv12_keeps_bt709_codes() {
     assert_eq!(colr_atom(&output), Some(*b"nclx"));
 }
 
+/// `hardware=false` encodes with VideoToolbox's software encoders, which
+/// keep the same colour codes and tags as the media engine. The software
+/// H.264 encoder has no constant quality, so it is given a bitrate.
+#[test]
+fn software_encoders_keep_bt709_codes() {
+    let mut codec = AvfCodec::default();
+    let off = ("hardware", SettingValue::Boolean(false));
+    let bitrate = ("rateControl", text("bitrate"));
+    for (component, given, input, codes, codec_prefix) in [
+        (
+            "h264",
+            settings(&[off.clone(), bitrate]),
+            PixelFormat::Nv12,
+            RED_8,
+            "avc1.64",
+        ),
+        (
+            "hevc",
+            settings(std::slice::from_ref(&off)),
+            PixelFormat::Nv12,
+            RED_8,
+            "hvc1.1.",
+        ),
+        (
+            "hevc",
+            settings(&[off.clone(), ("bitDepth", text("10"))]),
+            PixelFormat::P010,
+            RED_10,
+            "hvc1.2.",
+        ),
+    ] {
+        if !available(&mut codec, component, "software_encoders_keep_bt709_codes") {
+            continue;
+        }
+        let opened = open(&mut codec, component, &given, &PixelFormat::OFFERABLE).unwrap();
+        assert_eq!(opened.input, input, "{component}");
+        let frames = (0..10).map(|_| match input {
+            PixelFormat::P010 => p010_solid(codes),
+            _ => nv12_solid(codes),
+        });
+        let (packets, config) =
+            packets_and_config(encode_frames(&mut codec, opened.session, frames));
+        assert!(
+            config.codec.starts_with(codec_prefix),
+            "{component}: {}",
+            config.codec
+        );
+        let decoded = decode(component, config.description.as_deref(), &packets);
+        assert_eq!(decoded.len(), 10, "{component}");
+        for frame in &decoded {
+            // Within 4 8-bit codes, as `hevc_10_bit_from_p010_is_main10`
+            // allows: the software encoders keep a flat red within 3
+            // (the media engine within 2), still far from BT.601's.
+            frame.assert_codes(codes, if input == PixelFormat::P010 { 16 } else { 4 });
+            frame.assert_bt709_limited();
+        }
+    }
+}
+
+/// VideoToolbox's software H.264 encoder has no `Quality`: constant
+/// quality, the default, is refused as a setting that names the way out.
+#[test]
+fn software_h264_refuses_constant_quality_as_a_setting() {
+    let mut codec = AvfCodec::default();
+    let off = settings(&[("hardware", SettingValue::Boolean(false))]);
+    match open(&mut codec, "h264", &off, &PixelFormat::OFFERABLE) {
+        Err(MediaError::InvalidSettings { key, message }) => {
+            assert_eq!(key, "rateControl");
+            assert_eq!(
+                message,
+                "VideoToolbox's software H.264 encoder has no constant quality mode; choose Average bitrate, or turn Hardware on"
+            );
+        }
+        // A later macOS whose software encoder takes `Quality`.
+        Ok(opened) => codec.video_encoder().unwrap().abort_video(opened.session),
+        Err(other) => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn hevc_10_bit_from_p010_is_main10() {
     let mut codec = AvfCodec::default();
