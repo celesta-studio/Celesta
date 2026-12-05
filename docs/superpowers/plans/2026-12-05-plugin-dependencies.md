@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 2024 (semver, serde, thiserror), TypeScript run by Node (scripts/plugins, Vitest), Python 3 (publish script, unittest).
 
-**Spec:** `docs/superpowers/specs/2026-12-05-plugin-dependencies-design.md`. The registry service's half has its own plan in that service's repository; nothing here may name it or describe its internals (this repository is public).
+**Spec:** `docs/superpowers/specs/2026-12-05-plugin-dependencies-design.md`. The registry's side is tracked separately.
 
 ## Global Constraints
 
@@ -47,7 +47,7 @@
 
 - [ ] **Step 1: Write the failing tests.** In `tests/parse.rs`, `a_version_lists_its_dependencies`: parse `fixtures/valid/index-third-party.json`; its newest version has `dependencies == {"voicevox": VersionReq::parse("^0.12.0")}`, an older one has none. `a_dependency_that_is_not_an_id_is_refused` and `a_dependency_requirement_that_is_not_cargo_syntax_is_refused`: the two new invalid fixtures give `FormatError::InvalidDependency`. Add the version to the valid fixture and write the two invalid fixtures (`"@celesta.studio/character": "^0.11"`; `"voicevox": "^0.11 || ^0.12"`).
 - [ ] **Step 2: Run** `cargo test -p celesta-registry-format --locked` — the new tests fail; `schema.rs` and `invalid.rs` still pass or fail only on the new fixtures.
-- [ ] **Step 3: Implement.** Schema: `$defs.requirement` with the same `pattern` and `description` as `versions.items.properties.celesta` (leave `celesta` as it is; the service compiles that path), and `versions.items.properties.dependencies`: `{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/requirement"}}`. Rust: keys must pass `is_registry_id`, values parse as `VersionReq`, else `InvalidDependency`. README: the field, and in the publish contract what the registry checks (every key a registry id other than the plugin's own; the requirement grammar; every id registered, not a media plugin, with a published, not withdrawn version the requirement matches; the graph is not checked).
+- [ ] **Step 3: Implement.** Schema: `$defs.requirement` with the same `pattern` and `description` as `versions.items.properties.celesta`, and `versions.items.properties.dependencies`: `{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/requirement"}}`. Rust: keys must pass `is_registry_id`, values parse as `VersionReq`, else `InvalidDependency`. README: the field, and in the publish contract what the registry checks (every key a registry id other than the plugin's own; the requirement grammar; every id registered, not a media plugin, with a published, not withdrawn version the requirement matches; the graph is not checked).
 - [ ] **Step 4: Regenerate signed fixtures** with `cargo run -p celesta-registry-format --example sign-fixtures` and keep whatever it changes.
 - [ ] **Step 5: Run** `cargo test -p celesta-registry-format --locked` and `cargo clippy -p celesta-registry-format --all-targets --locked -- -D warnings` — pass.
 - [ ] **Step 6: Commit** `Carry plugin dependencies in the registry index`.
@@ -228,7 +228,7 @@ search(chosen):
 - Create: `docs/handoff/2026-12-05-plugin-dependencies.md`
 
 - [ ] **Step 1: Write** "Plugins that need other plugins": for authors (`dependencies` in `plugin.json`, ids not packages, `"workspace"` for first-party, listing a plugin under development in `plugins.dependencies`), and for users (what `add` and `install --global` bring, `remove`, the lock's `format` 2, and each new message). Japanese page in the same structure. The skill's references: the manifest key and the new errors with what to do.
-- [ ] **Step 2: Write the handoff note**: specification, implementation table, checks with their results, and what was not checked. It must not name or describe the registry service's repository.
+- [ ] **Step 2: Write the handoff note**: specification, implementation table, checks with their results, and what was not checked. It describes only what a client sees of the registry.
 - [ ] **Step 3: Run** `pnpm --dir packages/website run check`, then the whole check list:
   `cargo test -p celesta-registry-format -p celesta-plugin-host -p celesta-registry-client -p celesta-cli -p celesta-editor -p celesta-exporter -p celesta-mcp --locked --no-fail-fast`,
   `cargo clippy --workspace --all-targets --locked -- -D warnings`,
