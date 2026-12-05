@@ -63,6 +63,9 @@
         "commit": "fedcba9876543210fedcba9876543210fedcba98",
         "workflow": ".github/workflows/release.yml"
       },
+      "dependencies": {
+        "voicevox": "^0.12.0"
+      },
       "targets": {
         "any": {
           "url": "https://registry.celesta.studio/archives/acme.fancy-title/1.0.0/any.zip",

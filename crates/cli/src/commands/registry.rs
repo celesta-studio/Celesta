@@ -507,6 +507,7 @@ mod tests {
                     source: None,
                     license: None,
                     license_refs: BTreeMap::new(),
+                    dependencies: BTreeMap::new(),
                     targets: BTreeMap::new(),
                 })
                 .collect(),

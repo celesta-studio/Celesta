@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -5,6 +6,7 @@ use celesta_registry_format::{
     AdvisoryList, Config, Deprecation, FormatError, Hash, Index, SearchList, Target,
     is_registry_id, publisher_of,
 };
+use semver::VersionReq;
 use serde_json::Value;
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -381,4 +383,46 @@ fn a_license_of_the_wrong_shape_is_refused() {
             "{id:?}: {err:?}"
         );
     }
+}
+
+#[test]
+fn a_version_lists_its_dependencies() {
+    let third = Index::parse(&fixture("index-third-party.json"), "acme.fancy-title").unwrap();
+    assert!(third.versions[0].dependencies.is_empty());
+    assert_eq!(
+        third.versions[1].dependencies,
+        BTreeMap::from([("voicevox".to_owned(), VersionReq::parse("^0.12.0").unwrap())])
+    );
+    let value = serde_json::to_value(&third).unwrap();
+    assert!(value["versions"][0].get("dependencies").is_none());
+    assert_eq!(value["versions"][1]["dependencies"]["voicevox"], "^0.12.0");
+}
+
+fn invalid_fixture(name: &str) -> Vec<u8> {
+    fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures/invalid")
+            .join(name),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_dependency_that_is_not_an_id_is_refused() {
+    let bytes = invalid_fixture("index-dependency-not-an-id.json");
+    let err = Index::parse(&bytes, "acme.fancy-title").unwrap_err();
+    assert!(
+        matches!(&err, FormatError::InvalidDependency(given) if given == "@celesta.studio/character"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn a_dependency_requirement_that_is_not_cargo_syntax_is_refused() {
+    let bytes = invalid_fixture("index-dependency-bad-requirement.json");
+    let err = Index::parse(&bytes, "acme.fancy-title").unwrap_err();
+    assert!(
+        matches!(&err, FormatError::InvalidDependency(given) if given.starts_with("voicevox")),
+        "{err:?}"
+    );
 }

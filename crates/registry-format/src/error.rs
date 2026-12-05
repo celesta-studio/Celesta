@@ -21,6 +21,8 @@ pub enum FormatError {
     InvalidRange(String),
     #[error("invalid license: {0}")]
     InvalidLicense(String),
+    #[error("invalid dependency: {0}")]
+    InvalidDependency(String),
     #[error("signature error: {0}")]
     Signature(String),
     #[error("key expired: {0}")]
