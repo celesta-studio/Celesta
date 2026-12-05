@@ -494,6 +494,7 @@ describe("the repository's plugins", () => {
     expect([...pluginModulePackages(root)].sort()).toEqual([
       '@celesta.studio/aivis-speech',
       '@celesta.studio/code',
+      '@celesta.studio/coeiroink',
       '@celesta.studio/lottie',
       '@celesta.studio/score',
       '@celesta.studio/sharevox',
@@ -508,6 +509,7 @@ describe("the repository's plugins", () => {
       'aivis-speech',
       'avfoundation',
       'code',
+      'coeiroink',
       'ffmpeg',
       'ffmpeg-x264',
       'lottie',
@@ -517,7 +519,7 @@ describe("the repository's plugins", () => {
       'voicevox',
       'vrm',
     ]);
-    const [aivis, avfoundation, code, ffmpeg, gpl, lottie, mediafoundation, score, sharevox, voicevox, vrm] = plugins;
+    const [aivis, avfoundation, code, coeiroink, ffmpeg, gpl, lottie, mediafoundation, score, sharevox, voicevox, vrm] = plugins;
 
     // The component-only plugins are made from the workspace packages their
     // modules are in.
@@ -529,7 +531,7 @@ describe("the repository's plugins", () => {
     expect(lottie.inputs).toEqual(expect.arrayContaining(['plugins/lottie', 'packages/lottie', 'packages/shapes']));
     expect(score).toMatchObject({ jsPackage: '@celesta.studio/score' });
     expect(score.inputs).toEqual(expect.arrayContaining(['plugins/score', 'packages/score', 'packages/react']));
-    for (const [plugin, name] of [[aivis, 'aivis-speech'], [sharevox, 'sharevox'], [voicevox, 'voicevox']] as const) {
+    for (const [plugin, name] of [[aivis, 'aivis-speech'], [coeiroink, 'coeiroink'], [sharevox, 'sharevox'], [voicevox, 'voicevox']] as const) {
       expect(plugin).toMatchObject({ jsPackage: `@celesta.studio/${name}` });
       expect(plugin.inputs).toEqual(expect.arrayContaining([`plugins/${name}`, `packages/${name}`, 'packages/character']));
     }
