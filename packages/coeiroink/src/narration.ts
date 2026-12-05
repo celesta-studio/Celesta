@@ -306,8 +306,8 @@ export async function prepareNarration<L extends CoeiroinkNarrationLine>(
       throw fail(`the speaker is not in \`speakers\` (known: ${known})`);
     }
     const baseUrl = voice.baseUrl ?? COEIROINK_DEFAULT_URL;
-    if (typeof baseUrl !== 'string' || !/^https?:\/\/./i.test(baseUrl)) {
-      throw fail(`the speaker needs a \`baseUrl\` such as ${COEIROINK_DEFAULT_URL}`);
+    if (typeof baseUrl !== 'string' || !/^https?:\/\/./i.test(baseUrl) || !parsesAsUrl(baseUrl)) {
+      throw fail(`the speaker needs a \`baseUrl\` such as ${COEIROINK_DEFAULT_URL}, got ${JSON.stringify(baseUrl)}`);
     }
     const text = line.spokenText ?? line.text;
     if (typeof text !== 'string') {
@@ -628,6 +628,14 @@ async function request(
   context: RunContext,
   fail: (message: string, cause?: unknown) => Error,
 ): Promise<Uint8Array> {
+  // Parsed before the timer and the abort listener, which only the finally below removes.
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch (error) {
+    throw fail(`${url} is not a valid URL; fix the speaker's baseUrl`, error);
+  }
+  const where = `${parsed.origin}${parsed.pathname}`;
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -636,8 +644,6 @@ async function request(
   }, context.timeout);
   const cancel = () => controller.abort();
   context.signal?.addEventListener('abort', cancel, { once: true });
-  const parsed = new URL(url);
-  const where = `${parsed.origin}${parsed.pathname}`;
   try {
     let response: Response;
     try {
@@ -727,6 +733,15 @@ function semaphore(size: number): <T>(task: () => Promise<T>) => Promise<T> {
 // beside the composition like a relative `<Audio src>`.
 function entryRelativePath(src: string): string {
   return path.isAbsolute(src) ? src : path.resolve(process.env.CELESTA_REACT_ENTRY_DIR ?? process.cwd(), src);
+}
+
+function parsesAsUrl(text: string): boolean {
+  try {
+    new URL(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function sha256(data: Uint8Array | string): string {

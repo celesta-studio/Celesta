@@ -118,14 +118,14 @@ trim the processed WAV itself at the `pau` boundaries it knows.
 
 ## Tests and checks
 
-- `packages/coeiroink`: 35 tests. `test/fixtures/coeiroink-engine.json` is
+- `packages/coeiroink`: 36 tests. `test/fixtures/coeiroink-engine.json` is
   recorded from engine 2.14.0 by `scripts/make-fixtures.mjs` (prosodies,
   durations, predicted and processed WAV lengths for plain text, pauses,
   っ/ん, speed 1.5 and 0.7, pre/post silence, WORLD with pitch, 24 kHz). They
   cover the timing's length against every recorded processed WAV, the
   phoneme coverage, pause attachment, the added silence, mismatched
   durations, the lip sync, the requests' bodies, the cache and its key,
-  the config errors, an engine error, a trimmed WAV and mismatched
+  the config errors (an unparsable `baseUrl` included), an engine error, a trimmed WAV and mismatched
   durations refused, and the unreachable-engine message.
 - `scripts/plugins` 312 (with the mbx cargo shim on `PATH`; one test failed
   once in a cold 12-minute run and passed on the rerun),

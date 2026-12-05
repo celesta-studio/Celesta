@@ -331,6 +331,22 @@ test('mora durations that do not fit the predicted WAV are refused', async () =>
   );
 });
 
+test('a baseUrl that is not a URL fails at config, before any request', async () => {
+  await assert.rejects(
+    prepareNarration([{ id: 'intro', speaker: 'v', text: 'あ' }], {
+      speakers: { v: voice('http://127.0.0.1:500320') },
+      cacheDir: setup(),
+    }),
+    (error: NarrationError) => {
+      assert.ok(error instanceof NarrationError);
+      assert.equal(error.lineId, 'intro');
+      assert.equal(error.stage, 'config');
+      assert.match(error.message, /needs a `baseUrl` such as http:\/\/127\.0\.0\.1:50032, got "http:\/\/127\.0\.0\.1:500320"/);
+      return true;
+    },
+  );
+});
+
 test('an engine that is not running is named with its default address', async () => {
   // Nothing listens on port 9 (discard) on test machines.
   await assert.rejects(
