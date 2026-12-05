@@ -64,7 +64,10 @@ fn embed_app_icon() {
     let directory = std::path::Path::new("resources/windows");
     let rc = directory.join("celesta.rc");
     println!("cargo::rerun-if-changed={}", rc.display());
-    println!("cargo::rerun-if-changed={}", directory.join("celesta.ico").display());
+    println!(
+        "cargo::rerun-if-changed={}",
+        directory.join("celesta.ico").display()
+    );
     embed_resource::compile(rc, embed_resource::ParamsIncludeDirs([directory]))
         .manifest_optional()
         .expect("the app icon resource compiles");
