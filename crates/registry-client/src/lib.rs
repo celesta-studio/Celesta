@@ -37,7 +37,10 @@ pub use project::{
 };
 pub use refresh::{AdvisoryRefresh, refresh_advisories_within};
 pub use registry::{OFFICIAL_REGISTRY, Registry, official_root_key};
-pub use resolve::{Resolution, ResolveError, ResolveInput, ResolveWarning, Update, resolve};
+pub use resolve::{
+    LocalCandidate, Resolution, ResolveError, ResolveInput, ResolveWarning, STEPS, Update, resolve,
+    resolve_with_bound,
+};
 pub use selection::{
     REGISTRY_VAR, ROOT_KEY_VAR, RegistryAccess, Remote, SelectionError, select_registry,
 };

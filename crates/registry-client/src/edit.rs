@@ -211,6 +211,9 @@ pub fn plan_update(
             registry: env.registry.base(),
             previous: None,
             update: &Update::All,
+            local: &BTreeMap::new(),
+            absent: &BTreeSet::new(),
+            prefer: &BTreeMap::new(),
         });
         match resolved {
             Ok(_) => continue,

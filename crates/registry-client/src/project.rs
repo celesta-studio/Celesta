@@ -6,7 +6,7 @@
 //! there, without the registry ([`local_dependencies`]).
 
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use celesta_plugin_host::{
@@ -338,6 +338,9 @@ pub fn lock_project(
         registry: env.registry.base(),
         previous: previous.as_ref(),
         update,
+        local: &BTreeMap::new(),
+        absent: &BTreeSet::new(),
+        prefer: &BTreeMap::new(),
     })?;
     let mut lock = resolution.lock;
     lock.local = local;
@@ -495,6 +498,9 @@ pub fn install_global(
         registry: env.registry.base(),
         previous: None,
         update: &Update::All,
+        local: &BTreeMap::new(),
+        absent: &BTreeSet::new(),
+        prefer: &BTreeMap::new(),
     })?;
     let version = resolution.lock.plugins[id].version.clone();
     let (target, artifact) = locked_artifact(&resolution.lock, id, env.host)

@@ -3,9 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use celesta_plugin_host::{LockedArtifact, LockedPlugin, Lockfile};
+use celesta_plugin_host::{LocalPlugin, LockedArtifact, LockedPlugin, Lockfile, Requirer};
 use celesta_registry_format::{AdvisoryList, Index, Target, VersionEntry};
-use semver::{Version, VersionReq};
+use semver::{Comparator, Op, Version, VersionReq};
 
 /// Which locked plugins may move to a newer version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +45,27 @@ pub struct ResolveInput<'a> {
     pub registry: &'a str,
     pub previous: Option<&'a Lockfile>,
     pub update: &'a Update,
+    /// The plugin of a project folder that takes each id, and the kept
+    /// `local` entries of folders not built yet.
+    pub local: &'a BTreeMap<String, LocalCandidate>,
+    /// The ids the registry does not have.
+    pub absent: &'a BTreeSet<String>,
+    /// The versions to try first, by id, such as those already installed.
+    pub prefer: &'a BTreeMap<String, Version>,
 }
+
+/// A plugin in one of the project's own folders that can take its id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocalCandidate {
+    /// The folder, relative to the project root, with `/` between its parts.
+    pub path: String,
+    pub version: Version,
+    /// The plugins its manifest needs, by id.
+    pub dependencies: BTreeMap<String, VersionReq>,
+}
+
+/// The most steps the search takes before it gives up.
+pub const STEPS: usize = 10_000;
 
 /// The new lock and what the user should be told about it.
 #[derive(Debug, Clone, PartialEq)]
@@ -111,36 +131,106 @@ pub enum ResolveError {
         requirement: VersionReq,
         reason: String,
     },
+    /// The caller fetches this id's index, or adds it to `absent`, and
+    /// resolves again.
+    #[error("the registry's index of {0} is needed")]
+    IndexNeeded(String),
+    #[error(
+        "no version of {id} meets every requirement: {}{}",
+        asks(requirements),
+        reason_note(reason)
+    )]
+    Conflict {
+        id: String,
+        requirements: Vec<(Requirer, VersionReq)>,
+        /// Why the newest version that meets every requirement was
+        /// refused; empty when no version meets them.
+        reason: String,
+    },
+    #[error("{needed_by} depends on {id}, which is a media plugin; a plugin cannot depend on one")]
+    MediaDependency { id: String, needed_by: String },
+    #[error(
+        "the plugins' requirements are too tangled to resolve within {} steps",
+        STEPS
+    )]
+    TooComplex,
+    #[error(
+        "{id} is neither in the registry nor in a plugin folder of the project (needed by {})",
+        join_requirers(needed_by)
+    )]
+    NotFound {
+        id: String,
+        needed_by: Vec<Requirer>,
+    },
 }
 
-/// Resolves every dependency, in id order.
+fn asks(requirements: &[(Requirer, VersionReq)]) -> String {
+    requirements
+        .iter()
+        .map(|(requirer, requirement)| format!("{requirer} asks for {requirement}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn reason_note(reason: &str) -> String {
+    if reason.is_empty() {
+        String::new()
+    } else {
+        format!(": {reason}")
+    }
+}
+
+fn join_requirers(requirers: &[Requirer]) -> String {
+    requirers
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Resolves every dependency and what each chosen version needs, giving up
+/// after [`STEPS`] steps of the search.
 pub fn resolve(input: &ResolveInput) -> Result<Resolution, ResolveError> {
+    resolve_with_bound(input, STEPS)
+}
+
+/// [`resolve`], giving up after `steps` steps of the search.
+///
+/// The search is depth-first: it takes the smallest id something requires
+/// and has no version yet, tries its candidates best first, and backtracks
+/// when an id is left with none that meets every requirement on it.
+pub fn resolve_with_bound(input: &ResolveInput, steps: usize) -> Result<Resolution, ResolveError> {
     let mut targets = input.targets.to_vec();
     targets.sort();
     targets.dedup();
 
+    let mut search = Search {
+        input,
+        targets: &targets,
+        bound: steps,
+        steps: 0,
+        first: None,
+    };
+    let mut chosen = BTreeMap::new();
+    match search.search(&mut chosen) {
+        Ok(()) => {}
+        Err(Stop::Abort(error)) => return Err(error),
+        Err(Stop::Dead(root)) => return Err(search.first.unwrap_or(root)),
+    }
+
     let mut plugins = BTreeMap::new();
+    let mut local = BTreeMap::new();
     let mut warnings = Vec::new();
-    for (id, requirement) in input.dependencies {
-        let index = input
-            .indexes
-            .get(id)
-            .ok_or_else(|| ResolveError::NotInIndex(id.clone()))?;
-        let (locked, version) = match keep(input, id, requirement, index, &mut warnings) {
-            Some(kept) => kept,
-            None => choose(input, id, requirement, index, &targets, &mut warnings)?,
-        };
-        if let Some(entry) = version
-            && let Some(d) = index.deprecation(entry)
-        {
-            warnings.push(ResolveWarning::Deprecated {
-                id: id.clone(),
-                version: entry.version.clone(),
-                message: d.message.clone(),
-                replacement: d.replacement.clone(),
-            });
+    for (id, candidate) in chosen {
+        warnings.extend(candidate.warnings);
+        match candidate.choice {
+            Choice::Registry(locked) => {
+                plugins.insert(id, locked);
+            }
+            Choice::Local(entry) => {
+                local.insert(id, entry);
+            }
         }
-        plugins.insert(id.clone(), locked);
     }
 
     let other = input
@@ -149,7 +239,7 @@ pub fn resolve(input: &ResolveInput) -> Result<Resolution, ResolveError> {
         .unwrap_or_default();
     Ok(Resolution {
         lock: Lockfile {
-            local: Default::default(),
+            local,
             celesta: input.celesta.clone(),
             targets,
             plugins,
@@ -159,26 +249,274 @@ pub fn resolve(input: &ResolveInput) -> Result<Resolution, ResolveError> {
     })
 }
 
-type Chosen<'a> = (LockedPlugin, Option<&'a VersionEntry>);
+/// Every requirement on an id, and where it comes from.
+type Requirements = [(Requirer, VersionReq)];
+
+fn meets(requirements: &Requirements, version: &Version) -> bool {
+    requirements
+        .iter()
+        .all(|(_, requirement)| requirement.matches(version))
+}
+
+/// A version an id can take, with what the user is told if it is kept.
+struct Candidate {
+    choice: Choice,
+    warnings: Vec<ResolveWarning>,
+}
+
+enum Choice {
+    Registry(LockedPlugin),
+    Local(LocalPlugin),
+}
+
+impl Candidate {
+    fn version(&self) -> &Version {
+        match &self.choice {
+            Choice::Registry(locked) => &locked.version,
+            Choice::Local(local) => &local.version,
+        }
+    }
+
+    fn dependencies(&self) -> &BTreeMap<String, VersionReq> {
+        match &self.choice {
+            Choice::Registry(locked) => &locked.dependencies,
+            Choice::Local(local) => &local.dependencies,
+        }
+    }
+}
+
+/// Why a branch of the search ended.
+enum Stop {
+    /// The search cannot go on at all.
+    Abort(ResolveError),
+    /// This branch has no solution; the error says why.
+    Dead(ResolveError),
+}
+
+struct Search<'s> {
+    input: &'s ResolveInput<'s>,
+    /// The project's targets, sorted.
+    targets: &'s [Target],
+    bound: usize,
+    steps: usize,
+    /// The first id met with no candidate at all, which is what the user
+    /// is told when no branch works.
+    first: Option<ResolveError>,
+}
+
+impl Search<'_> {
+    fn search(&mut self, chosen: &mut BTreeMap<String, Candidate>) -> Result<(), Stop> {
+        self.steps += 1;
+        if self.steps > self.bound {
+            return Err(Stop::Abort(ResolveError::TooComplex));
+        }
+        for (id, candidate) in chosen.iter() {
+            let requirements = self.required(chosen, id);
+            if !meets(&requirements, candidate.version()) {
+                // `candidates` records the conflict when no version of `id`
+                // meets them all; when one does, backtracking may reach it.
+                self.candidates(id, &requirements)?;
+                return Err(Stop::Dead(self.unmet(id, &requirements)));
+            }
+        }
+        let Some(id) = self.next(chosen) else {
+            return Ok(());
+        };
+        let requirements = self.required(chosen, &id);
+        for candidate in self.candidates(&id, &requirements)? {
+            chosen.insert(id.clone(), candidate);
+            match self.search(chosen) {
+                Ok(()) => return Ok(()),
+                Err(Stop::Dead(_)) => {
+                    chosen.remove(&id);
+                }
+                Err(abort) => return Err(abort),
+            }
+        }
+        Err(Stop::Dead(self.unmet(&id, &requirements)))
+    }
+
+    /// The project's requirement on `id`, then each chosen version's, in
+    /// id order.
+    fn required(
+        &self,
+        chosen: &BTreeMap<String, Candidate>,
+        id: &str,
+    ) -> Vec<(Requirer, VersionReq)> {
+        let project = self
+            .input
+            .dependencies
+            .get(id)
+            .map(|requirement| (Requirer::Project, requirement.clone()));
+        let plugins = chosen.iter().filter_map(|(other, candidate)| {
+            let requirement = candidate.dependencies().get(id)?;
+            let requirer = Requirer::Plugin {
+                id: other.clone(),
+                version: candidate.version().clone(),
+            };
+            Some((requirer, requirement.clone()))
+        });
+        project.into_iter().chain(plugins).collect()
+    }
+
+    /// The smallest id something requires that has no version yet.
+    fn next(&self, chosen: &BTreeMap<String, Candidate>) -> Option<String> {
+        let needed = chosen
+            .values()
+            .flat_map(|candidate| candidate.dependencies().keys());
+        self.input
+            .dependencies
+            .keys()
+            .chain(needed)
+            .filter(|id| !chosen.contains_key(*id))
+            .min()
+            .cloned()
+    }
+
+    /// The versions `id` can take within `requirements`, best first: a
+    /// project folder's plugin alone, else the kept or preferred version,
+    /// then the registry's as [`choose`] orders them.
+    fn candidates(
+        &mut self,
+        id: &str,
+        requirements: &Requirements,
+    ) -> Result<Vec<Candidate>, Stop> {
+        let input = self.input;
+        if let Some(local) = input.local.get(id)
+            && meets(requirements, &local.version)
+        {
+            return Ok(vec![Candidate {
+                choice: Choice::Local(LocalPlugin {
+                    dependencies: local.dependencies.clone(),
+                    path: local.path.clone(),
+                    version: local.version.clone(),
+                    other: Default::default(),
+                }),
+                warnings: Vec::new(),
+            }]);
+        }
+        let Some(index) = input.indexes.get(id) else {
+            return Err(if input.dependencies.contains_key(id) {
+                Stop::Abort(ResolveError::NotInIndex(id.to_owned()))
+            } else if input.absent.contains(id) {
+                self.dead(ResolveError::NotFound {
+                    id: id.to_owned(),
+                    needed_by: requirements.iter().map(|(r, _)| r.clone()).collect(),
+                })
+            } else {
+                Stop::Abort(ResolveError::IndexNeeded(id.to_owned()))
+            });
+        };
+        if index.kind.is_media()
+            && let Some((requirer, _)) = requirements
+                .iter()
+                .find(|(requirer, _)| matches!(requirer, Requirer::Plugin { .. }))
+        {
+            return Err(self.dead(ResolveError::MediaDependency {
+                id: id.to_owned(),
+                needed_by: requirer.to_string(),
+            }));
+        }
+
+        let mut rejected = Vec::new();
+        let kept = keep(input, id, requirements, index, &mut rejected);
+        let mut candidates = choose(input, id, requirements, index, self.targets, &rejected);
+        let first = match kept {
+            Some(kept) => Some(kept),
+            None => input.prefer.get(id).and_then(|preferred| {
+                let at = candidates.iter().position(|c| c.version() == preferred)?;
+                Some(candidates.remove(at))
+            }),
+        };
+        if let Some(first) = first {
+            candidates.retain(|c| c.version() != first.version());
+            candidates.insert(0, first);
+        }
+        if candidates.is_empty() {
+            let error = self.unmet(id, requirements);
+            return Err(self.dead(error));
+        }
+        Ok(candidates)
+    }
+
+    /// Records `error` when it is the first id met with no candidate.
+    fn dead(&mut self, error: ResolveError) -> Stop {
+        self.first.get_or_insert_with(|| error.clone());
+        Stop::Dead(error)
+    }
+
+    /// Why no version of `id` meets `requirements`: the project's alone
+    /// says so as it always has, several name each one.
+    fn unmet(&self, id: &str, requirements: &Requirements) -> ResolveError {
+        let index = self.input.indexes.get(id);
+        if let ([(Requirer::Project, requirement)], Some(index)) = (requirements, index) {
+            return ResolveError::NoVersion {
+                id: id.to_owned(),
+                requirement: requirement.clone(),
+                reason: refusal(self.input, id, requirement, index),
+            };
+        }
+        let reason = index
+            .and_then(|index| {
+                let newest = index
+                    .versions
+                    .iter()
+                    .filter(|v| meets(requirements, &v.version))
+                    .max_by(|a, b| a.version.cmp(&b.version))?;
+                Some(refusal(self.input, id, &exactly(&newest.version), index))
+            })
+            .unwrap_or_default();
+        ResolveError::Conflict {
+            id: id.to_owned(),
+            requirements: requirements.to_vec(),
+            reason,
+        }
+    }
+}
+
+/// The requirement only `version` meets.
+fn exactly(version: &Version) -> VersionReq {
+    VersionReq {
+        comparators: vec![Comparator {
+            op: Op::Exact,
+            major: version.major,
+            minor: Some(version.minor),
+            patch: Some(version.patch),
+            pre: version.pre.clone(),
+        }],
+    }
+}
+
+fn deprecation(index: &Index, id: &str, entry: &VersionEntry) -> Option<ResolveWarning> {
+    index
+        .deprecation(entry)
+        .map(|d| ResolveWarning::Deprecated {
+            id: id.to_owned(),
+            version: entry.version.clone(),
+            message: d.message.clone(),
+            replacement: d.replacement.clone(),
+        })
+}
 
 /// The previous entry, when nothing asks for it to move and it still holds.
-fn keep<'a>(
+/// Why an entry that is not kept was dropped goes to `rejected`.
+fn keep(
     input: &ResolveInput,
     id: &str,
-    requirement: &VersionReq,
-    index: &'a Index,
-    warnings: &mut Vec<ResolveWarning>,
-) -> Option<Chosen<'a>> {
+    requirements: &Requirements,
+    index: &Index,
+    rejected: &mut Vec<ResolveWarning>,
+) -> Option<Candidate> {
     if input.update.names(id) {
         return None;
     }
     let previous = input.previous?;
     let locked = previous.plugins.get(id)?;
-    if !requirement.matches(&locked.version) || !locked.celesta.matches(input.celesta) {
+    if !meets(requirements, &locked.version) || !locked.celesta.matches(input.celesta) {
         return None;
     }
     if let Some(advisory) = blocking(input, id, &locked.version) {
-        warnings.push(ResolveWarning::LockedBlocked {
+        rejected.push(ResolveWarning::LockedBlocked {
             id: id.to_owned(),
             version: locked.version.clone(),
             advisory,
@@ -187,7 +525,7 @@ fn keep<'a>(
     }
     let entry = index.versions.iter().find(|v| v.version == locked.version);
     if let Some(entry) = entry.filter(|entry| entry.withdrawn) {
-        warnings.push(ResolveWarning::LockedWithdrawn {
+        rejected.push(ResolveWarning::LockedWithdrawn {
             id: id.to_owned(),
             version: entry.version.clone(),
         });
@@ -205,13 +543,24 @@ fn keep<'a>(
     if new_target {
         return None;
     }
+    let mut warnings = Vec::new();
     if let Some(entry) = entry.filter(|entry| entry.yanked) {
         warnings.push(ResolveWarning::LockedYanked {
             id: id.to_owned(),
             version: entry.version.clone(),
         });
     }
-    Some((locked.clone(), entry))
+    let mut locked = locked.clone();
+    if let Some(entry) = entry {
+        // What a version needs is the index's to say; a lock written
+        // before dependencies were known names none.
+        locked.dependencies = entry.dependencies.clone();
+        warnings.extend(deprecation(index, id, entry));
+    }
+    Some(Candidate {
+        choice: Choice::Registry(locked),
+        warnings,
+    })
 }
 
 /// The id of the advisory that blocks `version`, if any.
@@ -226,68 +575,73 @@ fn blocked(input: &ResolveInput, id: &str, version: &Version) -> bool {
     blocking(input, id, version).is_some()
 }
 
-/// Picks the best version from the index.
-fn choose<'a>(
+/// The index's versions that meet every requirement and can be locked,
+/// best first: newest first among those with a build for every target
+/// (any version of a media plugin), then newest first among those with one
+/// for the host, which warn of the targets they miss. Each carries
+/// `rejected`, why the previous entry was not kept.
+fn choose(
     input: &ResolveInput,
     id: &str,
-    requirement: &VersionReq,
-    index: &'a Index,
+    requirements: &Requirements,
+    index: &Index,
     targets: &[Target],
-    warnings: &mut Vec<ResolveWarning>,
-) -> Result<Chosen<'a>, ResolveError> {
-    let mut candidates: Vec<&VersionEntry> = index
+    rejected: &[ResolveWarning],
+) -> Vec<Candidate> {
+    let mut versions: Vec<&VersionEntry> = index
         .versions
         .iter()
         .filter(|v| {
-            requirement.matches(&v.version)
+            meets(requirements, &v.version)
                 && !v.yanked
                 && !v.withdrawn
                 && !blocked(input, id, &v.version)
                 && v.celesta.matches(input.celesta)
         })
         .collect();
-    candidates.sort_by(|a, b| b.version.cmp(&a.version));
+    versions.sort_by(|a, b| b.version.cmp(&a.version));
 
     let covers = |v: &VersionEntry, target: &Target| {
         v.targets.contains_key(target) || v.targets.contains_key(&Target::ANY)
     };
     let media = index.kind.is_media();
+    let (full, partial): (Vec<_>, Vec<_>) = versions
+        .into_iter()
+        .partition(|v| media || targets.iter().all(|t| covers(v, t)));
+    let partial = partial.into_iter().filter(|v| covers(v, input.host));
 
-    let mut missing = Vec::new();
-    let picked = if media {
-        candidates.first().copied()
-    } else if let Some(full) = candidates
-        .iter()
-        .find(|v| targets.iter().all(|t| covers(v, t)))
-    {
-        Some(*full)
-    } else if let Some(partial) = candidates.iter().find(|v| covers(v, input.host)) {
-        missing = targets
-            .iter()
-            .filter(|t| !covers(partial, t))
-            .cloned()
-            .collect();
-        Some(*partial)
-    } else {
-        None
-    };
+    full.into_iter()
+        .map(|entry| (entry, Vec::new()))
+        .chain(partial.map(|entry| {
+            let missing = targets
+                .iter()
+                .filter(|t| !covers(entry, t))
+                .cloned()
+                .collect();
+            (entry, missing)
+        }))
+        .map(|(entry, missing): (&VersionEntry, Vec<Target>)| {
+            let mut warnings = rejected.to_vec();
+            if !missing.is_empty() {
+                warnings.push(ResolveWarning::MissingTargets {
+                    id: id.to_owned(),
+                    version: entry.version.clone(),
+                    targets: missing,
+                });
+            }
+            warnings.extend(deprecation(index, id, entry));
+            Candidate {
+                choice: Choice::Registry(locked_entry(input, entry)),
+                warnings,
+            }
+        })
+        .collect()
+}
 
-    let Some(entry) = picked else {
-        return Err(ResolveError::NoVersion {
-            id: id.to_owned(),
-            requirement: requirement.clone(),
-            reason: refusal(input, id, requirement, index),
-        });
-    };
-    if !missing.is_empty() {
-        warnings.push(ResolveWarning::MissingTargets {
-            id: id.to_owned(),
-            version: entry.version.clone(),
-            targets: missing,
-        });
-    }
-    let locked = LockedPlugin {
-        dependencies: Default::default(),
+/// The lock entry for `entry`.
+fn locked_entry(input: &ResolveInput, entry: &VersionEntry) -> LockedPlugin {
+    LockedPlugin {
+        dependencies: entry.dependencies.clone(),
         celesta: entry.celesta.clone(),
         registry: input.registry.to_owned(),
         targets: entry
@@ -305,8 +659,7 @@ fn choose<'a>(
             .collect(),
         version: entry.version.clone(),
         other: Default::default(),
-    };
-    Ok((locked, Some(entry)))
+    }
 }
 
 /// The newest pre-release that `requirement` would match if it named a

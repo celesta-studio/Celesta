@@ -1,7 +1,7 @@
 //! The version the app offers to install: the newest one `resolve` would
 //! accept, so an offer never disagrees with the install that follows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use celesta_registry_format::{AdvisoryList, Index, Target, VersionEntry};
 use semver::{Comparator, Op, Prerelease, Version, VersionReq};
@@ -131,6 +131,9 @@ pub fn offered_version(input: &OfferInput) -> Result<Version, NoOffer> {
             registry: "",
             previous: None,
             update: &Update::All,
+            local: &BTreeMap::new(),
+            absent: &BTreeSet::new(),
+            prefer: &BTreeMap::new(),
         });
         if resolved.is_ok() {
             return Ok(candidate.version.clone());

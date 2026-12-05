@@ -128,6 +128,9 @@ fn newest(
         registry: session.registry.base(),
         previous: None,
         update: &Update::All,
+        local: &BTreeMap::new(),
+        absent: &BTreeSet::new(),
+        prefer: &BTreeMap::new(),
     })?;
     Ok(resolution.lock.plugins[id].version.clone())
 }

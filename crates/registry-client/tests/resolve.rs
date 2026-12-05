@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use celesta_plugin_host::{LockedArtifact, LockedPlugin, Lockfile};
-use celesta_registry_client::{ResolveError, ResolveInput, ResolveWarning, Update, resolve};
+use celesta_plugin_host::{LockedArtifact, LockedPlugin, Lockfile, Requirer};
+use celesta_registry_client::{
+    LocalCandidate, ResolveError, ResolveInput, ResolveWarning, Update, resolve, resolve_with_bound,
+};
 use celesta_registry_format::{AdvisoryList, Index, Target};
 use semver::{Version, VersionReq};
 use serde_json::{Value, json};
@@ -100,6 +102,9 @@ struct Case {
     host: Target,
     previous: Option<Lockfile>,
     update: Update,
+    local: BTreeMap<String, LocalCandidate>,
+    absent: BTreeSet<String>,
+    prefer: BTreeMap<String, Version>,
 }
 
 impl Case {
@@ -113,11 +118,18 @@ impl Case {
             host: t(MAC),
             previous: None,
             update: Update::Keep,
+            local: BTreeMap::new(),
+            absent: BTreeSet::new(),
+            prefer: BTreeMap::new(),
         }
     }
 
     fn run(&self) -> Result<celesta_registry_client::Resolution, ResolveError> {
-        resolve(&ResolveInput {
+        resolve(&self.input())
+    }
+
+    fn input(&self) -> ResolveInput<'_> {
+        ResolveInput {
             dependencies: &self.dependencies,
             indexes: &self.indexes,
             advisories: self.advisories.as_ref(),
@@ -127,7 +139,10 @@ impl Case {
             registry: REGISTRY,
             previous: self.previous.as_ref(),
             update: &self.update,
-        })
+            local: &self.local,
+            absent: &self.absent,
+            prefer: &self.prefer,
+        }
     }
 }
 
@@ -738,4 +753,410 @@ fn an_any_entry_is_kept_for_a_new_target() {
     case.targets = vec![t(LINUX), t(WIN)];
     case.previous = Some(lock_for(&[LINUX], &["any"]));
     assert_eq!(locked_version(&case, "a"), v("1.0.0"));
+}
+
+/// `entry` needing each `(id, requirement)`.
+fn needs(entry: Value, dependencies: &[(&str, &str)]) -> Value {
+    let dependencies: serde_json::Map<String, Value> = dependencies
+        .iter()
+        .map(|(id, r)| ((*id).to_owned(), json!(r)))
+        .collect();
+    with(entry, "dependencies", Value::Object(dependencies))
+}
+
+/// `sharevox` at `0.12.0`, needing `voicevox` within `requirement`.
+fn sharevox(requirement: &str) -> Index {
+    build(
+        "sharevox",
+        &[],
+        vec![needs(
+            version("0.12.0", "*", &all()),
+            &[("voicevox", requirement)],
+        )],
+    )
+}
+
+fn voicevox(versions: &[&str]) -> Index {
+    build(
+        "voicevox",
+        &[],
+        versions.iter().map(|v| version(v, "*", &all())).collect(),
+    )
+}
+
+fn plugin(id: &str, version: &str) -> Requirer {
+    Requirer::Plugin {
+        id: id.to_owned(),
+        version: v(version),
+    }
+}
+
+#[test]
+fn a_dependency_is_locked_with_what_needs_it() {
+    let case = Case::new(
+        &[("sharevox", "*")],
+        vec![sharevox("^0.12"), voicevox(&["0.12.0", "0.12.3", "0.13.0"])],
+    );
+    let resolution = case.run().unwrap();
+    let lock = resolution.lock;
+    assert_eq!(
+        lock.plugins.keys().collect::<Vec<_>>(),
+        vec!["sharevox", "voicevox"]
+    );
+    assert_eq!(
+        lock.plugins["sharevox"].dependencies,
+        deps(&[("voicevox", "^0.12")])
+    );
+    assert!(lock.plugins["voicevox"].dependencies.is_empty());
+    assert_eq!(lock.plugins["voicevox"].version, v("0.12.3"));
+    assert_eq!(lock.needed_by("voicevox"), vec!["sharevox"]);
+    assert!(resolution.warnings.is_empty());
+}
+
+#[test]
+fn an_unknown_index_is_asked_for() {
+    let case = Case::new(&[("sharevox", "*")], vec![sharevox("^0.12")]);
+    assert_eq!(
+        case.run().unwrap_err(),
+        ResolveError::IndexNeeded("voicevox".into())
+    );
+}
+
+#[test]
+fn the_newest_version_meeting_every_requirement_wins() {
+    let case = Case::new(
+        &[("sharevox", "*"), ("voicevox", "=0.12.0")],
+        vec![sharevox("^0.12"), voicevox(&["0.12.0", "0.12.3"])],
+    );
+    assert_eq!(locked_version(&case, "voicevox"), v("0.12.0"));
+}
+
+#[test]
+fn a_conflict_names_every_requirement() {
+    let case = Case::new(
+        &[("sharevox", "*"), ("voicevox", "=0.11.0")],
+        vec![sharevox("^0.12.0"), voicevox(&["0.11.0", "0.12.0"])],
+    );
+    let error = case.run().unwrap_err();
+    assert_eq!(
+        error,
+        ResolveError::Conflict {
+            id: "voicevox".into(),
+            requirements: vec![
+                (Requirer::Project, req("=0.11.0")),
+                (plugin("sharevox", "0.12.0"), req("^0.12.0")),
+            ],
+            reason: String::new(),
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "no version of voicevox meets every requirement: the project asks for =0.11.0, \
+         sharevox 0.12.0 asks for ^0.12.0"
+    );
+
+    // A version that meets every requirement but was refused says why.
+    let refused = Case::new(
+        &[("sharevox", "*"), ("voicevox", "^0.12")],
+        vec![
+            sharevox("^0.12.0"),
+            build(
+                "voicevox",
+                &[],
+                vec![with(version("0.12.0", "*", &all()), "yanked", json!(true))],
+            ),
+        ],
+    );
+    assert_eq!(
+        refused.run().unwrap_err().to_string(),
+        "no version of voicevox meets every requirement: the project asks for ^0.12, \
+         sharevox 0.12.0 asks for ^0.12.0: yanked"
+    );
+}
+
+#[test]
+fn backtracking_finds_an_older_dependent() {
+    let case = Case::new(
+        &[("a", "*"), ("b", "*")],
+        vec![
+            build(
+                "a",
+                &[],
+                vec![needs(version("1.0.0", "*", &all()), &[("c", "^1")])],
+            ),
+            build(
+                "b",
+                &[],
+                vec![
+                    needs(version("1.0.0", "*", &all()), &[("c", "^1")]),
+                    // Tried first and given up: its deprecation is not told.
+                    with(
+                        needs(version("2.0.0", "*", &all()), &[("c", "^2")]),
+                        "deprecated",
+                        json!({ "message": "old" }),
+                    ),
+                ],
+            ),
+            build(
+                "c",
+                &[],
+                vec![
+                    version("1.0.0", "*", &all()),
+                    version("1.1.0", "*", &all()),
+                    version("2.0.0", "*", &all()),
+                ],
+            ),
+        ],
+    );
+    let resolution = case.run().unwrap();
+    let lock = resolution.lock;
+    assert_eq!(lock.plugins["a"].version, v("1.0.0"));
+    assert_eq!(lock.plugins["b"].version, v("1.0.0"));
+    assert_eq!(lock.plugins["c"].version, v("1.1.0"));
+    assert!(resolution.warnings.is_empty(), "{:?}", resolution.warnings);
+}
+
+fn locked_needing(version: &str, dependencies: &[(&str, &str)]) -> LockedPlugin {
+    let mut entry = locked(version, "*");
+    entry.dependencies = deps(dependencies);
+    entry
+}
+
+#[test]
+fn a_kept_version_moves_only_when_a_requirement_makes_it() {
+    let previous = lock(
+        "0.10.0",
+        vec![
+            (
+                "sharevox",
+                locked_needing("0.12.0", &[("voicevox", "^0.12.0")]),
+            ),
+            ("voicevox", locked("0.12.0", "*")),
+        ],
+    );
+    let case_needing = |requirement: &str| {
+        let mut case = Case::new(
+            &[("sharevox", "*")],
+            vec![
+                build(
+                    "sharevox",
+                    &[],
+                    vec![
+                        needs(version("0.12.0", "*", &all()), &[("voicevox", "^0.12.0")]),
+                        needs(version("0.13.0", "*", &all()), &[("voicevox", requirement)]),
+                    ],
+                ),
+                voicevox(&["0.12.0", "0.12.1", "0.12.2", "0.13.0"]),
+            ],
+        );
+        case.previous = Some(previous.clone());
+        case.update = Update::Only(BTreeSet::from(["sharevox".to_owned()]));
+        case
+    };
+
+    let moved = case_needing("^0.12.1").run().unwrap().lock;
+    assert_eq!(moved.plugins["sharevox"].version, v("0.13.0"));
+    assert_eq!(moved.plugins["voicevox"].version, v("0.12.2"));
+
+    let kept = case_needing("^0.12.0").run().unwrap().lock;
+    assert_eq!(kept.plugins["sharevox"].version, v("0.13.0"));
+    assert_eq!(kept.plugins["voicevox"].version, v("0.12.0"));
+}
+
+fn folder(version: &str, dependencies: &[(&str, &str)]) -> LocalCandidate {
+    LocalCandidate {
+        path: "plugins/voicevox".into(),
+        version: v(version),
+        dependencies: deps(dependencies),
+    }
+}
+
+#[test]
+fn a_project_folder_takes_an_id_only_within_every_requirement() {
+    let mut outside = Case::new(
+        &[("sharevox", "*")],
+        vec![sharevox("^0.12"), voicevox(&["0.12.1"])],
+    );
+    outside
+        .local
+        .insert("voicevox".into(), folder("0.11.0", &[]));
+    let lock = outside.run().unwrap().lock;
+    assert_eq!(lock.plugins["voicevox"].version, v("0.12.1"));
+    assert!(lock.local.is_empty());
+
+    // Within every requirement, the folder takes the id without an index,
+    // and its own dependencies are followed.
+    let mut inside = Case::new(
+        &[("sharevox", "*")],
+        vec![
+            sharevox("^0.12"),
+            build("core", &[], vec![version("1.2.0", "*", &all())]),
+        ],
+    );
+    inside
+        .local
+        .insert("voicevox".into(), folder("0.12.5", &[("core", "^1")]));
+    let lock = inside.run().unwrap().lock;
+    assert!(!lock.plugins.contains_key("voicevox"));
+    let local = &lock.local["voicevox"];
+    assert_eq!(local.path, "plugins/voicevox");
+    assert_eq!(local.version, v("0.12.5"));
+    assert_eq!(local.dependencies, deps(&[("core", "^1")]));
+    assert_eq!(lock.plugins["core"].version, v("1.2.0"));
+    assert_eq!(lock.needed_by("core"), vec!["voicevox"]);
+}
+
+#[test]
+fn a_media_dependency_is_refused() {
+    let case = Case::new(
+        &[("sharevox", "*")],
+        vec![
+            build(
+                "sharevox",
+                &[],
+                vec![needs(version("0.12.0", "*", &all()), &[("codec", "^1")])],
+            ),
+            build("codec", &["media"], vec![version("1.0.0", "*", &all())]),
+        ],
+    );
+    let error = case.run().unwrap_err();
+    assert_eq!(
+        error,
+        ResolveError::MediaDependency {
+            id: "codec".into(),
+            needed_by: "sharevox 0.12.0".into(),
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "sharevox 0.12.0 depends on codec, which is a media plugin; a plugin cannot depend on one"
+    );
+}
+
+#[test]
+fn a_cycle_resolves() {
+    let case = Case::new(
+        &[("a", "*")],
+        vec![
+            build(
+                "a",
+                &[],
+                vec![needs(version("1.0.0", "*", &all()), &[("b", "^1")])],
+            ),
+            build(
+                "b",
+                &[],
+                vec![needs(version("1.0.0", "*", &all()), &[("a", "^1")])],
+            ),
+        ],
+    );
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins["a"].version, v("1.0.0"));
+    assert_eq!(lock.plugins["b"].version, v("1.0.0"));
+}
+
+#[test]
+fn an_absent_dependency_names_what_needs_it() {
+    let mut case = Case::new(&[("sharevox", "*")], vec![sharevox("^0.12")]);
+    case.absent.insert("voicevox".into());
+    let error = case.run().unwrap_err();
+    assert_eq!(
+        error,
+        ResolveError::NotFound {
+            id: "voicevox".into(),
+            needed_by: vec![plugin("sharevox", "0.12.0")],
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "voicevox is neither in the registry nor in a plugin folder of the project \
+         (needed by sharevox 0.12.0)"
+    );
+}
+
+#[test]
+fn targets_and_states_still_filter_candidates() {
+    let mut case = Case::new(
+        &[("sharevox", "*")],
+        vec![
+            sharevox("^0.12"),
+            build(
+                "voicevox",
+                &[],
+                vec![
+                    version("0.12.0", "*", &all()),
+                    with(version("0.12.1", "*", &all()), "yanked", json!(true)),
+                    with(version("0.12.2", "*", &all()), "withdrawn", json!(true)),
+                    version("0.12.3", "*", &all()),
+                    version("0.12.4", ">=0.11.0", &all()),
+                    version("0.12.5", "*", &[MAC, LINUX]),
+                ],
+            ),
+        ],
+    );
+    case.advisories = Some(advisory("ADV-1", "voicevox", "=0.12.3"));
+    let resolution = case.run().unwrap();
+    assert_eq!(resolution.lock.plugins["voicevox"].version, v("0.12.0"));
+    assert!(resolution.warnings.is_empty(), "{:?}", resolution.warnings);
+
+    let host_only = Case::new(
+        &[("sharevox", "*")],
+        vec![
+            sharevox("^0.12"),
+            build("voicevox", &[], vec![version("0.12.0", "*", &[MAC, LINUX])]),
+        ],
+    );
+    assert_eq!(
+        host_only.run().unwrap().warnings,
+        vec![ResolveWarning::MissingTargets {
+            id: "voicevox".into(),
+            version: v("0.12.0"),
+            targets: vec![t(WIN)],
+        }]
+    );
+}
+
+#[test]
+fn a_preferred_version_is_tried_first() {
+    let mut case = Case::new(
+        &[("sharevox", "*")],
+        vec![sharevox("^0.12"), voicevox(&["0.12.0", "0.12.1", "0.12.2"])],
+    );
+    case.prefer.insert("voicevox".into(), v("0.12.1"));
+    assert_eq!(locked_version(&case, "voicevox"), v("0.12.1"));
+    // A preferred version outside a requirement is passed over.
+    case.prefer.insert("voicevox".into(), v("0.11.0"));
+    assert_eq!(locked_version(&case, "voicevox"), v("0.12.2"));
+}
+
+#[test]
+fn the_step_bound_gives_too_complex() {
+    // Every version of every `pN` needs a `z` no version of which the
+    // project allows, so the search tries each combination of them.
+    let mut list: Vec<Index> = (0..8)
+        .map(|n| {
+            build(
+                &format!("p{n}"),
+                &[],
+                ["1.0.0", "1.1.0", "1.2.0", "1.3.0"]
+                    .iter()
+                    .map(|v| needs(version(v, "*", &all()), &[("z", "^2")]))
+                    .collect(),
+            )
+        })
+        .collect();
+    list.push(build("z", &[], vec![version("1.0.0", "*", &all())]));
+    let mut dependencies: Vec<(String, &str)> = (0..8).map(|n| (format!("p{n}"), "*")).collect();
+    dependencies.push(("z".into(), "^1"));
+    let dependencies: Vec<(&str, &str)> = dependencies
+        .iter()
+        .map(|(id, r)| (id.as_str(), *r))
+        .collect();
+    let case = Case::new(&dependencies, list);
+    let error = resolve_with_bound(&case.input(), 100).unwrap_err();
+    assert_eq!(error, ResolveError::TooComplex);
+    assert_eq!(
+        error.to_string(),
+        "the plugins' requirements are too tangled to resolve within 10000 steps"
+    );
 }
