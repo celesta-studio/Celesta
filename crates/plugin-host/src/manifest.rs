@@ -1,6 +1,7 @@
 //! Plugin directories: a `celesta-plugin.json` and what it names.
 
 use crate::advisories::blocking_advisory;
+use crate::approval::DependencyState;
 use crate::locations::{PluginSource, SearchPath, search_paths, unsafe_reason};
 use crate::lock::Lockfile;
 use crate::lock_check::{LockProblem, check_lock};
@@ -512,6 +513,26 @@ pub enum DiscoveryError {
     /// is left out, and the plugin's other dependencies are kept.
     #[error("{path}: a dependency was left out: {reason}")]
     BadDependency { path: PathBuf, reason: String },
+    /// A plugin kept from running because a plugin it depends on cannot run
+    /// within its requirement (see [`crate::UnmetDependency`]).
+    #[error(
+        "{path} was skipped: it needs {dependency} {requirement}, and {}{}",
+        match found {
+            DependencyState::Missing => format!("no plugin {dependency} can run"),
+            DependencyState::Version(version) => format!("{dependency} {version} is the one that runs"),
+            DependencyState::Waiting => format!("{dependency} waits for your approval"),
+        },
+        if *locked { format!("; run `celesta plugin update {id}`") } else { String::new() }
+    )]
+    UnmetDependency {
+        path: PathBuf,
+        id: String,
+        dependency: String,
+        requirement: semver::VersionReq,
+        found: DependencyState,
+        /// The plugin is the copy the project's lock names.
+        locked: bool,
+    },
 }
 
 /// Reads a manifest's `dependencies` leniently: the usable entries, and why
@@ -1074,8 +1095,9 @@ pub(crate) fn discover_in_with(
 }
 
 /// Why discovery did not use version `version` of `id`, which a lock names,
-/// from `errors`: the advisory that stops it, else the error from reading
-/// its store folder `folder`, else that it was not used.
+/// from `errors`: the advisory that stops it, else the dependency it needs
+/// that cannot run, else the error from reading its store folder `folder`,
+/// else that it was not used.
 fn unused_reason(
     errors: &[DiscoveryError],
     id: &str,
@@ -1093,6 +1115,16 @@ fn unused_reason(
         }
         _ => None,
     });
+    let unmet = || {
+        errors.iter().find_map(|error| match error {
+            DiscoveryError::UnmetDependency {
+                id: unmet,
+                locked: true,
+                ..
+            } if unmet == id => Some(error.to_string()),
+            _ => None,
+        })
+    };
     let unreadable = || {
         let folder = folder?;
         errors.iter().find_map(|error| match error {
@@ -1107,6 +1139,7 @@ fn unused_reason(
         })
     };
     blocked
+        .or_else(unmet)
         .or_else(unreadable)
         .unwrap_or_else(|| "it was not used".to_owned())
 }
@@ -1245,6 +1278,8 @@ impl InstalledPlugins {
                 .into_iter()
                 .map(DiscoveryError::Unreadable),
         );
+        let lock = registry.project.as_ref().map(|project| &project.lock);
+        errors.extend(allowed.unmet.iter().map(|unmet| unmet.error(lock)));
         errors.extend(
             allowed
                 .pending
@@ -3082,6 +3117,95 @@ pub(crate) mod tests {
             "{errors:?}"
         );
         assert!(says_turned_off(&errors), "{errors:?}");
+    }
+
+    /// The id [`LOCKED_ID`]'s copies in the dependency tests need: one no
+    /// real user folder has.
+    const DEPENDENCY_ID: &str = "lockchecktest.dependency";
+
+    /// Installs [`LOCKED_ID`] 1.0.0 in `folder`'s store, needing
+    /// [`DEPENDENCY_ID`] `^0.12.0`, and gives its tree hash.
+    fn install_dependent(folder: &Path) -> celesta_registry_format::Hash {
+        let mut manifest = crate::registry::tests::content(LOCKED_ID, "1.0.0");
+        manifest["dependencies"] = serde_json::json!({ DEPENDENCY_ID: "^0.12.0" });
+        crate::registry::tests::write(
+            &folder.join("store").join(LOCKED_ID).join("1.0.0"),
+            manifest,
+        )
+    }
+
+    /// Why [`LOCKED_ID`] 1.0.0 in `folder`'s store does not run while
+    /// [`DEPENDENCY_ID`] cannot.
+    fn dependency_cannot_run(folder: &Path) -> String {
+        format!(
+            "{} was skipped: it needs {DEPENDENCY_ID} ^0.12.0, and no plugin {DEPENDENCY_ID} can run; run `celesta plugin update {LOCKED_ID}`",
+            folder.join("store").join(LOCKED_ID).join("1.0.0").display()
+        )
+    }
+
+    #[test]
+    fn a_locked_plugin_whose_dependency_cannot_run_stops_the_project() {
+        let folder = tempfile::tempdir().unwrap();
+        let tree_hash = install_dependent(folder.path());
+        let mut registry = locked_project(folder.path(), tree_hash);
+        // The lock has the dependency, which is not installed.
+        let lock = &mut registry.project.as_mut().unwrap().lock;
+        *lock = crate::registry::tests::lock(&[
+            (LOCKED_ID, "1.0.0", &[("any", tree_hash)]),
+            (
+                DEPENDENCY_ID,
+                "0.12.0",
+                &[("any", celesta_registry_format::Hash([1; 32]))],
+            ),
+        ]);
+        lock.plugins.get_mut(LOCKED_ID).unwrap().dependencies =
+            BTreeMap::from([(DEPENDENCY_ID.to_owned(), "^0.12.0".parse().unwrap())]);
+        let root = registry.project.as_ref().unwrap().root.clone();
+        registry.project.as_ref().unwrap().lock.save(&root).unwrap();
+        assert_eq!(
+            find_locked(registry, &[]).err(),
+            Some(LockProblem::Unsatisfied {
+                plugins: vec![
+                    (
+                        DEPENDENCY_ID.to_owned(),
+                        "0.12.0".to_owned(),
+                        "it is not installed".to_owned()
+                    ),
+                    (
+                        LOCKED_ID.to_owned(),
+                        "1.0.0".to_owned(),
+                        dependency_cannot_run(folder.path())
+                    ),
+                ]
+            })
+        );
+    }
+
+    #[test]
+    fn a_format_1_lock_without_the_dependency_reports_the_update() {
+        let folder = tempfile::tempdir().unwrap();
+        let tree_hash = install_dependent(folder.path());
+        let registry = locked_project(folder.path(), tree_hash);
+        let project = registry.project.as_ref().unwrap();
+        // The lock trusts its entries: it names no dependency to check.
+        assert_eq!(
+            check_lock(
+                Some(&project.lock),
+                &project_dependencies(&project.root).unwrap(),
+                &celesta_version()
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            find_locked(registry, &[]).err(),
+            Some(LockProblem::Unsatisfied {
+                plugins: vec![(
+                    LOCKED_ID.to_owned(),
+                    "1.0.0".to_owned(),
+                    dependency_cannot_run(folder.path())
+                )]
+            })
+        );
     }
 
     #[test]

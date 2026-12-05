@@ -10,8 +10,10 @@
 //! on Windows).
 
 use crate::locations::PluginSource;
-use crate::manifest::{InstalledPlugins, MANIFEST, PluginEntry, WaitingImports};
+use crate::lock::Lockfile;
+use crate::manifest::{DiscoveryError, InstalledPlugins, MANIFEST, PluginEntry, WaitingImports};
 use crate::settings::{Allowance, UserSettings};
+use semver::VersionReq;
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::io;
@@ -156,6 +158,54 @@ pub struct Allowed {
     pub disabled: Vec<PluginEntry>,
     /// Plugins whose files could not be read to fingerprint them, and why.
     pub unreadable: Vec<String>,
+    /// What would run but for a dependency that cannot.
+    pub unmet: Vec<UnmetDependency>,
+}
+
+/// A plugin kept from running because a plugin it depends on cannot run
+/// within its requirement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnmetDependency {
+    pub entry: PluginEntry,
+    /// The id it depends on.
+    pub dependency: String,
+    /// The versions of it the plugin accepts.
+    pub requirement: VersionReq,
+    pub found: DependencyState,
+}
+
+/// What runs with the id a plugin depends on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DependencyState {
+    /// Nothing: no plugin has the id, or each that has it is turned off or
+    /// was skipped.
+    Missing,
+    /// This version, outside the requirement (or not a version at all).
+    Version(String),
+    /// A plugin that waits for the user's approval.
+    Waiting,
+}
+
+impl UnmetDependency {
+    /// The error that says why it does not run. Its message tells how to
+    /// fix it with `celesta plugin update` when it is the copy `lock` (the
+    /// project's) locks.
+    pub fn error(&self, lock: Option<&Lockfile>) -> DiscoveryError {
+        let id = &self.entry.manifest.id;
+        let locked = lock.is_some_and(|lock| match self.entry.source {
+            PluginSource::Locked => lock.plugins.contains_key(id),
+            PluginSource::Project => lock.local.contains_key(id),
+            _ => false,
+        });
+        DiscoveryError::UnmetDependency {
+            path: self.entry.directory.clone(),
+            id: id.clone(),
+            dependency: self.dependency.clone(),
+            requirement: self.requirement.clone(),
+            found: self.found.clone(),
+            locked,
+        }
+    }
 }
 
 impl InstalledPlugins {
@@ -216,7 +266,74 @@ impl InstalledPlugins {
             .iter()
             .map(|pending| pending.entry.clone())
             .collect();
+        allowed.stop_unmet();
         allowed
+    }
+}
+
+impl Allowed {
+    /// Moves each plugin with a dependency that does not run within its
+    /// requirement from `plugins` to `unmet`, again until none moves, so a
+    /// plugin needing a stopped one stops too.
+    fn stop_unmet(&mut self) {
+        loop {
+            let unmet: Vec<UnmetDependency> = self
+                .plugins
+                .plugins
+                .iter()
+                .filter_map(|entry| self.unmet_dependency(entry))
+                .collect();
+            if unmet.is_empty() {
+                return;
+            }
+            self.plugins.plugins.retain(|entry| {
+                !unmet
+                    .iter()
+                    .any(|unmet| unmet.entry.manifest.id == entry.manifest.id)
+            });
+            self.unmet.extend(unmet);
+        }
+    }
+
+    /// `entry`'s first dependency that does not run within its requirement.
+    fn unmet_dependency(&self, entry: &PluginEntry) -> Option<UnmetDependency> {
+        entry
+            .manifest
+            .dependencies
+            .iter()
+            .find_map(|(dependency, requirement)| {
+                Some(UnmetDependency {
+                    entry: entry.clone(),
+                    dependency: dependency.clone(),
+                    requirement: requirement.clone(),
+                    found: self.unmet_state(dependency, requirement)?,
+                })
+            })
+    }
+
+    /// What runs with `id`, unless it is a version within `requirement`.
+    fn unmet_state(&self, id: &str, requirement: &VersionReq) -> Option<DependencyState> {
+        let running = self
+            .plugins
+            .plugins
+            .iter()
+            .find(|entry| entry.manifest.id == id);
+        match running {
+            Some(entry) => {
+                let version = &entry.manifest.version;
+                let within = semver::Version::parse(version)
+                    .is_ok_and(|version| requirement.matches(&version));
+                (!within).then(|| DependencyState::Version(version.clone()))
+            }
+            None if self
+                .pending
+                .iter()
+                .any(|pending| pending.entry.manifest.id == id) =>
+            {
+                Some(DependencyState::Waiting)
+            }
+            None => Some(DependencyState::Missing),
+        }
     }
 }
 
@@ -224,7 +341,7 @@ impl InstalledPlugins {
 mod tests {
     use super::*;
     use crate::locations::SearchPath;
-    use crate::manifest::{DiscoveryError, discover_in};
+    use crate::manifest::discover_in;
 
     /// A `celesta` range this Celesta is in.
     const COMPATIBLE: &str = concat!("=", env!("CARGO_PKG_VERSION"));
@@ -627,6 +744,189 @@ mod tests {
                 .count(),
             1,
             "{errors:?}"
+        );
+    }
+
+    /// Writes plugin `id` at `version` into `root`'s folder of that name,
+    /// needing each of `dependencies` (id and requirement).
+    fn plugin_needing(root: &Path, id: &str, version: &str, dependencies: &[(&str, &str)]) {
+        let directory = root.join(id);
+        std::fs::create_dir_all(directory.join("js")).unwrap();
+        let dependencies: serde_json::Map<String, serde_json::Value> = dependencies
+            .iter()
+            .map(|&(id, requirement)| (id.to_owned(), requirement.into()))
+            .collect();
+        std::fs::write(
+            directory.join(MANIFEST),
+            serde_json::json!({
+                "id": id, "version": version, "protocol": 1, "celesta": COMPATIBLE,
+                "module": "js/index.js", "dependencies": dependencies,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(directory.join("js/index.js"), "export {};").unwrap();
+    }
+
+    fn ids(entries: &[PluginEntry]) -> Vec<&str> {
+        entries
+            .iter()
+            .map(|entry| entry.manifest.id.as_str())
+            .collect()
+    }
+
+    /// The unmet dependencies as dependent, dependency, and what was found.
+    fn unmet(allowed: &Allowed) -> Vec<(&str, &str, &DependencyState)> {
+        allowed
+            .unmet
+            .iter()
+            .map(|unmet| {
+                (
+                    unmet.entry.manifest.id.as_str(),
+                    unmet.dependency.as_str(),
+                    &unmet.found,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_plugin_whose_dependency_is_missing_does_not_run() {
+        let root = tempfile::tempdir().unwrap();
+        plugin_needing(
+            root.path(),
+            "sharevox",
+            "0.12.0",
+            &[("voicevox", "^0.12.0")],
+        );
+        let roots = [(root.path(), PluginSource::Bundled)];
+        let allowed = allowed_in(&roots, &UserSettings::default());
+        assert!(allowed.plugins.plugins.is_empty());
+        assert_eq!(
+            unmet(&allowed),
+            [("sharevox", "voicevox", &DependencyState::Missing)]
+        );
+        assert_eq!(
+            allowed.unmet[0].requirement,
+            semver::VersionReq::parse("^0.12.0").unwrap()
+        );
+        assert_eq!(
+            allowed.unmet[0].error(None).to_string(),
+            format!(
+                "{} was skipped: it needs voicevox ^0.12.0, and no plugin voicevox can run",
+                root.path().join("sharevox").display()
+            )
+        );
+
+        // With the dependency there, both run.
+        plugin_needing(root.path(), "voicevox", "0.12.1", &[]);
+        let allowed = allowed_in(&roots, &UserSettings::default());
+        assert_eq!(ids(&allowed.plugins.plugins), ["sharevox", "voicevox"]);
+        assert!(allowed.unmet.is_empty());
+    }
+
+    #[test]
+    fn a_dependency_outside_the_requirement_stops_the_dependent() {
+        let root = tempfile::tempdir().unwrap();
+        plugin_needing(
+            root.path(),
+            "sharevox",
+            "0.12.0",
+            &[("voicevox", "^0.12.0")],
+        );
+        plugin_needing(root.path(), "voicevox", "0.11.0", &[]);
+        let allowed = allowed_in(
+            &[(root.path(), PluginSource::Bundled)],
+            &UserSettings::default(),
+        );
+        assert_eq!(ids(&allowed.plugins.plugins), ["voicevox"]);
+        assert_eq!(
+            unmet(&allowed),
+            [(
+                "sharevox",
+                "voicevox",
+                &DependencyState::Version("0.11.0".to_owned())
+            )]
+        );
+        assert_eq!(
+            allowed.unmet[0].error(None).to_string(),
+            format!(
+                "{} was skipped: it needs voicevox ^0.12.0, and voicevox 0.11.0 is the one that runs",
+                root.path().join("sharevox").display()
+            )
+        );
+    }
+
+    #[test]
+    fn a_waiting_dependency_stops_the_dependent() {
+        let (bundled, user) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        plugin_needing(
+            bundled.path(),
+            "sharevox",
+            "0.12.0",
+            &[("voicevox", "^0.12.0")],
+        );
+        plugin_needing(user.path(), "voicevox", "0.12.0", &[]);
+        let roots = [
+            (bundled.path(), PluginSource::Bundled),
+            (user.path(), PluginSource::User),
+        ];
+        let allowed = allowed_in(&roots, &UserSettings::default());
+        assert!(allowed.plugins.plugins.is_empty());
+        assert_eq!(ids(&allowed.plugins.waiting), ["voicevox"]);
+        assert_eq!(
+            unmet(&allowed),
+            [("sharevox", "voicevox", &DependencyState::Waiting)]
+        );
+        assert_eq!(
+            allowed.unmet[0].error(None).to_string(),
+            format!(
+                "{} was skipped: it needs voicevox ^0.12.0, and voicevox waits for your approval",
+                bundled.path().join("sharevox").display()
+            )
+        );
+    }
+
+    #[test]
+    fn a_chain_stops_together() {
+        let root = tempfile::tempdir().unwrap();
+        plugin_needing(root.path(), "a", "1.0.0", &[("b", "^1")]);
+        plugin_needing(root.path(), "b", "1.0.0", &[("c", "^1")]);
+        plugin_needing(root.path(), "other", "1.0.0", &[]);
+        let allowed = allowed_in(
+            &[(root.path(), PluginSource::Bundled)],
+            &UserSettings::default(),
+        );
+        assert_eq!(ids(&allowed.plugins.plugins), ["other"]);
+        let mut stopped = unmet(&allowed);
+        stopped.sort_by_key(|&(id, ..)| id);
+        assert_eq!(
+            stopped,
+            [
+                ("a", "b", &DependencyState::Missing),
+                ("b", "c", &DependencyState::Missing)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_turned_off_dependency_counts_as_missing() {
+        let root = tempfile::tempdir().unwrap();
+        plugin_needing(
+            root.path(),
+            "sharevox",
+            "0.12.0",
+            &[("voicevox", "^0.12.0")],
+        );
+        plugin_needing(root.path(), "voicevox", "0.12.0", &[]);
+        let mut settings = UserSettings::default();
+        settings.set_enabled("voicevox", &root.path().join("voicevox"), false);
+        let allowed = allowed_in(&[(root.path(), PluginSource::Bundled)], &settings);
+        assert!(allowed.plugins.plugins.is_empty());
+        assert_eq!(ids(&allowed.disabled), ["voicevox"]);
+        assert_eq!(
+            unmet(&allowed),
+            [("sharevox", "voicevox", &DependencyState::Missing)]
         );
     }
 

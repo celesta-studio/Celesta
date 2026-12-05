@@ -28,7 +28,8 @@ pub use advisories::{
     load_cached_advisories,
 };
 pub use approval::{
-    Allowed, PendingPlugin, fingerprint, from_the_internet, zone_is_internet, zone_text,
+    Allowed, DependencyState, PendingPlugin, UnmetDependency, fingerprint, from_the_internet,
+    zone_is_internet, zone_text,
 };
 pub use child::{DeadlineFrom, HELLO_TIMEOUT, PluginChild, RequestError};
 pub use console::without_console_window;

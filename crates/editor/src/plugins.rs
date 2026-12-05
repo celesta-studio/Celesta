@@ -253,6 +253,12 @@ impl FoundPlugins {
         skipped.extend(errors.iter().map(ToString::to_string));
         let allowed = found.allowed_by(settings);
         skipped.extend(allowed.unreadable);
+        skipped.extend(
+            allowed
+                .unmet
+                .iter()
+                .map(|unmet| unmet.error(lock.as_ref()).to_string()),
+        );
         Self {
             installed: allowed.plugins,
             pending: allowed.pending,
