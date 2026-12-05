@@ -13,9 +13,11 @@ celesta-media.workspace = true
 celesta-plugin-host.workspace = true
 color_quant = "1.1.0"
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
-image = { version = "0.25.8", default-features = false, features = ["jpeg"] }
-png = "0.18.1"
+image = { version = "0.25.8", default-features = false, features = ["jpeg", "png"] }
 webp = { version = "0.3.1", default-features = false }
 
 [dev-dependencies]
+# Tests check the PNG encoder's bytes against the `png` crate's own, and
+# decode them.
+png = "0.18.1"
 tempfile = "3.23.0"

@@ -11,6 +11,7 @@ use celesta_media::{
     VideoEncoderOpened, VideoEncoderRequest,
 };
 use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder};
 use std::collections::BTreeMap;
 
@@ -142,10 +143,12 @@ pub(crate) fn settings(encoder: &str) -> Vec<SettingField> {
 /// How a session writes its frames.
 #[derive(Clone, Copy, Debug)]
 enum Format {
-    /// `None` keeps the `png` crate's default (`Balanced`) without calling
-    /// `set_compression`, as the still export always wrote.
+    /// `compression` and `filter` are together what the `png` crate's named
+    /// `Compression` of the same level sets, so each level's files are the
+    /// bytes that crate writes for it (see [`png_level`]).
     Png {
-        compression: Option<png::Compression>,
+        compression: CompressionType,
+        filter: FilterType,
         sixteen: bool,
     },
     Jpeg {
@@ -207,6 +210,21 @@ fn needs_rgba8(name: &str, offered: &[PixelFormat]) -> Result<PixelFormat, Media
     }
 }
 
+/// The `image` settings for a PNG `compression` level. `png::Compression`
+/// sets a DEFLATE level and a filter; `PngEncoder` takes the level from
+/// [`CompressionType`] and then sets the filter itself, so the pair has to
+/// name both. `fastest` is `fast`'s DEFLATE with the `Up` filter.
+fn png_level(level: &str) -> (CompressionType, FilterType) {
+    match level {
+        "none" => (CompressionType::Uncompressed, FilterType::NoFilter),
+        "fastest" => (CompressionType::Fast, FilterType::Up),
+        "fast" => (CompressionType::Fast, FilterType::Adaptive),
+        "high" => (CompressionType::Best, FilterType::Adaptive),
+        // `balanced`, the default.
+        _ => (CompressionType::Default, FilterType::Adaptive),
+    }
+}
+
 /// The format, input, and alpha `request` opens, or why it cannot.
 fn open(request: &VideoEncoderRequest<'_>) -> Result<(Format, PixelFormat, bool), MediaError> {
     let component = request.component;
@@ -220,13 +238,7 @@ fn open(request: &VideoEncoderRequest<'_>) -> Result<(Format, PixelFormat, bool)
     let offered = request.offered;
     match component {
         PNG => {
-            let compression = match text(&settings, "compression") {
-                "none" => Some(png::Compression::NoCompression),
-                "fastest" => Some(png::Compression::Fastest),
-                "fast" => Some(png::Compression::Fast),
-                "high" => Some(png::Compression::High),
-                _ => None,
-            };
+            let (compression, filter) = png_level(text(&settings, "compression"));
             let sixteen = text(&settings, "depth") == "16";
             let input = if sixteen {
                 if !offered.contains(&PixelFormat::Rgba16) {
@@ -241,6 +253,7 @@ fn open(request: &VideoEncoderRequest<'_>) -> Result<(Format, PixelFormat, bool)
             };
             let format = Format::Png {
                 compression,
+                filter,
                 sixteen,
             };
             Ok((format, input, boolean(&settings, "transparent")))
@@ -291,30 +304,25 @@ impl Session {
         match self.format {
             Format::Png {
                 compression,
+                filter,
                 sixteen,
             } => {
-                let mut file = Vec::new();
-                let mut encoder = png::Encoder::new(&mut file, width, height);
-                encoder.set_color(png::ColorType::Rgba);
-                if sixteen {
-                    encoder.set_depth(png::BitDepth::Sixteen);
-                    // PNG stores samples big-endian; rgba16 is little-endian.
-                    for sample in frame.as_chunks_mut::<2>().0 {
-                        sample.swap(0, 1);
+                let color = if sixteen {
+                    // `PngEncoder` takes native-endian samples; rgba16 is
+                    // little-endian.
+                    if cfg!(target_endian = "big") {
+                        for sample in frame.as_chunks_mut::<2>().0 {
+                            sample.swap(0, 1);
+                        }
                     }
+                    ExtendedColorType::Rgba16
                 } else {
-                    encoder.set_depth(png::BitDepth::Eight);
-                }
-                if let Some(compression) = compression {
-                    encoder.set_compression(compression);
-                }
-                let mut writer = encoder
-                    .write_header()
+                    ExtendedColorType::Rgba8
+                };
+                let mut file = Vec::new();
+                PngEncoder::new_with_quality(&mut file, compression, filter)
+                    .write_image(&frame, width, height, color)
                     .map_err(|error| failed("PNG", error))?;
-                writer
-                    .write_image_data(&frame)
-                    .map_err(|error| failed("PNG", error))?;
-                writer.finish().map_err(|error| failed("PNG", error))?;
                 Ok(file)
             }
             Format::Jpeg { quality } => {
@@ -514,6 +522,31 @@ mod tests {
         (opened, packet.bytes.clone())
     }
 
+    /// `frame` (rgba8, or little-endian rgba16) as the `png` crate writes it
+    /// with `compression`, or with its defaults for `None`: the bytes the
+    /// encoder wrote before it moved to `image`.
+    fn png_crate(frame: &[u8], sixteen: bool, compression: Option<png::Compression>) -> Vec<u8> {
+        let mut file = Vec::new();
+        let mut encoder = png::Encoder::new(&mut file, WIDTH, HEIGHT);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut frame = frame.to_vec();
+        if sixteen {
+            encoder.set_depth(png::BitDepth::Sixteen);
+            for sample in frame.as_chunks_mut::<2>().0 {
+                sample.swap(0, 1);
+            }
+        } else {
+            encoder.set_depth(png::BitDepth::Eight);
+        }
+        if let Some(compression) = compression {
+            encoder.set_compression(compression);
+        }
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&frame).unwrap();
+        writer.finish().unwrap();
+        file
+    }
+
     /// A PNG's info and pixels, as the file stores them.
     fn decode_png(bytes: &[u8]) -> (png::OutputInfo, Vec<u8>) {
         let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
@@ -559,14 +592,9 @@ mod tests {
             .encode_video(opened.session, 1_001, frame.clone())
             .unwrap();
 
-        // Today's `stills.rs` (`Encoder::encode`, PNG).
-        let mut today = Vec::new();
-        let mut encoder = png::Encoder::new(&mut today, WIDTH, HEIGHT);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().unwrap();
-        writer.write_image_data(&frame).unwrap();
-        writer.finish().unwrap();
+        // Today's `stills.rs` (`Encoder::encode`, PNG): the `png` crate's
+        // defaults, no `set_compression`.
+        let today = png_crate(&frame, false, None);
 
         assert_eq!(
             first,
@@ -646,8 +674,9 @@ mod tests {
             .iter()
             .flat_map(|value| value.to_le_bytes())
             .collect();
-        let (opened, bytes) = encode("png", &sixteen, &BOTH, frame);
+        let (opened, bytes) = encode("png", &sixteen, &BOTH, frame.clone());
         assert_eq!(opened.input, PixelFormat::Rgba16);
+        assert_eq!(bytes, png_crate(&frame, true, None));
         let (info, pixels) = decode_png(&bytes);
         assert_eq!(info.bit_depth, png::BitDepth::Sixteen);
         assert_eq!(info.color_type, png::ColorType::Rgba);
@@ -671,35 +700,28 @@ mod tests {
         for other in ["fastest", "fast", "balanced"] {
             assert_eq!(decode_png(&level(other)).1, frame, "{other}");
         }
-        // Each level is the `png` crate's of that name; `balanced`, the
-        // default, leaves the crate's default alone.
-        for (level, expected) in [
-            ("none", Some("NoCompression")),
-            ("fastest", Some("Fastest")),
-            ("fast", Some("Fast")),
-            ("balanced", None),
-            ("high", Some("High")),
+        // Each level writes the bytes of the `png` crate's level of that
+        // name; `balanced`, the default, is the crate's default.
+        for (name, compression) in [
+            ("none", png::Compression::NoCompression),
+            ("fastest", png::Compression::Fastest),
+            ("fast", png::Compression::Fast),
+            ("balanced", png::Compression::Balanced),
+            ("high", png::Compression::High),
         ] {
-            let settings = settings(&[("compression", text(level))]);
-            let request = VideoEncoderRequest {
-                component: "png",
-                settings: &settings,
-                width: WIDTH,
-                height: HEIGHT,
-                frame_rate: Rational::new(30_000, 1_001),
-                timescale: 30_000,
-                offered: &BOTH,
-                color: &Color::bt709_limited(),
-            };
-            let Ok((Format::Png { compression, .. }, _, _)) = open(&request) else {
-                panic!("{level}");
-            };
             assert_eq!(
-                compression.map(|chosen| format!("{chosen:?}")).as_deref(),
-                expected,
-                "{level}"
+                level(name),
+                png_crate(&frame, false, Some(compression)),
+                "{name}"
             );
         }
+        assert_eq!(level("balanced"), png_crate(&frame, false, None));
+        let sixteen_fastest = settings(&[("depth", text("16")), ("compression", text("fastest"))]);
+        let wide: Vec<u8> = frame.iter().flat_map(|&byte| [byte, byte ^ 0x5a]).collect();
+        assert_eq!(
+            encode("png", &sixteen_fastest, &BOTH, wide.clone()).1,
+            png_crate(&wide, true, Some(png::Compression::Fastest))
+        );
         // And on compressible pixels, no compression is the larger file.
         let flat = [10, 20, 30, 255].repeat(64 * 64);
         let flat_level = |level: &str| {
