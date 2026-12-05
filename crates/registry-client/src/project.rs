@@ -1,21 +1,22 @@
 //! The project and global operations the `celesta` command and the desktop
 //! app call: resolving a project's dependencies into `celesta.lock` and
 //! installing them, installing what a lock names without changing it, and
-//! installing a plugin for the user alone. An id that a plugin in the
+//! installing or uninstalling a plugin for the user alone, with what it
+//! needs. An id that a plugin in the
 //! project's own folders (`plugins.paths`) takes is locked from there,
 //! without the registry.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path};
 
 use celesta_plugin_host::{
-    LocalPlugin, LockError, LockProblem, LockedArtifact, Lockfile, MANIFEST, PluginEntry,
+    LocalPlugin, LockError, LockProblem, LockedArtifact, Lockfile, MANIFEST, Manifest, PluginEntry,
     PluginRole, PluginSource, ProjectConfigError, RegistryPlugin, Requirer, SearchPath,
     SettingsError, UserSettings, check_lock, discover_in, is_build, listed_project_plugin_paths,
     project_dependencies,
 };
-use celesta_registry_format::{AdvisoryList, Artifact, Hash, Index, Target};
+use celesta_registry_format::{AdvisoryList, Artifact, Hash, Index, Target, is_plugin_id};
 use semver::{Version, VersionReq};
 use time::OffsetDateTime;
 
@@ -81,9 +82,21 @@ pub struct InstallOutcome {
 pub struct GlobalOutcome {
     /// The entry recorded in `registryPlugins`.
     pub plugin: RegistryPlugin,
-    /// What resolution said about the version chosen, such as a
+    /// The entries recorded for what it needs, installed for it or kept,
+    /// in id order.
+    pub dependencies: Vec<RegistryPlugin>,
+    /// What resolution said about the versions chosen, such as a
     /// deprecation.
     pub warnings: Vec<ResolveWarning>,
+}
+
+/// What [`uninstall_global`] removed.
+#[derive(Debug)]
+pub struct UninstallOutcome {
+    /// The ids whose `registryPlugins` entries were removed: the one asked
+    /// for, then those installed only for it, in the order removed. Empty
+    /// when it was not installed.
+    pub removed: Vec<String>,
 }
 
 /// Why a project's plugins, or a global one, could not be locked or
@@ -127,6 +140,17 @@ pub enum ProjectError {
         id: String,
         /// What the project's folders hold of it.
         local: String,
+    },
+    /// A global plugin whose installed manifest needs `id`.
+    #[error(
+        "{id} is needed by {}; uninstall {} first",
+        .dependents.join(", "),
+        .dependents.first().map_or("", String::as_str)
+    )]
+    NeededBy {
+        id: String,
+        /// The ids of the global plugins that need it, in settings order.
+        dependents: Vec<String>,
     },
 }
 
@@ -605,69 +629,198 @@ fn record_error(env: &Environment, root: &Path) -> Option<String> {
         .map(|error| format!("could not record {} as a project: {error}", root.display()))
 }
 
-/// Resolves `id` against `requirement` for the host alone, installs it,
-/// and records it in `settings_path`'s `registryPlugins`, replacing that
-/// id's entry, with what resolution warned about. The version chosen must have a build for the host or
-/// `any`, a media plugin's too.
+/// Resolves `id` against `requirement` for the host alone, with what it
+/// needs, installs each chosen version the store does not hold, and
+/// records them in `settings_path`'s `registryPlugins`. Each chosen
+/// version must have a build for the host or `any`, a media plugin's too.
+/// A global plugin already installed at a version that meets every
+/// requirement is kept.
+///
+/// `id`'s entry is replaced and its `for` emptied, as the user asked for
+/// it. An entry of a dependency with an empty `for` (one the user asked
+/// for) keeps it; any other gains `id` in its `for`. Each entry keeps the
+/// keys this build does not know.
 pub fn install_global(
     env: &Environment,
     settings_path: &Path,
     id: &str,
     requirement: &VersionReq,
 ) -> Result<GlobalOutcome, ProjectError> {
+    let mut settings = UserSettings::load(settings_path)?;
     let mut index = env.registry.index(id, env.now)?;
     // Resolution lets a project pin a media plugin without a build for
     // every target; installed for this host alone, it needs one here.
     index.kind.roles.retain(|role| role != "media");
     let advisories = env.registry.cached_advisories()?;
     let dependencies = BTreeMap::from([(id.to_owned(), requirement.clone())]);
-    let indexes = BTreeMap::from([(id.to_owned(), index)]);
-    let resolution = resolve(&ResolveInput {
-        dependencies: &dependencies,
-        indexes: &indexes,
-        advisories: advisories.as_ref(),
-        celesta: env.celesta,
-        targets: std::slice::from_ref(env.host),
-        host: env.host,
-        registry: env.registry.base(),
-        previous: None,
-        update: &Update::All,
-        local: &BTreeMap::new(),
-        absent: &BTreeSet::new(),
-        prefer: &BTreeMap::new(),
-    })?;
-    let version = resolution.lock.plugins[id].version.clone();
-    let (target, artifact) = locked_artifact(&resolution.lock, id, env.host)
-        .map(|(target, artifact)| (target.clone(), *artifact))
-        .ok_or_else(|| ResolveError::NoVersion {
-            id: id.to_owned(),
-            requirement: requirement.clone(),
-            reason: format!("no build for {}", env.host.as_str()),
-        })?;
-    install_as_locked(
+    // The asked-for plugin takes the newest version it may.
+    let prefer: BTreeMap<String, Version> = settings
+        .registry_plugins
+        .iter()
+        .filter(|installed| installed.id != id)
+        .map(|installed| (installed.id.clone(), installed.version.clone()))
+        .collect();
+    let (resolution, indexes) = resolve_fetching(
         env,
-        &indexes[id],
-        advisories.as_ref(),
-        id,
-        &version,
-        (&target, &artifact),
+        ResolveInput {
+            dependencies: &dependencies,
+            indexes: &BTreeMap::from([(id.to_owned(), index)]),
+            advisories: advisories.as_ref(),
+            celesta: env.celesta,
+            targets: std::slice::from_ref(env.host),
+            host: env.host,
+            registry: env.registry.base(),
+            previous: None,
+            update: &Update::All,
+            local: &BTreeMap::new(),
+            absent: &BTreeSet::new(),
+            prefer: &prefer,
+        },
     )?;
 
-    let installed = RegistryPlugin {
-        needed_for: Default::default(),
-        other: Default::default(),
-        id: id.to_owned(),
-        version,
-        tree_hash: artifact.tree_hash,
-    };
-    let mut settings = UserSettings::load(settings_path)?;
-    settings.registry_plugins.retain(|plugin| plugin.id != id);
-    settings.registry_plugins.push(installed.clone());
-    settings.save(settings_path)?;
-    Ok(GlobalOutcome {
-        plugin: installed,
+    // Every build is found before anything is installed.
+    let requirements = resolution.lock.requirements(&dependencies);
+    let mut chosen = Vec::new();
+    for (plugin, locked) in &resolution.lock.plugins {
+        let (target, artifact) =
+            locked_artifact(&resolution.lock, plugin, env.host).ok_or_else(|| {
+                ResolveError::NoVersion {
+                    id: plugin.clone(),
+                    requirement: requirements
+                        .get(plugin)
+                        .and_then(|on| on.first())
+                        .map_or(VersionReq::STAR, |(_, requirement)| requirement.clone()),
+                    reason: format!("no build for {}", env.host.as_str()),
+                }
+            })?;
+        chosen.push((plugin, &locked.version, target, artifact));
+    }
+    for &(plugin, version, target, artifact) in &chosen {
+        if !env.store.contains(plugin, version, &artifact.tree_hash) {
+            // Resolution read the index of every version it chose.
+            install_as_locked(
+                env,
+                &indexes[plugin],
+                advisories.as_ref(),
+                plugin,
+                version,
+                (target, artifact),
+            )?;
+        }
+    }
+
+    let mut plugin = None;
+    let mut needed = Vec::new();
+    for (chosen_id, version, _, artifact) in chosen {
+        let existing = settings
+            .registry_plugins
+            .iter()
+            .position(|installed| installed.id == *chosen_id);
+        let at = existing.unwrap_or_else(|| {
+            settings.registry_plugins.push(RegistryPlugin {
+                needed_for: Vec::new(),
+                other: Default::default(),
+                id: chosen_id.clone(),
+                version: version.clone(),
+                tree_hash: artifact.tree_hash,
+            });
+            settings.registry_plugins.len() - 1
+        });
+        let entry = &mut settings.registry_plugins[at];
+        entry.version = version.clone();
+        entry.tree_hash = artifact.tree_hash;
+        if chosen_id == id {
+            entry.needed_for.clear();
+            plugin = Some(entry.clone());
+            continue;
+        }
+        // One the user asked for stays theirs.
+        if (existing.is_none() || !entry.needed_for.is_empty())
+            && !entry.needed_for.iter().any(|by| by == id)
+        {
+            entry.needed_for.push(id.to_owned());
+        }
+        needed.push(entry.clone());
+    }
+    let outcome = GlobalOutcome {
+        plugin: plugin.expect("resolution locks the plugin asked for"),
+        dependencies: needed,
         warnings: resolution.warnings,
-    })
+    };
+    settings.save(settings_path)?;
+    Ok(outcome)
+}
+
+/// Drops `id`'s entry from `settings_path`'s `registryPlugins` and takes
+/// `id` out of every other entry's `for`; an entry whose `for` empties so
+/// goes too, in the same way. One whose `for` was empty already, which the
+/// user asked for, stays. The store keeps their files until
+/// `celesta plugin gc`.
+///
+/// Refused when the manifest in `store` of another global plugin needs
+/// `id`, whether that plugin was asked for or installed for another: an
+/// older Celesta wrote no `for`. A manifest missing or unreadable there
+/// needs nothing.
+pub fn uninstall_global(
+    store: &Store,
+    settings_path: &Path,
+    id: &str,
+) -> Result<UninstallOutcome, ProjectError> {
+    let mut settings = UserSettings::load(settings_path)?;
+    if !settings
+        .registry_plugins
+        .iter()
+        .any(|installed| installed.id == id)
+    {
+        return Ok(UninstallOutcome {
+            removed: Vec::new(),
+        });
+    }
+    let dependents: Vec<String> = settings
+        .registry_plugins
+        .iter()
+        .filter(|installed| installed.id != id && needs(store, installed, id))
+        .map(|installed| installed.id.clone())
+        .collect();
+    if !dependents.is_empty() {
+        return Err(ProjectError::NeededBy {
+            id: id.to_owned(),
+            dependents,
+        });
+    }
+
+    let mut removed = Vec::new();
+    let mut queue = VecDeque::from([id.to_owned()]);
+    while let Some(next) = queue.pop_front() {
+        settings
+            .registry_plugins
+            .retain(|installed| installed.id != next);
+        for installed in &mut settings.registry_plugins {
+            let needed = !installed.needed_for.is_empty();
+            installed.needed_for.retain(|by| *by != next);
+            if needed && installed.needed_for.is_empty() {
+                queue.push_back(installed.id.clone());
+            }
+        }
+        removed.push(next);
+    }
+    settings.save(settings_path)?;
+    Ok(UninstallOutcome { removed })
+}
+
+/// Whether `installed`'s manifest in `store` depends on `id`; one missing
+/// or unreadable there needs nothing.
+fn needs(store: &Store, installed: &RegistryPlugin, id: &str) -> bool {
+    // An id that is not one path part could name a folder outside the
+    // store.
+    if !is_plugin_id(&installed.id) {
+        return false;
+    }
+    let path = store.path(&installed.id, &installed.version).join(MANIFEST);
+    std::fs::read(path)
+        .ok()
+        .and_then(|text| serde_json::from_slice::<Manifest>(&text).ok())
+        .is_some_and(|manifest| manifest.dependencies.contains_key(id))
 }
 
 /// Whether `store` or a bundled copy already holds the build of `version`

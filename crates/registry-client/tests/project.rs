@@ -963,3 +963,287 @@ fn a_rebuilt_local_plugin_with_new_dependencies_needs_the_lock_written_again() {
     assert!(lock.local["flag"].dependencies.contains_key(ID));
     assert!(local_lock_is_current(root.path(), &lock, &dependencies).unwrap());
 }
+
+/// Installs and uninstalls for the user alone, which follow dependencies.
+mod global {
+    use super::*;
+    use celesta_registry_client::uninstall_global;
+
+    const ANY_HASH: &str =
+        "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+    fn any_version() -> VersionReq {
+        VersionReq::STAR
+    }
+
+    /// Each `registryPlugins` entry as its id, version, and `for`.
+    fn recorded(settings: &Path) -> Vec<(String, String, Vec<String>)> {
+        UserSettings::load(settings)
+            .unwrap()
+            .registry_plugins
+            .into_iter()
+            .map(|plugin| (plugin.id, plugin.version.to_string(), plugin.needed_for))
+            .collect()
+    }
+
+    fn entry(id: &str, version: &str, needed_for: &[&str]) -> (String, String, Vec<String>) {
+        (
+            id.to_owned(),
+            version.to_owned(),
+            needed_for.iter().map(|id| (*id).to_owned()).collect(),
+        )
+    }
+
+    /// Writes `settings` with `plugins` (id, version, `for`) as its
+    /// `registryPlugins`.
+    fn write_settings(settings: &Path, plugins: &[(&str, &str, &[&str])]) {
+        let plugins: Vec<_> = plugins
+            .iter()
+            .map(|(id, version, needed_for)| {
+                let mut plugin = json!({ "id": id, "version": version, "treeHash": ANY_HASH });
+                if !needed_for.is_empty() {
+                    plugin["for"] = json!(needed_for);
+                }
+                plugin
+            })
+            .collect();
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(
+            settings,
+            serde_json::to_vec_pretty(&json!({ "registryPlugins": plugins })).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// A registry with `voicevox` 0.12.0 and `sharevox` 0.12.0 needing it.
+    fn sharevox_registry() -> TestRegistry {
+        let registry = TestRegistry::new();
+        registry.publish("voicevox", "0.12.0", &RELEASE);
+        publish_needing(
+            &registry,
+            "sharevox",
+            "0.12.0",
+            json!({ "voicevox": "^0.12.0" }),
+        );
+        registry
+    }
+
+    #[test]
+    fn a_global_install_installs_its_dependencies() {
+        let registry = sharevox_registry();
+        let machine = Machine::new(&registry);
+        let settings = machine.home.path().join("settings.json");
+
+        let outcome =
+            install_global(&machine.env(), &settings, "sharevox", &any_version()).unwrap();
+
+        assert_eq!(outcome.plugin.id, "sharevox");
+        assert!(outcome.plugin.needed_for.is_empty());
+        let dependencies: Vec<_> = outcome
+            .dependencies
+            .iter()
+            .map(|plugin| (plugin.id.as_str(), plugin.needed_for.clone()))
+            .collect();
+        assert_eq!(dependencies, [("voicevox", vec!["sharevox".to_owned()])]);
+        assert_eq!(
+            recorded(&settings),
+            [
+                entry("sharevox", "0.12.0", &[]),
+                entry("voicevox", "0.12.0", &["sharevox"]),
+            ]
+        );
+        assert!(machine.installed("sharevox", "0.12.0").is_some());
+        assert!(machine.installed("voicevox", "0.12.0").is_some());
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+        assert_eq!(saved["registryPlugins"][1]["for"], json!(["sharevox"]));
+    }
+
+    #[test]
+    fn an_installed_global_dependency_that_fits_is_kept() {
+        let registry = sharevox_registry();
+        let machine = Machine::new(&registry);
+        let settings = machine.home.path().join("settings.json");
+        install_global(&machine.env(), &settings, "voicevox", &any_version()).unwrap();
+        registry.publish("voicevox", "0.12.1", &RELEASE);
+
+        let outcome =
+            install_global(&machine.env(), &settings, "sharevox", &any_version()).unwrap();
+
+        // Kept at the version installed, and still the user's own choice.
+        let kept: Vec<_> = outcome
+            .dependencies
+            .iter()
+            .map(|plugin| (plugin.id.as_str(), plugin.version.to_string()))
+            .collect();
+        assert_eq!(kept, [("voicevox", "0.12.0".to_owned())]);
+        assert_eq!(
+            recorded(&settings),
+            [
+                entry("voicevox", "0.12.0", &[]),
+                entry("sharevox", "0.12.0", &[]),
+            ]
+        );
+        assert!(machine.installed("voicevox", "0.12.1").is_none());
+    }
+
+    #[test]
+    fn installing_a_dependency_by_name_clears_for() {
+        let registry = sharevox_registry();
+        let machine = Machine::new(&registry);
+        let settings = machine.home.path().join("settings.json");
+        install_global(&machine.env(), &settings, "sharevox", &any_version()).unwrap();
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+        saved["registryPlugins"][1]["note"] = json!("kept");
+        fs::write(&settings, serde_json::to_vec_pretty(&saved).unwrap()).unwrap();
+
+        let outcome =
+            install_global(&machine.env(), &settings, "voicevox", &any_version()).unwrap();
+
+        assert!(outcome.plugin.needed_for.is_empty());
+        assert!(outcome.dependencies.is_empty());
+        assert_eq!(
+            recorded(&settings),
+            [
+                entry("sharevox", "0.12.0", &[]),
+                entry("voicevox", "0.12.0", &[]),
+            ]
+        );
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+        assert_eq!(saved["registryPlugins"][1]["note"], json!("kept"));
+        assert!(saved["registryPlugins"][1].get("for").is_none());
+    }
+
+    #[test]
+    fn uninstalling_a_needed_plugin_is_refused() {
+        let registry = TestRegistry::new();
+        let machine = Machine::offline(&registry);
+        let settings = machine.home.path().join("settings.json");
+        // An older Celesta wrote no `for`; the manifests in the store say
+        // what needs what. One entry has no manifest there at all.
+        write_settings(
+            &settings,
+            &[
+                ("voicevox", "0.12.0", &[]),
+                ("sharevox", "0.12.0", &[]),
+                ("acme.gone", "1.0.0", &[]),
+                ("acme.x", "1.0.0", &[]),
+            ],
+        );
+        let store = |id, version| machine.store.path(id, &v(version));
+        write_plugin(
+            &store("voicevox", "0.12.0"),
+            "voicevox",
+            "0.12.0",
+            json!({}),
+        );
+        write_plugin(
+            &store("sharevox", "0.12.0"),
+            "sharevox",
+            "0.12.0",
+            json!({ "voicevox": "^0.12.0" }),
+        );
+        write_plugin(
+            &store("acme.x", "1.0.0"),
+            "acme.x",
+            "1.0.0",
+            json!({ "voicevox": "0.12" }),
+        );
+        let before = fs::read(&settings).unwrap();
+
+        let error = uninstall_global(&machine.store, &settings, "voicevox").unwrap_err();
+
+        assert!(matches!(error, ProjectError::NeededBy { .. }), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "voicevox is needed by sharevox, acme.x; uninstall sharevox first"
+        );
+        assert_eq!(fs::read(&settings).unwrap(), before);
+
+        // What nothing needs goes, though its manifest is missing.
+        let outcome = uninstall_global(&machine.store, &settings, "acme.gone").unwrap();
+        assert_eq!(outcome.removed, ["acme.gone"]);
+    }
+
+    #[test]
+    fn uninstalling_a_dependent_removes_what_only_it_needed() {
+        let registry = TestRegistry::new();
+        let machine = Machine::offline(&registry);
+        let settings = machine.home.path().join("settings.json");
+        write_settings(
+            &settings,
+            &[
+                ("sharevox", "0.12.0", &[]),
+                ("voicevox", "0.12.0", &["sharevox"]),
+                ("acme.core", "1.0.0", &["sharevox"]),
+                ("acme.shared", "1.0.0", &["sharevox", "acme.tool"]),
+                ("acme.tool", "1.0.0", &[]),
+            ],
+        );
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+        saved["registryPlugins"][3]["note"] = json!("kept");
+        fs::write(&settings, serde_json::to_vec_pretty(&saved).unwrap()).unwrap();
+        let store = |id, version| machine.store.path(id, &v(version));
+        write_plugin(
+            &store("sharevox", "0.12.0"),
+            "sharevox",
+            "0.12.0",
+            json!({ "voicevox": "^0.12.0", "acme.shared": "1" }),
+        );
+        write_plugin(
+            &store("voicevox", "0.12.0"),
+            "voicevox",
+            "0.12.0",
+            json!({ "acme.core": "1" }),
+        );
+        write_plugin(
+            &store("acme.tool", "1.0.0"),
+            "acme.tool",
+            "1.0.0",
+            json!({ "acme.shared": "1" }),
+        );
+
+        let outcome = uninstall_global(&machine.store, &settings, "sharevox").unwrap();
+
+        assert_eq!(outcome.removed, ["sharevox", "voicevox", "acme.core"]);
+        assert_eq!(
+            recorded(&settings),
+            [
+                entry("acme.shared", "1.0.0", &["acme.tool"]),
+                entry("acme.tool", "1.0.0", &[]),
+            ]
+        );
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+        assert_eq!(saved["registryPlugins"][0]["note"], json!("kept"));
+        // The store keeps the files until `celesta plugin gc`.
+        assert!(store("voicevox", "0.12.0").exists());
+    }
+
+    #[test]
+    fn uninstalling_a_dependent_keeps_a_dependency_asked_for_by_name() {
+        let registry = sharevox_registry();
+        let machine = Machine::new(&registry);
+        let settings = machine.home.path().join("settings.json");
+        install_global(&machine.env(), &settings, "voicevox", &any_version()).unwrap();
+        install_global(&machine.env(), &settings, "sharevox", &any_version()).unwrap();
+
+        let outcome = uninstall_global(&machine.store, &settings, "sharevox").unwrap();
+
+        assert_eq!(outcome.removed, ["sharevox"]);
+        assert_eq!(recorded(&settings), [entry("voicevox", "0.12.0", &[])]);
+    }
+
+    #[test]
+    fn uninstalling_what_is_not_installed_changes_nothing() {
+        let registry = TestRegistry::new();
+        let machine = Machine::offline(&registry);
+        let settings = machine.home.path().join("settings.json");
+        let outcome = uninstall_global(&machine.store, &settings, "voicevox").unwrap();
+        assert!(outcome.removed.is_empty());
+        assert!(!settings.exists());
+    }
+}

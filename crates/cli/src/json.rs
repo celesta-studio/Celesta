@@ -136,6 +136,7 @@ impl Error {
             ProjectError::Blocked { .. } => "plugin_blocked",
             ProjectError::LockMismatch { .. } => "lock_hash_mismatch",
             ProjectError::Settings(_) => "settings",
+            ProjectError::NeededBy { .. } => "plugin_needed",
         };
         let mut result = Self::new(code, &error);
         let (id, version, status, advisory_id) = match error {
