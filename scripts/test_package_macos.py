@@ -4,6 +4,7 @@ import importlib.util
 import json
 import plistlib
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -264,6 +265,30 @@ class MacPackageValidationTests(unittest.TestCase):
             outputs(both, ["AppIcon.icns"])
             with self.assertRaisesRegex(RuntimeError, "Assets.car"):
                 packaging.install_app_icon(compiled, partial, "AppIcon", resources, (11, 0))
+
+
+    def test_the_dmg_icons_sit_where_the_background_draws_them(self):
+        macos = packaging.ROOT / "packaging/macos"
+        settings = {"defines": {"app": "/stage/Celesta.app", "background": "background.png"}}
+        exec((macos / "dmg-settings.py").read_text(), settings)
+        artwork = (macos / "artwork.swift").read_text()
+
+        def constant(name):
+            return float(re.search(rf"^let {name}: CGFloat = ([\d.]+)$", artwork, re.M)[1])
+
+        def window(dimension):
+            return float(re.search(rf"^let windowSize = NSSize\(.*{dimension}: ([\d.]+)", artwork, re.M)[1])
+
+        y = constant("iconCenterY")
+        self.assertEqual(settings["icon_locations"], {"Celesta.app": (constant("appCenterX"), y),
+                                                      "Applications": (constant("applicationsCenterX"), y)})
+        self.assertEqual(settings["files"], ["/stage/Celesta.app"])
+        # Without an .icns the volume keeps the default icon.
+        self.assertIsNone(settings["icon"])
+        (width, height) = settings["window_rect"][1]
+        self.assertEqual(width, window("width"))
+        # The frame includes the title bar; the background must cover the rest.
+        self.assertGreaterEqual(window("height"), height)
 
 
 if __name__ == "__main__":
