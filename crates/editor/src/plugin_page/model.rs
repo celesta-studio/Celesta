@@ -723,6 +723,7 @@ mod tests {
 
     fn locked(v: &str, targets: &[Target]) -> LockedPlugin {
         LockedPlugin {
+            dependencies: Default::default(),
             celesta: VersionReq::STAR,
             registry: "https://registry.celesta.studio".into(),
             targets: targets
@@ -763,6 +764,8 @@ mod tests {
 
     fn installed(id: &str, v: &str) -> RegistryPlugin {
         RegistryPlugin {
+            needed_for: Default::default(),
+            other: Default::default(),
             id: id.into(),
             version: version(v),
             tree_hash: Hash([3; 32]),
@@ -772,6 +775,7 @@ mod tests {
     fn bundled(id: &str, v: &str) -> PluginEntry {
         PluginEntry {
             manifest: Manifest {
+                dependencies: Default::default(),
                 id: id.into(),
                 name: None,
                 version: v.into(),

@@ -155,6 +155,7 @@ pub fn local_dependencies(
         local.insert(
             id.clone(),
             LocalPlugin {
+                dependencies: Default::default(),
                 path,
                 version,
                 other: Default::default(),
@@ -513,6 +514,8 @@ pub fn install_global(
     )?;
 
     let installed = RegistryPlugin {
+        needed_for: Default::default(),
+        other: Default::default(),
         id: id.to_owned(),
         version,
         tree_hash: artifact.tree_hash,

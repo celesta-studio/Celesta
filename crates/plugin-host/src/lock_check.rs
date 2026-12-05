@@ -73,15 +73,20 @@ pub fn check_lock(
             ids: unloadable,
         });
     }
-    let stale = project.dependencies.iter().filter(|(id, requirement)| {
-        lock.version(id)
-            .is_none_or(|locked| !requirement.matches(locked))
+    // The project's dependencies and, through the locked entries, theirs.
+    let required = lock.requirements(&project.dependencies);
+    let stale = required.iter().filter(|(id, requirements)| {
+        lock.version(id).is_none_or(|locked| {
+            requirements
+                .iter()
+                .any(|(_, requirement)| !requirement.matches(locked))
+        })
     });
     let orphans = lock
         .plugins
         .keys()
         .chain(lock.local.keys())
-        .filter(|id| !project.dependencies.contains_key(*id));
+        .filter(|id| !required.contains_key(*id));
     let mut ids: Vec<String> = stale.map(|(id, _)| id).chain(orphans).cloned().collect();
     ids.sort();
     ids.dedup();
@@ -112,6 +117,7 @@ mod tests {
                 .map(|&(id, locked, range)| {
                     let locked = LockedPlugin {
                         celesta: range.parse().unwrap(),
+                        dependencies: Default::default(),
                         registry: "https://registry.celesta.studio".to_owned(),
                         targets: Default::default(),
                         version: version(locked),
@@ -132,6 +138,7 @@ mod tests {
             lock.local.insert(
                 id.to_owned(),
                 LocalPlugin {
+                    dependencies: Default::default(),
                     path: format!("plugins/{id}"),
                     version: version(locked),
                     other: Map::new(),
@@ -247,6 +254,55 @@ mod tests {
             check_lock(Some(&lock), &project(&[("flag", "0.2")]), &version("0.9.0")),
             Err(LockProblem::OutOfDate {
                 ids: vec!["flag".to_owned(), "old".to_owned()]
+            })
+        );
+    }
+
+    /// `lock` with `id` needing each `(dependency, requirement)`.
+    fn needing(mut lock: Lockfile, id: &str, dependencies: &[(&str, &str)]) -> Lockfile {
+        lock.plugins.get_mut(id).unwrap().dependencies = dependencies
+            .iter()
+            .map(|&(dependency, requirement)| (dependency.to_owned(), requirement.parse().unwrap()))
+            .collect();
+        lock
+    }
+
+    #[test]
+    fn a_transitive_entry_is_not_an_orphan() {
+        let lock = needing(
+            lock("0.9.0", &[("a", "1.0.0", "*"), ("b", "0.12.1", "*")]),
+            "a",
+            &[("b", "^0.12")],
+        );
+        assert_eq!(
+            check_lock(Some(&lock), &project(&[("a", "1")]), &version("0.9.0")),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_transitive_entry_outside_its_requirement_is_out_of_date() {
+        let lock = needing(
+            lock("0.9.0", &[("a", "1.0.0", "*"), ("b", "0.13.0", "*")]),
+            "a",
+            &[("b", "^0.12")],
+        );
+        assert_eq!(
+            check_lock(Some(&lock), &project(&[("a", "1")]), &version("0.9.0")),
+            Err(LockProblem::OutOfDate {
+                ids: vec!["b".to_owned()]
+            })
+        );
+    }
+
+    #[test]
+    fn an_unneeded_transitive_entry_is_an_orphan() {
+        // `a` no longer needs `b`, so the lock still pinning it is stale.
+        let lock = lock("0.9.0", &[("a", "1.0.0", "*"), ("b", "0.12.1", "*")]);
+        assert_eq!(
+            check_lock(Some(&lock), &project(&[("a", "1")]), &version("0.9.0")),
+            Err(LockProblem::OutOfDate {
+                ids: vec!["b".to_owned()]
             })
         );
     }

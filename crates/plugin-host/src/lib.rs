@@ -39,7 +39,8 @@ pub use locations::{
     search_paths, unsafe_reason, user_plugin_dir,
 };
 pub use lock::{
-    LOCK_FILE, LOCK_FORMAT, LocalPlugin, LockError, LockedArtifact, LockedPlugin, Lockfile,
+    LOCK_FILE, LOCK_FORMAT, LOCK_FORMAT_DEPENDENCIES, LocalPlugin, LockError, LockedArtifact,
+    LockedPlugin, Lockfile, Requirer,
 };
 pub use lock_check::{LockProblem, check_lock};
 pub use manifest::{

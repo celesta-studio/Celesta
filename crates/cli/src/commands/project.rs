@@ -442,6 +442,7 @@ mod tests {
                 .iter()
                 .map(|(id, version)| {
                     let locked = LockedPlugin {
+                        dependencies: Default::default(),
                         celesta: VersionReq::STAR,
                         registry: "https://registry.test".to_owned(),
                         targets: BTreeMap::new(),
@@ -463,6 +464,7 @@ mod tests {
         next.local.insert(
             "flag".to_owned(),
             celesta_plugin_host::LocalPlugin {
+                dependencies: Default::default(),
                 path: "plugins/flag".to_owned(),
                 version: Version::new(0, 2, 0),
                 other: Default::default(),
@@ -485,6 +487,7 @@ mod tests {
         locked.local.insert(
             "flag".to_owned(),
             celesta_plugin_host::LocalPlugin {
+                dependencies: Default::default(),
                 path: "plugins/flag".to_owned(),
                 version: Version::new(0, 1, 0),
                 other: Default::default(),

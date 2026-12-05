@@ -928,6 +928,7 @@ mod tests {
         let (os, arch) = celesta_plugin_host::platform();
         let media = PluginEntry {
             manifest: celesta_plugin_host::Manifest {
+                dependencies: Default::default(),
                 id: "ffmpeg".into(),
                 name: None,
                 version: "1.0.0".into(),
@@ -1151,6 +1152,7 @@ mod tests {
         let (os, arch) = celesta_plugin_host::platform();
         PluginEntry {
             manifest: celesta_plugin_host::Manifest {
+                dependencies: Default::default(),
                 id: "ffmpeg".into(),
                 name: None,
                 version: "1.0.0".into(),
@@ -1353,6 +1355,7 @@ mod tests {
                 tree_hash: self.tree_hash,
             };
             let locked = celesta_plugin_host::LockedPlugin {
+                dependencies: Default::default(),
                 celesta: celesta_registry_client::testing::celesta_range()
                     .parse()
                     .unwrap(),

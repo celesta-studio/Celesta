@@ -17,8 +17,33 @@ use std::path::{Path, PathBuf};
 /// The lock's file name, in the project's root folder.
 pub const LOCK_FILE: &str = "celesta.lock";
 
-/// The lock format this build reads and writes.
+/// The lock format of a lock without dependencies between plugins, and the
+/// first format this build reads.
 pub const LOCK_FORMAT: u32 = 1;
+
+/// The lock format of a lock where an entry has `dependencies`; this build
+/// reads it and writes it exactly then.
+pub const LOCK_FORMAT_DEPENDENCIES: u32 = 2;
+
+/// Who requires a plugin: the project's `celesta.config.json`, or a locked
+/// plugin's dependencies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Requirer {
+    Project,
+    Plugin {
+        id: String,
+        version: semver::Version,
+    },
+}
+
+impl std::fmt::Display for Requirer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Project => f.write_str("the project"),
+            Self::Plugin { id, version } => write!(f, "{id} {version}"),
+        }
+    }
+}
 
 /// What a project resolved.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -44,6 +69,10 @@ pub struct LockedPlugin {
     /// The Celesta versions the version works with, so a minor upgrade of
     /// Celesta is seen without the registry.
     pub celesta: semver::VersionReq,
+    /// The plugins the version needs, by id, as the registry's index named
+    /// them; absent from the file when there are none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dependencies: BTreeMap<String, semver::VersionReq>,
     /// The registry's base URL, such as `https://registry.celesta.studio`.
     pub registry: String,
     /// Every target the version has.
@@ -60,6 +89,10 @@ pub struct LockedPlugin {
 /// differs from one machine to the next.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LocalPlugin {
+    /// The plugins its manifest named when it was locked, by id; absent
+    /// from the file when there are none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dependencies: BTreeMap<String, semver::VersionReq>,
     /// The plugin's folder, relative to the project root, with `/`
     /// between its parts, such as `plugins/flag`.
     pub path: String,
@@ -143,7 +176,7 @@ impl Lockfile {
                 "format is not a non-negative whole number",
             ))
         })?;
-        if found != u64::from(LOCK_FORMAT) {
+        if found != u64::from(LOCK_FORMAT) && found != u64::from(LOCK_FORMAT_DEPENDENCIES) {
             return Err(LockError::Format {
                 path: path.to_path_buf(),
                 found,
@@ -168,8 +201,18 @@ impl Lockfile {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut lock = self.clone();
         lock.targets.sort();
+        let has_dependencies = lock
+            .plugins
+            .values()
+            .map(|locked| &locked.dependencies)
+            .chain(lock.local.values().map(|local| &local.dependencies))
+            .any(|dependencies| !dependencies.is_empty());
         let written = Written {
-            format: LOCK_FORMAT,
+            format: if has_dependencies {
+                LOCK_FORMAT_DEPENDENCIES
+            } else {
+                LOCK_FORMAT
+            },
             lock: &lock,
         };
         let mut text =
@@ -209,6 +252,84 @@ impl Lockfile {
             .or_else(|| self.local.get(id).map(|local| &local.version))
     }
 
+    /// The dependencies of the locked entry `id`, from the registry or a
+    /// project folder.
+    fn dependencies_of(&self, id: &str) -> Option<&BTreeMap<String, semver::VersionReq>> {
+        self.plugins
+            .get(id)
+            .map(|locked| &locked.dependencies)
+            .or_else(|| self.local.get(id).map(|local| &local.dependencies))
+    }
+
+    /// Every id reached from `project`'s dependencies through the locked
+    /// entries' `dependencies`, each with every requirement on it and who
+    /// made it. An id the lock does not pin is reached but has no
+    /// dependencies of its own to follow.
+    pub fn requirements(
+        &self,
+        project: &BTreeMap<String, semver::VersionReq>,
+    ) -> BTreeMap<String, Vec<(Requirer, semver::VersionReq)>> {
+        let mut reached: BTreeMap<String, Vec<(Requirer, semver::VersionReq)>> = BTreeMap::new();
+        let mut queue: Vec<String> = Vec::new();
+        for (id, requirement) in project {
+            reached
+                .entry(id.clone())
+                .or_default()
+                .push((Requirer::Project, requirement.clone()));
+            queue.push(id.clone());
+        }
+        // Each id is followed once, so a cycle ends.
+        let mut followed = std::collections::BTreeSet::new();
+        while let Some(id) = queue.pop() {
+            if !followed.insert(id.clone()) {
+                continue;
+            }
+            let (Some(version), Some(dependencies)) =
+                (self.version(&id), self.dependencies_of(&id))
+            else {
+                continue;
+            };
+            for (dependency, requirement) in dependencies {
+                reached.entry(dependency.clone()).or_default().push((
+                    Requirer::Plugin {
+                        id: id.clone(),
+                        version: version.clone(),
+                    },
+                    requirement.clone(),
+                ));
+                queue.push(dependency.clone());
+            }
+        }
+        reached
+    }
+
+    /// The ids of the locked entries whose dependencies name `id`, sorted.
+    pub fn needed_by(&self, id: &str) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .plugins
+            .iter()
+            .map(|(key, locked)| (key, &locked.dependencies))
+            .chain(
+                self.local
+                    .iter()
+                    .map(|(key, local)| (key, &local.dependencies)),
+            )
+            .filter(|(_, dependencies)| dependencies.contains_key(id))
+            .map(|(key, _)| key.clone())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    /// Drops the `plugins` and `local` entries that neither `project` nor a
+    /// plugin reached from it needs.
+    pub fn retain_needed(&mut self, project: &BTreeMap<String, semver::VersionReq>) {
+        let needed = self.requirements(project);
+        self.plugins.retain(|id, _| needed.contains_key(id));
+        self.local.retain(|id, _| needed.contains_key(id));
+    }
+
     /// The ids whose locked range leaves `celesta` out, sorted.
     pub fn unloadable(&self, celesta: &semver::Version) -> Vec<String> {
         self.plugins
@@ -239,6 +360,7 @@ mod tests {
 
     fn plugin(version: &str, range: &str, targets: &[(&str, u8)]) -> LockedPlugin {
         LockedPlugin {
+            dependencies: Default::default(),
             celesta: range.parse().unwrap(),
             registry: "https://registry.celesta.studio".to_owned(),
             targets: targets
@@ -364,9 +486,133 @@ mod tests {
 
     #[test]
     fn a_newer_format_fails_naming_it() {
-        let error = Lockfile::parse(br#"{"format": 2, "other": "shape"}"#, &path()).unwrap_err();
-        assert!(matches!(error, LockError::Format { found: 2, .. }));
-        assert!(error.to_string().contains("lock format 2"), "{error}");
+        let error = Lockfile::parse(br#"{"format": 3, "other": "shape"}"#, &path()).unwrap_err();
+        assert!(matches!(error, LockError::Format { found: 3, .. }));
+        assert!(error.to_string().contains("lock format 3"), "{error}");
+    }
+
+    #[test]
+    fn format_3_is_refused() {
+        let text = String::from_utf8(lock(vec![]).to_bytes())
+            .unwrap()
+            .replace("\"format\": 1", "\"format\": 3");
+        assert!(matches!(
+            Lockfile::parse(text.as_bytes(), &path()),
+            Err(LockError::Format { found: 3, .. })
+        ));
+    }
+
+    fn requirement(text: &str) -> semver::VersionReq {
+        text.parse().unwrap()
+    }
+
+    /// `sharevox 0.12.0` needing `voicevox ^0.12`, which is locked at
+    /// 0.12.1.
+    fn dependent_lock() -> Lockfile {
+        let mut sharevox = plugin("0.12.0", "*", &[("any", 1)]);
+        sharevox
+            .dependencies
+            .insert("voicevox".to_owned(), requirement("^0.12.0"));
+        lock(vec![
+            ("sharevox", sharevox),
+            ("voicevox", plugin("0.12.1", "*", &[("any", 2)])),
+        ])
+    }
+
+    #[test]
+    fn a_lock_without_dependencies_keeps_format_1_and_its_bytes() {
+        let text = String::from_utf8(
+            lock(vec![("acme/charts", plugin("1.2.3", "*", &[("any", 1)]))]).to_bytes(),
+        )
+        .unwrap();
+        assert!(text.starts_with("{\n  \"format\": 1,\n"), "{text}");
+        assert!(!text.contains("dependencies"), "{text}");
+    }
+
+    #[test]
+    fn a_lock_with_dependencies_is_format_2() {
+        let locked = dependent_lock();
+        let text = String::from_utf8(locked.to_bytes()).unwrap();
+        assert!(text.starts_with("{\n  \"format\": 2,\n"), "{text}");
+        assert!(
+            text.contains(
+                "\"celesta\": \"*\",\n      \"dependencies\": {\n        \"voicevox\": \"^0.12.0\"\n      },\n      \"registry\""
+            ),
+            "{text}"
+        );
+        assert_eq!(Lockfile::parse(text.as_bytes(), &path()).unwrap(), locked);
+        // A local entry's dependencies count too.
+        let mut with_local = lock(vec![]);
+        let mut flag = local("plugins/flag", "0.1.0");
+        flag.dependencies
+            .insert("voicevox".to_owned(), requirement("^0.12"));
+        with_local.local.insert("flag".to_owned(), flag);
+        let text = String::from_utf8(with_local.to_bytes()).unwrap();
+        assert!(text.starts_with("{\n  \"format\": 2,\n"), "{text}");
+        assert_eq!(
+            Lockfile::parse(text.as_bytes(), &path()).unwrap(),
+            with_local
+        );
+    }
+
+    #[test]
+    fn format_2_is_read() {
+        let text = String::from_utf8(dependent_lock().to_bytes()).unwrap();
+        let parsed = Lockfile::parse(text.as_bytes(), &path()).unwrap();
+        assert_eq!(parsed.plugins["sharevox"].dependencies.len(), 1);
+    }
+
+    #[test]
+    fn requirements_follow_locked_dependencies() {
+        let locked = dependent_lock();
+        let project = BTreeMap::from([("sharevox".to_owned(), requirement("^0.12"))]);
+        let required = locked.requirements(&project);
+        assert_eq!(
+            required.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["sharevox", "voicevox"]
+        );
+        assert_eq!(
+            required["sharevox"],
+            [(Requirer::Project, requirement("^0.12"))]
+        );
+        assert_eq!(
+            required["voicevox"],
+            [(
+                Requirer::Plugin {
+                    id: "sharevox".to_owned(),
+                    version: "0.12.0".parse().unwrap()
+                },
+                requirement("^0.12.0")
+            )]
+        );
+        assert_eq!(Requirer::Project.to_string(), "the project");
+        assert_eq!(required["voicevox"][0].0.to_string(), "sharevox 0.12.0");
+    }
+
+    #[test]
+    fn needed_by_names_dependents() {
+        let locked = dependent_lock();
+        assert_eq!(locked.needed_by("voicevox"), ["sharevox"]);
+        assert!(locked.needed_by("sharevox").is_empty());
+        assert!(locked.needed_by("missing").is_empty());
+    }
+
+    #[test]
+    fn retain_needed_drops_what_nothing_needs() {
+        let mut locked = dependent_lock();
+        locked
+            .plugins
+            .insert("stray".to_owned(), plugin("1.0.0", "*", &[("any", 3)]));
+        locked
+            .local
+            .insert("old".to_owned(), local("plugins/old", "1.0.0"));
+        locked.retain_needed(&BTreeMap::from([(
+            "sharevox".to_owned(),
+            requirement("^0.12"),
+        )]));
+        let ids: Vec<_> = locked.plugins.keys().map(String::as_str).collect();
+        assert_eq!(ids, ["sharevox", "voicevox"]);
+        assert!(locked.local.is_empty());
     }
 
     #[test]
@@ -445,6 +691,7 @@ mod tests {
 
     fn local(path: &str, version: &str) -> LocalPlugin {
         LocalPlugin {
+            dependencies: Default::default(),
             path: path.to_owned(),
             version: version.parse().unwrap(),
             other: Map::new(),

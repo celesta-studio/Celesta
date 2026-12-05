@@ -888,6 +888,7 @@ mod tests {
         let (os, _) = celesta_plugin_host::platform();
         PluginEntry {
             manifest: Manifest {
+                dependencies: Default::default(),
                 id: id.into(),
                 name: None,
                 version: version.into(),
@@ -913,6 +914,7 @@ mod tests {
     /// A locked version with builds for `targets`.
     fn locked(at: &str, targets: &[Target]) -> LockedPlugin {
         LockedPlugin {
+            dependencies: Default::default(),
             celesta: VersionReq::STAR,
             registry: "https://registry.celesta.studio".into(),
             targets: targets
@@ -1128,6 +1130,8 @@ mod tests {
         let found = FoundPlugins {
             installed: running(vec![registry_copy, ffmpeg.clone()]),
             registry_plugins: vec![RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: "avfoundation".into(),
                 version: version("0.10.0-alpha.3"),
                 tree_hash: Hash([3; 32]),
@@ -1352,6 +1356,8 @@ mod tests {
                 from_the_internet: false,
             }],
             registry_plugins: vec![RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: "ffmpeg".into(),
                 version: version("1.0.0"),
                 tree_hash: Hash([3; 32]),
@@ -1382,6 +1388,8 @@ mod tests {
     fn a_registry_copy_without_a_build_here_offers_nothing() {
         let found = FoundPlugins {
             registry_plugins: vec![RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: "acme.codec".into(),
                 version: version("1.0.0"),
                 tree_hash: Hash([3; 32]),

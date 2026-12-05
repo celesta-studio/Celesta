@@ -781,6 +781,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|&(id, version, targets)| {
                     let locked = LockedPlugin {
+                        dependencies: Default::default(),
                         // Not `*`, which matches no pre-release Celesta.
                         celesta: semver::VersionReq::parse(COMPATIBLE).unwrap(),
                         registry: "https://registry.celesta.studio".to_owned(),
@@ -850,6 +851,7 @@ pub(crate) mod tests {
         locked.local.insert(
             "flag".to_owned(),
             crate::LocalPlugin {
+                dependencies: Default::default(),
                 path: "plugins/flag".to_owned(),
                 version: semver::Version::new(0, 1, 0),
                 other: Map::new(),
@@ -885,6 +887,7 @@ pub(crate) mod tests {
         locked.local.insert(
             "flag".to_owned(),
             crate::LocalPlugin {
+                dependencies: Default::default(),
                 path: "../flag".to_owned(),
                 version: semver::Version::new(0, 1, 0),
                 other: Map::new(),
@@ -1196,6 +1199,8 @@ pub(crate) mod tests {
             let version = manifest["version"].as_str().unwrap().parse().unwrap();
             let tree_hash = folders.install(manifest);
             RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id,
                 version,
                 tree_hash,
@@ -1323,6 +1328,8 @@ pub(crate) mod tests {
         ])));
         let settings = UserSettings {
             registry_plugins: vec![RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: "r".into(),
                 version: semver::Version::new(1, 0, 0),
                 tree_hash: Hash([1; 32]),

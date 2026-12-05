@@ -156,6 +156,7 @@ fn locked(version: &str, celesta: &str) -> LockedPlugin {
         tree_hash: celesta_registry_format::Hash([2; 32]),
     };
     LockedPlugin {
+        dependencies: Default::default(),
         celesta: req(celesta),
         registry: REGISTRY.to_owned(),
         targets: BTreeMap::from([(t(MAC), artifact)]),

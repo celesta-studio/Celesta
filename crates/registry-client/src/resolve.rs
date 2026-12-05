@@ -287,6 +287,7 @@ fn choose<'a>(
         });
     }
     let locked = LockedPlugin {
+        dependencies: Default::default(),
         celesta: entry.celesta.clone(),
         registry: input.registry.to_owned(),
         targets: entry
