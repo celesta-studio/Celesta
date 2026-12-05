@@ -109,9 +109,40 @@ pub struct UserSettings {
     /// The plugins the registry client installed for the user.
     #[serde(default)]
     pub registry_plugins: Vec<RegistryPlugin>,
+    /// Whether the editor looks for a newer Celesta (see `celesta-update`).
+    #[serde(default)]
+    pub updates: UpdateSettings,
     /// Keys a newer build wrote, kept as they were.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// `updates` in `settings.json`: whether release packages of the editor
+/// look for a newer Celesta on their own, and whether pre-releases count.
+/// A missing key keeps its default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSettings {
+    /// `false` stops the checks the editor makes on its own; it then sends
+    /// no update request unless the user asks for one.
+    #[serde(default = "default_check")]
+    pub check: bool,
+    /// Offer pre-releases too.
+    #[serde(default)]
+    pub prerelease: bool,
+}
+
+fn default_check() -> bool {
+    true
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            check: default_check(),
+            prerelease: false,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -354,6 +385,45 @@ pub enum Allowance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updates_default_to_checking_releases_only() {
+        let settings: UserSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            settings.updates,
+            UpdateSettings {
+                check: true,
+                prerelease: false
+            }
+        );
+        assert_eq!(UserSettings::default().updates, settings.updates);
+    }
+
+    #[test]
+    fn a_partial_updates_object_keeps_the_other_default() {
+        let settings: UserSettings =
+            serde_json::from_str(r#"{"updates":{"check":false}}"#).unwrap();
+        assert_eq!(
+            settings.updates,
+            UpdateSettings {
+                check: false,
+                prerelease: false
+            }
+        );
+    }
+
+    #[test]
+    fn updates_round_trip_beside_unknown_keys() {
+        let text = r#"{"updates":{"check":false,"prerelease":true},"futureKey":[1]}"#;
+        let settings: UserSettings = serde_json::from_str(text).unwrap();
+        let again = serde_json::to_value(&settings).unwrap();
+        assert_eq!(
+            again["updates"],
+            serde_json::json!({"check": false, "prerelease": true})
+        );
+        assert_eq!(again["futureKey"], serde_json::json!([1]));
+        assert!(!settings.other.contains_key("updates"));
+    }
 
     #[test]
     fn the_settings_folder_follows_each_platform() {
