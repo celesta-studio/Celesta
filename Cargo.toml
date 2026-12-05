@@ -24,6 +24,7 @@ members = [
   "crates/remote",
   "crates/renderer",
   "crates/source-edit",
+  "crates/update",
   "examples/plugins/flag",
   "examples/plugins/turntable",
 ]
@@ -64,6 +65,7 @@ celesta-registry-format = { path = "crates/registry-format", version = "=0.11.0"
 celesta-remote = { path = "crates/remote", version = "=0.11.0" }
 celesta-renderer = { path = "crates/renderer", version = "=0.11.0" }
 celesta-source-edit = { path = "crates/source-edit", version = "=0.11.0" }
+celesta-update = { path = "crates/update", version = "=0.11.0" }
 
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }

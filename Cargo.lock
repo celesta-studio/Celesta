@@ -1446,6 +1446,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "celesta-update"
+version = "0.11.0"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "ureq",
+]
+
+[[package]]
 name = "cexpr"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
