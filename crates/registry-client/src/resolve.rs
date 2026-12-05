@@ -55,7 +55,8 @@ pub struct ResolveInput<'a> {
     /// Requirements that hold on an id once something else requires it,
     /// by id, such as those of plugins installed beside the ones resolved.
     /// They never require an id by themselves. One whose requirer is an id
-    /// resolution chooses gives way to the chosen version's own.
+    /// resolution chooses, or will choose in the same branch, gives way to
+    /// the chosen version's own.
     pub constraints: &'a BTreeMap<String, Vec<(Requirer, VersionReq)>>,
 }
 
@@ -387,7 +388,8 @@ impl Search<'_> {
     }
 
     /// The project's requirement on `id`, then each chosen version's, in
-    /// id order, then the constraints on it from ids not chosen.
+    /// id order, then the constraints on it from ids that take no part in
+    /// this branch ([`Self::takes_part`]).
     fn required(
         &self,
         chosen: &BTreeMap<String, Candidate>,
@@ -413,7 +415,7 @@ impl Search<'_> {
             .into_iter()
             .flatten()
             .filter(|(requirer, _)| match requirer {
-                Requirer::Plugin { id, .. } => !chosen.contains_key(id),
+                Requirer::Plugin { id, .. } => !self.takes_part(chosen, id),
                 Requirer::Project => true,
             })
             .cloned();
@@ -422,6 +424,18 @@ impl Search<'_> {
             .chain(plugins)
             .chain(constraints)
             .collect()
+    }
+
+    /// Whether `id` is chosen in this branch or will be: it has a version,
+    /// or the project or a chosen version requires it. Its own
+    /// requirements then come from the version chosen, whatever order the
+    /// ids are chosen in.
+    fn takes_part(&self, chosen: &BTreeMap<String, Candidate>, id: &str) -> bool {
+        chosen.contains_key(id)
+            || self.input.dependencies.contains_key(id)
+            || chosen
+                .values()
+                .any(|candidate| candidate.dependencies().contains_key(id))
     }
 
     /// The smallest id something requires that has no version yet.

@@ -1192,6 +1192,58 @@ fn a_constraint_from_a_chosen_id_gives_way_to_its_chosen_version() {
     assert_eq!(locked_version(&case, "voicevox"), v("0.12.0"));
 }
 
+/// `acme.x` needs `dep` ^2 and `plug` ^2; `plug` 1.0.0, installed beside
+/// it, needed `dep` ^1, and 2.0.0 needs `dep` ^2. Resolves with that old
+/// need as a constraint.
+fn moving_requirer(
+    dep: &str,
+    plug: &str,
+) -> Result<celesta_registry_client::Resolution, ResolveError> {
+    let mut case = Case::new(
+        &[("acme.x", "*")],
+        vec![
+            build(
+                "acme.x",
+                &[],
+                vec![needs(
+                    version("1.0.0", "*", &all()),
+                    &[(dep, "^2"), (plug, "^2")],
+                )],
+            ),
+            build(
+                plug,
+                &[],
+                vec![
+                    needs(version("1.0.0", "*", &all()), &[(dep, "^1")]),
+                    needs(version("2.0.0", "*", &all()), &[(dep, "^2")]),
+                ],
+            ),
+            build(
+                dep,
+                &[],
+                vec![version("1.0.0", "*", &all()), version("2.0.0", "*", &all())],
+            ),
+        ],
+    );
+    case.constraints
+        .insert(dep.into(), vec![(plugin(plug, "1.0.0"), req("^1"))]);
+    case.run()
+}
+
+#[test]
+fn a_constraint_gives_way_to_a_requirer_chosen_before_its_id() {
+    let lock = moving_requirer("zz.dep", "b.plug").unwrap().lock;
+    assert_eq!(lock.plugins["zz.dep"].version, v("2.0.0"));
+    assert_eq!(lock.plugins["b.plug"].version, v("2.0.0"));
+}
+
+#[test]
+fn a_constraint_gives_way_to_a_requirer_chosen_after_its_id() {
+    let lock = moving_requirer("a.dep", "z.plug").unwrap().lock;
+    assert_eq!(lock.plugins["a.dep"].version, v("2.0.0"));
+    assert_eq!(lock.plugins["z.plug"].version, v("2.0.0"));
+}
+
 #[test]
 fn the_step_bound_gives_too_complex() {
     // Every version of every `pN` needs a `z` no version of which the
