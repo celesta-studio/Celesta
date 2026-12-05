@@ -1,0 +1,8 @@
+{
+  "id": "coeiroink",
+  "name": "COEIROINK",
+  "version": "0.11.0",
+  "license": "MIT OR Apache-2.0",
+  "module": "../../packages/coeiroink/src/index.ts",
+  "licenses": ["../../LICENSE-MIT", "../../LICENSE-APACHE"]
+}

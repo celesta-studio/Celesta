@@ -481,7 +481,7 @@ celesta plugin add vrm                  # on a pre-release, name it: vrm@0.10.0-
 
 The desktop app reads the `celesta.lock` of a project you trust (saved trust, with `celesta.config.json`) and runs the locked versions, and offers to download them when you open such a project whose locked plugins are not downloaded.
 
-The same goes for the first-party component plugins `aivis-speech`, `code`, `lottie`, `score`, `sharevox`, and `voicevox`, each described on its own page.
+The same goes for the first-party component plugins `aivis-speech`, `code`, `coeiroink`, `lottie`, `score`, `sharevox`, and `voicevox`, each described on its own page.
 
 If generating tangents for an MToon normal map exceeds the loading limits, the avatar still opens. Celesta warns which mesh primitive uses default tangents instead; its normal-map shading may look different.
 
