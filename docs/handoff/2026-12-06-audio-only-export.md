@@ -60,11 +60,15 @@ alone, with no video track and no frame rendered. Issue #954, a part of
   with the silent warning. A project export branches to it right after the
   `Output` progress event, before dimensions are checked or a renderer is
   made, so no GPU is needed. A React export (`encode_react_audio` in
-  `react_entry.rs`) collects the audio with the bridge's `collectAudio`
-  sweep (`ReactBridge::collect_audio_reports`, now shared with
-  `collect_media`), which evaluates frames without building scenes, and
-  writes `--subtitles` through `collect_react_subtitles` (refactored out of
-  the subtitles-only path).
+  `react_entry.rs`) evaluates the range's frames one by one with
+  `sweep_react_frames`, as the video render loop does but rendering
+  nothing: each frame gets the companion project's layers (so
+  `<ProjectTimeline />` works), and only the range's frames are evaluated
+  (so a sound declared only outside the range is not heard, as in a video
+  export of that range). Its `<Audio>` and subtitle reports make the mix
+  and the `--subtitles` files. The bridge's whole-composition
+  `collectAudio` sweep is not used here: it evaluates every frame and
+  passes no project layers. (Review of #965.)
 - The report: `outputs[].video` and the `output` event's `video` are
   `null` for an audio-only file; the TS types say so
   (`packages/exporter/src/types.ts`).
@@ -89,8 +93,9 @@ alone, with no video track and no frame rendered. Issue #954, a part of
   `video: null`; `--audio-encoder none` is `audio_required`; `--frame` with
   the audio muxer is `invalid_selection`).
 - `cargo test -p celesta-exporter --features runtime-tests --test runtime
-  exports_a_react_entrys_sound_alone` (a React entry's tone over a range,
-  with its subtitles).
+  sound_alone` (a React entry's tone over a range, with its subtitles; a
+  sound declared only past the range stays out; an entry with
+  `<ProjectTimeline />` and a companion project exports its sound).
 - `cargo test -p celesta-editor --bins export_page` (the container switch
   sets the video aside and restores it; the preset wording).
 - `PKG_CONFIG_PATH=/opt/homebrew/opt/ffmpeg@8/lib/pkgconfig node

@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use celesta_codec_test::{write_audio, write_rgba_video};
 use celesta_composition::{Rational, Time};
 use celesta_exporter::{
-    ExportCancellation, ExportError, ExportJob, ExportOptions, ExportProgress, ExportRange,
-    ExportedFile, LoudnessTarget, ReactRuntimeOptions,
+    CompanionProject, ExportCancellation, ExportError, ExportJob, ExportOptions, ExportProgress,
+    ExportRange, ExportedFile, LoudnessTarget, ReactRuntimeOptions,
 };
 use celesta_gpu_renderer::GpuRenderError;
+use celesta_project::Project;
 
-use crate::common::{read, root, sine, skip_without_gpu, stored_video};
+use crate::common::{read, root, sine, skip_without_gpu, stored_video, tiny_project};
 
 #[test]
 fn exports_a_silent_react_entry_to_webm() {
@@ -852,4 +853,133 @@ export default function Root() {
         std::fs::read_to_string(&subtitles).unwrap(),
         "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello\n"
     );
+}
+
+/// An audio-only file evaluates only the range's frames, as a video export
+/// does: a sound declared only on frames past the range is not heard in it,
+/// even though its clip, once declared, plays from the start.
+#[test]
+fn a_react_entrys_sound_alone_leaves_out_what_the_range_never_declares() {
+    let runtime_path = crate::runtime();
+    let directory = tempfile::tempdir_in(root().join("packages/cli")).unwrap();
+    write_audio(
+        &directory.path().join("tone.ctc"),
+        48_000,
+        1,
+        &sine(440.0, 48_000, 1.0),
+    )
+    .unwrap();
+    let entry = directory.path().join("film.tsx");
+    std::fs::write(
+        &entry,
+        r##"
+import { Composition, Audio, useCurrentFrame } from '@celesta.studio/react';
+export default function Root() {
+  const frame = useCurrentFrame();
+  return <Composition width={64} height={64} fps={4} durationInFrames={4}>
+    {frame >= 2 && <Audio src="./tone.ctc" />}
+  </Composition>;
+}
+"##,
+    )
+    .unwrap();
+    let export = |range: ExportRange, name: &str| {
+        let output = directory.path().join(name);
+        let mut warnings = Vec::new();
+        crate::exporter(ExportOptions {
+            range: Some(range),
+            ..ExportOptions::default()
+        })
+        .export_react_entry_cancellable(
+            &entry,
+            &ReactRuntimeOptions::new("node", runtime_path.clone()),
+            &output,
+            &ExportCancellation::default(),
+            |event| {
+                if let ExportProgress::Warning(warning) = event {
+                    warnings.push(warning);
+                }
+            },
+        )
+        .unwrap_or_else(|error| panic!("React audio-only export failed: {error}"));
+        let media = read(&output);
+        let peak = media
+            .audio
+            .as_ref()
+            .expect("an audio-only file has its audio track")
+            .samples
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        (peak, warnings)
+    };
+
+    // Frames 0 and 1 never declare the tone: the file is silent.
+    let (peak, warnings) = export(ExportRange::new(Time::ZERO, Time::new(1, 2)), "early.ctsa");
+    assert_eq!(peak, 0.0);
+    assert!(
+        warnings.iter().any(|warning| warning.contains("no sound")),
+        "{warnings:?}"
+    );
+    // Frames 2 and 3 do.
+    let (peak, _) = export(
+        ExportRange::new(Time::new(1, 2), Time::new(1, 1)),
+        "late.ctsa",
+    );
+    assert!(peak > 0.05, "peak {peak}");
+}
+
+/// An audio-only file of an entry with a companion project hands each frame
+/// the project's layers, as a video export does, so `<ProjectTimeline />`
+/// evaluates and the entry's sound is written.
+#[test]
+fn a_react_entrys_sound_alone_evaluates_its_project_timeline() {
+    let runtime_path = crate::runtime();
+    let directory = tempfile::tempdir_in(root().join("packages/cli")).unwrap();
+    write_audio(
+        &directory.path().join("tone.ctc"),
+        48_000,
+        1,
+        &sine(440.0, 48_000, 1.0),
+    )
+    .unwrap();
+    let entry = directory.path().join("film.tsx");
+    std::fs::write(
+        &entry,
+        r##"
+import { Composition, Audio } from '@celesta.studio/react';
+import { ProjectTimeline } from '@celesta.studio/project';
+export default function Root() {
+  return <Composition width={3} height={3} fps={4} durationInFrames={4}>
+    <ProjectTimeline />
+    <Audio src="./tone.ctc" />
+  </Composition>;
+}
+"##,
+    )
+    .unwrap();
+    let project = Project::load(tiny_project(directory.path())).unwrap();
+    let output = directory.path().join("film.ctsa");
+    crate::exporter(ExportOptions::default())
+        .export_react_entry_with_project_cancellable(
+            &entry,
+            &ReactRuntimeOptions::new("node", runtime_path),
+            CompanionProject {
+                project: &project,
+                project_asset_root: directory.path(),
+            },
+            &output,
+            &ExportCancellation::default(),
+            |_| {},
+        )
+        .unwrap_or_else(|error| panic!("React audio-only export with a project failed: {error}"));
+    let media = read(&output);
+    assert!(media.video.is_none());
+    let peak = media
+        .audio
+        .as_ref()
+        .expect("the file has the tone")
+        .samples
+        .iter()
+        .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+    assert!(peak > 0.05, "peak {peak}");
 }
