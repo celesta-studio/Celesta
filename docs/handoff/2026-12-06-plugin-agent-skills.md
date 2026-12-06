@@ -40,6 +40,11 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
   - `manifest.rs`: `Manifest::skills` (default empty), `Manifest::skill_dirs`
     (also on `PluginEntry`); discovery reports a missing skill or one that
     leaves the plugin folder as a problem for that skill, not for the plugin.
+    `skills` is read leniently, as Celesta before skills ignored it: a value
+    that is not a list of strings (`"skills": "skills/x"`) reads as no
+    skills, discovery reports `BadSkill` (`plugin p: skill "skills/x" is not
+    a list of folders`) and keeps the plugin, and `read_project_skills`
+    warns the same way. `null` counts as absent.
   - `skills.rs`: `read_skill` (front matter), `skill_hash`, `SkillMarker`, and
     `read_project_skills`, which gives `ProjectSkills { wanted, kept, warnings }`
     from `celesta.lock` alone: registry plugins from the store (only a folder
