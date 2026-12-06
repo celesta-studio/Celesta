@@ -46,7 +46,12 @@ downloading, installing, and `celesta self-update` are PR 2.
   `check`, `check_at`, `fetch_releases_within`), `state.rs` (`CheckState`,
   `STATE_FILE`, `CHECK_INTERVAL`).
 - `celesta-plugin-host`: `UpdateSettings` (`check` default `true`,
-  `prerelease` default `false`) as `UserSettings::updates`.
+  `prerelease` default `false`) as `UserSettings::updates`. It is read
+  leniently (`UpdateSettings::lenient`): `true`/`false` alone is `check`, a
+  field that is not a boolean keeps its default, and any other value is the
+  defaults, so a hand-edited mistake cannot make `settings.json` unreadable
+  and drop the trusted projects. It is not written while it holds the
+  defaults.
 - `crates/editor/src/updates.rs`: `init` (the `CheckForUpdates` action),
   `check_on_launch` (called in `main.rs` after the first window opens), the
   pure `launch_check_wanted` and `notice_for`, `Notice` (the toast copy),
@@ -66,4 +71,37 @@ its Trusted Publishing configuration is added
 
 ## Checks
 
-To be filled in with the results of the final verification.
+Run on macOS (Apple Silicon) in this checkout:
+
+- `cargo test -p celesta-update`: kind parsing, the user agent, the state
+  file (missing, broken, round trip, the 24-hour rule and a clock set
+  back), release parsing (drafts, foreign tags, assets and digests, the
+  newest version, pre-releases asked for or running), and, against a
+  server on `127.0.0.1`, the request headers, available, up to date, a 403,
+  a closed port, a 5 MiB answer, and a server that never answers.
+- `cargo test -p celesta-plugin-host settings::`: `updates` defaults, a
+  partial object, a round trip beside unknown keys, a mistyped value
+  (`false`, a string field, a string) that keeps `trustedProjects`, and the
+  defaults left out of the written file.
+- `cargo test -p celesta-editor updates::`: when the launch check runs,
+  what each trigger announces, the toast copy, and, in a headless GPUI
+  window, that Check for Updates… in a test build answers with a toast
+  (this test found that pushing through `WindowHandle<Root>::update` panics).
+- `python3 -B -m unittest scripts/test_package_macos.py`: only `--updates`
+  sets `CELESTA_UPDATE_KIND`, and an inherited value is dropped otherwise.
+- `pnpm --dir packages/website run check`: no issues (the usual OGP image
+  warnings).
+- `cargo test --workspace`, `cargo clippy --workspace --all-targets
+  --features runtime-tests -- -D warnings`, `cargo fmt --all -- --check`,
+  and `git diff --check`: clean.
+
+Not run:
+
+- The toast and the menu item in a running editor (the GUI cannot be
+  started from this session's shell); screenshots come from a manual run
+  with `CELESTA_UPDATE_KIND=macos-app` set at build time and
+  `CELESTA_UPDATE_URL` pointing at a local copy of
+  `crates/update/tests/fixtures/releases.json`.
+- `scripts/package-windows.ps1` and the package workflow (no PowerShell or
+  Windows here); a release package from GitHub Actions.
+- The runtime test group.
