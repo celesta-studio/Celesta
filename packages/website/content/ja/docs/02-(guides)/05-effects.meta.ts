@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'effects',
   title: 'エフェクト',
-  description: 'レイヤーやグループに、ぼかし、影、色のフィルターをかける。グリーンバックの映像をクロマキーで合成し、ブレンドモードで重ね方を変える。そのほかの効果は WGSL のシェーダーで書ける。',
+  description: 'ぼかしや影、色の調整、グリーンバックの合成など、レイヤーの見た目を変える方法を説明します。',
 });

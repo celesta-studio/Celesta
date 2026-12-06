@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'editor-properties',
   title: 'Edit properties and text',
-  description: 'The Properties tab lists the selected element\'s props: type a value, drag it, or pick it from a menu. A value computed in code stays locked and shows why.',
+  description: 'See and change the selected element\'s values, such as its color, text, and size, in one list. Text can also be edited right on the canvas.',
 });
