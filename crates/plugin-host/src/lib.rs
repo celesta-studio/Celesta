@@ -21,6 +21,7 @@ mod media;
 mod project;
 mod registry;
 mod settings;
+mod skills;
 pub mod stderr;
 
 pub use advisories::{
@@ -64,4 +65,8 @@ pub use registry::{ProjectLock, RegistryContext, is_build, probe_registry_plugin
 pub use settings::{
     Allowance, AllowedPlugin, RegistryPlugin, SETTINGS_FILE, SettingsError, UpdateSettings,
     UserSettings, create_private_dir_all, user_settings_dir, user_settings_path,
+};
+pub use skills::{
+    SKILL_MARKER, SKILL_TARGETS, SkillError, SkillInfo, SkillMarker, is_skill_name, read_skill,
+    skill_hash,
 };
