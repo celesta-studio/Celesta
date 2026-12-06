@@ -4,7 +4,7 @@
 
 **Goal:** Define the registry's client-facing files once (JSON Schema plus fixtures, public) and implement them in Rust: parsing, signature checks, the tree hash, and advisory matching.
 
-**Architecture:** A new pure crate, `crates/registry-format` (`celesta-registry-format`), with no network and no Celesta dependencies. It holds the JSON Schemas and fixtures that the private registry service syncs from a pinned commit. Later plans build on it: the client store, the lock and resolver (plan 3), and the service (plan 2, in the private repository).
+**Architecture:** A new pure crate, `crates/registry-format` (`celesta-registry-format`), with no network and no Celesta dependencies. It holds the JSON Schemas and fixtures that define the files the registry serves. Later plans build on it: the client store, the lock and resolver (plan 3), and the registry's publish API and served files (plan 2).
 
 **Tech Stack:** Rust 2024 (MSRV 1.89), serde/serde_json, semver 1.0.28, sha2 0.11, `ed25519-dalek` 2 and `base64` 0.22 (new), `time` 0.3 with `serde-well-known` (RFC 3339), and `jsonschema` (dev-dependency only).
 
@@ -13,13 +13,13 @@
 ## Roadmap (one plan per subsystem; this is plan 1)
 
 1. **Registry format** (this plan, `mika-f/Celesta`).
-2. **Service phase 1** (the registry service's private repository): Worker, D1, R2, publish API, admin workflow, generated and signed files. Needs 1.
+2. **Registry phase 1**: the publish API and the generated and signed files. Needs 1.
 3. **Client core** (`mika-f/Celesta`): store, `celesta.lock`, resolver, advisories fetch and enforcement, discovery integration in `celesta-plugin-host`. Needs 1. Can run in parallel with 2.
 4. **`celesta` command**: `plugin search|info|add|remove|install|update|list|audit|gc|publish`. Needs 3.
 5. **First-party publishing**: release workflow with attestations, then app packaging from the published archives. Needs 2 and 4.
 6. **Desktop app**: Plugins tab sections, the plugin page, the missing-plugins question, Blocked notifications. Needs 3.
 7. **Migration of the four packages**, and the public plugin-layer API for `vrm`. Needs 3 and 4.
-8. **Service phase 2** (private). Needs 2.
+8. **Registry phase 2**: the full feature set. Needs 2.
 
 ## Global Constraints
 
@@ -72,7 +72,7 @@ git commit -m "docs: settle the registry format's hashing, signing, and advisory
 - Test: `crates/registry-format/tests/schema.rs`
 
 **Interfaces:**
-- Produces: the schema files and fixture paths that every later task and the private service use. The README states that the folder is the format's source of truth and that the service syncs it from a pinned commit.
+- Produces: the schema files and fixture paths that every later task and the registry use. The README states that the folder is the format's source of truth for the files the registry serves.
 
 Shapes, which the schemas encode:
 
@@ -178,7 +178,7 @@ The publisher of a dotless id is `celesta`.
   - `pub fn signed_message(path: &str, bytes: &[u8]) -> Vec<u8>`, which is `celesta-registry-file-v1\n{path}\n` + bytes
   - `pub fn key_message(keyid: &str, public_b64: &str, expires: &str) -> Vec<u8>`, which is `celesta-registry-key-v1\n{keyid}\n{public_b64}\n{expires}`
 
-  Both go in `src/signing.rs` and are used by Task 4 and by the private service's port.
+  Both go in `src/signing.rs` and are used by Task 4 and by any other implementation of the format.
 
 - [ ] **Step 1: Write the example.** The root seed is 32 bytes of `0x01` and the online seed is 32 bytes of `0x02`. It writes the signed tree. `config.json` lists two keys:
   - `"2026-11"`: the online key, expiring `2099-01-01T00:00:00Z`;
@@ -233,7 +233,7 @@ The publisher of a dotless id is `celesta`.
 **Interfaces:**
 - Produces: `pub fn tree_hash(dir: &Path) -> Result<Hash, FormatError>`
 
-Algorithm (fixed, since the service implements it too):
+Algorithm (fixed, since every implementation of the format must produce the same hash):
 
 ```text
 entries = every regular file under dir, walked without following links
@@ -295,7 +295,7 @@ Empty directories and file modes are not hashed.
 **Files:**
 - Create: `docs/handoff/2026-11-14-registry-format.md` (specification, implementation table, checks), per `AGENTS.md`
 - Modify: `HANDOFF.md`: one workspace-map row for `celesta-registry-format`; add `-p celesta-registry-format` to the validation commands if they list crates
-- Modify: `crates/registry-format/README.md`: the format in prose, the signing messages, the tree-hash algorithm, the pre-release rule, and the sync contract for the service
+- Modify: `crates/registry-format/README.md`: the format in prose, the signing messages, the tree-hash algorithm, the pre-release rule, and the conformance contract for implementations of the format
 
 - [ ] **Step 1: Run the full checks**
 

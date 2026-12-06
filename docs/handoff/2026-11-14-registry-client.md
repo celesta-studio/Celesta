@@ -32,9 +32,9 @@ Decisions this plan made (the maintainer confirms them):
    [`2026-11-16-plugin-registry-app.md`](2026-11-16-plugin-registry-app.md)).
 2. Rollback stamps are a format change: `config.json` and `index/<id>.json` gain a
    required `generated` timestamp (`search.json` and `advisories.json` already had
-   one). `check_fresh` applies the rule. The registry service syncs fixtures from a
-   pinned commit, so it must move the pin and emit the field; a note for the
-   service's session was left.
+   one). `check_fresh` applies the rule. The registry must therefore emit the
+   field in the files it serves; a note for whoever updates the registry was
+   left.
 3. Search order is: Explicit (`--plugin-dir`, `CELESTA_PLUGIN_PATH`), Locked,
    Project, User, Registry (global), Folder, Bundled. Locked comes after Explicit,
    because an explicit folder is the caller's choice for one run and plugin
@@ -176,7 +176,7 @@ Run in this worktree.
 The build used `PKG_CONFIG_PATH` pointing at Homebrew's `ffmpeg@8`.
 
 Not run: the first-party plugins' separate workspace (`plugins/`), `pnpm` tests, and
-the registry service's own tests (a separate repository).
+any check of the registry itself.
 
 ## Later plans
 

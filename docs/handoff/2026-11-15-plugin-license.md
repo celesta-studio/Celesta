@@ -3,8 +3,8 @@
 A plugin can declare the license it is distributed under as an SPDX license
 expression. The design, with the approaches considered, is
 `docs/superpowers/specs/2026-11-15-plugin-license-design.md`. The registry's
-half (the publish check, the database, the API, the site) is in
-`mika-f/registry.celesta.studio`.
+half (the publish check, the API, the site) is specified here only as far as
+clients and publishers see it.
 
 ## Specification
 
@@ -62,4 +62,5 @@ half (the publish check, the database, the API, the site) is in
 - The editor does not show an installed plugin's license.
 - `plugin.json` still cannot give `description` or `homepage`, which the
   registry reads from the manifest; the build script refuses those keys.
-- The registry's `format/PIN` must move to the merged commit of this change.
+- The registry must adopt the new schema and fixtures from the merged commit of
+  this change before it serves a `license`.

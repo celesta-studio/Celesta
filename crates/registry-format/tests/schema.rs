@@ -76,7 +76,7 @@ fn pattern(schema: &str, pointer: &str) -> jsonschema::Validator {
 /// The schema pattern and the Rust parser agree on every sample: both accept
 /// `accepted` and both refuse `refused`. `rust_only` lists spellings the parser
 /// accepts and the pattern refuses; the reverse is never allowed, since the
-/// registry service validates against the schema and clients run the parser.
+/// other implementations validate against the schema and clients run the parser.
 fn agree(
     name: &str,
     schema: &jsonschema::Validator,

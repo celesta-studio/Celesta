@@ -1,7 +1,7 @@
 //! The byte layouts that registry signatures cover.
 //!
-//! These layouts are part of the wire format: the registry service builds the
-//! same bytes, so they must not change.
+//! These layouts are part of the wire format: the registry signs these same
+//! bytes and clients verify them, so they must not change.
 
 /// Whether `path` can be a served path: it starts with `/` and holds no
 /// `\n`, so the message below has one unambiguous layout.

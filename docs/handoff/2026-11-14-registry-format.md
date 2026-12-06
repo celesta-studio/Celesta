@@ -58,10 +58,10 @@ format in prose.
   (`Rollback`); an equal timestamp is accepted. The registry re-signs
   `advisories.json` at least every 24 hours with a fresh `generated`; clients
   warn when the newest verified list is older than 7 days (plan 3).
-- Sync contract: the registry service syncs `schema/` and `fixtures/` from a
-  pinned commit of this repository and runs its own implementation against
-  them. It reproduces every signature value; `config.json` and the `.sig`
-  files are compared by value, not byte for byte.
+- Conformance contract: `schema/` and `fixtures/` are the source of truth for
+  the files the registry serves. An implementation of the format reproduces
+  every signature value; `config.json` and the `.sig` files are compared by
+  value, not byte for byte.
 - The crate depends on no Celesta crate and has `publish = false`.
 
 ## Implementation
@@ -97,8 +97,8 @@ Run in this worktree, in this order.
 | `cargo run -p celesta-registry-format --example sign-fixtures --locked`, twice | The second run leaves `fixtures/signed/` unchanged. |
 
 Not run: the first-party plugins' separate workspace (`plugins/`), which this
-crate does not touch; `pnpm` tests; the registry service's own tests (a
-separate repository).
+crate does not touch; `pnpm` tests; any check of the registry
+itself.
 
 ## Later plans
 
@@ -108,8 +108,7 @@ separate repository).
   and Trusted Publishing setup (see
   `docs/handoff/2026-11-14-crates-io-trusted-publishing.md`). Until then
   `publish = false`.
-- The registry service must pin a commit of this repository and run its own
-  implementation against `schema/` and `fixtures/`.
+- The files the registry serves must conform to `schema/` and `fixtures/`.
 
 ## Known gaps for later plans
 

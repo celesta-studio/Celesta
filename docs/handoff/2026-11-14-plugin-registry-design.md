@@ -113,10 +113,10 @@ Three ways to build the registry were considered:
 
 - **A. A Git repository as the index** (Homebrew taps, the old
   crates.io-index). Publishing and state changes are pull requests; CI
-  uploads archives to R2 and emits static index files. Cheapest and fully
+  uploads archives and emits static index files. Cheapest and fully
   audited by Git history, but publishing for third parties would be a pull
   request queue, so an API is needed eventually anyway.
-- **B. An API service from the start** (crates.io, npm): Workers + D1 + R2,
+- **B. An API service from the start** (crates.io, npm):
   OIDC publishing, search and admin APIs, a web UI. Built once for the end
   state, but in full it delays the first official plugin by the time
   accounts, scanning, and UI take.
@@ -135,7 +135,7 @@ client-facing files fixed first.** A minimal B costs about the same as C's
 first phase and avoids C's migration. The order:
 
 1. **Format and minimal server.** Specify the client-facing files (below),
-   build the Worker with only what first-party publishing needs (OIDC from
+   build the registry with only what first-party publishing needs (OIDC from
    `mika-f/Celesta`, admin state changes), and publish the first-party
    plugins.
 2. **In parallel, once the format is fixed:**
@@ -145,8 +145,8 @@ first phase and avoids C's migration. The order:
      repository, provenance checks, malware scanning, search API, web UI,
      advisories).
 
-   The two live in different repositories (see Repositories) and meet
-   only at the format, which this repository defines.
+   The client and the registry meet only at the format, which this
+   repository defines.
 
 ## Plugins and names
 
@@ -207,9 +207,9 @@ plugin.
 
 ## Client-facing files (the contract)
 
-Everything the app and CLI read is static, served from R2 through the
-Worker at `https://registry.celesta.studio`, CDN-cacheable, and signed.
-This contract is fixed in phase 1 and must not change when the server
+Everything the app and CLI read is static, served from
+`https://registry.celesta.studio`, CDN-cacheable, and signed. This
+contract is fixed in phase 1 and must not change when the registry
 grows.
 
 | Path | Contents | Caching |
@@ -265,12 +265,12 @@ grows.
   than 7 days. The exact envelope is left to the builder; it must allow key
   rotation without an app update.
 - **Schema**: the files are specified once as JSON Schema with shared test
-  fixtures, kept in this public repository. The Rust client here and the
-  service's TypeScript implementation are both tested against them.
+  fixtures, kept in this public repository. The Rust client here is tested
+  against them, and the files the registry serves must conform to them.
 - **Reserved**: a version entry may later gain `dependencies`; clients
   ignore unknown fields.
 
-## Repositories: what is public
+## What this repository holds
 
 - **`mika-f/Celesta` (public)** owns everything a client, a plugin author,
   or a reader of the protocol needs:
@@ -284,20 +284,19 @@ grows.
   - the first-party release workflow, which publishes through that API
     with OIDC and holds no registry secret;
   - the user guide (en/ja) and the skill.
-- **The registry service's own repository (private, not named here)** owns
-  the service: the
-  Worker and its API, D1 and R2, the website at `registry.celesta.studio`,
-  GitHub sign-in, scanning, the admin path for yank, withdraw, and
-  advisories, the online signing keys and their rotation, and its own
-  design notes. It takes the schema and fixtures from this repository
-  (public, so its CI can fetch a pinned commit) and tests its TypeScript
-  implementation against them.
-- Nothing from the private repository (its code, internal endpoints, admin
-  procedures, secrets, or operational details) is copied into this one, its
-  handoff notes, pull requests, or issues. This note describes the service
-  only as far as clients and publishers see it.
+- **The registry**, as clients and publishers see it, provides the API and
+  the signed files it serves, the website at `registry.celesta.studio`,
+  GitHub sign-in, scanning, yank, withdraw, and advisory changes by the
+  Celesta team, and the online signing keys and their rotation (clients see
+  the keys in `config.json`). The files it serves must conform to the schema
+  and fixtures in this repository.
+- How the registry is built, stored, or deployed (its code, internal
+  endpoints, admin procedures, secrets, or operational details) is not
+  described in this repository, its handoff notes, pull requests, or
+  issues. This note describes the registry only as far as clients and
+  publishers see it.
 - The compiled-in root public key is public by nature; the root private key
-  is held offline by the maintainer and lives in neither repository.
+  is held offline by the maintainer and is not stored in this repository.
 
 ## Publishing (public contract)
 
@@ -527,7 +526,6 @@ the contract above:
   checks, scanning, a search API (with `search.json` as the offline
   fallback), the website (search, plugin pages, the publisher dashboard),
   reports, and rate limits.
-- How the service implements this is designed in the registry repository.
 
 ## Client
 
@@ -751,10 +749,9 @@ Done, with `vrm` and its public `<PluginLayer>`, in
 
 - The four deprecated imports are never removed; core packages stay.
 - The new command is `celesta`.
-- The server and website live in a separate, private repository;
-  `mika-f/Celesta` is public. The format, the client,
-  the publish contract, and the publishing tools are public; the service's
-  internals stay private.
+- `mika-f/Celesta` is public. It holds the format, the client, the publish
+  contract, and the publishing tools; how the registry is built, stored, and
+  deployed is not described here.
 
 ## Left to the builder
 
@@ -762,14 +759,14 @@ Done, with `vrm` and its public `<PluginLayer>`, in
   above.
 - The folder in this repository that holds the schema and fixtures.
 - Cache lifetimes and retry behavior.
-- Everything inside the service, designed in the registry repository.
+- Everything inside the registry that clients and publishers do not see.
 - How the store records install metadata (tree hash at install, source).
 
 ## Checks this work needs
 
 - The format: the Rust implementation validated against the schema's
-  fixtures (`cargo test`); the service runs the same fixtures in its own
-  repository.
+  fixtures (`cargo test`); the files the registry serves are
+  checked against the same fixtures.
 - Publishing: `celesta plugin publish` and the reusable workflow build
   archives the publish contract accepts (archive shape, one target's
   executable, modes kept), tested locally without the service.

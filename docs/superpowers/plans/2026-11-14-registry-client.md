@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - The `celesta` command, the desktop app's UI, publishing, and the migration of four packages are plans 4 to 6+. Nothing in this plan calls the network from the editor, exporter, or MCP server, and no existing caller changes behaviour except through advisories and `registryPlugins`, which `InstalledPlugins::find*` picks up by itself.
-- `mika-f/Celesta` is public. Never name or describe the registry service's repository or internals in code, docs, commits, or PRs.
+- `mika-f/Celesta` is public. Describe the registry only as a client sees it: the public URL, the files and API it serves, and what publishing refuses. Say nothing about how it is built, stored, or deployed in code, docs, commits, or PRs.
 - Tests: `cargo test` in Rust. No network in tests: every test uses `DirTransport` or a `127.0.0.1` listener.
 - Requirements use Cargo semantics (`semver::VersionReq`: `"0.2"` is `^0.2`; a pre-release matches only when the requirement names one).
 - Project targets default to `macos-aarch64`, `windows-x86_64`, `linux-x86_64`.
@@ -26,7 +26,7 @@
 ## Decisions this plan makes (for the maintainer to confirm)
 
 1. **`celesta-registry-format` becomes publishable** (`publish = false` removed in Task 3), since `celesta-plugin-host` is published and now depends on it. The maintainer must publish a `0.0.0` placeholder for `celesta-registry-format` and run `scripts/crates-trusted-publishing.sh` before the next release (see `docs/handoff/2026-11-14-crates-io-trusted-publishing.md`). `celesta-registry-client` stays `publish = false`; it needs the same setup once the editor depends on it (plan 5).
-2. **Rollback stamps are a format change**: `config.json` and `index/<id>.json` gain a required `generated` timestamp (search.json and advisories.json have one). The service syncs fixtures from a pinned commit, so it must bump the pin and emit the field.
+2. **Rollback stamps are a format change**: `config.json` and `index/<id>.json` gain a required `generated` timestamp (search.json and advisories.json have one). The registry must therefore emit the field in the files it serves.
 3. **Search order** becomes: Explicit (`--plugin-dir`, `CELESTA_PLUGIN_PATH`), Locked, Project, User, Registry (global), Folder, Bundled. Locked comes after Explicit rather than first: an explicit folder is the caller's choice for one run, and plugin developers test a build that way.
 4. **An entry without `celesta.config.json` uses global registry plugins only**, not "the newest store version of each id": a store version installed only for another project was never chosen to run here (anti-goal: nothing runs that the user did not decide to run).
 5. **Install metadata lives in what chose the plugin**: the lock records each target's `treeHash`, `registryPlugins` in `settings.json` records the global one's. The store holds only plugin directories.
@@ -78,7 +78,7 @@
 - [ ] **Step 3:** Implement; add `generated` to the valid fixtures (`2026-11-20T00:00:00Z`), the schemas (`required`, the existing timestamp pattern), and regenerate `fixtures/signed/` with `cargo run -p celesta-registry-format --example sign-fixtures --locked` (run twice; the second run changes nothing). README: `generated` rows under `config.json` and `index/<id>.json`; a "Rollback stamps" paragraph saying clients refuse a served file whose `generated` is older than the newest they verified at that path, and that the registry sets `generated` on every regeneration. Replace the third known gap in `docs/handoff/2026-11-14-registry-format.md` with a pointer to this plan.
 - [ ] **Step 4:** `cargo test -p celesta-registry-format --locked` passes.
 - [ ] **Step 5: Commit** `feat(registry-format): stamp config.json and index files with generated`.
-- [ ] **Step 6:** Write `registry-format-generated.md` in the shared notes folder (`/Users/natsuneko/Library/Application Support/Claude/side-session-notes/local_6852df62-b159-430e-96c8-4c3825f82ecb/`) for the service session: the commit, the two new required fields, and that the sync pin must move.
+- [ ] **Step 6:** Write `registry-format-generated.md` in the shared notes folder (`/Users/natsuneko/Library/Application Support/Claude/side-session-notes/local_6852df62-b159-430e-96c8-4c3825f82ecb/`) for whoever updates the registry: the commit, the two new required fields, and that served files must carry them.
 
 ### Task 3: plugin-host depends on the format; manifest paths ending in a junk name are refused (gap 2)
 

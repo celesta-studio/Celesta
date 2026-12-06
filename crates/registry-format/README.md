@@ -303,11 +303,10 @@ at that path, and one dated more than 10 minutes ahead of its clock; `check_fres
 cached, now)` applies both rules (`AdvisoryList::check_newer` delegates to it). The registry
 sets `generated` on every regeneration of these files.
 
-## Sync contract
+## Conformance contract
 
-The registry service does not keep its own copy of the schemas or fixtures. It syncs
-`schema/` and `fixtures/` from a pinned commit of this repository, and runs its own
-implementation against them. It must:
+`schema/` and `fixtures/` are the source of truth for the files the registry serves.
+An implementation of the format must:
 
 - accept every file in `fixtures/valid/` and refuse every file in `fixtures/invalid/`;
 - verify every signature in `fixtures/signed/`, `config.json.sig` included;
@@ -318,8 +317,8 @@ implementation against them. It must:
 
 The signed JSON files other than `config.json` are byte copies of `fixtures/valid/`. The
 signer builds `config.json` (with `serde_json`, keys in alphabetical order) and the `.sig`
-files itself, so their bytes are not compared: a port parses them and checks the values. A
-change to the format here bumps the pinned commit there.
+files itself, so their bytes are not compared: another implementation parses them and checks the
+values. A change to the format is made here first, together with its fixtures.
 
 Fixture bytes are exact (`-text` in `.gitattributes`), since the signatures and the tree hash
 cover them. Regenerate `fixtures/signed/` with

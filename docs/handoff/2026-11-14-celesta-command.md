@@ -204,8 +204,8 @@ Run in this worktree, after `pnpm install` and `pnpm run build:runtime`, with
 
 | After `DiscoveryError::LockTurnedOff`: `cargo build -p celesta-codec-test --locked`, then `cargo test --workspace --locked --no-fail-fast`; `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo fmt --all -- --check`, `git diff --check`, `pnpm --dir packages/website run build` | 3236 passed, 0 failed, 1 ignored; the rest passed (56 pages in 2 locales). `a_turned_off_locked_version_gives_way` and `a_turned_off_locked_version_with_no_other_copy_is_a_warning` failed to build before the change (no `LockTurnedOff`), and before it a turned-off locked copy stopped discovery with `Unsatisfied` (`it was not used`). |
 Not run: the first-party plugins' separate workspace (`plugins/`), the `pnpm`
-tests, the package scripts (they need a full package build), and the registry
-service's tests.
+tests, the package scripts (they need a full package build), and any check of the
+registry itself.
 
 ## Later plans
 

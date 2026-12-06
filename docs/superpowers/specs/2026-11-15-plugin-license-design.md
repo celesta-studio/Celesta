@@ -1,6 +1,6 @@
 # Plugin license metadata (SPDX expressions)
 
-Date: 2026-11-15. Spans this repository and `mika-f/registry.celesta.studio`.
+Date: 2026-11-15. Spans the client side and the registry's public behaviour.
 
 ## Why
 
@@ -17,7 +17,7 @@ state the license next to the plugin, in a form tools can read.
   apply (`AND`), and exceptions (`WITH`).
 - Licenses outside the SPDX list (proprietary, closed, custom) can be declared.
 - The declaration flows from `plugin.json` to `celesta-plugin.json`, the
-  registry's database, the signed index and search files, the web API, the
+  registry's records, the signed index and search files, the web API, the
   site, and `celesta plugin info`.
 - The registry checks the expression when a version is published.
 
@@ -132,8 +132,8 @@ maintainer confirms them before the next release.
 
 1. This repository: the format (schema, fixtures, types), the build script,
    the first-party values, the CLI, and the docs.
-2. The registry: `format/PIN` moves to the commit with the new schema; the
-   migration, publish check, files, API, and site follow.
+2. The registry: it adopts the new schema; the publish check, files, API, and
+   site follow.
 
 The registry's change can deploy before or after a Celesta release: both
 sides treat the fields as optional.
