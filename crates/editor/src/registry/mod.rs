@@ -109,6 +109,17 @@ impl EditorView {
                     .report(Source::Registry, title.clone(), detail.clone());
                 cx.notify();
             }
+            RegistryEvent::SkillWarnings { project, warnings } => {
+                // Another project is open: its skills are its own.
+                if Some(project) == self.found_plugins.project.as_ref() {
+                    if warnings.is_empty() {
+                        self.problems.clear(Source::AgentSkills);
+                    } else {
+                        self.problems.fail(Source::AgentSkills, warnings.join("\n"));
+                    }
+                    cx.notify();
+                }
+            }
             RegistryEvent::FailedElsewhere {
                 project,
                 title,

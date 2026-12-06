@@ -32,6 +32,9 @@ pub(crate) enum Source {
     RegistryNotices,
     /// Plugins a security advisory stops; their notification announces them.
     Advisories,
+    /// Plugin skills that could not be copied into the project's agent
+    /// folders.
+    AgentSkills,
 }
 
 impl Source {
@@ -50,6 +53,7 @@ impl Source {
             Self::Registry => "Registry",
             Self::RegistryNotices => "Plugin updates",
             Self::Advisories => "Advisories",
+            Self::AgentSkills => "Agent skills",
         }
     }
 
@@ -65,7 +69,8 @@ impl Source {
             | Self::ExportPresets
             | Self::TypeScript
             | Self::Plugins
-            | Self::RegistryNotices => Severity::Warning,
+            | Self::RegistryNotices
+            | Self::AgentSkills => Severity::Warning,
             _ => Severity::Error,
         }
     }
@@ -98,6 +103,7 @@ impl Source {
             Self::Registry => "Couldn’t use the plugin registry",
             Self::RegistryNotices => "Some plugins are deprecated or yanked",
             Self::Advisories => "A plugin was stopped by an advisory",
+            Self::AgentSkills => "Agent skills were not all synced",
         }
     }
 }
@@ -996,6 +1002,9 @@ mod tests {
         assert_eq!(Source::Advisories.label(), "Advisories");
         assert_eq!(Source::Advisories.severity(), Severity::Error);
         assert!(!Source::Advisories.toasts_problems());
+        assert_eq!(Source::AgentSkills.label(), "Agent skills");
+        assert_eq!(Source::AgentSkills.severity(), Severity::Warning);
+        assert!(Source::AgentSkills.toasts_problems());
     }
 
     #[derive(Debug)]
