@@ -61,7 +61,7 @@ celesta doctor --json
 {"schemaVersion":1,"status":"ok","checks":{"node":{"status":"ok","message":"Node.js v26.13.0; /home/render/celesta/crates/react-bridge/../../packages/cli/dist/cli.js"},"graphics":{"status":"ok","message":"llvmpipe (LLVM 15.0.7, 256 bits) (Vulkan)"},"output":{"status":"skipped","message":"no render requested"}}}
 ```
 
-`llvmpipe` はソフトウェアレンダラの lavapipe です。`checks.graphics` が失敗するときは [GPU がない Linux](/ja/docs/export-gpu/#gpu-がない-linux) を参照してください。
+`llvmpipe` はソフトウェアレンダラの lavapipe です。`checks.graphics` が失敗するときは、後述の[ソフトウェア描画](#ソフトウェア描画)を参照してください。
 
 ## 5. コーデックプラグインをインストールする
 
@@ -165,6 +165,26 @@ celesta export --react film.tsx film.mp4 --overwrite --json
 ```
 
 `celesta info --react film.tsx --json` は描画せずにサイズ、フレームレート、コンポジションを返します。`--props` や `--props-file` でジョブのデータをコンポジションに渡せます。フィールドとエラーコードの一覧は[書き出しガイド](/ja/docs/export/#コマンドラインから)に、プラグインのコマンドの JSON は[レジストリのプラグイン](/ja/docs/plugin-registry/)にあります。
+
+## ソフトウェア描画
+
+Linux で Vulkan を使う場合は `--driver vulkan` を指定します。CI やクラウドのコンテナなど GPU のない環境では、CPU で描画する Mesa のソフトウェア Vulkan ドライバ（lavapipe）をインストールしてください。[ソースからビルドしたツール](/ja/docs/build-from-source/)でも使えます。
+
+```sh title="ソフトウェア Vulkan をインストール"
+sudo apt-get install -y mesa-vulkan-drivers
+```
+
+「No suitable graphics adapter found」と表示された場合は、ヒントに Mesa/lavapipe の設定方法が表示されます。`VK_DRIVER_FILES` または `VK_ICD_FILENAMES` を設定している場合は、インストール済みの Vulkan ドライバのマニフェストを指していることを確認してください。
+
+ソフトウェア描画は GPU より遅く、4 コアでは 1080p をシーンによって約 10〜60 fps で描画します。全体の前に PNG で 1 フレーム確認してください。リポジトリのルートで実行します。
+
+```sh title="1 フレームを書き出し"
+cargo run -p celesta-exporter --release -- --react --driver vulkan packages/cli/examples/title.tsx --frame 0 frame.png
+```
+
+最小構成のコンテナにはフォントがないことがあり、少なくとも 1 つなければテキストは描けません。`fonts-dejavu-core`（日本語には `fonts-noto-cjk`）などをインストールするか、`<Font>` でファイルを読み込んでください。
+
+ソフトウェア描画では、RGB から YUV への変換はエンコーダーが行います。そのほうが描画側で変換するより速いためです。`--render-quality draft` はタイミング確認には速いですが、ピクセル確認には不向きです。自分で Celesta をビルドせずコンテナから書き出すには、ルートで [Linux コンテナイメージ](https://github.com/celesta-studio/Celesta/tree/main/packaging/linux)を作り、`/work` にマウントするプロジェクトのフォルダから実行します。`--user` で出力の所有者を root ではなく自分にします。
 
 ## ビルドせずに使う：Docker イメージ
 

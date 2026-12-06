@@ -36,8 +36,8 @@ From the release after 0.10.0, the Linux x64 download needs glibc 2.35 or
 later: Ubuntu 22.04 LTS, Debian 12 or a later release. The 0.10.0 download
 needs glibc 2.38 (Ubuntu 24.04 or later).
 
-Extract it and copy the entire folder into your user plugin folder listed
-above. Keep all files together. Open Celesta, choose **Reload Plugins** and
+Extract it and copy the entire folder into your user plugin folder (see
+[Install a plugin](/en/docs/plugins/#install-a-plugin)). Keep all files together. Open Celesta, choose **Reload Plugins** and
 allow the added plugin when prompted. For command-line use, allow it in the
 app first, pass `--allow-plugin ffmpeg-x264`, or pass its parent folder with
 `--plugin-dir`.
@@ -54,42 +54,6 @@ Their decoders read files that FFmpeg cannot (see
 [AVFoundation components on macOS](/en/docs/export-settings/#avfoundation-components-on-macos)
 and [Media Foundation components on Windows](/en/docs/export-settings/#media-foundation-components-on-windows)).
 
-A media plugin's manifest has `"roles": ["media"]` and `"protocol": 2`, and lists the components the plugin offers under `media`, each with an `id` and a `name` to show:
-
-- `decoders` read files. Each lists the file types it reads in `extensions` (without the dot).
-- `videoEncoders` and `audioEncoders` compress pictures and sound. Each lists the codecs it writes in `codecs`, as the part of a WebCodecs codec string before its first dot (`avc1` for H.264, `mp4a` for AAC), and a video encoder may list the pixel formats it takes in `inputFormats`.
-- `muxers` write files. Each lists the `extensions` it writes, the codecs it takes in `video` and `audio` (a muxer without `audio` writes no sound), the codecs it writes by default in `defaultVideo` and `defaultAudio`, and `"trimsLeadingAudio": true` when it can hide sound placed before the start, which `--loop` uses.
-- `priority` is optional: a whole number, `0` when absent. Among plugins from the same place (the ones you installed, or the ones that come with Celesta), a plugin with a higher `priority` has its decoders asked first and its muxers and encoders chosen as defaults first. The `ffmpeg` plugin that comes with Celesta has `"priority": 1`, so it goes before the other plugins that come with Celesta. A `priority` that is not a whole number is skipped with a reason, and the plugin is read as `0`.
-
-```json
-{
-  "id": "ffmpeg",
-  "name": "FFmpeg",
-  "version": "0.10.0",
-  "celesta": ">=0.10.0, <0.11.0",
-  "protocol": 2,
-  "roles": ["media"],
-  "executable": { "macos-aarch64": "bin/celesta-codec-ffmpeg" },
-  "media": {
-    "decoders": [
-      { "id": "ffmpeg", "name": "FFmpeg", "extensions": ["mp4", "mov", "webm", "mp3", "wav"] }
-    ],
-    "videoEncoders": [
-      { "id": "prores", "name": "ProRes", "codecs": ["ap4h"], "inputFormats": ["rgba16"] }
-    ],
-    "audioEncoders": [
-      { "id": "aac", "name": "AAC", "codecs": ["mp4a"] }
-    ],
-    "muxers": [
-      { "id": "mp4", "name": "MP4", "extensions": ["mp4"], "video": ["avc1"], "audio": ["mp4a"],
-        "defaultVideo": "avc1", "defaultAudio": "mp4a", "trimsLeadingAudio": true }
-    ]
-  }
-}
-```
-
-The plugin's own `name` is optional: the display name the editor's export page shows beside a component, the plugin's `id` when absent. A component's `id` follows the rules for a plugin's id (see [Write a plugin](/en/docs/plugins/#write-a-plugin)) and is not used by another component of the same kind in the same plugin; Celesta skips a component that breaks this, says why, and keeps the plugin's other components. Components are named `<plugin>/<component>`, such as `ffmpeg-x264/libx264`. When a plugin runs, Celesta asks it to describe its components: whether each works on this computer (an FFmpeg built without libvpx says so for `vp9`, with the reason) and its settings. A plugin is either a media plugin or a content plugin: a manifest with both roles is skipped. A plugin made for the older `"roles": ["codec"]` is ignored, and Celesta reads no media through it: install a release of it made for your Celesta, or, in a source build, build `plugins/ffmpeg` again.
-
 ## Which decoder reads a file
 
 Celesta uses every media plugin it may run, not only the first. To read a file, it asks the decoders that list the file's extension, in this order:
@@ -98,7 +62,7 @@ Celesta uses every media plugin it may run, not only the first. To read a file, 
 2. The decoders of the plugins that come with Celesta.
 3. The decoders of a project's own plugins, once you trust the project and allow them.
 
-Within each group, plugins with a higher `priority` go first, then plugins go in the search order above (so among the plugins that come with Celesta, `ffmpeg` goes first), and a plugin's decoders in the order its manifest lists them. A file whose extension no decoder lists, or that has none, goes to every decoder in this order. Project plugins come last, so a project's decoder gets a file only when the decoders before it that list the file's extension do not read it; a file whose extension only a project's decoders list goes to them alone. For the same reason, a project's media plugin cannot replace Celesta's bundled one: a project plugin with the id of a media plugin that comes with Celesta is not used.
+Within each group, plugins with a higher `priority` go first, then plugins go in the [search order](/en/docs/plugins/#install-a-plugin) (so among the plugins that come with Celesta, `ffmpeg` goes first), and a plugin's decoders in the order its manifest lists them. A file whose extension no decoder lists, or that has none, goes to every decoder in this order. Project plugins come last, so a project's decoder gets a file only when the decoders before it that list the file's extension do not read it; a file whose extension only a project's decoders list goes to them alone. For the same reason, a project's media plugin cannot replace Celesta's bundled one: a project plugin with the id of a media plugin that comes with Celesta is not used.
 
 When a decoder says the file is not one it reads, fails to read it, or its program does not start, Celesta asks the next one. A decoder whose program does not answer in time, or one stopped because you cancelled an export, ends the search: the file fails with that error, and no later decoder is asked. The first decoder that reads the file keeps it: its frames and audio come from that decoder from then on, and a later error there does not move on to another. A file that is known not to exist fails before any plugin starts; a path Celesta cannot check (for example, one that goes through a file as if it were a folder) is passed to the decoders. When no decoder reads a file, the error says the most it can: that the file was not found, that it has no video stream, or the first other error a decoder gave; when every decoder only said the file is not one it reads, the error names the decoders it tried, such as `no decoder could read <file> (tried ffmpeg/ffmpeg)`, and an export fails with the error code `unsupported_media`.
 
@@ -106,7 +70,7 @@ When a project's own plugin decodes files, the desktop app tells you: the Proble
 
 ## Which components write a video
 
-An export takes its muxer from the output's extension, unless you name one with `--muxer`: the first muxer listing that extension among the plugins that come with Celesta, then among the plugins you installed, each by `priority` and then in the search order above (so `ffmpeg` goes first among the plugins that come with Celesta). Its `defaultVideo` and `defaultAudio` codecs then pick the encoders, unless you name them with `--video-encoder` and `--audio-encoder`: the first encoder that writes that codec and works on this computer, from the muxer's own plugin, then the plugins that come with Celesta, then the plugins you installed, each by `priority`. A project's own components are used only in the app, which loads the project's plugins: when you choose them on the export page, which marks them **(project)**, or when the project's [default preset](/en/docs/export-settings/#export-presets) names them (and, for its encoders, when you choose its muxer). The command line and the MCP server never load a project's plugins. `--list-components` lists every installed component, and `--describe <plugin/id>` one component's settings; see [Choosing encoders and settings](/en/docs/export-settings/#choosing-encoders-and-settings).
+An export takes its muxer from the output's extension, unless you name one with `--muxer`: the first muxer listing that extension among the plugins that come with Celesta, then among the plugins you installed, each by `priority` and then in the [search order](/en/docs/plugins/#install-a-plugin) (so `ffmpeg` goes first among the plugins that come with Celesta). Its `defaultVideo` and `defaultAudio` codecs then pick the encoders, unless you name them with `--video-encoder` and `--audio-encoder`: the first encoder that writes that codec and works on this computer, from the muxer's own plugin, then the plugins that come with Celesta, then the plugins you installed, each by `priority`. A project's own components are used only in the app, which loads the project's plugins: when you choose them on the export page, which marks them **(project)**, or when the project's [default preset](/en/docs/export-settings/#export-presets) names them (and, for its encoders, when you choose its muxer). The command line and the MCP server never load a project's plugins. `--list-components` lists every installed component, and `--describe <plugin/id>` one component's settings; see [Choosing encoders and settings](/en/docs/export-settings/#choosing-encoders-and-settings).
 
 ## With `cargo install`
 
@@ -117,15 +81,3 @@ With `cargo install`, install optional encoders separately with their matching n
 ## Without a decoder
 
 Without any media decoder, video and audio cannot be shown or exported. The Problems tab shows **No media decoder can run** and says why: a media plugin has no program for this computer, waits for your approval, or is turned off, the media plugins found declare no decoder, or none was found. With no media plugin at all, no muxer writes a video, so a video export fails at once with the error code `unsupported_output` and a hint to install the media plugin; a still export, or a video export whose media plugins have no decoder, fails with `no_decoder` when it reads a video or audio file.
-
-## Shared memory and other FFmpeg builds
-
-Video frames cross memory Celesta shares with the media plugin's process, which no other process or user can open, rather than the plugin's pipes, when the plugin supports it (the `ffmpeg` plugin does from Celesta 0.10): the frames a decoder sends Celesta, and the frames an export sends a video encoder. An export sends its video encoder up to three frames ahead, in shared memory or through the pipe, so Celesta renders the next frames while the plugin encodes the earlier ones; for very large frames, such as 8K, it sends fewer, so that the frames waiting stay within 256 MiB. A plugin or video encoder that does not support it and decoded frames larger than 4096×2560 go through the pipe. So do exported frames of more than about 33 megapixels (such as 8192×4320): the shared memory holds a frame in the largest format the encoder accepts (16-bit RGBA for the `ffmpeg` plugin's encoders) and stays within 256 MiB. When Celesta cannot set up the shared memory itself (the system refuses to create it or to hand it to the plugin's process), the frames go through the pipe, and Celesta prints `celesta: frames go through the pipe:` with the reason once on stderr. If a media plugin misbehaves with it, set the environment variable `CELESTA_CODEC_SHARED_MEMORY=0` where you start Celesta to keep every frame, decoded or exported, in the pipe.
-
-For an A/B comparison of the same export, set `CELESTA_DECODE_YUV=0` before starting Celesta to request only RGBA8 decoded frames, even when the GPU path would accept YUV. Unset or any other value keeps the usual pixel-format negotiation. This does not change encoding or the plugin's RGBA conversion.
-
-For GPU export, opaque `ffmpeg/vp9` can take YUV420P readback directly, without the plugin's RGB→YUV conversion, when the GPU supports it and is not a software renderer. VP9 with **Keep alpha** enabled (the default) and ProRes still take RGBA16. Set `CELESTA_EXPORT_YUV=0` before starting Celesta to disable YUV readback offers for every encoder: VP9 falls back to RGBA16, and x264 to RGBA8 (RGBA16 for 10-bit). Unset or any other value preserves normal negotiation. This switch does not affect decoding.
-
-The `ffmpeg` decoder can answer NV12 or I420. On macOS, `avfoundation`, and on Windows, `mediafoundation`, can answer NV12 for offered, even-sized, upright 8-bit 4:2:0 H.264 and HEVC Main SDR video with a supported BT.601/709 matrix, BT.601/709-compatible primaries and transfer (or untagged), and left chroma siting. Other sources and RGBA-only offers keep its existing RGBA conversion; alpha, rotated, HDR and 10-bit sources do not take this NV12 path. Media Foundation disables its video processor for NV12 and verifies the negotiated matrix/range; its other sources keep the existing RGB32 reader.
-
-To use your own build, use a separate prefix for each variant and the environment variables in [Build from source](/en/docs/build-from-source/). Build the desired plugin with `node scripts/plugins/build.mts plugins/ffmpeg-x264 --out <your user plugin folder>` (or `plugins/ffmpeg` for the standard build). The user folder is searched before bundled plugins, and the app asks before running them. Only `ffmpeg-x264` ships `LICENSE-GPL-2.0` and `GPL-SOURCE-OFFER.md`; `ffmpeg` ships `LICENSE-LGPL-2.1` and `FFMPEG-SOURCE.md`. Both builds retain `LICENSE-MIT` and `LICENSE-APACHE`. The repository root contains only Celesta's MIT/Apache license texts; FFmpeg GPL/LGPL texts live under the relevant plugin folders. In a package, they remain in each plugin's `licenses/` folder and describe the linked FFmpeg build. Update source and relinking materials to match any build you distribute.

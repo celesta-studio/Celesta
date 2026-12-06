@@ -88,24 +88,3 @@ The first covers a needed plugin that is missing, turned off, or itself skipped,
 | `acme.codec is a media plugin; media plugins cannot have dependencies` | `media_dependency` | A media plugin in one of the project's folders declares `dependencies`. Remove them from its manifest and build it again. |
 | `the plugins' requirements are too tangled to resolve within 10000 steps` | `resolution_too_complex` | Celesta gave up looking for versions that fit together. Narrow the project's requirements, such as to the versions the lock had, and tell the publishers of the plugins involved. |
 | `voicevox is neither in the registry nor in a plugin folder of the project (needed by sharevox 0.12.0)` | `plugin_not_found` | A plugin needs a plugin that cannot be found. Build it into a project folder, or tell the plugin's publisher. |
-
-## Declare what your plugin needs
-
-A plugin lists the plugins it needs in its manifest's `dependencies`, from plugin id to a version requirement, with the meaning of `plugins.dependencies`. In a repository plugin, write it in `plugin.json`; `scripts/plugins/build.mts` checks it and copies it into `celesta-plugin.json`.
-
-- A key is a plugin id, not a package. A plugin does not depend on `react` or the `@celesta.studio/*` packages: they come with Celesta at its version, and the manifest's `celesta` range already covers them. A key such as `@celesta.studio/character` is refused with `@celesta.studio/character: runtime packages ship with Celesta; the manifest's celesta range covers them`.
-- `builtin`, the plugin's own id, and a media plugin cannot be dependencies either. A module cannot import a media plugin.
-- A media plugin cannot have dependencies: it runs as a program of its own and cannot import a plugin's module. `build.mts` refuses them, and `celesta plugin install` fails for a media plugin in a project folder whose manifest has them: `acme.codec is a media plugin; media plugins cannot have dependencies`.
-- A requirement is a Cargo version requirement such as `"0.2"` or `">=0.2.1, <0.4"`, without `||`, hyphen ranges, or build metadata.
-
-`build.mts` refuses such an entry. Celesta leaves out an entry it cannot use from a built manifest, says why (`plugins/sharevox/celesta-plugin.json: a dependency was left out: …`), and keeps the plugin's other dependencies.
-
-`build.mts` does not bundle another plugin's module into yours: `@celesta-plugin/voicevox` stays an import, which Celesta resolves to the installed `voicevox`. It type-checks your module against the declarations of each plugin it needs. It looks for them first in the plugin folder named after the id beside your plugin's folder (`plugins/voicevox` for `plugins/sharevox`), whose declarations it emits from source, and then in the plugin folders on `CELESTA_PLUGIN_PATH`, where you can point it at an installed copy. It stops when it finds neither, naming both places, and when the plugin it finds is a media plugin.
-
-The registry publishes each version's `dependencies` in its `index/<id>.json`. It accepts a version at publish only when each plugin it needs is one the registry has, other than the plugin itself and not a media plugin, with a published version the requirement matches, so publish the plugins your plugin needs first. It does not check that every plugin in a project fits together: that depends on the project, and Celesta checks it when it locks one.
-
-To develop a plugin that needs another inside a project, build it into one of the project's folders and list it in `plugins.dependencies`. Then `celesta plugin install` locks it from its folder (`local`) and locks what it needs with it. A plugin in `plugins.paths` that the config does not list brings no dependencies.
-
-## In Celesta's repository
-
-This part is for contributors to Celesta's own plugins. A first-party plugin that follows Celesta's version (`FOLLOWS_CELESTA` in `scripts/plugins/version.mts`) writes `"workspace"` for a dependency on another such plugin, and `build.mts` writes the same range it writes for `celesta`, such as `>=0.12.0-alpha.2, <0.13.0`, so their pre-releases match each other. `"workspace"` anywhere else is refused. `scripts/plugins/affected.mts` counts the inputs of the plugins a plugin needs as its own, so a change to `voicevox` tests `sharevox` too, and `scripts/publish-plugins.py` sends plugins after the ones they need, since the registry would refuse them otherwise.

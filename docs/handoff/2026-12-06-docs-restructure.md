@@ -1,84 +1,87 @@
-# Documentation restructure: smaller chapters and a new overview (2026-12-06)
+# Documentation restructure: chapters by reader task and a new overview (2026-12-06)
 
 ## Scope
 
 The user guide had three chapters of 630 to 730 lines (Preview, Export,
 Content plugins), and a thin Overview whose three links did not follow the
-sidebar order. This task splits the long chapters by topic, rewrites the
-Overview, and reorders Getting started, in `packages/website/content/en/` and
-`packages/website/content/ja/`. Section text moved between files unchanged,
-except for the cross-references listed below; no behavior is documented
-differently.
+sidebar order. This task regroups that material by what a reader is doing,
+rewrites the Overview, reorders Getting started, and rewrites every chapter
+description, in `packages/website/content/en/` and
+`packages/website/content/ja/`. Moved section text is unchanged except for
+cross-references; no behavior is documented differently.
 
-## New structure
+A first version split chapters at every H2 to keep each under about 200
+lines. A review found that this scattered closely related material (six
+editor pages that kept referring to each other, CLI `--json` details left
+under a GPU page, plugin-author material mixed into user pages), so the split
+was redone by reader task, as below.
 
-Groups: Getting started, Guides, **Edit in the app** (new), Reference,
-Packages, More. The group directories are renumbered (`03-(editor)`,
-`04-(reference)`, `05-(packages)`, `06-(more)`).
+## Structure
 
-- Getting started, in reading order: `installation`, `first-video`,
-  `react-compositions`, `preview`, `create-project`, `remotion-migration`.
-  Installation's old steps 2–3 (create a project, edit a scene) duplicated the
-  next chapters; they are now one "Open Celesta" step that points to
-  `first-video` and `react-compositions`. `first-video` and `create-project`
-  end with a pointer to the next chapter.
-- `preview` keeps opening, playback, shortcuts, audio, debug guides, scene
-  errors, and review comments, and ends with a pointer to the editor section.
-- Edit in the app (`03-(editor)/`), from the rest of `preview`:
-  `editor` (find a layer's source, see what an edit changes, undo),
-  `editor-transform`, `editor-properties` (properties and text on the canvas),
-  `editor-scenes`, `editor-timing`, `editor-add`.
-- `layout` is split into `layout` (coordinates, skew/3D, shapes, groups,
-  panels, vertical video, clip, mask) and `effects` (blur/shadow/glow, color
-  correction, stylize, chroma key, shaders, blend modes).
-- Export becomes a nested group `02-(guides)/10-(export)/`: `export` (browser,
-  app, CLI, subtitles), `export-settings` (encoders, presets, AVFoundation,
-  Media Foundation), `export-formats` (loops, GIF, audio only, transparent,
-  stills), `export-checks` (loudness, flashing/contrast/pacing), `export-gpu`
-  (graphics API, Linux without a GPU).
-- Plugins becomes a nested group `06-(more)/05-(plugins)/`: `plugins`
-  (install, trust, Plugins tab, components, samples, write a plugin),
-  `plugin-registry`, `plugin-dependencies`, `media-plugins`, `vrm`.
+Groups, in sidebar order: Getting started, **Edit in the app** (new),
+Guides, Reference, Packages, More (`01-(getting-started)`, `02-(editor)`,
+`03-(guides)`, `04-(reference)`, `05-(packages)`, `06-(more)`).
 
-The longest chapter is now about 215 lines. URLs of existing chapters are
-unchanged; anchors that moved to a new chapter now break on old links, such as
-`/en/docs/plugins/#registry-plugins` (now `/en/docs/plugin-registry/`).
+- Getting started: `installation`, `first-video`, `react-compositions`,
+  `preview`, `create-project`, `remotion-migration`.
+  - Installation's old steps 2–3 duplicated the next chapters and are now one
+    "Open Celesta" step pointing to `first-video` and `react-compositions`.
+  - `first-video` no longer installs a pinned v0.11.0 package in its first
+    step; it opens Celesta and links to `installation`.
+  - `react-compositions` tells a reader without a project to create one
+    (File → Create New Project…) before saving `first-scene.tsx`.
+  - `preview` keeps opening, playback, shortcuts, audio, debug guides, scene
+    errors, and review comments, and points to the editor section.
+- Edit in the app (`02-(editor)/`), from the rest of the old `preview`:
+  `editor` (find a layer's source, see what an edit changes, move layers on
+  the canvas, edit properties and text, undo), `editor-scenes` (titled
+  "Shared elements and timing": edit one scene or every scene, change timing
+  on the timeline), `editor-add`. It sits right after Getting started, next
+  to `preview`.
+- Guides: `layout` stays one chapter (effects included). Export is a nested
+  group `03-(guides)/09-(export)/`: `export` (browser, app, command line with
+  the `--json` report, coded warnings, and time formats, subtitle files,
+  `--driver`), `export-settings`, `export-formats`, `export-checks`.
+- The old "On Linux without a GPU" section is now "Software rendering" in
+  `headless-linux`; its Docker commands were dropped in favour of that
+  chapter's Docker section.
+- Packages: `vrm` (`@celesta-plugin/vrm`) moved here beside the other
+  first-party plugins.
+- More: Plugins is a nested group `06-(more)/05-(plugins)/`: `plugins`
+  (install, trust, Plugins tab, components), `plugin-registry`,
+  `plugin-dependencies`, `media-plugins` (codec downloads, which component
+  reads or writes a file), and `plugin-development` for plugin authors
+  (samples, plugin parts and the manifest, media plugin manifests, declaring
+  dependencies, Celesta's repository, shared memory and other FFmpeg builds).
+
+URLs of the chapters that existed before are unchanged. Anchors that moved to
+another chapter break on old links, such as `/en/docs/plugins/#registry-plugins`
+(now `/en/docs/plugin-registry/`).
 
 ## Implementation details
 
-- Sections were split by H2 heading; the en and ja files have the same heading
-  structure, so both locales were split at the same indices. A chapter made of
-  one old H2 section drops that heading (it becomes the chapter title) and
-  promotes its subheadings one level.
-- Links whose anchor moved were rewritten to the new chapter, in the docs and
-  in the root `README.md`. Quoted section references ("Edit one scene or every
-  scene", 「キャンバス上でレイヤーを動かす」, "see Export presets below",
-  "the next section") that now cross chapters became links.
-- Each new chapter has a short introduction in both locales, and the first
-  chapter of each new group lists the others.
-- The ja Overview headings are しくみ, はじめ方, and ドキュメントの構成. The ja
-  `editor-scenes` chapter is titled 共有された要素の編集, and the links to it
-  use that title.
-- Chapter descriptions say what the reader can do or needs to know (for
-  example, that `--loudness` targets -14 LUFS), not only which topics the
-  chapter covers.
-- New Japanese text (Overview, chapter introductions, pointers) was written
-  with the yomiyasu skill (`run --material <English> --final`, then
-  `verify`); commas after short topics were removed per its lint.
-- `tests/content.test.ts` lists the new chapters and groups, checks the Export
-  and Plugins sub-pages sit after their parent, and counts tab groups per new
-  chapter (still 14 per locale).
+- Links whose anchor moved were rewritten, in the docs and in the root
+  `README.md`. Section references that crossed chapters after the move
+  ("see Export presets below", 「上記のユーザープラグインフォルダ」, "as above")
+  became links.
+- The Overview: what Celesta is, a short reason to write video in code, how
+  write → preview → export fit together, the `first-scene.tsx` example with
+  why it has no keyframe, and the reading path (はじめ方). The section table
+  was removed, since the sidebar shows the same.
+- Chapter descriptions are one plain line saying what the reader gets
+  (Japanese in 常体 or 体言止め), without options, values, or the page's own
+  framing.
+- New Japanese text was checked with the yomiyasu skill.
+- `tests/content.test.ts` lists the chapters and groups, checks that the
+  Export and Plugins sub-pages and `vrm` sit where expected, and counts tab
+  groups per chapter (14 per locale).
 
 ## Checks
 
 - `pnpm --dir packages/website test`: 9 files, 57 tests passed.
 - `pnpm --dir packages/website check`: no issues. Its anchor warnings are all
-  on Japanese links (Makit compares percent-encoded anchors), as before this
-  change; English links have no anchor warnings.
+  on Japanese links (Makit compares percent-encoded anchors).
 - A script resolving every internal link and `#anchor` in both locales against
-  github-slugger heading IDs found 0 problems in 100 pages (before and after).
+  github-slugger heading IDs: 0 problems in 92 pages.
 - `pnpm --dir packages/react run codegen --locked`, then
-  `pnpm --dir packages/website build`: built 100 pages across two locales. The
-  built `/ja/docs/`, `/en/docs/`, `/ja/docs/editor/`, and
-  `/en/docs/export-settings/` were checked in Chromium for the sidebar groups
-  and page layout.
+  `pnpm --dir packages/website build`: built 92 pages across two locales.

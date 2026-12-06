@@ -1,10 +1,8 @@
 Celesta is a code-first video editor. You write a video as React components in TypeScript, preview it in the Celesta desktop app, and export it as an MP4.
 
-Writing a video in code can sound like extra work. Arranging clips on a timeline seems faster, and for a single video it sometimes is. The difference shows when you make many videos of the same kind, and when you change one after it is made: a new title color throughout, replaced lines in the script, a scene rebuilt from the latest data. In code, you change a component or the data in one place, and every scene that uses it follows. A scene that loads data picks up new values when you export it again. And because the video is source code, Git keeps the history of every change.
+Writing a video in code pays off when you make many videos of the same kind, or change one after it is made. Change a component or the data in one place and every scene that uses it follows, and Git keeps the history of every change.
 
 ## How it works
-
-Exporting and playing a file after every edit would still be slow. In Celesta, you check your work in the app's preview.
 
 1. **Write a composition.** A composition is a React component that sets the video's size, frame rate, and length, and draws layers such as text, shapes, images, and video. You write it in your own text editor.
 2. **Preview it in the app.** Celesta reloads the preview each time you save. Play and scrub through it to check the picture and the sound. You can also select a layer to open the line that wrote it, or drag it on the canvas, and Celesta writes the change into your source.
@@ -31,18 +29,5 @@ Work through these steps, from installing Celesta to writing and playing this ti
 Then continue with the guides, starting with [Frames, timing & animation](/en/docs/animation/).
 
 If you already use Remotion, read [Your first scene in Celesta, coming from Remotion](/en/docs/remotion-migration/) after installing. To render on a server without a display, see [Headless Linux rendering backend](/en/docs/headless-linux/).
-
-## How these docs are organized
-
-When you know what you are looking for, pick the section by the kind of work.
-
-| Section | Contents |
-| --- | --- |
-| Getting started | Install the app, make a first video and a first composition, preview, and set up a project |
-| Guides | Animation, scenes, layout and effects, text, media, dialogue, data, and export |
-| Edit in the app | Select layers on the canvas and write your edits back into the source |
-| Reference | The components, hooks, and functions of every Celesta package |
-| Packages | Optional packages for math, code, speech synthesis, Lottie, and synthesized sound |
-| More | Examples, plugins, troubleshooting, building from source, and headless Linux |
 
 Celesta is open source under the MIT or Apache-2.0 license. The desktop app runs on macOS and Windows. On Linux, [build it from source](/en/docs/build-from-source/) or use the headless command-line tools.

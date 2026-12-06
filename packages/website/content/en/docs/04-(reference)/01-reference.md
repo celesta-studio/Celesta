@@ -14,7 +14,7 @@ Celesta is split into packages, like Remotion. The core APIs come from `@celesta
 | `brightness`, `contrast`, `saturation`, `hue`, `grayscale`, `invert`, `tint`, `vignette` | `@celesta.studio/shader` | Color filters to place in a `shader` array among custom shaders. Every layer also takes them as props of the same names; see [Shapes & layout](/en/docs/layout/). |
 | `pixelate`, `halftone`, `chromaticAberration`, `wave`, `noise`, `scanlines`, `zoomBlur`, `chromaKey` | `@celesta.studio/shader` | Stylize effects and a chroma key to place in a `shader` array. Every layer also takes them as props of the same names; see [Shapes & layout](/en/docs/layout/). |
 | `Font` | `@celesta.studio/react` | Loads a font file or web-font stylesheet through `src` so `Text` can use the family. See [Text & fonts](/en/docs/text-fonts/). |
-| `PluginLayer` | `@celesta.studio/react` | A layer a content plugin's program draws: `plugin` (its id), `assets` (files by name), `data` (JSON for the frame), and `time` (the enclosing sequence's by default). For plugin modules; see [Plugins](/en/docs/plugins/#write-a-plugin). |
+| `PluginLayer` | `@celesta.studio/react` | A layer a content plugin's program draws: `plugin` (its id), `assets` (files by name), `data` (JSON for the frame), and `time` (the enclosing sequence's by default). For plugin modules; see [Plugins](/en/docs/plugin-development/). |
 
 **Time and motion**
 

@@ -88,24 +88,3 @@ plugins/sharevox was skipped: it needs voicevox ^0.12.0, and voicevox waits for 
 | `acme.codec is a media plugin; media plugins cannot have dependencies` | `media_dependency` | プロジェクトのフォルダーにあるメディアプラグインが `dependencies` を宣言しています。マニフェストから取り除き、ビルドし直してください。 |
 | `the plugins' requirements are too tangled to resolve within 10000 steps` | `resolution_too_complex` | Celesta は、互いに合うバージョンを探すのをあきらめました。ロックにあったバージョンに合わせるなどしてプロジェクトの要件を狭め、関係するプラグインの公開者に知らせてください。 |
 | `voicevox is neither in the registry nor in a plugin folder of the project (needed by sharevox 0.12.0)` | `plugin_not_found` | プラグインが、見つからないプラグインを必要としています。それをプロジェクトのフォルダにビルドするか、プラグインの公開者に知らせてください。 |
-
-## プラグインが必要とするものを宣言する
-
-プラグインは、必要とするプラグインをマニフェストの `dependencies` に、プラグインの ID からバージョンの要件への対応として書きます。要件の意味は `plugins.dependencies` と同じです。リポジトリのプラグインでは `plugin.json` に書きます。`scripts/plugins/build.mts` がそれを確認し、`celesta-plugin.json` にコピーします。
-
-- キーはパッケージではなく、プラグインの ID です。プラグインは `react` や `@celesta.studio/*` パッケージには依存しません。これらは Celesta と一緒にそのバージョンで入っていて、マニフェストの `celesta` の範囲がすでにカバーしています。`@celesta.studio/character` のようなキーは `@celesta.studio/character: runtime packages ship with Celesta; the manifest's celesta range covers them` として断られます。
-- `builtin`、プラグイン自身の ID、メディアプラグインも依存先にはなれません。モジュールはメディアプラグインを読み込めません。
-- メディアプラグインは依存関係を持てません。メディアプラグインは独立したプログラムとして動き、プラグインのモジュールを読み込めないためです。`build.mts` はそれを断り、プロジェクトのフォルダーにあるメディアプラグインのマニフェストにあると、`celesta plugin install` は `acme.codec is a media plugin; media plugins cannot have dependencies` で失敗します。
-- 要件は `"0.2"` や `">=0.2.1, <0.4"` のような Cargo のバージョン要件で、`||`、ハイフンの範囲、ビルドメタデータは使えません。
-
-`build.mts` はこのような項目を断ります。ビルド済みのマニフェストに使えない項目があると、Celesta はその項目だけを除き、理由を示して（`plugins/sharevox/celesta-plugin.json: a dependency was left out: …`）、プラグインのほかの依存関係は残します。
-
-`build.mts` は、ほかのプラグインのモジュールをあなたのモジュールにバンドルしません。`@celesta-plugin/voicevox` は import のまま残り、Celesta がインストールされた `voicevox` に解決します。あなたのモジュールは、必要とする各プラグインの型宣言に対して型チェックされます。型宣言はまず、あなたのプラグインのフォルダと同じ階層にある、その ID の名前のプラグインフォルダ（`plugins/sharevox` に対する `plugins/voicevox`）からソースで生成し、なければ `CELESTA_PLUGIN_PATH` のプラグインフォルダから探します。インストール済みのものを使うときは、ここで指定します。どちらにもないとき、両方の場所を示して止まります。見つかったものがメディアプラグインのときも止まります。
-
-レジストリは、各バージョンの `dependencies` をその `index/<id>.json` で公開します。公開のときは、必要とする各プラグインが、レジストリにあり、プラグイン自身でもメディアプラグインでもなく、要件に合う公開済みのバージョンを持つときだけ、そのバージョンを受け付けます。必要とするプラグインを先に公開してください。プロジェクトのプラグインすべてが互いに合うかどうかは確認しません。それはプロジェクトによるので、Celesta がプロジェクトをロックするときに確認します。
-
-ほかのプラグインを必要とするプラグインをプロジェクトの中で開発するときは、それをプロジェクトのフォルダにビルドし、`plugins.dependencies` に書きます。すると `celesta plugin install` がそれをフォルダから（`local` として）ロックし、それが必要とするプラグインも一緒にロックします。`plugins.paths` にあっても設定ファイルにないプラグインは、依存関係を持ち込みません。
-
-## Celesta のリポジトリで
-
-ここは Celesta 自身のプラグインに貢献する人向けです。Celesta のバージョンに従うファーストパーティのプラグイン（`scripts/plugins/version.mts` の `FOLLOWS_CELESTA`）は、同じようなプラグインへの依存に `"workspace"` と書きます。`build.mts` はそこに、`celesta` に書くのと同じ範囲（`>=0.12.0-alpha.2, <0.13.0` など）を書くので、プレリリースどうしが一致します。それ以外の `"workspace"` は断られます。`scripts/plugins/affected.mts` は、プラグインが必要とするプラグインの入力をそのプラグインの入力にも数えるので、`voicevox` を変えると `sharevox` もテストされます。`scripts/publish-plugins.py` は、プラグインを、それが必要とするプラグインの後に送ります。そうしないとレジストリが断るからです。

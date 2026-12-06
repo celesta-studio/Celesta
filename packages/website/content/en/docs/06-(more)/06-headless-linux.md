@@ -61,7 +61,7 @@ celesta doctor --json
 {"schemaVersion":1,"status":"ok","checks":{"node":{"status":"ok","message":"Node.js v26.13.0; /home/render/celesta/crates/react-bridge/../../packages/cli/dist/cli.js"},"graphics":{"status":"ok","message":"llvmpipe (LLVM 15.0.7, 256 bits) (Vulkan)"},"output":{"status":"skipped","message":"no render requested"}}}
 ```
 
-`llvmpipe` is lavapipe, the software renderer. See [On Linux without a GPU](/en/docs/export-gpu/#on-linux-without-a-gpu) when `checks.graphics` fails.
+`llvmpipe` is lavapipe, the software renderer. See [Software rendering](#software-rendering) below when `checks.graphics` fails.
 
 ## 5. Install the codec plugins
 
@@ -165,6 +165,26 @@ Failures keep the same shape, with an error code the caller can branch on and a 
 ```
 
 `celesta info --react film.tsx --json` returns the size, frame rate, and compositions without rendering, and `--props` or `--props-file` pass the job's data to the composition. The [export guide](/en/docs/export/#from-the-command-line) lists every field and error code, and [Registry plugins](/en/docs/plugin-registry/) the plugin commands' JSON.
+
+## Software rendering
+
+On Linux, use Vulkan with --driver vulkan. For machines without a GPU, such as CI runners and cloud containers, install Mesa’s software Vulkan driver (lavapipe), which renders on the CPU. This works with a [source build](/en/docs/build-from-source/):
+
+```sh title="Install software Vulkan"
+sudo apt-get install -y mesa-vulkan-drivers
+```
+
+If the exporter reports “No suitable graphics adapter found,” its hint points to Mesa/lavapipe. If you set `VK_DRIVER_FILES` or `VK_ICD_FILENAMES`, make sure it points to an installed Vulkan driver manifest.
+
+Software rendering is much slower than a GPU: with 4 CPU cores, 1080p compositions render at roughly 10 to 60 frames per second, depending on the scene. Check a single frame as a PNG before exporting the whole video. From the repository root:
+
+```sh title="Export one frame"
+cargo run -p celesta-exporter --release -- --react --driver vulkan packages/cli/examples/title.tsx --frame 0 frame.png
+```
+
+Minimal containers often have no fonts installed, and text cannot be drawn without at least one. Install some, such as `fonts-dejavu-core` (and `fonts-noto-cjk` for Japanese), or load font files with `<Font>`.
+
+On a software renderer, the encoder converts RGB to YUV, which is faster there than converting on the renderer. `--render-quality draft` is quicker for checking timing, but not pixels. To export in a container without building Celesta yourself, build the [Linux container image](https://github.com/celesta-studio/Celesta/tree/main/packaging/linux) from the repository root, then run it from your project folder, which is mounted at `/work`. `--user` makes the output belong to you instead of root:
 
 ## Without building: the Docker image
 

@@ -2,7 +2,7 @@ Make a short dialogue video from the installed template. The first export is sil
 
 ## Make your first MP4
 
-1. **Install Celesta v0.11.0.** On a Mac with Apple silicon, download [the arm64 DMG](https://github.com/celesta-studio/Celesta/releases/download/v0.11.0/Celesta-0.11.0-macos-arm64.dmg), open it, and drag Celesta to Applications. On Windows x64, run [the x64 installer](https://github.com/celesta-studio/Celesta/releases/download/v0.11.0/Celesta-0.11.0-windows-x64-setup.exe). Then open Celesta. This release has no Intel Mac DMG.
+1. **Open Celesta.** If it is not installed yet, follow [Install Celesta](/en/docs/installation/) first.
 2. **Create a project.** Choose **File → Create New Project…**, select **キャラクター会話** (Character dialogue, template ID `dialogue`), and choose a new folder. Celesta opens `film.tsx`. It reads the script from `script.json` in the same folder.
 3. **Change one line.** Open `script.json` in your text editor. In the first entry of `lines`, replace the `text` value with your own line, leaving the surrounding quotes. For example, change `こんにちは、しずくです。` to `はじめての動画です！`. Save the file. For this first export you can leave `reading`, which controls the mouth shapes, unchanged.
 4. **Check the subtitle.** Return to Celesta and press Space to play. The first line appears after about one second. If you still see the old line, choose **File → Reload** and play from the start again.

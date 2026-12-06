@@ -2,7 +2,7 @@ The installed app already includes the React runtime. [Create a project](/en/doc
 
 ## Make your first scene
 
-Create `first-scene.tsx` in your own project folder. This example creates a 1920 × 1080 composition at 30 fps. The title fades in over 30 frames, then holds until the five-second composition ends.
+If you don't have a project yet, choose **File → Create New Project…** and select an empty folder: Celesta sets it up and opens `film.tsx`. Then create `first-scene.tsx` in the project folder. This example creates a 1920 × 1080 composition at 30 fps. The title fades in over 30 frames, then holds until the five-second composition ends.
 
 ```tsx file=examples/first-scene.tsx title="first-scene.tsx"
 ```

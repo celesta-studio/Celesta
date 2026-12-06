@@ -2,7 +2,7 @@
 
 ## 最初の MP4 を作る
 
-1. **Celesta v0.11.0 をインストールします。** Apple シリコン搭載 Mac では [arm64 版 DMG](https://github.com/celesta-studio/Celesta/releases/download/v0.11.0/Celesta-0.11.0-macos-arm64.dmg) を開き、Celesta を「アプリケーション」へドラッグします。Windows x64 では [x64 版インストーラー](https://github.com/celesta-studio/Celesta/releases/download/v0.11.0/Celesta-0.11.0-windows-x64-setup.exe) を実行します。インストール後に Celesta を開きます。このリリースには Intel Mac 用の DMG はありません。
+1. **Celesta を起動します。** まだインストールしていない場合は、先に[Celesta のインストール](/ja/docs/installation/)の手順でインストールしてください。
 2. **プロジェクトを作ります。** **File → Create New Project…** を選び、**キャラクター会話**（テンプレート ID は `dialogue`）を選択して、新しいフォルダーを指定します。Celesta が `film.tsx` を開きます。台本は同じフォルダーの `script.json` から読み込みます。
 3. **台詞を一行変えます。** テキストエディターで `script.json` を開き、`lines` の最初の項目の `text` を自分の台詞に変えます。たとえば `こんにちは、しずくです。` を `はじめての動画です！` に変えます。前後の引用符は残したまま保存します。まずは口の動きに使う `reading` はそのままで構いません。
 4. **字幕を確認します。** Celesta に戻り、Space キーで再生します。約1秒後に最初の台詞が表示されます。古い台詞のままなら、**File → Reload** を選んで最初から再生し直します。

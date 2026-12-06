@@ -14,7 +14,7 @@ Celesta は Remotion のようにパッケージに分かれています。コ�
 | `brightness`、`contrast`、`saturation`、`hue`、`grayscale`、`invert`、`tint`、`vignette` | `@celesta.studio/shader` | `shader` 配列でカスタムシェーダーと組み合わせて使える色補正フィルタです。同名の props としてどのレイヤーにも指定できます。[図形とレイアウト](/ja/docs/layout/)を参照してください。 |
 | `pixelate`、`halftone`、`chromaticAberration`、`wave`、`noise`、`scanlines`、`zoomBlur`、`chromaKey` | `@celesta.studio/shader` | `shader` 配列に入れられるスタイライズエフェクトとクロマキーです。同名の props としてどのレイヤーにも指定できます。[図形とレイアウト](/ja/docs/layout/)を参照してください。 |
 | `Font` | `@celesta.studio/react` | `src` でフォントファイルや Web フォントのスタイルシートを読み込み、`Text` で使えるようにします。[テキストとフォント](/ja/docs/text-fonts/)を参照してください。 |
-| `PluginLayer` | `@celesta.studio/react` | コンテンツプラグインのプログラムが描画するレイヤーです。`plugin`（ID）、`assets`（名前付きファイル）、`data`（フレームごとの JSON）、`time`（既定は親シーケンスの時刻）を渡します。プラグインモジュール向けです。[プラグイン](/ja/docs/plugins/#プラグインを作る)を参照してください。 |
+| `PluginLayer` | `@celesta.studio/react` | コンテンツプラグインのプログラムが描画するレイヤーです。`plugin`（ID）、`assets`（名前付きファイル）、`data`（フレームごとの JSON）、`time`（既定は親シーケンスの時刻）を渡します。プラグインモジュール向けです。[プラグイン](/ja/docs/plugin-development/)を参照してください。 |
 
 **時間と動き**
 
