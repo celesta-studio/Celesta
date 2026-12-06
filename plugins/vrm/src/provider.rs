@@ -434,5 +434,15 @@ mod tests {
                 .unwrap_err(),
         );
         assert!(found.contains("motions[0].fadeIn"), "{found}");
+        let found = message(
+            provider
+                .frame(
+                    id,
+                    0.0,
+                    &json!({ "motions": [{ "clip": "motion0", "fadeInEasing": "wobbly" }] }),
+                )
+                .unwrap_err(),
+        );
+        assert!(found.contains("unknown variant `wobbly`"), "{found}");
     }
 }

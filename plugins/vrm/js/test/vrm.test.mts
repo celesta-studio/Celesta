@@ -262,7 +262,7 @@ test('motions_name_their_clips', () => {
       motions: [
         { src: './a.vrma', loop: true },
         { src: './a.vrma', from: 30, fadeIn: 15 },
-        { src: './b.vrma', from: 60 },
+        { src: './b.vrma', from: 60, fadeIn: 6, fadeInEasing: 'ease-in-out' },
       ],
     },
     0,
@@ -271,7 +271,7 @@ test('motions_name_their_clips', () => {
   assert.deepEqual(data.motions, [
     { clip: 'motion0', from: 0, loop: true },
     { clip: 'motion0', from: 1, fadeIn: 0.5 },
-    { clip: 'motion2', from: 2 },
+    { clip: 'motion2', from: 2, fadeIn: 0.2, fadeInEasing: 'ease-in-out' },
   ]);
   // No motions, no key.
   assert.ok(!('motions' in vrmData({ src, motions: [] }, 0, 30)));
@@ -327,7 +327,7 @@ test('a single motion starts at frame zero of a nested sequence', () => {
 });
 
 test('motion_times_are_numbers_of_frames', () => {
-  const motion = (extra: { from?: number; fadeIn?: number }) => () =>
+  const motion = (extra: { from?: number; fadeIn?: number; fadeInEasing?: 'linear' }) => () =>
     vrmData({ src, motions: [{ src: './a.vrma', ...extra }] }, 0, 30);
   // A motion may start before the sequence does.
   assert.equal(motion({ from: -30 })().motions?.[0].from, -1);
@@ -337,6 +337,9 @@ test('motion_times_are_numbers_of_frames', () => {
   for (const fadeIn of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
     assert.throws(motion({ fadeIn }), { message: 'Vrm motion 0 fadeIn is a number of frames, 0 or more' }, `${fadeIn}`);
   }
+  // A curve passed as a function would vanish from the JSON and fade linearly.
+  const curve = { fadeIn: 12, fadeInEasing: ((t: number) => t * t) as unknown as 'linear' };
+  assert.throws(motion(curve), { message: "Vrm motion 0 fadeInEasing is the name of an easing, such as 'ease-in-out'" });
 });
 
 test('tracks_are_keyframes_on_the_layer_clock', () => {
