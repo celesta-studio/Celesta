@@ -141,7 +141,7 @@ impl Error {
             ProjectError::Withdrawn { .. } => "plugin_withdrawn",
             ProjectError::Blocked { .. } => "plugin_blocked",
             ProjectError::LockMismatch { .. } => "lock_hash_mismatch",
-            ProjectError::Settings(_) => "settings",
+            ProjectError::Settings(_) | ProjectError::GlobalPluginsChanged { .. } => "settings",
             ProjectError::NeededBy { .. } => "plugin_needed",
         };
         let mut result = Self::new(code, &error);

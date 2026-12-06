@@ -1584,6 +1584,78 @@ mod global {
         );
     }
 
+    /// Installs `sharevox` globally with `change` applied to the saved
+    /// settings while its first download runs, as another process would.
+    fn install_while_settings_change(
+        change: impl Fn(&mut serde_json::Value) + Sync,
+    ) -> (
+        Machine,
+        PathBuf,
+        Result<celesta_registry_client::GlobalOutcome, ProjectError>,
+    ) {
+        let registry = sharevox_registry();
+        let machine = Machine::new(&registry);
+        let settings = machine.home.path().join("settings.json");
+        install_global(&machine.env(), &settings, "voicevox", &any_version()).unwrap();
+        registry.publish("voicevox", "0.12.1", &RELEASE);
+        let once = std::sync::Once::new();
+        let progress = |_: celesta_registry_client::Progress| {
+            once.call_once(|| {
+                let mut saved: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+                change(&mut saved);
+                fs::write(&settings, serde_json::to_vec_pretty(&saved).unwrap()).unwrap();
+            });
+        };
+        let env = Environment {
+            progress: Some(&progress),
+            ..machine.env()
+        };
+        let result = install_global(&env, &settings, "sharevox", &any_version());
+        assert!(once.is_completed());
+        (machine, settings, result)
+    }
+
+    #[test]
+    fn a_global_install_keeps_settings_changed_during_its_download() {
+        let (_machine, settings, result) = install_while_settings_change(|saved| {
+            saved["disabledPlugins"] = json!([{ "id": "acme.off", "directory": "/plugins/off" }]);
+        });
+
+        result.unwrap();
+        let saved = UserSettings::load(&settings).unwrap();
+        assert_eq!(saved.disabled_plugins.len(), 1);
+        assert_eq!(saved.disabled_plugins[0].id, "acme.off");
+        assert_eq!(
+            recorded(&settings),
+            [
+                entry("voicevox", "0.12.0", &[]),
+                entry("sharevox", "0.12.0", &[]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_global_install_refuses_global_plugins_changed_during_its_download() {
+        let (machine, settings, result) = install_while_settings_change(|saved| {
+            saved["registryPlugins"][0]["version"] = json!("0.12.1");
+        });
+
+        let error = result.unwrap_err();
+        assert!(
+            matches!(error, ProjectError::GlobalPluginsChanged { .. }),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "the plugins installed for every project changed while sharevox was being installed; \
+             run the command again"
+        );
+        // The other change stays, and nothing is recorded for sharevox.
+        assert_eq!(recorded(&settings), [entry("voicevox", "0.12.1", &[])]);
+        drop(machine);
+    }
+
     #[test]
     fn uninstalling_what_is_not_installed_changes_nothing() {
         let registry = TestRegistry::new();

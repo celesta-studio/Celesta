@@ -152,6 +152,12 @@ pub enum ProjectError {
         /// The ids of the global plugins that need it, in settings order.
         dependents: Vec<String>,
     },
+    /// The global plugins in the settings changed while `id` was being
+    /// installed, so what was resolved may not suit them.
+    #[error(
+        "the plugins installed for every project changed while {id} was being installed; run the command again"
+    )]
+    GlobalPluginsChanged { id: String },
 }
 
 /// A plugin in one of the project's own folders: the one that takes its id
@@ -715,6 +721,12 @@ fn record_error(env: &Environment, root: &Path) -> Option<String> {
 /// it by name. An entry of a dependency with an empty `for` (one the user
 /// asked for) keeps it; any other gains `id` in its `for`. Each entry keeps
 /// the keys this build does not know.
+///
+/// The settings are read again after the downloads, and only these entries
+/// change in what is saved, so a change another process saved meanwhile,
+/// such as a plugin turned off, stays. When the other global plugins
+/// changed meanwhile, nothing is recorded:
+/// [`ProjectError::GlobalPluginsChanged`].
 pub fn install_global(
     env: &Environment,
     settings_path: &Path,
@@ -743,7 +755,7 @@ fn install_global_as(
     requirement: &VersionReq,
     by_name: bool,
 ) -> Result<GlobalOutcome, ProjectError> {
-    let mut settings = UserSettings::load(settings_path)?;
+    let settings = UserSettings::load(settings_path)?;
     let mut index = env.registry.index(id, env.now)?;
     // Resolution lets a project pin a media plugin without a build for
     // every target; installed for this host alone, it needs one here.
@@ -824,6 +836,15 @@ fn install_global_as(
         }
     }
 
+    // Another process, such as the app, may have saved the settings while
+    // the builds downloaded: what is saved is the settings as they are now
+    // with this install's entries merged in. The other global plugins,
+    // whose manifests constrained the resolution, must be as they were.
+    let resolved_with = global_versions(&settings, id);
+    let mut settings = UserSettings::load(settings_path)?;
+    if global_versions(&settings, id) != resolved_with {
+        return Err(ProjectError::GlobalPluginsChanged { id: id.to_owned() });
+    }
     let mut plugin = None;
     let mut needed = Vec::new();
     for (chosen_id, version, _, artifact) in chosen {
@@ -866,6 +887,16 @@ fn install_global_as(
     };
     settings.save(settings_path)?;
     Ok(outcome)
+}
+
+/// The version of each global plugin in `settings` other than `id`.
+fn global_versions(settings: &UserSettings, id: &str) -> BTreeMap<String, Version> {
+    settings
+        .registry_plugins
+        .iter()
+        .filter(|installed| installed.id != id)
+        .map(|installed| (installed.id.clone(), installed.version.clone()))
+        .collect()
 }
 
 /// Drops `id`'s entry from `settings_path`'s `registryPlugins` and takes

@@ -134,7 +134,16 @@ the ruling is what is described.
    (`acme.app` → `acme.wrapper` → `acme.tool` 2.0) no longer holds back
    an id chosen before it. The first resolution a constraint refused is
    the error when the search has no other. Installing a plugin by name empties its
-   `for`; `update_global` (the editor's Update) keeps it. `uninstall_global`
+   `for`; `update_global` (the editor's Update) keeps it. The settings are read
+   again after the downloads, and only the install's entries (versions,
+   tree hashes, `for`) are merged into what is saved then, so a change
+   another process saved meanwhile (the app turning a plugin off) stays.
+   When the other global plugins' ids or versions changed meanwhile, the
+   resolution's constraints may not hold, so nothing is recorded:
+   `ProjectError::GlobalPluginsChanged` (`the plugins installed for every
+   project changed while sharevox was being installed; run the command
+   again`, JSON code `settings`). The builds stay in the store for
+   `celesta plugin gc`. `uninstall_global`
    first computes what goes: the id and the entries whose `for` empties,
    keeping any that a staying plugin still needs (an entry asked for by
    name stays unless it is the id). It refuses only while a global plugin
