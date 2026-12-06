@@ -100,7 +100,8 @@ pub struct SyncReport {
 /// `skills.kept` is left exactly as it is. Each copy is written to a
 /// temporary folder that is renamed into place, and temporary folders an
 /// interrupted sync left are removed first. A target reached twice through a
-/// symbolic link is synced once, under its first name.
+/// symbolic link is synced once, under its first name; one that leads
+/// outside the project is skipped with a warning.
 pub fn sync_skills(
     root: &Path,
     skills: &ProjectSkills,
@@ -110,8 +111,8 @@ pub fn sync_skills(
     if automatic && !agent_skills_enabled(root) {
         return Ok(SyncReport::default());
     }
-    let targets = targets(root, !automatic);
-    if targets.is_empty() {
+    let Targets { targets, outside } = targets(root, !automatic);
+    if targets.is_empty() && outside.is_empty() {
         return Ok(SyncReport::default());
     }
     let hashes = skills
@@ -124,6 +125,7 @@ pub fn sync_skills(
         changes: Vec::new(),
         warnings: skills.warnings.clone(),
     };
+    report.warnings.extend(outside);
     for target in &targets {
         sync_target(target, skills, &hashes, options, &mut report)?;
     }
@@ -137,11 +139,30 @@ struct Target {
     dir: PathBuf,
 }
 
+/// The targets to sync, and a warning for each that leads outside the
+/// project.
+struct Targets {
+    targets: Vec<Target>,
+    outside: Vec<String>,
+}
+
 /// The targets whose parent folder exists, each distinct folder once; with
-/// `create` and none, `.claude/skills`.
-fn targets(root: &Path, create: bool) -> Vec<Target> {
+/// `create` and none, `.claude/skills`. A target is used only when its
+/// canonical path (or, when it does not exist yet, its parent's, which is
+/// where it would be created) is inside the project's: a `.claude` or
+/// `.agents/skills` that is a symbolic link out of the project (to the
+/// user's own `~/.claude`) is skipped with a warning, so a sync never writes
+/// or deletes there. A target that exists but cannot be canonicalized (a
+/// dangling link) is skipped.
+fn targets(root: &Path, create: bool) -> Targets {
     let mut seen = BTreeSet::new();
-    let mut out = Vec::new();
+    let mut out = Targets {
+        targets: Vec::new(),
+        outside: Vec::new(),
+    };
+    let Ok(project) = fs::canonicalize(root) else {
+        return out;
+    };
     for text in SKILL_TARGETS {
         let dir = root.join(text);
         let (Some(parent), Some(leaf)) = (dir.parent(), dir.file_name()) else {
@@ -150,16 +171,29 @@ fn targets(root: &Path, create: bool) -> Vec<Target> {
         if !parent.is_dir() {
             continue;
         }
-        let canonical = fs::canonicalize(&dir)
-            .or_else(|_| fs::canonicalize(parent).map(|parent| parent.join(leaf)));
-        if let Ok(canonical) = canonical
-            && seen.insert(canonical)
-        {
-            out.push(Target { text, dir });
+        let canonical = match fs::canonicalize(&dir) {
+            Ok(canonical) => Ok(canonical),
+            Err(_) if fs::symlink_metadata(&dir).is_err() => {
+                fs::canonicalize(parent).map(|parent| parent.join(leaf))
+            }
+            Err(e) => Err(e),
+        };
+        let Ok(canonical) = canonical else {
+            continue;
+        };
+        if !canonical.starts_with(&project) {
+            out.outside
+                .push(format!("{text} leads outside the project; skipped"));
+            continue;
+        }
+        if seen.insert(canonical) {
+            out.targets.push(Target { text, dir });
         }
     }
-    if out.is_empty() && create {
-        out.push(Target {
+    // `.claude` itself is checked above when it exists, so the folder this
+    // creates is the project's.
+    if out.targets.is_empty() && out.outside.is_empty() && create {
+        out.targets.push(Target {
             text: SKILL_TARGETS[0],
             dir: root.join(SKILL_TARGETS[0]),
         });
@@ -484,12 +518,22 @@ pub struct SkillStatus {
     pub state: SkillState,
 }
 
+/// What [`list_skills`] found: each skill's state in each target, and a
+/// warning for each target that leads outside the project.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkillList {
+    pub statuses: Vec<SkillStatus>,
+    pub warnings: Vec<String>,
+}
+
 /// The state of each wanted skill in each target whose parent folder
 /// exists, skill by skill; with no such target, in `.claude/skills` (where
 /// `celesta skills sync` would write), so each skill is
-/// [`SkillState::NotSynced`]. A target that cannot be read is left out.
-pub fn list_skills(root: &Path, skills: &ProjectSkills) -> Vec<SkillStatus> {
-    let targets: Vec<_> = targets(root, true)
+/// [`SkillState::NotSynced`]. A target that cannot be read is left out, and
+/// one that leads outside the project is left out with a warning.
+pub fn list_skills(root: &Path, skills: &ProjectSkills) -> SkillList {
+    let Targets { targets, outside } = targets(root, true);
+    let targets: Vec<_> = targets
         .into_iter()
         .filter_map(|target| Some((target.text, existing(&target.dir).ok()?)))
         .collect();
@@ -518,7 +562,10 @@ pub fn list_skills(root: &Path, skills: &ProjectSkills) -> Vec<SkillStatus> {
             });
         }
     }
-    out
+    SkillList {
+        statuses: out,
+        warnings: outside,
+    }
 }
 
 #[cfg(test)]
@@ -875,7 +922,7 @@ mod tests {
             assert_eq!(report.warnings, [NOT_OURS]);
         }
         assert_eq!(f.read(".claude/skills/Chart-Help/SKILL.md"), "mine");
-        let statuses = list_skills(&f.root, &wanted(&[&s]));
+        let statuses = list_skills(&f.root, &wanted(&[&s])).statuses;
         assert_eq!(statuses[0].state, SkillState::Skipped);
     }
 
@@ -1112,7 +1159,7 @@ mod tests {
             );
         }
         assert_eq!(f.read(".claude/skills/my-charts/SKILL.md"), "my edits");
-        let statuses = list_skills(&f.root, &wanted(&[&other]));
+        let statuses = list_skills(&f.root, &wanted(&[&other])).statuses;
         assert_eq!(statuses[0].state, SkillState::Skipped);
     }
 
@@ -1198,12 +1245,71 @@ mod tests {
             SyncReport::default()
         );
 
-        let statuses = list_skills(&f.root, &skills);
+        let statuses = list_skills(&f.root, &skills).statuses;
         assert_eq!(statuses.len(), 1);
         assert_eq!(statuses[0].state, SkillState::Current);
 
         let report = sync_skills(&f.root, &ProjectSkills::default(), AUTO).unwrap();
         assert_eq!(lines(&report), ["removed chart-help from .claude/skills"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_target_leading_outside_the_project_is_skipped() {
+        const OUTSIDE: &str = ".claude/skills leads outside the project; skipped";
+        let f = Fixture::new();
+        // The user's own agent folder, outside the project, holding a copy
+        // Celesta wrote for another project.
+        let home = f._temp.path().join("home");
+        let v1 = f.skill("acme.charts", "1.0.0", "chart-help", "old");
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        sync_skills(&home, &wanted(&[&v1]), AUTO).unwrap();
+        let theirs = home.join(".claude/skills/chart-help/SKILL.md");
+        assert!(fs::read_to_string(&theirs).unwrap().ends_with("old"));
+
+        // `.claude` itself a link out of the project: nothing is written,
+        // replaced, or deleted there, and an explicit sync creates nothing.
+        std::os::unix::fs::symlink(home.join(".claude"), f.path(".claude")).unwrap();
+        let v2 = f.skill("acme.charts", "1.1.0", "chart-help", "new");
+        for (skills, options) in [
+            (wanted(&[&v2]), AUTO),
+            (wanted(&[&v2]), FORCE),
+            (ProjectSkills::default(), AUTO),
+            (ProjectSkills::default(), EXPLICIT),
+        ] {
+            let report = sync_skills(&f.root, &skills, options).unwrap();
+            assert!(report.changes.is_empty(), "{report:?}");
+            assert_eq!(report.warnings, [OUTSIDE]);
+            assert!(fs::read_to_string(&theirs).unwrap().ends_with("old"));
+        }
+        let list = list_skills(&f.root, &wanted(&[&v2]));
+        assert!(list.statuses.is_empty(), "{list:?}");
+        assert_eq!(list.warnings, [OUTSIDE]);
+
+        // `.claude/skills` a link out, `.agents/skills` the project's own:
+        // only the latter is synced.
+        fs::remove_file(f.path(".claude")).unwrap();
+        f.mkdir(".claude");
+        f.mkdir(".agents");
+        std::os::unix::fs::symlink(home.join(".claude/skills"), f.path(".claude/skills")).unwrap();
+        let report = sync_skills(&f.root, &wanted(&[&v2]), AUTO).unwrap();
+        assert_eq!(
+            lines(&report),
+            ["added chart-help (acme.charts 1.1.0) to .agents/skills"]
+        );
+        assert_eq!(report.warnings, [OUTSIDE]);
+        assert!(fs::read_to_string(&theirs).unwrap().ends_with("old"));
+        let list = list_skills(&f.root, &wanted(&[&v2]));
+        let got: Vec<_> = list
+            .statuses
+            .iter()
+            .map(|s| (s.target.as_str(), s.state))
+            .collect();
+        assert_eq!(got, [(".agents/skills", SkillState::Current)]);
+        assert_eq!(list.warnings, [OUTSIDE]);
+        let report = sync_skills(&f.root, &ProjectSkills::default(), AUTO).unwrap();
+        assert_eq!(lines(&report), ["removed chart-help from .agents/skills"]);
+        assert!(theirs.is_file());
     }
 
     #[test]
@@ -1279,7 +1385,8 @@ mod tests {
         let statuses = list_skills(
             &f.root,
             &wanted(&[&current, &new, &modified, &missing, &taken]),
-        );
+        )
+        .statuses;
         let got: Vec<_> = statuses
             .iter()
             .map(|s| (s.target.as_str(), s.name.as_str(), s.state))
@@ -1306,7 +1413,7 @@ mod tests {
 
         // No agent folder: the target an explicit sync would create.
         let g = Fixture::new();
-        let statuses = list_skills(&g.root, &wanted(&[&current, &missing]));
+        let statuses = list_skills(&g.root, &wanted(&[&current, &missing])).statuses;
         let got: Vec<_> = statuses
             .iter()
             .map(|s| (s.target.as_str(), s.name.as_str(), s.state))
@@ -1319,6 +1426,9 @@ mod tests {
             ]
         );
         assert!(!g.path(".claude").exists());
-        assert!(list_skills(&g.root, &ProjectSkills::default()).is_empty());
+        assert_eq!(
+            list_skills(&g.root, &ProjectSkills::default()),
+            SkillList::default()
+        );
     }
 }

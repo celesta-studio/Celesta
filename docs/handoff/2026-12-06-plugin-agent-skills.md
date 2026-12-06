@@ -77,7 +77,14 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
     <error>`), and the sync goes on. A target reached
     twice (`.claude/skills` a link to `.agents/skills`) is synced once, under
     its first name: `targets` drops a folder whose canonical path it has
-    already seen, so the second name is never looked at.
+    already seen, so the second name is never looked at. A target is used
+    only when its canonical path (or, when it does not exist yet, its
+    parent's) is inside the canonical project root; one that leads outside
+    (`.claude` a link to `~/.claude`) is skipped with a warning (`.claude/skills
+    leads outside the project; skipped`) by both `sync_skills` and
+    `list_skills` (which returns `SkillList { statuses, warnings }`), and an
+    explicit sync then creates no `.claude/skills` either. A target that
+    exists but cannot be canonicalized (a dangling link) is skipped.
 - `crates/cli`: `celesta skills sync [--force] [--dry-run]` and
   `celesta skills list`, with the global `--project`; `plugin add`, `remove`,
   `install` (not `--global`), and `update` call `sync_after_change`. With
@@ -138,8 +145,9 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
 
 ## Known limitations
 
-- A target folder that is a symbolic link into another project can have that
-  project's Celesta copies deleted by a sync that no longer wants them.
+- Only links out of the project are refused: a target that links to a
+  folder inside it, such as a nested project's `.claude/skills`, is synced,
+  so that project's Celesta copies can still be replaced or deleted.
 - A user's symbolic link inside a Celesta copy is removed with the copy when
   the copy is updated or deleted.
 - Syncs that run at the same time (the app and the CLI) can fail, because one
