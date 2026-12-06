@@ -191,10 +191,13 @@ fn folder_plugins(root: &Path) -> Result<BTreeMap<String, FolderPlugin>, Project
 pub(crate) struct ProjectFolders {
     /// What resolution may lock an id from: each plugin of the folders
     /// that is not a media plugin, and the entries `previous` took from a
-    /// folder not built yet ([`unbuilt_local`]). Resolution takes one when
-    /// its version meets every requirement on its id, so a project's own
-    /// plugin is never replaced by a registry plugin of the same id; one
-    /// nothing requires is not locked, and brings no dependencies.
+    /// folder not built yet ([`unbuilt_local`]). Resolution takes one
+    /// whenever its version meets every requirement on its id in the final
+    /// resolution, even when that makes resolution fail because the
+    /// plugin's own dependencies cannot be met; the registry's versions of
+    /// the id are tried only when the folder's version fails a requirement
+    /// on the id. One nothing requires is not locked, and brings no
+    /// dependencies.
     pub candidates: BTreeMap<String, LocalCandidate>,
     /// The media plugins of the folders whose version meets the project's
     /// own requirement on their id. They are locked from there for the

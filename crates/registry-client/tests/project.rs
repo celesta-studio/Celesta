@@ -838,6 +838,41 @@ fn a_project_folder_plugin_brings_its_registry_dependency() {
 }
 
 #[test]
+fn a_project_folder_plugin_whose_dependency_fails_is_not_replaced_by_the_registry() {
+    let registry = TestRegistry::new();
+    registry.publish("voicevox", "0.12.1", &RELEASE);
+    registry.publish("core", "1.2.0", &RELEASE);
+    let root = project_with_local(&[("voicevox", "*")], &[]);
+    write_plugin(
+        &root.path().join("plugins").join("voicevox"),
+        "voicevox",
+        "0.12.5",
+        json!({ "core": "^2" }),
+    );
+    let machine = Machine::new(&registry);
+
+    let error = lock_project(&machine.env(), root.path(), &Update::Keep).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "no version of core meets every requirement: voicevox 0.12.5 asks for ^2"
+    );
+    assert!(Lockfile::load(root.path()).unwrap().is_none());
+
+    // Once its dependency can be met, the folder's plugin is locked, and a
+    // second `celesta plugin install` finds the lock current.
+    registry.publish("core", "2.0.0", &RELEASE);
+    let machine = Machine::new(&registry);
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert_eq!(lock.local["voicevox"].version, v("0.12.5"));
+    assert!(!lock.plugins.contains_key("voicevox"));
+    assert_eq!(lock.plugins["core"].version, v("2.0.0"));
+    let project = project_dependencies(root.path()).unwrap();
+    assert!(celesta_plugin_host::check_lock(Some(&lock), &project, &machine.celesta).is_ok());
+    assert!(local_lock_is_current(root.path(), &lock, &project.dependencies).unwrap());
+}
+
+#[test]
 fn a_project_folder_plugin_that_stays_keeps_its_unknown_fields() {
     let registry = TestRegistry::new();
     let root = project_with_local(&[("flag", "0.1")], &[("flag", "0.1.0")]);

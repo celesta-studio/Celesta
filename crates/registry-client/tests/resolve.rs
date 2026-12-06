@@ -1334,6 +1334,50 @@ fn a_folder_plugin_gives_way_to_a_later_requirement() {
     );
 }
 
+/// The project needs any `voicevox`; its folder has `voicevox 0.12.5`,
+/// which needs `core ^2`, and the registry has `voicevox 0.12.1` and only
+/// `core 1.2.0`.
+fn folder_whose_dependency_fails() -> Case {
+    let mut case = Case::new(
+        &[("voicevox", "*")],
+        vec![
+            voicevox(&["0.12.1"]),
+            build("core", &[], vec![version("1.2.0", "*", &all())]),
+        ],
+    );
+    case.local
+        .insert("voicevox".into(), folder("0.12.5", &[("core", "^2")]));
+    case
+}
+
+#[test]
+fn a_folder_plugin_within_every_requirement_is_not_replaced_when_its_dependency_fails() {
+    let error = folder_whose_dependency_fails().run().unwrap_err();
+    assert_eq!(
+        error,
+        ResolveError::Conflict {
+            id: "core".into(),
+            requirements: vec![(plugin("voicevox", "0.12.5"), req("^2"))],
+            reason: String::new(),
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "no version of core meets every requirement: voicevox 0.12.5 asks for ^2"
+    );
+
+    // Once the dependency can be met, the folder takes the id.
+    let mut met = folder_whose_dependency_fails();
+    met.indexes.insert(
+        "core".into(),
+        build("core", &[], vec![version("2.0.0", "*", &all())]),
+    );
+    let lock = met.run().unwrap().lock;
+    assert_eq!(lock.local["voicevox"].version, v("0.12.5"));
+    assert!(!lock.plugins.contains_key("voicevox"));
+    assert_eq!(lock.plugins["core"].version, v("2.0.0"));
+}
+
 #[test]
 fn a_project_id_a_folder_has_asks_for_its_index() {
     let mut case = Case::new(&[("voicevox", "^0.12")], vec![]);

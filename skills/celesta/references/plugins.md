@@ -91,7 +91,12 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
   whose version meets the requirement is locked from its folder under the
   lock's `local` key (`{ "path": "plugins/flag", "version": "0.1.0" }`,
   no hashes), without the registry, and wins over a registry plugin of
-  the same id. Nothing is downloaded for it: the folder must be built on
+  the same id whenever its version meets every requirement on the id
+  (the project's and those of plugins that need it). Only a version that
+  fails one of them gives way to the registry's; a folder plugin within
+  them whose own dependencies cannot be met makes locking fail (`no
+  version of core meets every requirement: voicevox 0.12.5 asks for ^2`)
+  rather than lock the registry's copy. Nothing is downloaded for it: the folder must be built on
   each computer. It is still a project plugin, so it waits for the user's
   approval in the app; `Celesta-export` and MCP find it in its folder
   without `--plugin-dir` and run it once allowed (the app's Plugins tab,

@@ -47,7 +47,14 @@ the ruling is what is described.
    candidate for an id and is taken only within every requirement,
    including ones that arrive later; otherwise the registry's candidates
    follow (fetched lazily: `IndexNeeded`, looped on by
-   `resolve_fetching`). A folder plugin that nothing requires is not
+   `resolve_fetching`). A folder takes its id whenever its version meets
+   every requirement on the id in the final resolution: when a search
+   ends with the registry's copy of such an id (the folder's own
+   dependencies failed), `resolve_with_bound` searches again with the
+   folder as the id's only candidate and returns that run's result, so
+   the error names the failing dependency (`no version of core meets
+   every requirement: voicevox 0.12.5 asks for ^2`). The registry fallback
+   is only for a folder version that fails a requirement on its own id. A folder plugin that nothing requires is not
    locked, and its dependencies are not resolved: an author lists a plugin
    under development in `plugins.dependencies`. Kept entries: a locked
    version stays unless `update` names it or it no longer meets every

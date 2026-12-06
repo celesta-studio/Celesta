@@ -200,33 +200,59 @@ pub fn resolve(input: &ResolveInput) -> Result<Resolution, ResolveError> {
     resolve_with_bound(input, STEPS)
 }
 
-/// [`resolve`], giving up after `steps` steps of the search.
+/// [`resolve`], giving up after `steps` steps of each search.
 ///
 /// The search is depth-first: it takes the smallest id something requires
 /// and has no version yet, tries its candidates best first, and backtracks
 /// when an id is left with none that meets every requirement on it.
+///
+/// A project folder's plugin takes its id whenever its version meets every
+/// requirement on the id in the resolution found. When the search gave the
+/// id to the registry although the folder's version meets them, it was
+/// because the folder's own dependencies could not be met; the search then
+/// runs again with the folder as the id's only candidate, and that run's
+/// result, its error included, is the answer.
 pub fn resolve_with_bound(input: &ResolveInput, steps: usize) -> Result<Resolution, ResolveError> {
     let mut targets = input.targets.to_vec();
     targets.sort();
     targets.dedup();
 
-    let mut search = Search {
-        input,
-        targets: &targets,
-        bound: steps,
-        steps: 0,
-        first: None,
-        clash: None,
-    };
-    let mut chosen = BTreeMap::new();
-    match search.search(&mut chosen) {
-        Ok(()) => {}
-        Err(Stop::Abort(error)) => return Err(error),
-        Err(Stop::Dead) => {
-            let why = search.first.or(search.clash);
-            return Err(why.expect("every dead end records why"));
+    let mut folder_only = BTreeSet::new();
+    let chosen = loop {
+        let mut search = Search {
+            input,
+            targets: &targets,
+            bound: steps,
+            steps: 0,
+            first: None,
+            clash: None,
+            folder_only: &folder_only,
+        };
+        let mut chosen = BTreeMap::new();
+        match search.search(&mut chosen) {
+            Ok(()) => {}
+            Err(Stop::Abort(error)) => return Err(error),
+            Err(Stop::Dead) => {
+                let why = search.first.or(search.clash);
+                return Err(why.expect("every dead end records why"));
+            }
         }
-    }
+        let passed_over: Vec<String> = chosen
+            .iter()
+            .filter(|(id, candidate)| {
+                matches!(candidate.choice, Choice::Registry(_))
+                    && input
+                        .local
+                        .get(*id)
+                        .is_some_and(|local| meets(&search.required(&chosen, id), &local.version))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if passed_over.is_empty() {
+            break chosen;
+        }
+        folder_only.extend(passed_over);
+    };
 
     let mut plugins = BTreeMap::new();
     let mut local = BTreeMap::new();
@@ -316,6 +342,8 @@ struct Search<'s> {
     /// The first chosen version a later requirement left out while another
     /// version met them all, told when no id was ever left without one.
     clash: Option<ResolveError>,
+    /// The ids only their project folder's plugin may take.
+    folder_only: &'s BTreeSet<String>,
 }
 
 impl Search<'_> {
@@ -475,6 +503,9 @@ impl Search<'_> {
     /// orders them.
     fn registry(&mut self, id: &str, requirements: &Requirements) -> Result<Vec<Candidate>, Stop> {
         let input = self.input;
+        if self.folder_only.contains(id) {
+            return Ok(Vec::new());
+        }
         let Some(index) = input.indexes.get(id) else {
             return if input.local.contains_key(id) {
                 // A project folder has the id, so the index is fetched
