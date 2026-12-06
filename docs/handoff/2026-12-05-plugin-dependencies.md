@@ -229,7 +229,19 @@ the ruling is what is described.
 | `f5d246b0`, `2131794c` The `celesta` command | `crates/cli`: transitive lock lines, `stays locked`, `list` marks and `neededBy`, `info` dependencies, `install --global` lines and JSON, error codes. |
 | `9ea11c1f` The editor | `plugins_tab_model.rs`, `plugins_panel.rs`, `plugin_page/`, `registry/state.rs`. |
 | `b232fbed` Scripts | `scripts/plugins/{build,manifest,version,inputs}.mts`, `scripts/publish-plugins.py`, tests. |
-| this change | User guide (en, ja) "Plugins that need other plugins" and updated rows; `skills/celesta/references/{plugins,errors}.md`; this note. |
+| `d76b44fd` Document plugin dependencies | User guide (en, ja) "Plugins that need other plugins" and updated rows; `skills/celesta/references/{plugins,errors}.md`; this note. |
+| `a6e888cd` Let a named update move what it needs | `resolve.rs`: `early_ids`; `update <id>` no longer defeated by id order (review C3). |
+| `27c03549` Check a folder plugin's claim per resolution, not per id | `resolve.rs`: `Search::complete` refuses a resolution passing over a folder plugin; `folder_error` only for the error (review C5). |
+| `0758a117` Check global constraints on the complete resolution | `resolve.rs`: constraints checked at the leaf, not while searching (review C4). |
+| `849845fb` Choose an added plugin's version from the whole project | `project.rs`: `resolve_project`, `added_version`; the CLI's `add` without a requirement (review C2). |
+| `6e44c173` Let a global plugin go with a dependency that needs it back | `project.rs`: `uninstall_global` refuses only for a plugin outside what goes (review C7). |
+| `6f1d1ccb` Merge a global install into the settings as saved | `project.rs`: settings read again before saving, `GlobalPluginsChanged` (review C8). |
+| `e2af71f4` Refuse dependencies in a media plugin | `project.rs`: `MediaWithDependencies`; `scripts/plugins/manifest.mts` `checkDependencies` (review C6). |
+| `34c83403` Check a locked build's dependencies before calling the lock satisfied | `project.rs`: `install_locked` reads the held builds' manifests, `UnlockedDependency`; the CLI's `install` locks again (review C9). |
+| `215a706b` Pin a kept plugin before the dependency an update names | `resolve.rs`: `early_ids` ranks a named id's needers before it (review round 2, I-1). |
+| `89688106` Try versions within the global constraints first | `resolve.rs`: candidates meeting the constraints that apply go first (round 2, I-2). |
+| `29ec8fb3` Tell a constraint's conflict in the order the search meets it | `resolve.rs`: `Search::refused` records into `first` or `clash` (round 2, M-1). |
+| this change | The rows above from `a6e888cd` on. |
 
 ## Checks
 
