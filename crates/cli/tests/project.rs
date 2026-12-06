@@ -839,3 +839,101 @@ fn add_without_a_version_stays_within_the_project_requirements() {
         Some("1.0.0")
     );
 }
+
+/// A project locking `sharevox` 0.12.0 in a format 1 lock, written before
+/// its dependencies were known, while the build in `home`'s store needs
+/// `voicevox` ^1, which the lock does not name.
+fn format_one_lock_of_a_plugin_that_needs_another(
+    home: &Home,
+    registry: &celesta_registry_client::testing::TestRegistry,
+) -> std::path::PathBuf {
+    use celesta_registry_client::testing::{plugin_files, tree_of, write_files};
+
+    registry.publish("voicevox", "1.0.0", &["any"]);
+    registry.publish("sharevox", "0.12.0", &["any"]);
+    registry.edit("sharevox", "0.12.0", |entry| {
+        entry["dependencies"] = json!({ "voicevox": "^1" })
+    });
+    let project =
+        home.project("{ \"plugins\": { \"dependencies\": { \"sharevox\": \"^0.12\" } } }\n");
+    assert_exit(&run(home, registry, &project, &["install"]), 0);
+
+    // The build as published with its manifest's dependencies.
+    let mut files = plugin_files("sharevox", "0.12.0", "any");
+    let mut manifest: Value = serde_json::from_slice(&files[0].1).unwrap();
+    manifest["dependencies"] = json!({ "voicevox": "^1" });
+    files[0].1 = serde_json::to_vec_pretty(&manifest).unwrap();
+    let build = home.store().join("sharevox").join("0.12.0");
+    fs::remove_dir_all(&build).unwrap();
+    write_files(&build, &files);
+
+    let mut written = lock(&project);
+    written["format"] = json!(1);
+    let sharevox = &mut written["plugins"]["sharevox"];
+    sharevox.as_object_mut().unwrap().remove("dependencies");
+    sharevox["targets"]["any"]["treeHash"] = json!(tree_of(&files).to_string());
+    written["plugins"]
+        .as_object_mut()
+        .unwrap()
+        .remove("voicevox");
+    fs::write(
+        project.join("celesta.lock"),
+        serde_json::to_vec_pretty(&written).unwrap(),
+    )
+    .unwrap();
+    project
+}
+
+#[test]
+fn install_locked_refuses_a_lock_that_misses_what_a_build_needs() {
+    let home = Home::new();
+    let registry = registry();
+    let project = format_one_lock_of_a_plugin_that_needs_another(&home, &registry);
+    let before = fs::read(project.join("celesta.lock")).unwrap();
+
+    let output = run(&home, &registry, &project, &["install", "--locked"]);
+    assert_exit(&output, 1);
+    assert!(
+        stderr(&output).contains(
+            "celesta: error: celesta.lock is out of date: sharevox needs voicevox ^1, which it does not lock; run `celesta plugin update sharevox`"
+        ),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        !stdout(&output).contains("is satisfied"),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(fs::read(project.join("celesta.lock")).unwrap(), before);
+
+    let output = run(
+        &home,
+        &registry,
+        &project,
+        &["install", "--locked", "--json"],
+    );
+    assert_exit(&output, 1);
+    assert_eq!(json_stdout(&output)["error"]["code"], "lock_out_of_date");
+}
+
+#[test]
+fn install_locks_again_what_a_build_needs_and_the_lock_misses() {
+    let home = Home::new();
+    let registry = registry();
+    let project = format_one_lock_of_a_plugin_that_needs_another(&home, &registry);
+
+    let output = run(&home, &registry, &project, &["install"]);
+    assert_exit(&output, 0);
+    let stdout = stdout(&output);
+    assert!(
+        stdout.contains("locked voicevox 1.0.0 (needed by sharevox)\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("wrote celesta.lock"), "{stdout}");
+    assert!(!stdout.contains("is satisfied"), "{stdout}");
+    assert_eq!(
+        locked_version(&project, "voicevox").as_deref(),
+        Some("1.0.0")
+    );
+}

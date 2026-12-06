@@ -8,7 +8,7 @@
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use celesta_plugin_host::{
     LocalPlugin, LockError, LockProblem, LockedArtifact, Lockfile, MANIFEST, Manifest, PluginEntry,
@@ -151,6 +151,17 @@ pub enum ProjectError {
         id: String,
         /// The ids of the global plugins that need it, in settings order.
         dependents: Vec<String>,
+    },
+    /// The build of a locked plugin needs a plugin the lock does not pin
+    /// within the requirement, as a lock written before the plugin's
+    /// dependencies were known (format 1) may.
+    #[error(
+        "celesta.lock is out of date: {id} needs {dependency} {requirement}, which it does not lock; run `celesta plugin update {id}`"
+    )]
+    UnlockedDependency {
+        id: String,
+        dependency: String,
+        requirement: VersionReq,
     },
     /// A media plugin of the project's folders that the project lists
     /// declares `dependencies`: media plugins run as programs of their own
@@ -643,7 +654,10 @@ pub fn lock_project(
 /// (`local`) has nothing to install. A version the registry no longer lists or
 /// withdrew fails, as does one whose hashes the registry contradicts.
 /// `offline` fails on the first version not already held rather than
-/// fetch anything.
+/// fetch anything. Once every build is held, each one's manifest must need
+/// only plugins the lock pins within the requirement, which a lock written
+/// before dependencies were known may not
+/// ([`ProjectError::UnlockedDependency`]); the lock is not changed.
 pub fn install_locked(
     env: &Environment,
     root: &Path,
@@ -662,6 +676,8 @@ pub fn install_locked(
         skipped: Vec::new(),
         record_error,
     };
+    // The folder of each locked build held or installed.
+    let mut builds = Vec::new();
     for (id, locked) in &lock.plugins {
         let version = &locked.version;
         if let Some(advisory) = advisories
@@ -682,7 +698,8 @@ pub fn install_locked(
             ));
             continue;
         };
-        if holds_locked_build(env.store, &bundled, id, version, &artifact.tree_hash) {
+        if let Some(directory) = held_build(env.store, &bundled, id, version, &artifact.tree_hash) {
+            builds.push((id, directory));
             continue;
         }
         if offline {
@@ -708,7 +725,22 @@ pub fn install_locked(
             version,
             (target, artifact),
         )?;
+        builds.push((id, env.store.path(id, version)));
         outcome.installed.push((id.clone(), version.clone()));
+    }
+    for (id, directory) in builds {
+        for (dependency, requirement) in manifest_dependencies(&directory) {
+            if !lock
+                .version(&dependency)
+                .is_some_and(|locked| requirement.matches(locked))
+            {
+                return Err(ProjectError::UnlockedDependency {
+                    id: id.clone(),
+                    dependency,
+                    requirement,
+                });
+            }
+        }
     }
     Ok(outcome)
 }
@@ -1033,8 +1065,13 @@ fn installed_dependencies(
     if !is_plugin_id(&installed.id) {
         return BTreeMap::new();
     }
-    let path = store.path(&installed.id, &installed.version).join(MANIFEST);
-    std::fs::read(path)
+    manifest_dependencies(&store.path(&installed.id, &installed.version))
+}
+
+/// The plugins the manifest in `directory` depends on; none when it is
+/// missing or unreadable.
+fn manifest_dependencies(directory: &Path) -> BTreeMap<String, VersionReq> {
+    std::fs::read(directory.join(MANIFEST))
         .ok()
         .and_then(|text| serde_json::from_slice::<Manifest>(&text).ok())
         .map(|manifest| manifest.dependencies)
@@ -1051,6 +1088,22 @@ pub fn holds_locked_build(
     tree_hash: &Hash,
 ) -> bool {
     store.contains(id, version, tree_hash) || bundled.holds(id, version, tree_hash)
+}
+
+/// The folder of the build of `version` of `id` with `tree_hash` that
+/// `store` or a bundled copy holds, if either does.
+fn held_build(
+    store: &Store,
+    bundled: &BundledPlugins,
+    id: &str,
+    version: &Version,
+    tree_hash: &Hash,
+) -> Option<PathBuf> {
+    if store.contains(id, version, tree_hash) {
+        Some(store.path(id, version))
+    } else {
+        bundled.find(id, version, tree_hash)
+    }
 }
 
 /// The locked plugin's artifact for `host`, else the one for `any`, with
@@ -1151,9 +1204,13 @@ impl<'a> BundledPlugins<'a> {
 
     /// Whether a bundled plugin has this id, version, and tree hash.
     pub fn holds(&self, id: &str, version: &Version, tree_hash: &Hash) -> bool {
-        let Some(folder) = self.folder else {
-            return false;
-        };
+        self.find(id, version, tree_hash).is_some()
+    }
+
+    /// The folder of the bundled plugin with this id, version, and tree
+    /// hash, if there is one.
+    fn find(&self, id: &str, version: &Version, tree_hash: &Hash) -> Option<PathBuf> {
+        let folder = self.folder?;
         let entries = self.entries.get_or_init(|| {
             discover_in(&[SearchPath {
                 path: folder.to_path_buf(),
@@ -1163,6 +1220,7 @@ impl<'a> BundledPlugins<'a> {
         });
         entries
             .iter()
-            .any(|entry| is_build(&entry.directory, id, version, tree_hash))
+            .find(|entry| is_build(&entry.directory, id, version, tree_hash))
+            .map(|entry| entry.directory.clone())
     }
 }

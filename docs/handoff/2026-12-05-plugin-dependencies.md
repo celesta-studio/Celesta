@@ -85,7 +85,17 @@ the ruling is what is described.
    requirements`, `needed_by`, and `retain_needed` compute the closure;
    `check_lock` requires every id in the closure to be locked within every
    requirement on it and treats the rest as orphans (`OutOfDate`, message
-   unchanged).
+   unchanged). `check_lock` reads only the lock, so a format 1 lock of a
+   plugin whose build needs another passes it. `install_locked` therefore
+   checks, once every build is held or installed, each build's manifest
+   `dependencies` against the lock, and fails without changing it when one
+   is not pinned within its requirement
+   (`ProjectError::UnlockedDependency`: `` celesta.lock is out of date:
+   sharevox needs voicevox ^1, which it does not lock; run `celesta plugin
+   update sharevox` ``, JSON code `lock_out_of_date`). Plain `celesta
+   plugin install`, which went through `install_locked` when the lock
+   covered the config, locks the project again on that error instead of
+   reporting `celesta.lock is satisfied`; `--locked` and `--offline` fail.
 5. **Discovery.** After discovery settles each id, each running plugin's
    dependencies are checked against the running plugins, whatever their
    source, until nothing changes, so a chain skips together

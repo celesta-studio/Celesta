@@ -120,6 +120,9 @@ fn remove_dependency(root: &Path, id: &str) -> Result<(), Failure> {
 /// Installs what `celesta.lock` names when `locked` or `offline` is asked
 /// for, or when the lock covers `celesta.config.json`; otherwise locks the
 /// project again, keeping every entry that still holds, and installs that.
+/// A lock that covers the config but misses a plugin an installed build
+/// needs, as one written before dependencies were known may, is locked
+/// again too, unless `locked` or `offline` is asked for.
 /// Without a registry key, only what the store already holds can be used.
 /// A project with no dependencies and no lock has nothing to install.
 pub(crate) fn install(
@@ -177,7 +180,15 @@ fn install_project(
         None => false,
     };
     let env = session.environment();
-    if !(locked || offline || checks_out) {
+    let as_locked = if locked || offline || checks_out {
+        match install_locked(&env, root, offline) {
+            Err(ProjectError::UnlockedDependency { .. }) if !(locked || offline) => None,
+            other => Some(other?),
+        }
+    } else {
+        None
+    };
+    let Some(outcome) = as_locked else {
         let outcome = match lock_project(&env, root, &Update::Keep) {
             Ok(outcome) => outcome,
             // In lock_project only install_as_locked returns these errors, after saving the lock.
@@ -211,9 +222,8 @@ fn install_project(
         println!("wrote {LOCK_FILE}");
         warn_record_error(outcome.record_error.as_deref());
         return Ok(ExitCode::SUCCESS);
-    }
+    };
 
-    let outcome = install_locked(&env, root, offline)?;
     if !output.json {
         print_installed(&outcome.installed);
         for (id, version, reason) in &outcome.skipped {

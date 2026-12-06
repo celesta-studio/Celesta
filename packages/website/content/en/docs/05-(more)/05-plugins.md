@@ -246,7 +246,7 @@ added acme.charts 1.2, locked 1.2.3
 installed acme.charts 1.2.3
 ```
 
-In continuous integration, run `celesta plugin install --locked`. It installs the lock you committed and fails when the lock does not match `celesta.config.json` or names versions the running Celesta cannot load, so a build never runs other versions than yours.
+In continuous integration, run `celesta plugin install --locked`. It installs the lock you committed and fails when the lock does not match `celesta.config.json`, names versions the running Celesta cannot load, or misses a plugin that a locked plugin's build needs, so a build never runs other versions than yours.
 
 #### JSON output for scripts
 
@@ -402,6 +402,7 @@ The first covers a needed plugin that is missing, turned off, or itself skipped,
 
 | Message | `--json` code | What to do |
 | --- | --- | --- |
+| `` celesta.lock is out of date: sharevox needs voicevox ^1, which it does not lock; run `celesta plugin update sharevox` `` | `lock_out_of_date` | `install --locked` or `--offline` found that the build of a locked plugin needs a plugin the lock does not pin within the requirement, as a lock written before the plugin needed it may. The lock is left as it is. Run the update it names and commit the lock. `celesta plugin install` without `--locked` locks the project again by itself instead. |
 | `no version of voicevox meets every requirement: …` | `dependency_conflict` | No version meets all the requirements listed. Change the project's requirement, or update or remove the plugin whose requirement does not fit. A reason after the last requirement, such as `: yanked`, says why the version that would fit was refused. |
 | `sharevox depends on acme.codec, which is a media plugin; a plugin cannot depend on one` | `media_dependency` | The plugin is broken: a media plugin cannot be a dependency. Tell its publisher. |
 | `acme.codec is a media plugin; media plugins cannot have dependencies` | `media_dependency` | A media plugin in one of the project's folders declares `dependencies`. Remove them from its manifest and build it again. |

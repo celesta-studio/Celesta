@@ -246,7 +246,7 @@ added acme.charts 1.2, locked 1.2.3
 installed acme.charts 1.2.3
 ```
 
-CI では `celesta plugin install --locked` を実行してください。コミットしたロックのとおりにインストールし、ロックが `celesta.config.json` と合わないときや、動いている Celesta で読めないバージョンがあるときは失敗するので、コミットしたものと違うバージョンでビルドされることはありません。
+CI では `celesta plugin install --locked` を実行してください。コミットしたロックのとおりにインストールし、ロックが `celesta.config.json` と合わないとき、動いている Celesta で読めないバージョンがあるとき、ロックしたプラグインのビルドが必要とするプラグインをロックが含まないときは失敗するので、コミットしたものと違うバージョンでビルドされることはありません。
 
 #### スクリプト向けの JSON 出力
 
@@ -402,6 +402,7 @@ plugins/sharevox was skipped: it needs voicevox ^0.12.0, and voicevox waits for 
 
 | メッセージ | `--json` のコード | 対処 |
 | --- | --- | --- |
+| `` celesta.lock is out of date: sharevox needs voicevox ^1, which it does not lock; run `celesta plugin update sharevox` `` | `lock_out_of_date` | `install --locked` か `--offline` で、ロックしたプラグインのビルドが、ロックが要件の範囲内で固定していないプラグインを必要としていました。そのプラグインがほかのプラグインを必要とする前に書いたロックで起こります。ロックはそのままです。示された update を実行し、ロックをコミットしてください。`--locked` を付けない `celesta plugin install` は、代わりにプロジェクトを自動でロックし直します。 |
 | `no version of voicevox meets every requirement: …` | `dependency_conflict` | 示されたすべての要件を満たすバージョンがありません。プロジェクトの要件を変えるか、要件が合わないプラグインを更新するか外します。最後の要件の後に `: yanked` のような理由があるときは、要件に合うはずのバージョンが選ばれなかった理由です。 |
 | `sharevox depends on acme.codec, which is a media plugin; a plugin cannot depend on one` | `media_dependency` | プラグインが壊れています。メディアプラグインは依存先になれません。公開者に知らせてください。 |
 | `acme.codec is a media plugin; media plugins cannot have dependencies` | `media_dependency` | プロジェクトのフォルダーにあるメディアプラグインが `dependencies` を宣言しています。マニフェストから取り除き、ビルドし直してください。 |

@@ -122,7 +122,8 @@ impl Error {
                 "lockfile"
             }
             ProjectError::LockCheck(LockProblem::NoLock) => "lock_missing",
-            ProjectError::LockCheck(LockProblem::OutOfDate { .. }) => "lock_out_of_date",
+            ProjectError::LockCheck(LockProblem::OutOfDate { .. })
+            | ProjectError::UnlockedDependency { .. } => "lock_out_of_date",
             ProjectError::LockCheck(LockProblem::OtherCelesta { .. }) => "lock_incompatible",
             ProjectError::LockCheck(LockProblem::Unsatisfied { .. }) => "lock_unsatisfied",
             ProjectError::Client(ClientError::NoSuchPlugin(_)) | ProjectError::NotFound { .. } => {
