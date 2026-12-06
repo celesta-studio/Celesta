@@ -197,6 +197,26 @@ describe('build.mts', () => {
     expect(manifest()).not.toHaveProperty('skills');
   });
 
+  it('refuses an output folder that overlaps a skill folder, and leaves the skill there', () => {
+    const skill = join(plugin, 'skills', 'demo-skill');
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, 'SKILL.md'), '---\nname: demo-skill\ndescription: Does demo things.\n---\nBody\n');
+    writeFileSync(
+      join(plugin, 'plugin.json'),
+      JSON.stringify({ id: 'demo', version: '0.1.0', cargoPackage: 'demo-plugin', skills: ['skills/demo-skill'] }),
+    );
+    // --out . puts the plugin directory at ./demo, the plugin's own folder.
+    const result = spawnSync(process.execPath, [script, 'demo', '--out', '.', '--skip-js', '--target', LINUX], {
+      cwd: tree,
+      encoding: 'utf8',
+      env: { ...process.env, CARGO: process.execPath },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`the output ${join(plugin, 'skills')} overlaps the skill ${skill}`);
+    expect(readFileSync(join(skill, 'SKILL.md'), 'utf8')).toContain('name: demo-skill');
+    expect(existsSync(join(tree, 'ran-build'))).toBe(false);
+  });
+
   it('refuses a skill that is no good before Cargo builds', () => {
     mkdirSync(join(plugin, 'agent', 'bad'), { recursive: true });
     writeFileSync(
