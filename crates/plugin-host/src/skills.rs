@@ -320,6 +320,16 @@ pub fn project_skills(
             ));
             continue;
         };
+        // Discovery treats a folder whose manifest names another id as
+        // another plugin, so its skills are not this one's.
+        if manifest.id != *id {
+            out.kept.insert(id.clone());
+            out.warnings.push(format!(
+                "{id}: {} holds {}, not {id}; its skills were left as they are",
+                local.path, manifest.id
+            ));
+            continue;
+        }
         let version = semver::Version::parse(&manifest.version).unwrap_or(local.version.clone());
         collect_from(&mut out, &mut taken, id, version, &folder, &manifest);
     }
@@ -732,6 +742,33 @@ mod project_tests {
         assert_eq!(skills.warnings.len(), 1);
         assert!(skills.warnings[0].starts_with("local.flag is not in "));
         assert!(skills.warnings[0].ends_with("; its skills were left as they are"));
+    }
+
+    #[test]
+    fn a_local_folder_holding_another_id_is_kept() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("project");
+        write_plugin(
+            &root.join("plugins/charts"),
+            "acme.charts-next",
+            "2.0.0",
+            &["chart-help"],
+        );
+        let mut lock = empty_lock();
+        lock.local.insert(
+            "acme.charts".into(),
+            local_plugin("plugins/charts", "1.0.0"),
+        );
+        lock.save(&root).unwrap();
+        let skills = project_skills(&root, None, None).unwrap();
+        assert!(skills.wanted.is_empty(), "{skills:?}");
+        assert_eq!(skills.kept, BTreeSet::from(["acme.charts".to_string()]));
+        assert_eq!(
+            skills.warnings,
+            [
+                "acme.charts: plugins/charts holds acme.charts-next, not acme.charts; its skills were left as they are"
+            ]
+        );
     }
 
     #[test]
