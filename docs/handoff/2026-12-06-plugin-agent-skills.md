@@ -167,8 +167,10 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
   unfulfilled `clippy::result_large_err` expectation at
   `crates/mcp/src/inspect.rs:279` with the local toolchain. It also fails on
   `main`; this change did not cause it.
-- Tests that were not written: install and update triggers, `install --json`
-  stderr routing, `skills sync --force`, the `agentSkills: false` opt-out in
+- `crates/cli/tests/skills.rs` covers `plugin install --json`: the skill
+  change lines go to stderr and stdout stays one JSON report.
+- Tests that were not written: the update trigger, `skills sync --force` in
+  the CLI (the unit tests cover `--force`), the `agentSkills: false` opt-out in
   the CLI, the app's view handler for the warning, a store build with an
   unreadable manifest, `docs_project_root`, and the marker's exclusion from a
   build copy.
