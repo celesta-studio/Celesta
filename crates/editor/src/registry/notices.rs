@@ -490,6 +490,7 @@ mod tests {
                 components: Vec::new(),
                 roles: Vec::new(),
                 media: None,
+                skills: Vec::new(),
             },
             directory: directory.to_path_buf(),
             source,
