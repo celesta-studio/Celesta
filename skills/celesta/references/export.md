@@ -141,7 +141,7 @@ available. Linux needs the separate `ffmpeg-x264` download for H.264. See
 | `.webm` | `ffmpeg/webm` | `ffmpeg/vp9` | `ffmpeg/opus` |
 | `.m4a` | `ffmpeg/m4a` | none (audio only) | `ffmpeg/aac` |
 | `.wav` | `ffmpeg/wav` | none (audio only) | `ffmpeg/pcm` |
-| `.mp3` | `ffmpeg/mp3` | none (audio only) | `ffmpeg/mp3` (LAME) |
+| `.mp3` | `ffmpeg/mp3` | none (audio only) | `ffmpeg/libmp3lame` (LAME) |
 
 There is no codec-neutral quality setting: a non-default export uses the
 chosen encoder's own keys. The standard and optional FFmpeg plugins offer these settings:
@@ -159,7 +159,7 @@ chosen encoder's own keys. The standard and optional FFmpeg plugins offer these 
 | | `alpha` | `true` or `false` (`true`) |
 | `ffmpeg/aac`, `ffmpeg/opus` | `bitrate` | 32000–512000 bit/s (192000) |
 | `ffmpeg/pcm` | `format` | `s16le`, `s24le`, `f32le` (`s24le`) |
-| `ffmpeg/mp3` | `bitrate` | 32000–320000 bit/s, constant (192000); at most 160000 below 32 kHz |
+| `ffmpeg/libmp3lame` | `bitrate` | 32000–320000 bit/s, constant (192000); at most 160000 below 32 kHz |
 
 Muxers keep their defaults (MP4 and MOV: `faststart` on). For any other
 component, or to confirm these, ask the exporter first:

@@ -171,7 +171,7 @@ Celesta writes a video with three media components: a muxer, which writes the fi
 | | `alpha` | `true` or `false` (`true`) |
 | `ffmpeg/aac`, `ffmpeg/opus` | `bitrate` | 32000–512000 bits per second (192000) |
 | `ffmpeg/pcm` | `format` | `s16le`, `s24le`, or `f32le` (`s24le`) |
-| `ffmpeg/mp3` | `bitrate` | 32000–320000 bits per second (192000); below 32 kHz, LAME takes at most 160000 |
+| `ffmpeg/libmp3lame` | `bitrate` | 32000–320000 bits per second (192000); below 32 kHz, LAME takes at most 160000 |
 
 Muxers keep their defaults: MP4 and MOV are written with `faststart`, which puts the index first so a browser can start playing before the download ends.
 
@@ -430,7 +430,7 @@ Celesta-export --react badge.tsx badge.gif --video-option transparent=true
 
 ## Audio only
 
-A `.m4a`, `.wav`, or `.mp3` output holds the soundtrack alone: the composition's mix over the exported range, with no video. `.m4a` is AAC (`ffmpeg/m4a` with `ffmpeg/aac`), `.wav` is 24-bit PCM (`ffmpeg/wav` with `ffmpeg/pcm`; `--audio-option format=s16le` or `format=f32le` for 16-bit integer or 32-bit float), and `.mp3` is MP3 encoded by LAME at a constant 192 kbit/s (`ffmpeg/mp3` with `ffmpeg/mp3`; `--audio-option bitrate=320000` for another bitrate, at most 320 kbit/s). No frame is rendered, so it needs no GPU and takes far less time than a video of the same length. In the app, choose **M4A · FFmpeg**, **WAV · FFmpeg**, or **MP3 · FFmpeg** as the export page's **Container**.
+A `.m4a`, `.wav`, or `.mp3` output holds the soundtrack alone: the composition's mix over the exported range, with no video. `.m4a` is AAC (`ffmpeg/m4a` with `ffmpeg/aac`), `.wav` is 24-bit PCM (`ffmpeg/wav` with `ffmpeg/pcm`; `--audio-option format=s16le` or `format=f32le` for 16-bit integer or 32-bit float), and `.mp3` is MP3 encoded by LAME at a constant 192 kbit/s (`ffmpeg/mp3` with `ffmpeg/libmp3lame`; `--audio-option bitrate=320000` for another bitrate, at most 320 kbit/s). No frame is rendered, so it needs no GPU and takes far less time than a video of the same length. In the app, choose **M4A · FFmpeg**, **WAV · FFmpeg**, or **MP3 · FFmpeg** as the export page's **Container**.
 
 ```sh
 Celesta-export --react film.tsx soundtrack.m4a

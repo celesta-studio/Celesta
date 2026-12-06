@@ -134,7 +134,7 @@ impl AudioCodec {
             Self::Aac => "aac",
             Self::Opus => "opus",
             Self::Pcm => "pcm",
-            Self::Mp3 => "mp3",
+            Self::Mp3 => "libmp3lame",
         }
     }
 

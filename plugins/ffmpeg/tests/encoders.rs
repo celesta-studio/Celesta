@@ -233,7 +233,7 @@ fn opus_always_takes_48_khz() {
 fn mp3_takes_the_mixs_rate_when_lame_does() {
     let mut codec = FfmpegCodec::new();
     for (asked, answered) in [(8_000, 8_000), (44_100, 44_100), (12_345, 48_000)] {
-        let opened = open_audio(&mut codec, "mp3", &Settings::new(), asked, 1).unwrap();
+        let opened = open_audio(&mut codec, "libmp3lame", &Settings::new(), asked, 1).unwrap();
         assert_eq!(
             (opened.sample_rate, opened.channels),
             (answered, 1),
@@ -241,7 +241,7 @@ fn mp3_takes_the_mixs_rate_when_lame_does() {
         );
         codec.audio_encoder().unwrap().abort_audio(opened.session);
     }
-    let opened = open_audio(&mut codec, "mp3", &Settings::new(), 44_100, 2).unwrap();
+    let opened = open_audio(&mut codec, "libmp3lame", &Settings::new(), 44_100, 2).unwrap();
     // LAME's own delay (576) and its decoder's (528 + 1), which the LAME
     // tag tells a player to drop.
     assert_eq!(opened.delay, 1105);
@@ -298,7 +298,7 @@ fn audio_and_muxer_settings_are_checked() {
     // MP3 goes no higher than MPEG-1 Layer III's 320 kbit/s.
     let high = settings(&[("bitrate", SettingValue::Number(384_000.0))]);
     assert_eq!(
-        refused(open_audio(&mut codec, "mp3", &high, 48_000, 2)).0,
+        refused(open_audio(&mut codec, "libmp3lame", &high, 48_000, 2)).0,
         "bitrate"
     );
     let unknown = settings(&[("format", text("s32le"))]);
@@ -730,7 +730,7 @@ fn describe_names_every_manifest_component() {
             .find(|component| component.kind == ComponentKind::AudioEncoder && component.id == id)
             .unwrap()
     };
-    for id in ["aac", "opus", "pcm", "mp3"] {
+    for id in ["aac", "opus", "pcm", "libmp3lame"] {
         assert!(audio(id).available, "{id}: {:?}", audio(id).reason);
         assert_eq!(audio(id).channels, [1, 2], "{id}");
     }
@@ -765,7 +765,7 @@ fn describe_names_every_manifest_component() {
         assert!(muxer(id).available, "{id}");
         assert!(muxer(id).settings.is_empty(), "{id}");
     }
-    let Some(SampleRates::Only(rates)) = &audio("mp3").sample_rates else {
+    let Some(SampleRates::Only(rates)) = &audio("libmp3lame").sample_rates else {
         panic!("mp3 lists its rates");
     };
     assert_eq!(

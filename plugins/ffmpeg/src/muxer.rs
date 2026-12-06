@@ -63,6 +63,10 @@ struct Mp3Gaps {
     delay: Option<u32>,
     /// The samples one frame holds.
     frame_size: i64,
+    /// The padding the packets so far have ended with, in samples: once
+    /// the input runs out, every frame after it is padding, those LAME
+    /// flushes after the last sample in full.
+    padding: u32,
     /// The track's timescale and sample rate, which packet durations and
     /// samples are counted in.
     timescale: i64,
@@ -70,14 +74,21 @@ struct Mp3Gaps {
 }
 
 impl Mp3Gaps {
-    /// The skip side data for a packet of `duration`, as libmp3lame writes
-    /// it: the delay on the first packet, and the padding on one shorter
-    /// than a frame; none for any other.
+    /// The skip side data for a packet of `duration`: the delay on the
+    /// first packet, and on one shorter than a frame (an empty one
+    /// included) the padding up to its end; none for any other.
+    /// libmp3lame gives each packet its own padding, but libavformat's MP3
+    /// muxer keeps only the last packet's, so a frame of padding alone
+    /// after a short one would leave the short one's out of the LAME tag.
     fn skip_samples(&mut self, duration: i64) -> Option<[u8; 10]> {
         let samples = duration * self.sample_rate / self.timescale;
         let padding = u32::try_from(self.frame_size - samples)
             .ok()
-            .filter(|&padding| padding > 0 && samples > 0);
+            .filter(|&padding| padding > 0)
+            .map(|padding| {
+                self.padding = self.padding.saturating_add(padding);
+                self.padding
+            });
         let delay = self.delay.take();
         if delay.is_none() && padding.is_none() {
             return None;
@@ -303,6 +314,7 @@ unsafe fn add_stream(
                         mp3 = Some(Mp3Gaps {
                             delay: u32::try_from(*delay).ok().filter(|&delay| delay > 0),
                             frame_size: i64::from(frame_size),
+                            padding: 0,
                             timescale: i64::from(timescale),
                             sample_rate: i64::from(*sample_rate),
                         });
@@ -596,6 +608,7 @@ mod tests {
         let mut gaps = Mp3Gaps {
             delay: Some(1105),
             frame_size: 1152,
+            padding: 0,
             timescale: 44_100,
             sample_rate: 44_100,
         };
@@ -608,10 +621,13 @@ mod tests {
         assert_eq!(gaps.skip_samples(1152), skip(1105, 0));
         assert_eq!(gaps.skip_samples(1152), None);
         assert_eq!(gaps.skip_samples(806), skip(0, 346));
+        // A frame of padding alone after the short one carries both.
+        assert_eq!(gaps.skip_samples(0), skip(0, 346 + 1152));
         // A timescale other than the rate counts in samples all the same.
         let mut gaps = Mp3Gaps {
             delay: None,
             frame_size: 576,
+            padding: 0,
             timescale: 48_000,
             sample_rate: 24_000,
         };

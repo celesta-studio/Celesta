@@ -170,7 +170,7 @@ Celesta は動画を 3 つのメディアコンポーネントで書き出しま
 | | `alpha` | `true` または `false`（`true`） |
 | `ffmpeg/aac`、`ffmpeg/opus` | `bitrate` | 32000〜512000 ビット毎秒（192000） |
 | `ffmpeg/pcm` | `format` | `s16le`、`s24le`、`f32le`（`s24le`） |
-| `ffmpeg/mp3` | `bitrate` | 32000〜320000 ビット毎秒（192000）。32 kHz 未満では、LAME は 160000 までしか使いません |
+| `ffmpeg/libmp3lame` | `bitrate` | 32000〜320000 ビット毎秒（192000）。32 kHz 未満では、LAME は 160000 までしか使いません |
 
 マルチプレクサーは既定の設定のままです。MP4 と MOV は `faststart` 付きで書き出し、インデックスを先頭に置くので、ブラウザはダウンロードが終わる前に再生を始められます。
 
@@ -429,7 +429,7 @@ Celesta-export --react badge.tsx badge.gif --video-option transparent=true
 
 ## 音声のみ
 
-出力を `.m4a`、`.wav`、`.mp3` のいずれかにすると、サウンドトラックだけを書き出します。書き出す範囲のコンポジションのミックスで、映像は入りません。`.m4a` は AAC（`ffmpeg/m4a` と `ffmpeg/aac`）、`.wav` は 24 bit PCM（`ffmpeg/wav` と `ffmpeg/pcm`。16 bit 整数や 32 bit 浮動小数点にするには `--audio-option format=s16le` か `format=f32le`）、`.mp3` は LAME でエンコードした固定 192 kbit/s の MP3（`ffmpeg/mp3` と `ffmpeg/mp3`。ビットレートを変えるには `--audio-option bitrate=320000` のように指定し、上限は 320 kbit/s）です。フレームを描画しないので GPU は要らず、同じ長さの動画よりずっと短い時間で書き出せます。アプリでは書き出しページの **Container** で **M4A · FFmpeg**、**WAV · FFmpeg**、**MP3 · FFmpeg** のいずれかを選びます。
+出力を `.m4a`、`.wav`、`.mp3` のいずれかにすると、サウンドトラックだけを書き出します。書き出す範囲のコンポジションのミックスで、映像は入りません。`.m4a` は AAC（`ffmpeg/m4a` と `ffmpeg/aac`）、`.wav` は 24 bit PCM（`ffmpeg/wav` と `ffmpeg/pcm`。16 bit 整数や 32 bit 浮動小数点にするには `--audio-option format=s16le` か `format=f32le`）、`.mp3` は LAME でエンコードした固定 192 kbit/s の MP3（`ffmpeg/mp3` と `ffmpeg/libmp3lame`。ビットレートを変えるには `--audio-option bitrate=320000` のように指定し、上限は 320 kbit/s）です。フレームを描画しないので GPU は要らず、同じ長さの動画よりずっと短い時間で書き出せます。アプリでは書き出しページの **Container** で **M4A · FFmpeg**、**WAV · FFmpeg**、**MP3 · FFmpeg** のいずれかを選びます。
 
 ```sh
 Celesta-export --react film.tsx soundtrack.m4a
