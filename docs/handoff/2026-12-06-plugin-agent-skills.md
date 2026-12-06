@@ -96,8 +96,10 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
   `<out>/skills/<name>/`, replaces `<out>/skills/` on each run, writes the
   list into `celesta-plugin.json`, and fails on a missing `SKILL.md`, missing
   or multi-line `name`/`description`, a name that differs from the folder or
-  breaks the name rule, duplicate names, symbolic links, and paths that leave
-  the plugin. OS junk files (`.DS_Store` and the like) are not copied.
+  breaks the name rule, duplicate names, symbolic links, paths that leave
+  the plugin, and an `<out>/skills` that overlaps a listed skill folder
+  (`--out plugins` for `plugins/voicevox`, compared by real path), all before
+  anything is built or removed. OS junk files (`.DS_Store` and the like) are not copied.
 - `plugins/<id>/skills/celesta-<id>/` for `voicevox`, `aivis-speech`,
   `sharevox`, `coeiroink`, `code`, `score`, `lottie`, and `vrm`, written from
   the core skill's sections. The SHAREVOX and COEIROINK skills each carry

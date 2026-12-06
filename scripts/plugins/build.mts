@@ -46,12 +46,14 @@
 // may pass --skip-js. Both hold only while the earlier run wrote the same
 // `celesta` range: a run for another range drops the other executables, and
 // refuses --skip-js. Each run replaces licenses/ with the files plugin.json
-// lists, and skills/ with the skill folders it lists.
+// lists, and skills/ with the skill folders it lists, so an <out> whose
+// skills/ overlaps one of those folders (--out plugins for plugins/voicevox)
+// fails the run before anything is built.
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncOptions } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -237,6 +239,19 @@ function dependencyDeclarations(source: string, plugin: PluginSource, sourcePath
   return order;
 }
 
+/** `path` with symbolic links resolved: those of its nearest existing ancestor when it does not exist. */
+function realPath(path: string): string {
+  if (existsSync(path)) return realpathSync(path);
+  const parent = dirname(path);
+  return parent === path ? path : join(realPath(parent), basename(path));
+}
+
+/** Whether `path` is `folder` or inside it. */
+function isWithin(path: string, folder: string): boolean {
+  const inside = relative(folder, path);
+  return inside === '' || (inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside));
+}
+
 // Every plugin.json, checked before anything is built, and with --skip-js the
 // module an earlier run built for the same range.
 const plugins = positionals.flatMap((directory) => {
@@ -254,6 +269,14 @@ const plugins = positionals.flatMap((directory) => {
   const licenses = orFail(() => licenseFiles(source, plugin, sourcePath));
   const skills = orFail(() => skillFolders(source, plugin, sourcePath));
   const out = join(values.out === undefined ? join(dirname(source), 'dist') : resolve(values.out), plugin.id);
+  // Each run replaces <out>/skills, so it must not hold, or be held by, a skill it copies from.
+  const outSkills = realPath(join(out, 'skills'));
+  for (const { from } of skills) {
+    const skill = realPath(from);
+    if (isWithin(skill, outSkills) || isWithin(outSkills, skill)) {
+      fail(`${sourcePath}: the output ${join(out, 'skills')} overlaps the skill ${from}; pass another --out`);
+    }
+  }
   const manifestPath = join(out, 'celesta-plugin.json');
   const previous: Partial<PluginManifest> = existsSync(manifestPath) ? readJson(manifestPath) : {};
   if (values['skip-js'] && plugin.module !== undefined) {
