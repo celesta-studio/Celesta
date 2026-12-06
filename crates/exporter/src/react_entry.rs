@@ -558,7 +558,9 @@ fn collect_react_subtitles(
 /// each, and returns every `<Audio>` and subtitle report they make. Only the
 /// range's frames are evaluated, so a sound declared only outside it is not
 /// heard, and `<ProjectTimeline />` gets the layers it needs. Nothing is
-/// rendered. Rendering progress counts the evaluated frames.
+/// rendered, and no image is read ([`ReactBridge::evaluate_sound_at`]), so
+/// a remote `<Image>` is not downloaded. Rendering progress counts the
+/// evaluated frames.
 fn sweep_react_frames(
     bridge: &mut ReactBridge,
     metadata: &ReactCompositionMetadata,
@@ -597,7 +599,7 @@ fn sweep_react_frames(
             .map_err(ExportError::Evaluation)
             .map_err(at_frame)?;
         let evaluation = bridge
-            .evaluate_at(time, layers.as_ref().map(ProjectLayers::as_frame))
+            .evaluate_sound_at(time, layers.as_ref().map(ProjectLayers::as_frame))
             .map_err(ExportError::React)
             .map_err(at_frame)?;
         audio.extend(evaluation.audio);

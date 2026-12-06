@@ -360,6 +360,30 @@ impl ReactBridge {
         self.decode_frame(frame)
     }
 
+    /// [`Self::evaluate_at`] for a caller that takes only the frame's
+    /// `<Audio>` and subtitle reports, such as an audio-only export: no
+    /// image of the scene is read to tell whether it is animated, so a
+    /// remote one is not downloaded. The scene's images keep the animation
+    /// time the runtime gave them, so the scene is not for drawing.
+    pub fn evaluate_sound_at(
+        &mut self,
+        time: Time,
+        project: Option<ProjectFrame<'_>>,
+    ) -> Result<FrameEvaluation, ReactBridgeError> {
+        self.submit_frame(time, project)?;
+        let frame = self.receive_frame()?;
+        match self.decode_response(frame, false)? {
+            Response::Ok {
+                scene,
+                audio,
+                subtitles,
+                scene_errors,
+                ..
+            } => self.evaluation(scene, audio, subtitles, scene_errors),
+            response => Err(Self::unexpected_frame_response(response)),
+        }
+    }
+
     /// Evaluates a frame past the composition's end as if the video went on,
     /// for checking that a loop's last frame runs into its first: a
     /// `<Sequence>` that ends with the composition stays open, and
@@ -382,7 +406,7 @@ impl ReactBridge {
             prop_overrides: &[],
         })?;
         let frame = self.receive_frame()?;
-        match self.decode_response(frame)? {
+        match self.decode_response(frame, true)? {
             Response::Ok {
                 scene,
                 audio,
@@ -477,7 +501,7 @@ impl ReactBridge {
         &mut self,
         frame: PendingFrame,
     ) -> Result<FrameEvaluation, ReactBridgeError> {
-        match self.decode_response(frame)? {
+        match self.decode_response(frame, true)? {
             Response::Ok {
                 scene,
                 audio,
@@ -517,7 +541,14 @@ impl ReactBridge {
         })
     }
 
-    fn decode_response(&mut self, frame: PendingFrame) -> Result<Response, ReactBridgeError> {
+    /// Decodes a response. With `images`, a frame's image layers that are
+    /// not animated lose their animation time ([`AnimatedImages`]), which
+    /// reads each image, downloading a remote one.
+    fn decode_response(
+        &mut self,
+        frame: PendingFrame,
+        images: bool,
+    ) -> Result<Response, ReactBridgeError> {
         let answer = serde_json::from_slice(&frame.0).map_err(ReactBridgeError::Protocol);
         // Keep the larger allocation for the next message.
         if frame.0.capacity() > self.message.capacity() {
@@ -540,7 +571,9 @@ impl ReactBridge {
                 std::mem::take(dropped_statics),
                 scene,
             )?;
-            self.animated_images.apply(&mut scene.layers);
+            if images {
+                self.animated_images.apply(&mut scene.layers);
+            }
         }
         Ok(response)
     }

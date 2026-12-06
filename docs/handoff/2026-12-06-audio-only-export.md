@@ -68,7 +68,11 @@ alone, with no video track and no frame rendered. Issue #954, a part of
   export of that range). Its `<Audio>` and subtitle reports make the mix
   and the `--subtitles` files. The bridge's whole-composition
   `collectAudio` sweep is not used here: it evaluates every frame and
-  passes no project layers. (Review of #965.)
+  passes no project layers. Each frame goes through
+  `ReactBridge::evaluate_sound_at`, which skips the animated-image check
+  (`AnimatedImages`): that check reads every `<Image>`, downloading a
+  remote one, for a scene the audio-only file never draws. (Review of
+  #965.)
 - The report: `outputs[].video` and the `output` event's `video` are
   `null` for an audio-only file; the TS types say so
   (`packages/exporter/src/types.ts`).
@@ -95,7 +99,8 @@ alone, with no video track and no frame rendered. Issue #954, a part of
 - `cargo test -p celesta-exporter --features runtime-tests --test runtime
   sound_alone` (a React entry's tone over a range, with its subtitles; a
   sound declared only past the range stays out; an entry with
-  `<ProjectTimeline />` and a companion project exports its sound).
+  `<ProjectTimeline />` and a companion project exports its sound; a
+  remote `<Image>` is not requested).
 - `cargo test -p celesta-editor --bins export_page` (the container switch
   sets the video aside and restores it; the preset wording).
 - `PKG_CONFIG_PATH=/opt/homebrew/opt/ffmpeg@8/lib/pkgconfig node

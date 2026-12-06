@@ -983,3 +983,70 @@ export default function Root() {
         .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
     assert!(peak > 0.05, "peak {peak}");
 }
+
+/// An audio-only file reads no image: a remote `<Image>` the composition
+/// shows is not downloaded, since the mix does not draw it.
+#[test]
+fn a_react_entrys_sound_alone_downloads_no_image() {
+    use std::io::{Read, Write};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&requests);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let _ = stream.read(&mut [0; 1024]);
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+        }
+    });
+
+    let runtime_path = crate::runtime();
+    let directory = tempfile::tempdir_in(root().join("packages/cli")).unwrap();
+    write_audio(
+        &directory.path().join("tone.ctc"),
+        48_000,
+        1,
+        &sine(440.0, 48_000, 1.0),
+    )
+    .unwrap();
+    let entry = directory.path().join("film.tsx");
+    let image = format!(
+        "http://127.0.0.1:{port}/{}.png",
+        directory.path().file_name().unwrap().to_string_lossy()
+    );
+    std::fs::write(
+        &entry,
+        format!(
+            r##"
+import {{ Composition, Audio, Image }} from '@celesta.studio/react';
+export default function Root() {{
+  return <Composition width={{3}} height={{3}} fps={{4}} durationInFrames={{4}}>
+    <Image src="{image}" width={{3}} height={{3}} />
+    <Audio src="./tone.ctc" />
+  </Composition>;
+}}
+"##
+        ),
+    )
+    .unwrap();
+    let output = directory.path().join("film.ctsa");
+    crate::exporter(ExportOptions::default())
+        .export_react_entry_cancellable(
+            &entry,
+            &ReactRuntimeOptions::new("node", runtime_path),
+            &output,
+            &ExportCancellation::default(),
+            |_| {},
+        )
+        .unwrap_or_else(|error| panic!("React audio-only export failed: {error}"));
+    assert!(read(&output).audio.is_some());
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        0,
+        "the image was requested"
+    );
+}
