@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'plugin-dependencies',
   title: 'ほかのプラグインを必要とするプラグイン',
-  description: 'ほかのプラグインを必要とするプラグインを追加したときに Celesta がインストールするものと、動かないときの対処。',
+  description: 'ほかのプラグインを必要とするプラグインの扱い。',
 });

@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'react-compositions',
   title: 'Your first React composition',
-  description: 'Write a five-second title card in React and learn how a composition is put together.',
+  description: 'Learning the basics of a composition by writing a title card in React.',
 });
