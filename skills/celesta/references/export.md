@@ -18,6 +18,7 @@ stands for its path.
 - [Transparent video](#transparent-video)
 - [Looping video](#looping-video)
 - [Animated GIF](#animated-gif)
+- [Audio only](#audio-only)
 - [Loudness](#loudness)
 - [Still images](#still-images)
 - [JSON results](#json-results)
@@ -116,8 +117,9 @@ Use `.mp4` when an H.264 encoder is installed. x264-only options such as
 | `--quality <n>` | 1–100, JPEG and WebP stills only (default 90). Higher is sharper and larger. The same as `--video-option quality=<n>`; give one. |
 
 Video export needs non-zero, even `width` and `height`. The output's
-extension picks a video (`.mp4`, `.mov`, `.webm`, `.gif`) or, with a frame
-selection, stills (`.png`, `.jpg`, `.jpeg`, `.webp`).
+extension picks a video (`.mp4`, `.mov`, `.webm`, `.gif`), the soundtrack
+alone (`.m4a`, `.wav`), or, with a frame selection, stills (`.png`, `.jpg`,
+`.jpeg`, `.webp`).
 
 ## Encoders and settings
 
@@ -137,6 +139,8 @@ available. Linux needs the separate `ffmpeg-x264` download for H.264. See
 | `.mp4`, `.m4v` | `ffmpeg/mp4` | `avfoundation/h264` (macOS), `mediafoundation/h264` (Windows), `ffmpeg-x264/libx264` (Linux) | `ffmpeg/aac` |
 | `.mov` | `ffmpeg/mov` | `ffmpeg/prores` | `ffmpeg/pcm` |
 | `.webm` | `ffmpeg/webm` | `ffmpeg/vp9` | `ffmpeg/opus` |
+| `.m4a` | `ffmpeg/m4a` | none (audio only) | `ffmpeg/aac` |
+| `.wav` | `ffmpeg/wav` | none (audio only) | `ffmpeg/pcm` |
 
 There is no codec-neutral quality setting: a non-default export uses the
 chosen encoder's own keys. The standard and optional FFmpeg plugins offer these settings:
@@ -493,6 +497,35 @@ Celesta-export --describe builtin/gif
 - `--frame 0 out.gif` is still refused: a single frame is a PNG. Animated
   WebP and APNG are not written yet.
 
+## Audio only
+
+A `.m4a` (AAC) or `.wav` (24-bit PCM) output holds the composition's mix
+over the exported span and no video. No frame is rendered, so it needs no
+GPU and is far quicker than a video; use it to hand narration or music to
+another tool, or to check the mix by ear.
+
+```sh
+Celesta-export --json --react film.tsx soundtrack.m4a
+Celesta-export --json --react film.tsx soundtrack.wav --loudness streaming
+Celesta-export --json --react film.tsx narration.wav --from 10 --to 40 --subtitles narration.srt
+```
+
+- `--from`/`--to`, `--loudness`, `--true-peak`, `--peak-handling`, and
+  `--subtitles` work as for a video; `--loop` starts an M4A's sound from
+  the soundtrack's end, as an MP4's, and changes nothing for WAV.
+  `--audio-option format=s16le|s24le|f32le` sets the WAV's sample format.
+- A composition with no sound is written as silence, with the warning
+  `the composition has no sound, so the audio-only file is silent`.
+- `--audio-encoder none` fails with `audio_required`; a video encoder or
+  `--video-option` fails (`incompatible_components` or `invalid_option`:
+  the muxer writes only audio). A preset's video settings are left out and
+  its `"audio": "none"` is overridden, each with a warning.
+- Still options (`--frame`, `--frames`, `--every`, `--contact-sheet`) with
+  an audio-only `--muxer` fail with `invalid_selection`.
+- The result's `video` is `null`, and so is the `output` event's.
+- MCP's `export_video` and `@celesta.studio/exporter` take `.m4a` and
+  `.wav` outputs. MP3 is not written yet.
+
 ## Loudness
 
 Streaming services play videos at about -14 LUFS (YouTube, Spotify): a
@@ -643,7 +676,7 @@ props file, the result also has `propsFile` (its path) and `propsFileAuto`
   has a `type`:
   - `video`: `firstFrame`, `frames`, `start`, `duration`, `muxer`
     (`"ffmpeg/mp4"`), `video` (`{"component": "ffmpeg-x264/libx264", "codec":
-    "avc1.64001F"}`), `audio` (the same shape, or `null` when the file has
+    "avc1.64001F"}`, or `null` for an audio-only `.m4a` or `.wav`), `audio` (the same shape, or `null` when the file has
     no audio stream), `alpha` (`true` when the encoder kept transparency:
     ProRes 4444 and VP9 by default), and `files` (every file the muxer
     wrote; the video's path for one file). With audio, `loudness` has
@@ -705,7 +738,8 @@ props file, the result also has `propsFile` (its path) and `propsFileAuto`
 | `empty_range` | `--from`/`--to` cover no frames of the composition. |
 | `unsupported_output` | No installed muxer writes the output's extension (normally `.mp4`, `.m4v`, `.mov`, `.webm`), and no frame selection (`--frame`, `--frames`, `--every`) makes it a still export; the hint lists the extensions there are. With no media plugin at all, the hint says how to install it (as for `no_decoder`). |
 | `component_unavailable` | A named component is not installed (check `--list-components`), or a chosen one does not work here; `message` has the reason, such as `this FFmpeg build has no libvpx-vp9`. |
-| `incompatible_components` | The named encoder writes no codec the muxer takes (H.264 in `.webm`, for example). |
+| `incompatible_components` | The named encoder writes no codec the muxer takes (H.264 in `.webm`, for example), or a video encoder was named for a muxer that writes only audio (`.m4a`, `.wav`). |
+| `audio_required` | `--audio-encoder none` (MCP `audioEncoder: "none"`) for a file that holds only audio (`.m4a`, `.wav`). Leave it out, or write a video. |
 | `invalid_option` | A `--video-option`/`--audio-option` key the encoder does not have, a value of the wrong type or out of range, or a hidden field; or the plugin refused the combination. Check with `--describe`. |
 | `unknown_preset` | `--preset` names a preset in no presets file or installed media plugin (`media.presets`), or the project file's `default` does (`the default preset … is in no presets file`). For an x264 name, the hint says to use `--video-encoder ffmpeg-x264/libx264 --video-option preset=<name>` (the optional `ffmpeg-x264` plugin). See [Export presets](#export-presets). |
 | `invalid_presets` | A presets file the lookup reached cannot be read, is not valid JSON, or has a `version` other than 1; `message` starts with its path. Fix the file; do not delete a user's file without asking. |
@@ -750,7 +784,8 @@ none:
 `output` names the muxer and encoders, with the settings that differ from
 their defaults, once they are chosen and before any frame renders; a still
 export sends it too, naming its image muxer and encoder (such as
-`builtin/image` and `builtin/png`) with `"audio":null`.
+`builtin/image` and `builtin/png`) with `"audio":null`, and an audio-only
+export sends `"video":null`.
 `rendering` counts from 1 the frame that has started; `total` is the number
 of frames the export renders (the selected stills, for a still export). The
 `composition`, `compositions`, `warning`, and `wrote` events carry what the

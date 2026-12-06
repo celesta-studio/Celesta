@@ -14,7 +14,7 @@ use crate::error::ExportError;
 use crate::options::{AudioChoice, OutputChoice, SettingInput};
 use crate::output;
 use crate::render::ensure_not_cancelled;
-use crate::resolve::{OutputPlan, ResolvedOutput, resolve_preset_output};
+use crate::resolve::{OutputPlan, ResolvedEncoder, ResolvedOutput, resolve_preset_output};
 use celesta_composition::Rational;
 use celesta_media::{
     Color as MediaColor, ComponentDescription, ComponentEntry, ComponentKind, ComponentRef,
@@ -80,6 +80,8 @@ pub(crate) struct StillOutput {
     cancellation: ExportCancellation,
     providers: HashMap<usize, Box<dyn MediaProvider>>,
     resolved: ResolvedOutput,
+    /// The resolved video encoder; a still output always has one.
+    video: ResolvedEncoder,
     opened: VideoEncoderOpened,
     encoder: Option<SessionId>,
     muxer: Option<SessionId>,
@@ -152,13 +154,19 @@ pub(crate) fn still_choice(
     let several = matches!(files, StillFiles::Sequence(_));
     let muxer = match &choice.muxer {
         Some(reference) => {
-            let sequence = registry
+            let entry = registry
                 .component(reference, ComponentKind::Muxer)
                 .and_then(|info| match info.entry {
-                    ComponentEntry::Muxer(entry) => Some(entry.sequence),
+                    ComponentEntry::Muxer(entry) => Some(entry),
                     _ => None,
                 });
-            match sequence {
+            if entry.as_ref().is_some_and(|entry| entry.video.is_empty()) {
+                return Err(invalid(format!(
+                    "{reference} writes only audio, not still frames; export it without \
+                     --frame, --frames, --every or --contact-sheet"
+                )));
+            }
+            match entry.map(|entry| entry.sequence) {
                 Some(false) if several => {
                     return Err(invalid(format!(
                         "{reference} writes one image; several frames need a sequence muxer \
@@ -297,7 +305,14 @@ impl StillOutput {
             }
         })
         .map_err(|error| cancellation.settle(error))?;
-        let used = [resolved.muxer.plugin, resolved.video.plugin];
+        // `still_choice` refused a muxer that takes no video.
+        let Some(video) = resolved.video.clone() else {
+            return Err(invalid(format!(
+                "{} writes only audio, not still frames",
+                resolved.muxer.reference
+            )));
+        };
+        let used = [resolved.muxer.plugin, video.plugin];
         providers.retain(|plugin, _| used.contains(plugin));
         let warnings = std::mem::take(&mut resolved.warnings)
             .iter()
@@ -310,7 +325,6 @@ impl StillOutput {
         };
         let (width, height) = size;
         let color = MediaColor::bt709_limited();
-        let video = &resolved.video;
         let request = VideoEncoderRequest {
             component: &video.reference.component,
             settings: &video.settings,
@@ -359,6 +373,7 @@ impl StillOutput {
             cancellation: cancellation.clone(),
             providers,
             resolved,
+            video,
             opened,
             encoder: Some(opened.session),
             muxer: None,
@@ -419,7 +434,7 @@ impl StillOutput {
                 MediaError::Codec("the encoder is finished".to_owned()),
             )
         })?;
-        let plugin = self.resolved.video.plugin;
+        let plugin = self.video.plugin;
         let registry = self.registry.clone();
         let encoded = self
             .provider(plugin)
@@ -590,7 +605,7 @@ impl StillOutput {
 
     fn try_finish(&mut self, published: &mut Vec<(u64, PathBuf)>) -> Result<(), ExportError> {
         if let Some(session) = self.encoder.take() {
-            let plugin = self.resolved.video.plugin;
+            let plugin = self.video.plugin;
             let registry = self.registry.clone();
             let encoded = self
                 .provider(plugin)
@@ -648,7 +663,7 @@ impl StillOutput {
         if let Some(session) = self.encoder.take()
             && let Some(encoder) = self
                 .providers
-                .get_mut(&self.resolved.video.plugin)
+                .get_mut(&self.video.plugin)
                 .and_then(|provider| provider.video_encoder())
         {
             encoder.abort_video(session);
@@ -881,7 +896,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            still.resolved.video.settings.get("quality"),
+            still.video.settings.get("quality"),
             Some(&SettingValue::Number(40.0))
         );
         still.abort();
@@ -896,7 +911,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            still.resolved.video.settings.get("quality"),
+            still.video.settings.get("quality"),
             Some(&SettingValue::Number(f64::from(
                 StillExport::DEFAULT_QUALITY
             )))
@@ -1893,7 +1908,7 @@ mod tests {
             &ExportCancellation::default(),
         );
         // The muxer's own plugin brings the encoder of its default codec.
-        assert_eq!(still.resolved.video.reference, reference("fake/raw"));
+        assert_eq!(still.video.reference, reference("fake/raw"));
         let named = |frame: u64| dir.path().join(format!("c-{frame:06}.png"));
         assert_eq!(write(&mut still, 2, pixel(2)).unwrap(), [(2, named(2))]);
         assert_eq!(fs::read(named(2)).unwrap(), pixel(2));

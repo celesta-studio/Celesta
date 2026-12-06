@@ -5,7 +5,7 @@ use crate::encode::{ExportSession, ExportTiming, report_timing};
 use crate::error::ExportError;
 use crate::exporter::{Exporter, NO_AUDIO_TRACK_LOUDNESS, stage_beside, video_file};
 use crate::loudness::finish_mix;
-use crate::project::{build_audio_graph, folder_of};
+use crate::project::{ProjectLayers, build_audio_graph, folder_of, project_frame};
 use crate::range::{resolve_window, shifted_audio_graph};
 use crate::react::{CompanionProject, ReactRuntimeOptions, ReactVideoRequest};
 use crate::render::{
@@ -13,11 +13,12 @@ use crate::render::{
 };
 use crate::subtitles;
 use celesta_composition::Time;
+use celesta_evaluator::Evaluator;
 use celesta_media::{AudioMixError, MediaBackend, mix_audio_graph_unclipped_cancellable};
 use celesta_project::Project;
 use celesta_react_bridge::{
-    NONDETERMINISTIC_RENDER, ReactBridge, ReactChapter, ReactCompositionMetadata,
-    ReactSubtitleDescriptor, describe_rough, rough_chapters,
+    NONDETERMINISTIC_RENDER, ReactAudioClipDescriptor, ReactBridge, ReactChapter,
+    ReactCompositionMetadata, ReactSubtitleDescriptor, describe_rough, rough_chapters,
 };
 use celesta_remote::StagedFile;
 use std::fs;
@@ -175,6 +176,21 @@ impl Exporter {
             progress(ExportProgress::Warning(warning));
         }
         progress(ExportProgress::Output(plan));
+        if !session.encodes_video() {
+            return self.encode_react_audio(
+                &mut bridge,
+                &metadata,
+                asset_root,
+                project
+                    .as_ref()
+                    .map(|(project, root)| (*project, root.as_path())),
+                output_path,
+                session,
+                staged,
+                cancellation,
+                progress,
+            );
+        }
         validate_dimensions(metadata.width, metadata.height)?;
         if metadata.duration_in_frames == 0 {
             return Err(ExportError::EmptyTimeline);
@@ -313,6 +329,79 @@ impl Exporter {
         })
     }
 
+    /// [`Self::encode_react_entry`] for an audio-only output: no frame is
+    /// rendered. The `<Audio>` and subtitles the entry declares come from
+    /// [`sweep_react_frames`], which evaluates the range's frames as a video
+    /// export does (the companion project's layers included), and the audio
+    /// is mixed with the companion project's over the export's span.
+    #[allow(clippy::too_many_arguments)]
+    fn encode_react_audio(
+        &self,
+        bridge: &mut ReactBridge,
+        metadata: &ReactCompositionMetadata,
+        asset_root: &Path,
+        project: Option<(&Project, &Path)>,
+        output_path: &Path,
+        session: &mut ExportSession,
+        staged: &mut Option<StagedFile>,
+        cancellation: &ExportCancellation,
+        progress: &mut impl FnMut(ExportProgress),
+    ) -> Result<EncodedReactEntry, ExportError> {
+        if metadata.duration_in_frames == 0 {
+            return Err(ExportError::EmptyTimeline);
+        }
+        let (start_frame, frame_count, window_start) = self.react_window(metadata)?;
+        check_rough_scenes(
+            &metadata.chapters,
+            start_frame,
+            frame_count,
+            self.options.final_cut,
+            progress,
+        )?;
+        report_short_chapters(
+            metadata,
+            Some((start_frame, start_frame + frame_count)),
+            progress,
+        );
+        let (react_audio, subtitles) = sweep_react_frames(
+            bridge,
+            metadata,
+            start_frame,
+            frame_count,
+            project,
+            cancellation,
+            progress,
+        )?;
+        report_nondeterminism(bridge, progress);
+        ensure_not_cancelled(cancellation)?;
+        let duration = Time::frames(
+            i64::try_from(frame_count).map_err(|_| ExportError::TimelineTooLong)?,
+            metadata.frame_rate,
+        )
+        .map_err(ExportError::Time)?;
+        let graph = build_audio_graph(&react_audio, asset_root, project)?;
+        let graph = shifted_audio_graph(&graph, window_start).map_err(ExportError::Time)?;
+        let file = staged.insert(stage_beside(output_path)?);
+        session.open_audio_output(file.path())?;
+        let (loudness, timing) = self.encode_audio_output(
+            &graph,
+            asset_root,
+            duration,
+            session,
+            cancellation,
+            progress,
+        )?;
+        Ok(EncodedReactEntry {
+            start_frame,
+            frame_count,
+            window_start,
+            duration,
+            loudness: Some(loudness),
+            subtitles,
+            timing,
+        })
+    }
+
     /// Writes only a React entry's subtitle files (`ExportOptions::subtitles`),
     /// as a video export of the same range would: every frame of the range
     /// is evaluated, but none is rendered or encoded, so it takes a fraction
@@ -348,29 +437,14 @@ impl Exporter {
         }
         let (start_frame, frame_count, window_start) = self.react_window(&metadata)?;
 
-        // A second of frames per request: few enough round trips to cost
-        // nothing, often enough to report progress and notice cancellation.
-        let chunk = metadata
-            .frame_rate
-            .numerator
-            .div_ceil(metadata.frame_rate.denominator.max(1))
-            .max(1);
-        let mut reports = Vec::new();
-        let mut done = 0;
-        while done < frame_count {
-            ensure_not_cancelled(cancellation)?;
-            let frames = u64::from(chunk).min(frame_count - done);
-            reports.extend(
-                bridge
-                    .collect_subtitles(start_frame + done, frames)
-                    .map_err(ExportError::React)?,
-            );
-            done += frames;
-            progress(ExportProgress::Rendering {
-                frame: done,
-                total: frame_count,
-            });
-        }
+        let reports = collect_react_subtitles(
+            &mut bridge,
+            &metadata,
+            start_frame,
+            frame_count,
+            cancellation,
+            &mut progress,
+        )?;
         report_nondeterminism(&bridge, &mut progress);
         ensure_not_cancelled(cancellation)?;
 
@@ -441,6 +515,104 @@ struct EncodedReactEntry {
     loudness: Option<AudioLoudness>,
     subtitles: Vec<ReactSubtitleDescriptor>,
     timing: ExportTiming,
+}
+
+/// The subtitles `frame_count` frames from `start_frame` show, evaluated
+/// without building their scenes ([`ReactBridge::collect_subtitles`]), a
+/// second of frames per request: few enough round trips to cost nothing,
+/// often enough to report progress (as rendering) and notice cancellation.
+fn collect_react_subtitles(
+    bridge: &mut ReactBridge,
+    metadata: &ReactCompositionMetadata,
+    start_frame: u64,
+    frame_count: u64,
+    cancellation: &ExportCancellation,
+    progress: &mut impl FnMut(ExportProgress),
+) -> Result<Vec<ReactSubtitleDescriptor>, ExportError> {
+    let chunk = metadata
+        .frame_rate
+        .numerator
+        .div_ceil(metadata.frame_rate.denominator.max(1))
+        .max(1);
+    let mut reports = Vec::new();
+    let mut done = 0;
+    while done < frame_count {
+        ensure_not_cancelled(cancellation)?;
+        let frames = u64::from(chunk).min(frame_count - done);
+        reports.extend(
+            bridge
+                .collect_subtitles(start_frame + done, frames)
+                .map_err(ExportError::React)?,
+        );
+        done += frames;
+        progress(ExportProgress::Rendering {
+            frame: done,
+            total: frame_count,
+        });
+    }
+    Ok(reports)
+}
+
+/// Evaluates the `frame_count` frames from `start_frame` as a video export's
+/// render loop does, handing the entry the companion project's layers for
+/// each, and returns every `<Audio>` and subtitle report they make. Only the
+/// range's frames are evaluated, so a sound declared only outside it is not
+/// heard, and `<ProjectTimeline />` gets the layers it needs. Nothing is
+/// rendered, and no image is read ([`ReactBridge::evaluate_sound_at`]), so
+/// a remote `<Image>` is not downloaded. Rendering progress counts the
+/// evaluated frames.
+fn sweep_react_frames(
+    bridge: &mut ReactBridge,
+    metadata: &ReactCompositionMetadata,
+    start_frame: u64,
+    frame_count: u64,
+    project: Option<(&Project, &Path)>,
+    cancellation: &ExportCancellation,
+    progress: &mut impl FnMut(ExportProgress),
+) -> Result<(Vec<ReactAudioClipDescriptor>, Vec<ReactSubtitleDescriptor>), ExportError> {
+    let evaluator = project
+        .map(|(project, _)| Evaluator::new(project))
+        .transpose()
+        .map_err(ExportError::Evaluation)?;
+    let chunk = u64::from(
+        metadata
+            .frame_rate
+            .numerator
+            .div_ceil(metadata.frame_rate.denominator.max(1))
+            .max(1),
+    );
+    let mut audio = Vec::new();
+    let mut subtitles = Vec::new();
+    for offset in 0..frame_count {
+        ensure_not_cancelled(cancellation)?;
+        let frame = start_frame + offset;
+        let at_frame = |error: ExportError| error.at_frame(frame);
+        let index = i64::try_from(frame).map_err(|_| ExportError::TimelineTooLong)?;
+        let time = Time::frames(index, metadata.frame_rate)
+            .map_err(ExportError::Time)
+            .map_err(at_frame)?;
+        let layers = evaluator
+            .as_ref()
+            .zip(project)
+            .map(|(evaluator, (project, root))| project_frame(evaluator, project, root, time))
+            .transpose()
+            .map_err(ExportError::Evaluation)
+            .map_err(at_frame)?;
+        let evaluation = bridge
+            .evaluate_sound_at(time, layers.as_ref().map(ProjectLayers::as_frame))
+            .map_err(ExportError::React)
+            .map_err(at_frame)?;
+        audio.extend(evaluation.audio);
+        subtitles.extend(evaluation.subtitles);
+        let done = offset + 1;
+        if done % chunk == 0 || done == frame_count {
+            progress(ExportProgress::Rendering {
+                frame: done,
+                total: frame_count,
+            });
+        }
+    }
+    Ok((audio, subtitles))
 }
 
 /// The companion project with its asset root made absolute (see

@@ -127,7 +127,7 @@ fn test_codec_components(listed: &serde_json::Value) -> Vec<&serde_json::Value> 
 fn json_lists_the_test_codecs_components() {
     let listed = listing(&["--list-components", "--json"]);
     let components = test_codec_components(&listed);
-    assert_eq!(components.len(), 4, "{listed}");
+    assert_eq!(components.len(), 5, "{listed}");
     let muxer = components
         .iter()
         .find(|component| component["kind"] == "muxer")
@@ -135,11 +135,19 @@ fn json_lists_the_test_codecs_components() {
     assert_eq!(muxer["trimsLeadingAudio"], true);
     assert_eq!(muxer["plugin"], "celesta-test-codec");
     assert!(muxer.get("audio").is_none() || muxer["audio"].is_array());
+    // An audio-only muxer lists no video codecs.
+    let audio = components
+        .iter()
+        .find(|component| component["id"] == "celesta-test-codec/audio")
+        .unwrap();
+    assert_eq!(audio["kind"], "muxer");
+    assert_eq!(audio["video"], serde_json::json!([]), "{audio}");
+    assert_eq!(audio["audio"], serde_json::json!(["lpcm"]), "{audio}");
     assert!(components.iter().all(|c| c.get("available").is_none()));
 
     let checked = listing(&["--list-components", "--check", "--json"]);
     let components = test_codec_components(&checked);
-    assert_eq!(components.len(), 4);
+    assert_eq!(components.len(), 5);
     assert!(
         checked["components"]
             .as_array()
@@ -154,8 +162,8 @@ fn json_lists_the_test_codecs_components() {
 fn the_plain_listing_has_a_line_per_component() {
     let (ok, stdout) = run(&["--list-components", "--check"]);
     assert!(ok);
-    // The seven built-in components, then the test codec's four.
-    assert_eq!(stdout.lines().count(), 11, "{stdout}");
+    // The seven built-in components, then the test codec's five.
+    assert_eq!(stdout.lines().count(), 12, "{stdout}");
     assert!(
         stdout.lines().all(|line| line.ends_with("available")),
         "{stdout}"
@@ -656,4 +664,70 @@ fn stills_need_no_media_plugin() {
     let side = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
     assert!(side(16) > 0 && side(20) > 0, "{stdout}");
     assert!(stdout.contains("out.png"), "{stdout}");
+}
+
+#[test]
+fn an_audio_only_file_is_reported_with_no_video() {
+    let (dir, source) = project_with_presets(&serde_json::json!({ "version": 1, "presets": [] }));
+    let plugin = TestCodecPlugin::new();
+    let home = tempfile::tempdir().unwrap();
+    let sound = dir.path().join("sound.ctsa");
+    let output = Command::new(env!("CARGO_BIN_EXE_celesta-exporter"))
+        .env_remove(PLUGIN_PATH_ENV)
+        .envs(isolated_home_env(home.path()))
+        .arg("--plugin-dir")
+        .arg(plugin.folder())
+        .arg("--json")
+        .arg(&source)
+        .arg(&sound)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["status"], "ok", "{report}");
+    let written = &report["outputs"][0];
+    assert_eq!(written["muxer"], "celesta-test-codec/audio", "{report}");
+    assert!(written["video"].is_null(), "{report}");
+    assert!(written["audio"].is_object(), "{report}");
+    assert_eq!(
+        report["warnings"],
+        serde_json::json!(["the composition has no sound, so the audio-only file is silent"])
+    );
+    assert!(sound.exists());
+}
+
+#[test]
+fn an_audio_only_file_needs_its_audio_and_writes_no_stills() {
+    let dir = tempfile::tempdir().unwrap();
+    let sound = dir.path().join("sound.ctsa");
+    let report = usage_error(&["--audio-encoder", "none", sound.to_str().unwrap()]);
+    assert_eq!(report["error"]["code"], "audio_required", "{report}");
+    assert!(report["error"]["hint"].is_string(), "{report}");
+
+    let (_card, source) = project_with_presets(&serde_json::json!({ "version": 1, "presets": [] }));
+    let png = dir.path().join("out.png");
+    let report = failure(
+        &source,
+        &[
+            "--frame",
+            "0",
+            "--muxer",
+            "celesta-test-codec/audio",
+            png.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(report["error"]["code"], "invalid_selection", "{report}");
+    assert!(
+        report["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("writes only audio"),
+        "{report}"
+    );
+    assert!(!sound.exists() && !png.exists());
 }

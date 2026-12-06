@@ -1,7 +1,7 @@
 //! The standard FFmpeg plugin checked through the real exporter, in this
 //! process and linked against the standard (LGPL) build: what it writes for
-//! ProRes MOV and VP9 WebM (codecs, colors, alpha, audio streams), and what
-//! its decoder reads back. The exporter's own tests run on the test codec;
+//! ProRes MOV and VP9 WebM (codecs, colors, alpha, audio streams), the
+//! audio-only M4A and WAV, and what its decoder reads back. The exporter's own tests run on the test codec;
 //! these hold the contract with FFmpeg. MP4, whose H.264 is the x264
 //! plugin's, is tested there.
 
@@ -44,6 +44,8 @@ fn the_ffmpeg_codec_has_every_format_encoder() {
         (ComponentKind::Muxer, "mp4"),
         (ComponentKind::Muxer, "mov"),
         (ComponentKind::Muxer, "webm"),
+        (ComponentKind::Muxer, "m4a"),
+        (ComponentKind::Muxer, "wav"),
     ] {
         let component = described
             .iter()
@@ -570,4 +572,88 @@ fn a_rendered_vp9_webm_preserves_the_transparent_quadrant() {
     // and libswscale's upsampling blends the background's chroma into the
     // quadrant's last row.
     assert_transparent_quadrant(&decode_rgba64(&output, Some("libvpx-vp9")), 6 * 257, 1);
+}
+
+/// `.m4a` and `.wav` hold the mix alone: AAC in an `M4A ` MP4, and 24-bit
+/// PCM, each as long as the composition, with no frame rendered.
+#[test]
+fn audio_only_files_hold_the_mix_alone() {
+    install();
+    let directory = tempfile::tempdir().unwrap();
+    let project = with_audio(
+        transparent_project(directory.path()),
+        directory.path(),
+        "sine=frequency=440:sample_rate=8000:duration=1",
+        "tone.wav",
+    );
+    for (name, codec) in [("sound.m4a", "aac"), ("sound.wav", "pcm_s24le")] {
+        let output = directory.path().join(name);
+        exporter(ExportOptions::default())
+            .export_project(&project, directory.path(), &output)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let url = output.to_string_lossy().into_owned();
+        assert!(
+            find_video_stream_info(&url).unwrap().is_none(),
+            "{name} has a video stream"
+        );
+        assert_eq!(audio_stream(&url), (codec.to_owned(), 8_000), "{name}");
+        // As long as the composition; AAC rounds its last frame up to 1024
+        // samples (0.128 s at 8 kHz).
+        let seconds = decoded_audio_seconds(&output);
+        assert!(
+            (0.999..1.129).contains(&seconds),
+            "{name}: {seconds} s of audio"
+        );
+        let (samples, _) = files::decoded_audio(&output);
+        let peak = samples
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        assert!(peak > 0.05, "{name}: peak {peak}");
+    }
+    let m4a = std::fs::read(directory.path().join("sound.m4a")).unwrap();
+    assert_eq!(&m4a[4..12], b"ftypM4A ", "the M4A brand");
+}
+
+/// AAC is all M4A takes, and leaving the audio out of it leaves nothing.
+#[test]
+fn an_m4a_takes_aac_and_needs_it() {
+    install();
+    let directory = tempfile::tempdir().unwrap();
+    let project = transparent_project(directory.path());
+    let refuse = |output: OutputChoice| {
+        exporter(ExportOptions {
+            output,
+            ..ExportOptions::default()
+        })
+        .export_project(&project, directory.path(), directory.path().join("x.m4a"))
+        .unwrap_err()
+    };
+    let error = refuse(OutputChoice {
+        audio: AudioChoice::None,
+        ..OutputChoice::default()
+    });
+    assert!(
+        matches!(error, ExportError::AudioRequired { .. }),
+        "{error}"
+    );
+    let error = refuse(OutputChoice {
+        audio: AudioChoice::Encode(EncoderChoice {
+            component: Some(component("ffmpeg/opus")),
+            options: Default::default(),
+        }),
+        ..OutputChoice::default()
+    });
+    assert!(
+        matches!(error, ExportError::IncompatibleComponents { .. }),
+        "{error}"
+    );
+    let error = refuse(OutputChoice {
+        video: EncoderChoice {
+            component: Some(component("ffmpeg/prores")),
+            options: Default::default(),
+        },
+        ..OutputChoice::default()
+    });
+    assert!(error.to_string().contains("writes only audio"), "{error}");
+    assert!(!directory.path().join("x.m4a").exists());
 }

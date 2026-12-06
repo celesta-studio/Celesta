@@ -38,6 +38,8 @@ impl PageWarning {
             ResolveWarning::Unavailable { base, .. }
             | ResolveWarning::NoAudio { base, .. }
             | ResolveWarning::AudioOptionsIgnored { base }
+            | ResolveWarning::NoVideo { base, .. }
+            | ResolveWarning::AudioKept { base, .. }
             | ResolveWarning::StaleValue { base, .. }
             | ResolveWarning::UnknownSetting { base, .. } => Some(base),
             ResolveWarning::Extension { .. } | ResolveWarning::Lookup(_) => None,
@@ -114,6 +116,17 @@ impl ExportModel {
             }
             ResolveWarning::AudioOptionsIgnored { .. } => {
                 "Audio settings are ignored: the preset leaves the audio out.".to_owned()
+            }
+            ResolveWarning::NoVideo { muxer, .. } => {
+                let muxer = self.labelled_ref(muxer, ComponentKind::Muxer);
+                format!("The preset’s video settings are not used: {muxer} writes only audio.")
+            }
+            ResolveWarning::AudioKept { muxer, .. } => {
+                let muxer = self.labelled_ref(muxer, ComponentKind::Muxer);
+                format!(
+                    "The preset leaves the audio out, but {muxer} writes only audio. \
+                     The audio is kept."
+                )
             }
             ResolveWarning::StaleValue { label, message, .. } => {
                 format!("{label} {message}. The default is used.")
@@ -237,6 +250,26 @@ mod tests {
             }),
             "Test audio encoder · Test codec is not used: \
              Test muxer · Test codec takes no audio. The audio is left out."
+        );
+    }
+
+    #[test]
+    fn an_audio_only_muxer_drops_the_presets_video_and_keeps_its_audio() {
+        assert_eq!(
+            text(ResolveWarning::NoVideo {
+                base: "preset `web`".into(),
+                muxer: reference(MUXER),
+            }),
+            "The preset’s video settings are not used: \
+             Test muxer · Test codec writes only audio."
+        );
+        assert_eq!(
+            text(ResolveWarning::AudioKept {
+                base: "preset `web`".into(),
+                muxer: reference(MUXER),
+            }),
+            "The preset leaves the audio out, but Test muxer · Test codec writes only audio. \
+             The audio is kept."
         );
     }
 

@@ -83,7 +83,7 @@ impl ExportPage {
         let mut kept = Vec::new();
         for track in [Track::Video, Track::Audio] {
             let component = self.model.choice().and_then(|choice| match track {
-                Track::Video => Some(choice.video.component.clone()),
+                Track::Video => choice.video.as_ref().map(|video| video.component.clone()),
                 Track::Audio => choice.audio.as_ref().map(|audio| audio.component.clone()),
             });
             let Some(component) = component else {

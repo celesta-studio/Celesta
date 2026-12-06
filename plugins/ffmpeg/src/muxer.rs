@@ -1,5 +1,6 @@
 //! The muxers on libavformat: MP4, QuickTime, and WebM, one stream per
-//! track, written from the encoders' packets as they are.
+//! track, and the audio-only M4A and WAV, written from the encoders'
+//! packets as they are.
 //!
 //! Negative audio times pass through, as `main`'s `mux_audio` gave them:
 //! libavformat writes MP4 and MOV edit lists from them (hiding the encoder's
@@ -302,7 +303,7 @@ pub(crate) fn open(
                 request.output.display()
             ))
         })?;
-    let name = CString::new(format.id()).expect("muxer names have no NUL");
+    let name = CString::new(format.format_name()).expect("muxer names have no NUL");
     let mut raw = null_mut();
     // SAFETY: `name` and `url` are NUL-terminated and outlive the call.
     let result =

@@ -37,7 +37,11 @@
         "defaultVideo": "ap4h", "defaultAudio": "lpcm", "trimsLeadingAudio": true },
       { "id": "webm", "name": "WebM", "extensions": ["webm"],
         "video": ["vp09", "av01"], "audio": ["opus"],
-        "defaultVideo": "vp09", "defaultAudio": "opus" }
+        "defaultVideo": "vp09", "defaultAudio": "opus" },
+      { "id": "m4a", "name": "M4A", "extensions": ["m4a"],
+        "audio": ["mp4a"], "defaultAudio": "mp4a", "trimsLeadingAudio": true },
+      { "id": "wav", "name": "WAV", "extensions": ["wav"],
+        "audio": ["lpcm"], "defaultAudio": "lpcm" }
     ],
     "presets": [
       {

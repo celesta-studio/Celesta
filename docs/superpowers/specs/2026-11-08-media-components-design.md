@@ -167,6 +167,13 @@ one of the two). The new key is `media`, because
 - A muxer with no `audio` list takes no audio track. A muxer may set
   `"sequence": true` when it writes several files from one pattern, as
   `imageSequence` does.
+- Deviation in #954 (`docs/handoff/2026-12-06-audio-only-export.md`): **a
+  muxer may take no video** (deviation 80). A muxer whose `video` is empty
+  or absent and whose `audio` lists a codec writes only audio, as
+  `ffmpeg/m4a` and `ffmpeg/wav` do. Celesta resolves no video encoder for
+  it, renders no frame, and opens it with the audio as its only track
+  (track 0); its audio cannot be left out (`audio_required`). A sequence
+  muxer still needs a video codec.
 - `name` is English display text.
 - A video encoder's `inputFormats` is the upper bound of the formats it may
   take, which sizes the shared-memory ring before its process starts

@@ -2,8 +2,8 @@
 //! decoder reads back exactly, and it refuses what the FFmpeg plugin would.
 
 use celesta_codec_test::{
-    AUDIO_CODEC, AUDIO_ENCODER_ID, DECODER_ID, MUXER_ID, StoredAudio, StoredVideo, TestCodec,
-    TestMedia, VIDEO_CODEC, VIDEO_ENCODER_ID, read, write_audio, write_rgba_video,
+    AUDIO_CODEC, AUDIO_ENCODER_ID, AUDIO_MUXER_ID, DECODER_ID, MUXER_ID, StoredAudio, StoredVideo,
+    TestCodec, TestMedia, VIDEO_CODEC, VIDEO_ENCODER_ID, read, write_audio, write_rgba_video,
 };
 use celesta_composition::{Rational, Time};
 use celesta_media::{
@@ -403,6 +403,24 @@ fn refuses_what_it_cannot_open() {
 }
 
 #[test]
+fn the_audio_muxer_takes_no_video() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut codec = TestCodec::new();
+    let opened = open_video(&mut codec, &Settings::new(), 2, 2, &[PixelFormat::Rgba8]).unwrap();
+    let (_, config) = encode_frames(&mut codec, opened.session, &[frame(16, 1)]);
+    let output = directory.path().join("video.ctsa");
+    let message = codec_message(codec.open_muxer(&MuxerRequest {
+        component: AUDIO_MUXER_ID,
+        settings: &Settings::new(),
+        output: &output,
+        tracks: &[video_track(config, 2, 2)],
+        leading_audio: 0,
+    }));
+    assert!(message.contains("takes no video"), "{message}");
+    assert!(!output.exists());
+}
+
+#[test]
 fn the_muxer_refuses_what_does_not_fit_its_tracks() {
     let directory = tempfile::tempdir().unwrap();
     let mut codec = TestCodec::new();
@@ -748,7 +766,7 @@ fn version_1_files_are_unsupported() {
 }
 
 #[test]
-fn describe_lists_four_available_components() {
+fn describe_lists_five_available_components() {
     let described = TestCodec::new().describe().unwrap();
     let listed: Vec<_> = described
         .iter()
@@ -761,6 +779,7 @@ fn describe_lists_four_available_components() {
             (ComponentKind::VideoEncoder, VIDEO_ENCODER_ID, true),
             (ComponentKind::AudioEncoder, AUDIO_ENCODER_ID, true),
             (ComponentKind::Muxer, MUXER_ID, true),
+            (ComponentKind::Muxer, AUDIO_MUXER_ID, true),
         ]
     );
     let video = &described[1];

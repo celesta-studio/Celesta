@@ -172,7 +172,7 @@ fn exports_frame_exact_mp4_with_silent_audio() {
         panic!("{written:?}");
     };
     assert_eq!(muxer.to_string(), "celesta-test-codec/file");
-    assert_eq!(video.codec, "ctst");
+    assert_eq!(video.as_ref().unwrap().codec, "ctst");
     assert!(audio.is_some());
     assert!(!alpha);
 
@@ -1480,6 +1480,7 @@ fn exports_an_animated_gif_with_the_built_in_components() {
         panic!("{files:?}")
     };
     assert_eq!(muxer.to_string(), "builtin/gifFile");
+    let video = video.as_ref().unwrap();
     assert_eq!(video.component.to_string(), "builtin/gif");
     assert_eq!(video.codec, "gif");
     assert!(audio.is_none() && !alpha);
@@ -1532,4 +1533,134 @@ fn a_transparent_gif_keeps_one_bit_alpha_at_its_scale() {
         };
         assert_eq!(*pixel, expected, "({x}, {y})");
     }
+}
+
+/// Exports `project` to `name` in `dir` with `output`, collecting what it
+/// reported.
+fn export_audio_only(
+    project: &Project,
+    dir: &Path,
+    output: OutputChoice,
+    name: &str,
+) -> (Result<(), ExportError>, Vec<ExportProgress>) {
+    let mut events = Vec::new();
+    let result = crate::exporter(ExportOptions {
+        output,
+        ..ExportOptions::default()
+    })
+    .export_project_with_progress(project, dir, dir.join(name), |event| events.push(event));
+    (result, events)
+}
+
+/// An audio-only file holds the mix and nothing else, and no frame is
+/// rendered for it, so it needs no GPU.
+#[test]
+fn an_audio_only_file_holds_the_mix_without_rendering() {
+    let directory = tempfile::tempdir().unwrap();
+    let tone = sine(440.0, 8_000, 1.0);
+    let project = with_audio(
+        transparent_project(directory.path()),
+        directory.path(),
+        &tone,
+        "tone.ctc",
+    );
+    let (result, events) = export_audio_only(
+        &project,
+        directory.path(),
+        OutputChoice::default(),
+        "sound.ctsa",
+    );
+    result.unwrap();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ExportProgress::Rendering { .. })),
+        "{events:?}"
+    );
+    let wrote = events.iter().find_map(|event| match event {
+        ExportProgress::Wrote(ExportedFile::Video {
+            video,
+            audio,
+            loudness,
+            ..
+        }) => Some((video.clone(), audio.clone(), *loudness)),
+        _ => None,
+    });
+    let (video, audio, loudness) = wrote.expect("the file was reported");
+    assert_eq!(video, None);
+    assert!(audio.is_some());
+    assert!(loudness.is_some());
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ExportProgress::Warning(_))),
+        "{events:?}"
+    );
+
+    let output = directory.path().join("sound.ctsa");
+    let media = read(&output);
+    assert!(media.video.is_none());
+    let audio = stored_audio(&media);
+    assert_eq!((audio.sample_rate, audio.channels), (8_000, 2));
+    assert_eq!(audio.samples.len(), 8_000 * 2);
+    let decoded = decoded_audio(&output, 8_000);
+    let peak = decoded
+        .iter()
+        .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+    assert!(peak > 0.05, "peak {peak}");
+}
+
+/// An audio-only file of a composition with no sound is silence as long as
+/// the composition, with a warning.
+#[test]
+fn a_silent_audio_only_file_is_written_with_a_warning() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = transparent_project(directory.path());
+    let (result, events) = export_audio_only(
+        &project,
+        directory.path(),
+        OutputChoice::default(),
+        "silence.ctsa",
+    );
+    result.unwrap();
+    let warnings: Vec<&String> = events
+        .iter()
+        .filter_map(|event| match event {
+            ExportProgress::Warning(warning) => Some(warning),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        ["the composition has no sound, so the audio-only file is silent"]
+    );
+    let media = read(&directory.path().join("silence.ctsa"));
+    let audio = stored_audio(&media);
+    assert_eq!(audio.samples.len(), 8_000 * 2);
+    assert!(audio.samples.iter().all(|&sample| sample == 0.0));
+}
+
+/// Leaving the audio out of an audio-only file would leave nothing.
+#[test]
+fn an_audio_only_file_cannot_leave_its_audio_out() {
+    let directory = tempfile::tempdir().unwrap();
+    let project = transparent_project(directory.path());
+    let (result, _) = export_audio_only(
+        &project,
+        directory.path(),
+        OutputChoice {
+            audio: AudioChoice::None,
+            ..OutputChoice::default()
+        },
+        "nothing.ctsa",
+    );
+    assert!(
+        matches!(result, Err(ExportError::AudioRequired { .. })),
+        "{result:?}"
+    );
+    assert!(
+        files_in(directory.path())
+            .iter()
+            .all(|name| name != "nothing.ctsa")
+    );
 }

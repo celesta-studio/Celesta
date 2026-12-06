@@ -494,6 +494,7 @@ fn the_program_describes_and_exports() {
             ComponentKind::VideoEncoder,
             ComponentKind::AudioEncoder,
             ComponentKind::Muxer,
+            ComponentKind::Muxer,
         ]
     );
 

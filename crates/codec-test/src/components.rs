@@ -22,6 +22,13 @@ pub const AUDIO_ENCODER_ID: &str = "pcm";
 /// extension.
 pub const MUXER_ID: &str = "file";
 
+/// The id of the audio-only muxer, which takes no video and writes a test
+/// codec file of one audio track; `.ctsa` picks it.
+pub const AUDIO_MUXER_ID: &str = "audio";
+
+/// The extension of [`AUDIO_MUXER_ID`]'s files.
+pub const AUDIO_EXTENSION: &str = "ctsa";
+
 /// The decoder's display name.
 pub const DECODER_NAME: &str = "Test codec";
 
@@ -74,6 +81,13 @@ pub(crate) fn manifest_json() -> Value {
             "video": [VIDEO_CODEC],
             "audio": ["lpcm"],
             "defaultVideo": VIDEO_CODEC,
+            "defaultAudio": "lpcm",
+            "trimsLeadingAudio": true,
+        }, {
+            "id": AUDIO_MUXER_ID,
+            "name": "Test audio muxer",
+            "extensions": [AUDIO_EXTENSION],
+            "audio": ["lpcm"],
             "defaultAudio": "lpcm",
             "trimsLeadingAudio": true,
         }],
@@ -180,7 +194,7 @@ pub(crate) fn audio_settings() -> Vec<SettingField> {
     vec![delay, rate]
 }
 
-/// What `describe` answers: the four components, all available.
+/// What `describe` answers: the five components, all available.
 pub(crate) fn describe() -> Vec<ComponentDescription> {
     let component = |kind, id: &str| ComponentDescription {
         kind,
@@ -208,5 +222,6 @@ pub(crate) fn describe() -> Vec<ComponentDescription> {
             ..component(ComponentKind::AudioEncoder, AUDIO_ENCODER_ID)
         },
         component(ComponentKind::Muxer, MUXER_ID),
+        component(ComponentKind::Muxer, AUDIO_MUXER_ID),
     ]
 }

@@ -532,10 +532,18 @@ impl ExportPage {
             .iter()
             .map(|option| component_choice(option, option.reference.clone()))
             .collect();
-        let video = choice.as_ref().map(|choice| choice.video.component.clone());
+        let video = choice
+            .as_ref()
+            .and_then(|choice| choice.video.as_ref())
+            .map(|video| video.component.clone());
         sync_select(&self.video, videos, video.as_ref(), window, cx);
 
-        let mut audios = vec![Choice::new("None", None)];
+        // A muxer that writes only audio cannot leave it out.
+        let mut audios = if self.model.audio_only() {
+            Vec::new()
+        } else {
+            vec![Choice::new("None", None)]
+        };
         audios.extend(
             self.model
                 .encoder_options(Track::Audio)
@@ -756,9 +764,26 @@ impl ExportPage {
 
     /// `track`'s section under its header: the encoder, its fields
     /// (ungrouped first, then each group), then "Advanced" and, once
-    /// open, the advanced fields; the audio's ends with the loudness.
-    fn render_track(&self, track: Track, cx: &mut Context<Self>) -> impl IntoElement {
+    /// open, the advanced fields; the audio's ends with the loudness. The
+    /// video's says only that no video is exported when the container
+    /// writes only audio.
+    fn render_track(&self, track: Track, cx: &mut Context<Self>) -> AnyElement {
         let id = track_id(track);
+        if track == Track::Video && self.model.choice().is_some() && !self.model.exports_video() {
+            return v_flex()
+                .w_full()
+                .px(metrics::panel_padding())
+                .py_2()
+                .child(
+                    div()
+                        .debug_selector(|| "export-note-video".to_owned())
+                        .child(muted_line(
+                            "No video is exported: the container writes only audio.",
+                            cx,
+                        )),
+                )
+                .into_any_element();
+        }
         let select = match track {
             Track::Video => Select::new(&self.video)
                 .id("export-video-encoder")
@@ -825,6 +850,7 @@ impl ExportPage {
             .when(track == Track::Audio, |section| {
                 section.child(self.render_loudness(cx))
             })
+            .into_any_element()
     }
 
     /// The loudness, disabled (its value kept) while the chosen output
@@ -1204,7 +1230,7 @@ mod tests {
     /// The test codec's video `input` the page's choice has.
     fn video_input(dialog: &ExportPage) -> Option<SettingValue> {
         let choice = dialog.model.choice()?;
-        choice.video.settings.get("input").cloned()
+        choice.video.as_ref()?.settings.get("input").cloned()
     }
 
     #[gpui_kit::test]

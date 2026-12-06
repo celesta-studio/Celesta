@@ -351,7 +351,7 @@ fn chosen_components_keep_the_starting_label() {
     let plan = OutputPlan {
         muxer: "ffmpeg/mp4".parse().unwrap(),
         muxer_name: "MP4".to_owned(),
-        video: encoder,
+        video: Some(encoder),
         audio: None,
     };
     let mut status = ExportStatus::new();

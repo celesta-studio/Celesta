@@ -179,7 +179,8 @@ impl State {
     }
 
     /// The video's format line: `resolving…` until the components are
-    /// chosen, then "{muxer} · {video encoder and settings} · {audio …}".
+    /// chosen, then "{muxer} · {video encoder and settings} · {audio …}",
+    /// or "{muxer} · {audio …}" for an audio-only output.
     fn format_line(&self) -> String {
         let Some(plan) = &self.output else {
             return "resolving…".to_owned();
@@ -188,11 +189,10 @@ impl State {
             .audio
             .as_ref()
             .map_or_else(|| "no audio".to_owned(), encoding_label);
-        format!(
-            "{} · {} · {audio}",
-            plan.muxer_name,
-            encoding_label(&plan.video)
-        )
+        match &plan.video {
+            Some(video) => format!("{} · {} · {audio}", plan.muxer_name, encoding_label(video)),
+            None => format!("{} · {audio}", plan.muxer_name),
+        }
     }
 
     /// A still export's format line: `resolving…` until the components are
@@ -200,7 +200,10 @@ impl State {
     fn still_line(&self) -> String {
         self.output.as_ref().map_or_else(
             || "resolving…".to_owned(),
-            |plan| format!("{} · {}", plan.muxer_name, encoding_label(&plan.video)),
+            |plan| match &plan.video {
+                Some(video) => format!("{} · {}", plan.muxer_name, encoding_label(video)),
+                None => plan.muxer_name.clone(),
+            },
         )
     }
 
@@ -211,11 +214,16 @@ impl State {
             .map_or_else(|| "resolving…".to_owned(), |plan| plan.muxer_name.clone())
     }
 
-    /// The video's encoder line, `resolving…` until it is chosen.
+    /// The video's encoder line, `resolving…` until it is chosen: `no
+    /// video` for an audio-only output.
     fn video_line(&self) -> String {
         self.output.as_ref().map_or_else(
             || "resolving…".to_owned(),
-            |plan| encoding_label(&plan.video),
+            |plan| {
+                plan.video
+                    .as_ref()
+                    .map_or_else(|| "no video".to_owned(), encoding_label)
+            },
         )
     }
 
@@ -986,7 +994,11 @@ mod tests {
         OutputPlan {
             muxer: "ffmpeg/mp4".parse().unwrap(),
             muxer_name: "MP4".to_owned(),
-            video: encoder("ffmpeg/libx264", "H.264 (x264)", &["Slow", "CRF 20"]),
+            video: Some(encoder(
+                "ffmpeg/libx264",
+                "H.264 (x264)",
+                &["Slow", "CRF 20"],
+            )),
             audio: audio.then(|| encoder("ffmpeg/aac", "AAC", &[])),
         }
     }
@@ -1027,11 +1039,11 @@ mod tests {
         OutputPlan {
             muxer: "builtin/image".parse().unwrap(),
             muxer_name: "Image".to_owned(),
-            video: EncoderPlan {
+            video: Some(EncoderPlan {
                 component: "builtin/webp".parse().unwrap(),
                 name: video.to_owned(),
                 settings: settings.iter().map(|&setting| setting.to_owned()).collect(),
-            },
+            }),
             audio: None,
         }
     }
