@@ -55,8 +55,10 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
     folders. It does not go through `InstalledPlugins::find_for_project`, so a
     plugin turned off in the app keeps its skills and per-machine state never
     decides the committed copies. A plugin with no copy here, an unreadable
-    manifest, or an advisory against it goes in `kept`: its existing copies
-    stay and sync warns. Without a lock there are no plugin skills.
+    manifest, a local folder whose manifest names another id (`acme.charts:
+    plugins/charts holds acme.charts-next, not acme.charts; …`, as discovery
+    treats it as another plugin), or an advisory against it goes in `kept`:
+    its existing copies stay and sync warns. Without a lock there are no plugin skills.
     `agentSkills` is read leniently: a mistyped value does not make
     `celesta.config.json` unreadable for other readers.
   - `skill_sync.rs`: `sync_skills` (`SyncOptions { mode, force, dry_run }`,
