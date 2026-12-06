@@ -45,9 +45,9 @@ tar -xzf Celesta-<version>-linux-x64.tar.gz
 :::
 ::::
 
-## 2. Celesta を開く
+## 2. Celesta を起動する
 
-Applications フォルダかスタートメニューから Celesta を開きます。すぐに動画を作るときは、[最初の動画を作る](/ja/docs/first-video/)に進んでください。テンプレートからプロジェクトを作り、台詞を 1 か所変えて MP4 に書き出します。コードは書きません。コードから始めるときは、[最初の React コンポジション](/ja/docs/react-compositions/)をご覧ください。
+Applications フォルダかスタートメニューから Celesta を起動します。すぐに動画を作るときは、[最初の動画を作る](/ja/docs/first-video/)に進んでください。テンプレートからプロジェクトを作り、台詞を 1 か所変えて MP4 に書き出します。コードは書きません。コードから始めるときは、[最初の React コンポジション](/ja/docs/react-compositions/)をご覧ください。
 
 プロジェクトは `Documents/my-video` のように、インストールしたアプリとは別の場所に置いてください。アプリには `title.tsx` などの React サンプルが含まれています。保存場所は[サンプルの案内](/ja/docs/examples/)を参照してください。
 
