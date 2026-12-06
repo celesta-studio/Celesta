@@ -334,9 +334,10 @@ updated celesta-voicevox (voicevox 0.12.0) in .claude/skills
 removed celesta-voicevox from .claude/skills
 ```
 
-Each copy holds a `.celesta-skill.json` that records the plugin, its version, and a hash of the copied files. That file is what marks a folder as Celesta's, so commit it with the skill. Sync follows these rules:
+Each copy holds a `.celesta-skill.json` that records the plugin, its version, a hash of the copied files, and the skill's name. That file is what marks a folder as Celesta's, so commit it with the skill. Sync follows these rules:
 
 - A folder with the skill's name and no marker is not Celesta's. It is skipped with a warning, so your own skills, and the `celesta` skill from `npx skills add`, stay as they are.
+- A folder whose marker names another skill is not Celesta's either. If you copy `.claude/skills/celesta-voicevox` to `.claude/skills/my-voice` to make your own version, sync leaves `my-voice` alone, even with `--force`.
 - A copy you edited, which no longer matches its hash, is skipped with a warning, whether the plugin has a newer version or was removed. `celesta skills sync --force` replaces or removes it.
 - A copy of an unmodified skill is replaced when the plugin's version or files change, and deleted when the plugin leaves the lock.
 - Two plugins that bring a skill of the same name: the first in the lock's order wins, and the other is skipped with a warning.

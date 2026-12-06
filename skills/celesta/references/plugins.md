@@ -228,12 +228,15 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
 A plugin can ship Agent Skills; the first-party plugins ship `celesta-<id>`
 (`celesta-voicevox`, `celesta-code`, …). `celesta skills sync` copies the
 skills of the plugins in `celesta.lock` into `.claude/skills/` and
-`.agents/skills/` (each copy carries a `.celesta-skill.json` marker), and
+`.agents/skills/` (each copy carries a `.celesta-skill.json` marker with
+the plugin, version, hash, and skill name), and
 `celesta plugin add`, `remove`, `install`, and `update` run it on their own
 into the agent folders the project already has; `"agentSkills": false` in
 `celesta.config.json` turns that off. `celesta skills list` shows each
 skill's state; `--force` replaces or removes a copy the user edited. A
 folder with a skill's name that carries no marker is the user's: leave it.
+So is a copy under another name (`my-voice` copied from `celesta-voicevox`):
+its marker's `name` does not match the folder, so sync never touches it.
 The MCP `read_docs` tool takes `project` (a project folder or a file in it)
 and then also lists a topic per skill of the project's locked plugins
 (`<name>`, `<name>/<file>`, `plugin:<name>` when the name is a core topic).

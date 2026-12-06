@@ -192,15 +192,20 @@ pub struct SkillMarker {
     pub plugin: String,
     pub version: semver::Version,
     pub hash: String,
+    /// The skill's name: the name of the folder Celesta wrote the copy to.
+    /// A copy of that folder under another name (a user's fork) keeps the
+    /// marker but is not Celesta's.
+    pub name: String,
 }
 
 impl SkillMarker {
-    /// The marker in `dir`; `None` when missing, unparsable, or naming an
-    /// invalid plugin id.
+    /// The marker in `dir`; `None` when missing, unparsable, naming an
+    /// invalid plugin id, or naming a skill other than `dir`'s folder name.
     pub fn read(dir: &Path) -> Option<SkillMarker> {
         let bytes = fs::read(dir.join(SKILL_MARKER)).ok()?;
         let marker: SkillMarker = serde_json::from_slice(&bytes).ok()?;
-        is_valid_id(&marker.plugin).then_some(marker)
+        let folder = dir.file_name().and_then(|f| f.to_str());
+        (is_valid_id(&marker.plugin) && folder == Some(marker.name.as_str())).then_some(marker)
     }
 
     pub fn write(&self, dir: &Path) -> io::Result<()> {
@@ -450,29 +455,44 @@ mod tests {
     #[test]
     fn marker_round_trips() {
         let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("my-skill");
+        fs::create_dir(&dir).unwrap();
         let marker = SkillMarker {
             plugin: "my-plugin".into(),
             version: semver::Version::new(1, 2, 3),
             hash: "ab".repeat(32),
+            name: "my-skill".into(),
         };
-        marker.write(t.path()).unwrap();
-        let text = fs::read_to_string(t.path().join(SKILL_MARKER)).unwrap();
+        marker.write(&dir).unwrap();
+        let text = fs::read_to_string(dir.join(SKILL_MARKER)).unwrap();
         assert!(text.ends_with('\n'));
-        assert_eq!(SkillMarker::read(t.path()), Some(marker));
+        assert!(text.contains(r#""name": "my-skill""#), "{text}");
+        assert_eq!(SkillMarker::read(&dir), Some(marker));
     }
 
     #[test]
     fn corrupt_marker_reads_as_none() {
         let t = tempfile::tempdir().unwrap();
-        assert_eq!(SkillMarker::read(t.path()), None);
-        fs::write(t.path().join(SKILL_MARKER), "not json").unwrap();
-        assert_eq!(SkillMarker::read(t.path()), None);
+        let dir = t.path().join("s");
+        fs::create_dir(&dir).unwrap();
+        assert_eq!(SkillMarker::read(&dir), None);
+        for text in [
+            "not json",
+            r#"{"plugin":"Bad Id","version":"1.0.0","hash":"x","name":"s"}"#,
+            // No name, or another folder's name: a user's copy of a skill.
+            r#"{"plugin":"my-plugin","version":"1.0.0","hash":"x"}"#,
+            r#"{"plugin":"my-plugin","version":"1.0.0","hash":"x","name":"other"}"#,
+            r#"{"plugin":"my-plugin","version":"1.0.0","hash":"x","name":"S"}"#,
+        ] {
+            fs::write(dir.join(SKILL_MARKER), text).unwrap();
+            assert_eq!(SkillMarker::read(&dir), None, "{text}");
+        }
         fs::write(
-            t.path().join(SKILL_MARKER),
-            r#"{"plugin":"Bad Id","version":"1.0.0","hash":"x"}"#,
+            dir.join(SKILL_MARKER),
+            r#"{"plugin":"my-plugin","version":"1.0.0","hash":"x","name":"s"}"#,
         )
         .unwrap();
-        assert_eq!(SkillMarker::read(t.path()), None);
+        assert!(SkillMarker::read(&dir).is_some());
     }
 }
 

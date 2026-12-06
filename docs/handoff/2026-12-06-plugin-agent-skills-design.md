@@ -124,11 +124,15 @@ Each copy is `<target>/<skill name>/`, with every file of the skill folder
 (symbolic links skipped) plus a marker, `.celesta-skill.json`:
 
 ```json
-{ "plugin": "voicevox", "version": "0.11.0", "hash": "<hash of the copied files>" }
+{ "plugin": "voicevox", "version": "0.11.0", "hash": "<hash of the copied files>", "name": "celesta-voicevox" }
 ```
 
 The marker is what makes a folder Celesta's. It is committed with the skill,
-so ownership survives a clone. Agent skill loaders ignore extra files.
+so ownership survives a clone. Agent skill loaders ignore extra files. A
+folder is Celesta's only when its marker parses, names a valid plugin id, and
+its `name` equals the folder's name exactly; a user's copy of a skill folder
+under another name (`cp -r celesta-voicevox my-voice`) keeps the marker but
+is not Celesta's, so sync never deletes or replaces it.
 
 ### Sync rules
 
