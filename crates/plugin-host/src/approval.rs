@@ -7,7 +7,7 @@
 //! plugin's folder are not part of it. Plugins named explicitly and the
 //! ones bundled with Celesta are not asked about. A file downloaded from
 //! the internet is marked so the question can say so (the Mark of the Web
-//! on Windows).
+//! on Windows, the quarantine attribute on macOS).
 
 use crate::locations::PluginSource;
 use crate::lock::Lockfile;
@@ -78,8 +78,10 @@ fn lower_hex(bytes: &[u8]) -> String {
 
 /// Whether `path` was downloaded from the internet, as far as the platform
 /// records it: on Windows, a Mark of the Web (`Zone.Identifier`) naming the
-/// internet or an untrusted zone. Elsewhere, and for files without the mark,
-/// `false`.
+/// internet or an untrusted zone; on macOS, the quarantine attribute
+/// (`com.apple.quarantine`, whatever its flags) that browsers and Archive
+/// Utility set and Gatekeeper checks. Elsewhere, and for files without the
+/// mark, `false`.
 pub fn from_the_internet(path: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -87,7 +89,27 @@ pub fn from_the_internet(path: &Path) -> bool {
         stream.push(":Zone.Identifier");
         std::fs::read(stream).is_ok_and(|bytes| zone_is_internet(&zone_text(&bytes)))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: both names are NUL-terminated; a null buffer of size 0
+        // asks only for the value's size.
+        let size = unsafe {
+            libc::getxattr(
+                path.as_ptr(),
+                c"com.apple.quarantine".as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+            )
+        };
+        size >= 0
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = path;
         false
@@ -119,6 +141,27 @@ pub fn zone_is_internet(text: &str) -> bool {
     text.lines()
         .filter_map(|line| line.trim().strip_prefix("ZoneId="))
         .any(|zone| matches!(zone.trim(), "3" | "4"))
+}
+
+/// Marks `path` as a browser marks a download (`com.apple.quarantine`), for
+/// tests here and in [`crate::child`].
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn set_quarantine(path: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    let value = b"0081;00000000;Safari;";
+    // SAFETY: both strings are NUL-terminated and `value` outlives the call.
+    let result = unsafe {
+        libc::setxattr(
+            path.as_ptr(),
+            c"com.apple.quarantine".as_ptr(),
+            value.as_ptr().cast(),
+            value.len(),
+            0,
+            0,
+        )
+    };
+    assert_eq!(result, 0, "{}", io::Error::last_os_error());
 }
 
 /// A plugin that waits for the user to allow it.
@@ -378,6 +421,24 @@ mod tests {
             plugins,
             ..InstalledPlugins::default()
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_quarantined_file_came_from_the_internet() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("program");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(!from_the_internet(&file));
+        set_quarantine(&file);
+        assert!(from_the_internet(&file));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_missing_file_did_not_come_from_the_internet() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!from_the_internet(&dir.path().join("missing")));
     }
 
     #[test]
