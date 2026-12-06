@@ -69,7 +69,9 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
     lock order. Writes go through `.celesta-tmp-<name>` renamed into place; a
     swap renames the old copy aside to `.celesta-tmp-old-<name>`, renames the
     new one in, then deletes the old one, and removal renames then deletes.
-    The next sync deletes stale `.celesta-tmp-*` folders. A target reached
+    The next sync deletes stale `.celesta-tmp-*` folders; one it cannot
+    delete is a warning (`could not remove .claude/skills/.celesta-tmp-x:
+    <error>`), and the sync goes on. A target reached
     twice (`.claude/skills` a link to `.agents/skills`) finds its copies up to
     date the second time.
 - `crates/cli`: `celesta skills sync [--force] [--dry-run]` and
