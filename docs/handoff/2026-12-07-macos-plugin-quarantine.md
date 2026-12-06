@@ -1,0 +1,99 @@
+# macOS: plugins downloaded from the internet (quarantine)
+
+Issue: celesta-studio/Celesta#804 (option B: detect and explain, do not
+clear quarantine).
+
+## Intent
+
+A plugin that a user downloads with a browser and installs by hand on macOS
+carries `com.apple.quarantine` on its files. Gatekeeper is expected to block
+its program when Celesta starts it, unless the program is notarized.
+Celesta's own **Allow** does not lift that block. Today the user gets no hint:
+the approval dialog says nothing on macOS, and a blocked start shows the
+generic `could not start …` or `… is unavailable` error. This change makes
+Celesta say what is going on and documents what users and plugin authors can
+do about it.
+
+## Goals
+
+1. On macOS, `from_the_internet` (`crates/plugin-host/src/approval.rs`) reports
+   `true` for a file that carries `com.apple.quarantine`. The existing UI then
+   works on macOS unchanged: the plugin approval rows say "Downloaded from the
+   internet." and the project trust dialog says "This project was downloaded
+   from the internet."
+2. When a plugin program fails to start, or exits before it answers, and that
+   program carries `com.apple.quarantine`, the error adds one sentence: macOS
+   may have blocked it because it was downloaded from the internet and is not
+   notarized, with a pointer to the plugins guide section below.
+3. Documentation in `packages/website/content/{en,ja}/docs/05-(more)/05-plugins.md`
+   and `skills/celesta/references/plugins.md`:
+   - Users: what quarantine is; that registry plugins are downloaded by
+     Celesta and do not carry it; what `xattr -dr com.apple.quarantine <folder>`
+     does, and that it replaces Gatekeeper's check with the user's own trust in
+     the plugin's author.
+   - Plugin authors (under "Write a plugin"): a plain `cargo build` on a Mac is
+     ad-hoc signed and runs; rewriting load paths or stripping (`install_name_tool`,
+     `dylibbundler`, `strip`) invalidates signatures, so re-sign with
+     `codesign --force --sign -`, inner dylibs first; cross-compiled binaries
+     may need `rcodesign`; to distribute a plugin that runs after a browser
+     download without extra steps, sign it with a Developer ID and notarize it.
+   - Native addons (`.node`) in a plugin's JS module are not supported on
+     macOS: the bundled Node runs with library validation, so an addon signed
+     by another team is refused. Pure JS works.
+   - The "(Windows)" note on project trust becomes "(Windows and macOS)".
+
+## Non-goals
+
+- Celesta clearing quarantine itself (option C). It would replace Gatekeeper's
+  check with Celesta's approval and needs the fingerprint to cover bundled
+  dylibs. Decide it in a separate issue after the verification below.
+- Changing what the approval fingerprint covers.
+- Supporting native addons.
+- A CI mode that signs and notarizes without publishing a release.
+
+## Anti-goals
+
+- Saved fingerprints must not change: no user is asked again because of this.
+- The error message does not print the `xattr` command. It points to the
+  guide, which explains when removing quarantine is safe.
+
+## Approaches considered
+
+- A. Docs only: no risk, but the app still gives no hint when a plugin is
+  blocked.
+- **B. Docs plus detection (chosen):** reuses `from_the_internet` and the
+  existing dialogs, and improves the failure message; no security trade-off.
+- C. B plus clearing quarantine on Allow: least friction, but it is a security
+  decision and needs a wider fingerprint. Deferred.
+
+## Design
+
+- Detection: on macOS, `getxattr(path, "com.apple.quarantine", NULL, 0, 0, 0)`
+  through `libc` (already a unix dependency of `celesta-plugin-host`). The
+  file is quarantined when the attribute exists, whatever its flags. Other
+  platforms are unchanged (Windows keeps the Mark of the Web check).
+- Failure hint: `Child` keeps the program's path. Both the spawn error
+  (`could not start …`) and `explain` (process gone) check the program with
+  `from_the_internet` and append the sentence when it is `true`. Only the
+  program is checked, not bundled dylibs.
+
+## Checks
+
+- `cargo test -p celesta-plugin-host`: on macOS, a test sets the attribute on
+  a temporary file with `setxattr` and checks `from_the_internet`; a test
+  checks that the failure message gets the sentence for a quarantined program
+  and not for one without the attribute.
+- Manual, on a Mac: put a locally built sample plugin in a folder, mark its
+  program with `xattr -w com.apple.quarantine "0081;$(printf %x $(date +%s));Safari;" <program>`,
+  run it with the `celesta` command and `--plugin-dir`, and record what macOS
+  does (spawn error, kill, or a Gatekeeper dialog) and the message Celesta
+  prints. Repeat after `xattr -d`. Record the result here.
+- Manual, in the app (the user takes the screenshot): the approval row for the
+  quarantined plugin says "Downloaded from the internet."
+- The full check with a notarized DMG in #804 stays open.
+
+## Left to the builder
+
+- Exact wording of the failure sentence and of the guide section, in en and ja.
+- Where the new guide section sits (a subsection of "Trust and approval" is
+  the likely place).
