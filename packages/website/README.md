@@ -58,8 +58,11 @@ packages/website/
 
 - **`content/`** is Makit's `sourceDir`. Groups are Route Group directories such as
   `02-(guides)/` with a `category.makit.ts` holding the localized group title, so the sidebar
-  groups chapters while URLs stay `/<locale>/docs/<slug>/`. Package sub-pages (`math-noise`,
-  `math-shaping`, `code-typing`) sit in a nested group after their package page.
+  groups chapters while URLs stay `/<locale>/docs/<slug>/`. Sub-pages sit in a nested group after
+  their parent page: the package sub-pages (`math-noise`, `math-shaping`, `code-typing`), the
+  Export chapters (`export-settings` and the rest, under `export`), and the Plugins chapters
+  (`plugin-registry` and the rest, under `plugins`). Keep each chapter to one topic: when a chapter
+  grows past a few hundred lines, split it into sub-pages rather than adding sections.
 - **`pages/`**: `index.tsx` is `/en/` and `/ja/`; `showcase/index.tsx` the gallery; each
   `showcase/<slug>.tsx` renders the shared `ShowcaseEntry` for one work in
   `site/showcase-catalog.ts`. Each page has a `.meta.ts` with its localized title and description.

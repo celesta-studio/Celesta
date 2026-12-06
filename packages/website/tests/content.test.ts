@@ -8,13 +8,17 @@ import { showcase, showcaseExtraImages } from '../site/showcase-catalog.ts';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const locales = ['en', 'ja'];
 const slugs = [
-  'installation', 'create-project', 'preview', 'react-compositions', 'first-video', 'remotion-migration',
-  'animation', 'motion-toolkit', 'text-camera-lines', 'layout', 'text-fonts', 'media', 'dialogue', 'data', 'export',
+  'installation', 'first-video', 'react-compositions', 'preview', 'create-project', 'remotion-migration',
+  'animation', 'motion-toolkit', 'text-camera-lines', 'layout', 'effects', 'text-fonts', 'media', 'dialogue', 'data',
+  'export', 'export-settings', 'export-formats', 'export-checks', 'export-gpu',
+  'editor', 'editor-transform', 'editor-properties', 'editor-scenes', 'editor-timing', 'editor-add',
   'reference',
   'math', 'math-noise', 'math-shaping', 'code', 'code-typing', 'voicevox', 'aivis-speech', 'sharevox', 'coeiroink', 'lottie', 'score',
-  'examples', 'timelines', 'build-from-source', 'troubleshooting', 'plugins', 'headless-linux', 'updates',
+  'examples', 'timelines', 'build-from-source', 'troubleshooting',
+  'plugins', 'plugin-registry', 'plugin-dependencies', 'media-plugins', 'vrm',
+  'headless-linux', 'updates',
 ];
-const groups = ['getting-started', 'guides', 'reference', 'packages', 'more'];
+const groups = ['getting-started', 'guides', 'editor', 'reference', 'packages', 'more'];
 
 /** `04-(packages)` → `packages`, `02-math-noise.md` → `math-noise`. */
 const bare = (name: string) => name.replace(/\.md$/, '').replace(/^\d+-/, '').replace(/^\((.*)\)$/, '$1');
@@ -53,12 +57,17 @@ test('both locales have the expected chapters in the same groups', () => {
   }
 });
 
-test('sub-pages follow their package page', () => {
+test('sub-pages follow their parent page', () => {
   for (const locale of locales) {
     const found = chapters(docsDir(locale));
     const at = (slug: string) => found.findIndex(chapter => chapter.slug === slug);
     const dirOf = (slug: string) => found[at(slug)].dir;
-    for (const [child, parent] of [['math-noise', 'math'], ['math-shaping', 'math'], ['code-typing', 'code']]) {
+    const subPages = [
+      ['math-noise', 'math'], ['math-shaping', 'math'], ['code-typing', 'code'],
+      ['export-settings', 'export'], ['export-formats', 'export'], ['export-checks', 'export'], ['export-gpu', 'export'],
+      ['plugin-registry', 'plugins'], ['plugin-dependencies', 'plugins'], ['media-plugins', 'plugins'], ['vrm', 'plugins'],
+    ];
+    for (const [child, parent] of subPages) {
       assert.equal(dirOf(child), dirOf(parent), `${locale}:${child} shares a directory with ${parent}`);
       assert.ok(at(child) > at(parent), `${locale}:${child} sorts after ${parent}`);
     }
@@ -113,7 +122,11 @@ test('both locales have the same tabs and toggles in every chapter', () => {
     'installation': { tabs: 1, tab: 3, accordion: 0, toggle: 0 },
     'build-from-source': { tabs: 1, tab: 3, accordion: 0, toggle: 0 },
     'create-project': { tabs: 1, tab: 2, accordion: 0, toggle: 0 },
-    'export': { tabs: 11, tab: 22, accordion: 0, toggle: 0 },
+    'export': { tabs: 3, tab: 6, accordion: 0, toggle: 0 },
+    'export-settings': { tabs: 2, tab: 4, accordion: 0, toggle: 0 },
+    'export-formats': { tabs: 3, tab: 6, accordion: 0, toggle: 0 },
+    'export-checks': { tabs: 2, tab: 4, accordion: 0, toggle: 0 },
+    'export-gpu': { tabs: 1, tab: 2, accordion: 0, toggle: 0 },
     'timelines': { tabs: 0, tab: 0, accordion: 0, toggle: 3 },
     'troubleshooting': { tabs: 0, tab: 0, accordion: 1, toggle: 13 },
   };
@@ -122,7 +135,7 @@ test('both locales have the same tabs and toggles in every chapter', () => {
 
 test('platform tabs replace the flattened pickers', () => {
   // The Examples chapter's own macOS/Windows list was never a picker, so only the picker chapters are checked for one.
-  const pickers = ['installation', 'build-from-source', 'create-project', 'export'];
+  const pickers = ['installation', 'build-from-source', 'create-project', 'export', 'export-settings', 'export-formats', 'export-checks', 'export-gpu'];
   for (const locale of locales) {
     for (const chapter of chapters(docsDir(locale)).filter(chapter => pickers.includes(chapter.slug))) {
       assert.doesNotMatch(readFileSync(chapter.path, 'utf8'), /^- \*\*(?:macOS|Windows)[:：]\*\*/m, `${locale}:${chapter.slug}: no platform list`);

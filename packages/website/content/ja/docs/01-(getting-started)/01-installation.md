@@ -9,7 +9,7 @@
 > **Celesta の実行に必要なものを同梱**
 > macOS と Windows のパッケージには React ランタイム、Node.js、動画と音声を読み書きする FFmpeg メディアプラグインが含まれています。動画の作成と書き出しのために Rust、Node.js、pnpm、FFmpeg を別途インストールする必要はありません。
 
-FFmpeg のビルド構成のうち、アプリに同梱されるのは**標準の `ffmpeg`** のみです。メディアのデコード、ProRes/MOV、WebM（VP9 と Opus）の書き出しに対応します。さらに macOS 版には AVFoundation プラグイン、Windows 版には Media Foundation プラグインも同梱されており、H.264 エンコーダーが利用可能な環境では MP4 を書き出せます。Linux で H.264/MP4 を書き出すには、**ffmpeg-x264** を別途ダウンロードする必要があります。詳しくは[追加コーデックのダウンロード](/ja/docs/plugins/#追加コーデックのダウンロード)をご覧ください。
+FFmpeg のビルド構成のうち、アプリに同梱されるのは**標準の `ffmpeg`** のみです。メディアのデコード、ProRes/MOV、WebM（VP9 と Opus）の書き出しに対応します。さらに macOS 版には AVFoundation プラグイン、Windows 版には Media Foundation プラグインも同梱されており、H.264 エンコーダーが利用可能な環境では MP4 を書き出せます。Linux で H.264/MP4 を書き出すには、**ffmpeg-x264** を別途ダウンロードする必要があります。詳しくは[追加コーデックのダウンロード](/ja/docs/media-plugins/#追加コーデックのダウンロード)をご覧ください。
 
 ## 1. アプリをインストール
 
@@ -45,15 +45,11 @@ tar -xzf Celesta-<version>-linux-x64.tar.gz
 :::
 ::::
 
-## 2. プロジェクトを作成
+## 2. Celesta を開く
 
-**File → Create New Project…** またはツールバーの **Create New Project…** ボタンを選び、`Documents/my-video` などのフォルダを指定します。フォルダ選択画面で新規フォルダを作成することもできます。Celesta がそのフォルダを初期化し、`film.tsx` を開きます。プロジェクトはインストールしたアプリとは別の場所に置いてください。CLI での操作と生成されるファイルについては、[プロジェクトの作成](/ja/docs/create-project/)をご覧ください。
+Applications フォルダかスタートメニューから Celesta を開きます。すぐに動画を作るときは、[最初の動画を作る](/ja/docs/first-video/)に進んでください。テンプレートからプロジェクトを作り、台詞を 1 か所変えて MP4 に書き出します。コードは書きません。コードから始めるときは、[最初の React コンポジション](/ja/docs/react-compositions/)をご覧ください。
 
-## 3. 最初のシーンを編集
-
-テキストエディタで `film.tsx` を開き、タイトルや色を変えて保存します。Celesta がプレビューを再読み込みします。`Space` で再生できます。アニメーションを試すには、[React のタイトルサンプル](/ja/docs/react-compositions/)を `first-scene.tsx` として保存し、**File → Open…** から選択します。
-
-アプリには `title.tsx` などの React サンプルが含まれています。保存場所は[サンプルの案内](/ja/docs/examples/)を参照してください。
+プロジェクトは `Documents/my-video` のように、インストールしたアプリとは別の場所に置いてください。アプリには `title.tsx` などの React サンプルが含まれています。保存場所は[サンプルの案内](/ja/docs/examples/)を参照してください。
 
 ## Celesta の更新
 
