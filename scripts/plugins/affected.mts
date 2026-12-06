@@ -3,9 +3,9 @@
 // its inputs (its folder, the local Cargo packages its lockfile reaches, the
 // workspace packages its js/ package uses and the root paths turbo.json gives
 // their tasks, its license files) or a path every plugin shares (inputs.mts's
-// SHARED_INPUTS). Without --base every plugin is affected, as on pushes to
-// main. Anything the dependency graphs cannot place fails the run rather than
-// shrinking the list.
+// SHARED_INPUTS), unless it is documentation (changes.mts). Without --base
+// every plugin is affected, as on pushes to main. Anything the dependency graphs cannot place fails the
+// run rather than shrinking the list.
 //
 //   node scripts/plugins/affected.mts [--base <rev>] [--head <rev>] [--github-output]
 //

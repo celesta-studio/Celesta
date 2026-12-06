@@ -91,6 +91,18 @@ describe('affectedPlugins', () => {
     ]);
   });
 
+  it('passes over documentation, even a Markdown license file it lists', () => {
+    const withNotice = plugins.map((plugin) =>
+      plugin.id === 'b' ? { ...plugin, inputs: [...plugin.inputs, 'packaging/NOTICE.md'].sort() } : plugin,
+    );
+    const docs = ['plugins/a/README.md', 'plugins/b/docs/c.md', 'packaging/NOTICE.md', 'docs/a.md'];
+    expect(affectedPlugins(withNotice, docs, shared)).toEqual([]);
+    expect(ids(affectedPlugins(withNotice, [...docs, 'crates/y/src/lib.rs'], shared))).toEqual([['b', 'crates/y/src/lib.rs']]);
+    // Markdown a build reads, such as the skills celesta-mcp embeds, is no documentation.
+    const withSkills = plugins.map((plugin) => (plugin.id === 'a' ? { ...plugin, inputs: [...plugin.inputs, 'skills'].sort() } : plugin));
+    expect(ids(affectedPlugins(withSkills, ['skills/celesta/SKILL.md'], shared))).toEqual([['a', 'skills/celesta/SKILL.md']]);
+  });
+
   it('affects nothing without changes', () => {
     expect(affectedPlugins(plugins, [], shared)).toEqual([]);
   });
