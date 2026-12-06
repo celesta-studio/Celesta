@@ -296,7 +296,7 @@ celesta: warning: the security advisory list is 9 days old; plugins under newer 
 | `` celesta.lock does not match celesta.config.json for acme.charts; run `celesta plugin install` `` | 要件が変わったか、ロックしたプラグインが必要とするプラグインが要件の範囲内でロックされていないか、プロジェクトのどこにも必要とされなくなったプラグインがロックにあります。`celesta plugin install` を実行します。 |
 | `` the project's locked plugins are not installed: acme.charts 1.2.3 (it is not installed); run `celesta plugin install` `` | ロックしたバージョンがこのコンピューターにダウンロードされていないか、そのファイルが変わっています（`its installed files differ from the lock`）。`celesta plugin install` を実行します。理由が `it is blocked by advisory …` のときは代わりに `celesta plugin update <id>` を、`it does not load with Celesta …` のときは `celesta plugin update` を実行します。 |
 | `` the project's locked plugins are not installed: flag 0.1.0 (there is no plugin in plugins/flag); run `celesta plugin install` `` | ロックがプロジェクトのフォルダから取るプラグインが、そのフォルダにありません。そこにビルドします。理由が `plugins/flag holds version 0.2.0; …` のときは、フォルダにロックと違うバージョンがあるので、`celesta plugin install` を実行してロックし直します。 |
-| `` the project's locked plugins are not installed: sharevox 0.12.0 (… was skipped: it needs voicevox ^0.12.0, and no plugin voicevox can run; run `celesta plugin update sharevox`); run `celesta plugin install` `` | ロックしたプラグインが、必要とするプラグインが動かないために動けません（[必要なプラグインが動かないとき](#必要なプラグインが動かないとき)を参照）。`celesta plugin install` を実行します。必要なプラグインはあってもバージョンが合わないときは、メッセージが示す `celesta plugin update` を実行します。 |
+| `` the project's locked plugins are not installed: sharevox 0.12.0 (… was skipped: it needs voicevox ^0.12.0, and no plugin voicevox can run; run `celesta plugin update sharevox`); run `celesta plugin install` `` | ロックしたプラグインが、必要とするプラグインが動かないために動けません（[必要なプラグインが動かないとき](#必要なプラグインが動かないとき)を参照）。`celesta plugin install` を実行します。メッセージが `celesta plugin update` を示すとき（ロックが必要なプラグインを要件の範囲内で固定していないとき）はそれを実行し、必要なプラグインが承認を待っているときは許可します。 |
 | `` <project>/celesta.config.json: plugins.dependencies entry "acme.charts": … ``（または `celesta.config.json` を示すほかのメッセージ） | ファイルが正しい JSON でないか、`plugins` の要件やターゲットが正しくありません。メッセージが示すところを直します。 |
 | `` the project's celesta.lock could not be read: … `` | ロックが正しい JSON でないか、新しい Celesta がこの Celesta の読めないロック形式で書いています（`… does not read; update Celesta`）。ほかのプラグインを必要とするプラグインがあるロックを、それより前の Celesta で読んだときなどです。手で編集せず、バージョン管理から元に戻すか、メッセージのとおり Celesta を更新します。 |
 | `` celesta.lock was resolved with Celesta 0.9.0, and this is Celesta 0.10.0; acme.charts cannot load with it. Run `celesta plugin update` to resolve them again `` | 別のマイナーバージョンの Celesta で作ったロックです。`celesta plugin update` でこの Celesta 向けのバージョンを選んでロックを書き直し、コミットします。 |
@@ -393,10 +393,10 @@ installed sharevox 0.12.0 for every project
 ```text
 plugins/sharevox was skipped: it needs voicevox ^0.12.0, and no plugin voicevox can run
 plugins/sharevox was skipped: it needs voicevox ^0.12.0, and voicevox 0.11.0 is the one that runs
-plugins/sharevox was skipped: it needs voicevox ^0.12.0, and voicevox waits for your approval
+plugins/sharevox was skipped: it needs voicevox ^0.12.0, and voicevox waits for your approval; allow it in the app's Plugins tab; celesta-exporter also takes --allow-plugin voicevox
 ```
 
-1 つ目は、必要なプラグインがない、オフになっている、それ自身が読み飛ばされた、のどれかの場合で、プラグインの連なりはまとめて読み飛ばされます。要件に合うバージョンをインストールするか、オンにするか、許可してください。プロジェクトのロックにあるプラグインでは、メッセージの最後に `` ; run `celesta plugin update sharevox` `` が付き、書き出しは始まる前に止まります（`the project's locked plugins are not installed: …`。[書き出しでロックを使えないとき](#書き出しでロックを使えないとき)を参照）。
+1 つ目は、必要なプラグインがない、オフになっている、それ自身が読み飛ばされた、のどれかの場合で、プラグインの連なりはまとめて読み飛ばされます。要件に合うバージョンをインストールするか、オンにするか、許可してください。3 つ目は許可のしかたを示します。プロジェクトのロックにあるプラグインで、ロックが必要なプラグインを要件の範囲内で固定していないとき（そのプラグインがほかのプラグインを必要とする前に書いたロックなど）は、メッセージの最後に `` ; run `celesta plugin update sharevox` `` が付きます。ロックが範囲内で固定しているときは update を示しません。必要なプラグインのほうのメッセージ（インストールされていなければ `celesta plugin install` など）に従ってください。どちらの場合も、ロックにあるプラグインでは、書き出しは始まる前に止まります（`the project's locked plugins are not installed: …`。[書き出しでロックを使えないとき](#書き出しでロックを使えないとき)を参照）。
 
 ### `celesta` コマンドのエラー
 

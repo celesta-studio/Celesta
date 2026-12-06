@@ -187,15 +187,21 @@ pub enum DependencyState {
 }
 
 impl UnmetDependency {
-    /// The error that says why it does not run. Its message tells how to
-    /// fix it with `celesta plugin update` when it is the copy `lock` (the
-    /// project's) locks.
+    /// The error that says why it does not run. When it is the copy `lock`
+    /// (the project's) locks and the lock does not pin the dependency
+    /// within the requirement, such as a lock written before the plugin
+    /// needed it, its message tells how to fix it with `celesta plugin
+    /// update`.
     pub fn error(&self, lock: Option<&Lockfile>) -> DiscoveryError {
         let id = &self.entry.manifest.id;
         let locked = lock.is_some_and(|lock| match self.entry.source {
             PluginSource::Locked => lock.plugins.contains_key(id),
             PluginSource::Project => lock.local.contains_key(id),
             _ => false,
+        });
+        let pinned = lock.is_some_and(|lock| {
+            lock.version(&self.dependency)
+                .is_some_and(|version| self.requirement.matches(version))
         });
         DiscoveryError::UnmetDependency {
             path: self.entry.directory.clone(),
@@ -204,6 +210,7 @@ impl UnmetDependency {
             requirement: self.requirement.clone(),
             found: self.found.clone(),
             locked,
+            update: locked && !pinned,
         }
     }
 }
@@ -881,9 +888,118 @@ mod tests {
         assert_eq!(
             allowed.unmet[0].error(None).to_string(),
             format!(
-                "{} was skipped: it needs voicevox ^0.12.0, and voicevox waits for your approval",
+                "{} was skipped: it needs voicevox ^0.12.0, and voicevox waits for your approval; allow it in the app's Plugins tab; celesta-exporter also takes --allow-plugin voicevox",
                 bundled.path().join("sharevox").display()
             )
+        );
+    }
+
+    /// Why the lock's `user` 1.0.0, needing `dep ^1`, does not run, with
+    /// `lock` as the project's lock and `dep` at `dep_version` in a project
+    /// folder (waiting for approval), if any.
+    fn locked_user_skipped(lock: &Lockfile, dep_version: Option<&str>) -> String {
+        let (locked, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        plugin_needing(locked.path(), "user", "1.0.0", &[("dep", "^1")]);
+        if let Some(version) = dep_version {
+            plugin_needing(project.path(), "dep", version, &[]);
+        }
+        let paths = [
+            SearchPath {
+                path: locked.path().to_path_buf(),
+                source: PluginSource::Bundled,
+            },
+            SearchPath {
+                path: project.path().to_path_buf(),
+                source: PluginSource::Project,
+            },
+        ];
+        let (mut plugins, errors) = crate::manifest::discover_in_with(
+            &paths,
+            |_| false,
+            None,
+            &crate::registry::StoreSearch::default(),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        // As discovery marks the copy the lock names.
+        for entry in &mut plugins {
+            if entry.manifest.id == "user" {
+                entry.source = PluginSource::Locked;
+            }
+        }
+        let allowed = InstalledPlugins {
+            plugins,
+            ..InstalledPlugins::default()
+        }
+        .allowed_by(&UserSettings::default());
+        assert_eq!(allowed.unmet.len(), 1, "{:?}", allowed.unmet);
+        let message = allowed.unmet[0].error(Some(lock)).to_string();
+        let prefix = format!(
+            "{} was skipped: it needs dep ^1, and ",
+            locked.path().join("user").display()
+        );
+        message
+            .strip_prefix(&prefix)
+            .unwrap_or_else(|| panic!("{message}"))
+            .to_owned()
+    }
+
+    /// A lock of `user` 1.0.0 needing `dep ^1`, and of `dep` at `dep`, if
+    /// any.
+    fn user_lock(dep: Option<&str>) -> Lockfile {
+        let hash = celesta_registry_format::Hash([1; 32]);
+        let mut plugins: Vec<crate::registry::tests::Locked> = vec![("user", "1.0.0", &[])];
+        let targets = [("any", hash)];
+        if let Some(version) = dep {
+            plugins.push(("dep", version, &targets));
+        }
+        let mut lock = crate::registry::tests::lock(&plugins);
+        if dep.is_some() {
+            lock.plugins.get_mut("user").unwrap().dependencies =
+                std::collections::BTreeMap::from([("dep".to_owned(), "^1".parse().unwrap())]);
+        }
+        lock
+    }
+
+    #[test]
+    fn a_waiting_dependency_asks_to_allow_it_rather_than_update() {
+        let mut lock = user_lock(None);
+        lock.local.insert(
+            "dep".to_owned(),
+            crate::lock::LocalPlugin {
+                dependencies: Default::default(),
+                path: "plugins/dep".to_owned(),
+                version: "1.0.0".parse().unwrap(),
+                other: Default::default(),
+            },
+        );
+        let rest = locked_user_skipped(&lock, Some("1.0.0"));
+        assert_eq!(
+            rest,
+            "dep waits for your approval; allow it in the app's Plugins tab; celesta-exporter also takes --allow-plugin dep"
+        );
+    }
+
+    #[test]
+    fn a_dependency_the_lock_pins_within_the_requirement_names_no_update() {
+        let rest = locked_user_skipped(&user_lock(Some("1.2.0")), None);
+        assert_eq!(rest, "no plugin dep can run");
+    }
+
+    #[test]
+    fn a_dependency_the_lock_does_not_pin_within_the_requirement_names_the_update() {
+        // A format 1 lock, written before `user` needed `dep`.
+        let rest = locked_user_skipped(&user_lock(None), None);
+        assert_eq!(
+            rest,
+            "no plugin dep can run; run `celesta plugin update user`"
+        );
+
+        // A lock entry outside what the manifest asks for, such as a stale
+        // one.
+        let rest = locked_user_skipped(&user_lock(Some("2.0.0")), None);
+        assert_eq!(
+            rest,
+            "no plugin dep can run; run `celesta plugin update user`"
         );
     }
 

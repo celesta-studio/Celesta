@@ -520,9 +520,15 @@ pub enum DiscoveryError {
         match found {
             DependencyState::Missing => format!("no plugin {dependency} can run"),
             DependencyState::Version(version) => format!("{dependency} {version} is the one that runs"),
-            DependencyState::Waiting => format!("{dependency} waits for your approval"),
+            DependencyState::Waiting => format!(
+                "{dependency} waits for your approval; allow it in the app's Plugins tab; celesta-exporter also takes --allow-plugin {dependency}"
+            ),
         },
-        if *locked { format!("; run `celesta plugin update {id}`") } else { String::new() }
+        if *update && *found != DependencyState::Waiting {
+            format!("; run `celesta plugin update {id}`")
+        } else {
+            String::new()
+        }
     )]
     UnmetDependency {
         path: PathBuf,
@@ -532,6 +538,10 @@ pub enum DiscoveryError {
         found: DependencyState,
         /// The plugin is the copy the project's lock names.
         locked: bool,
+        /// The plugin is the copy the project's lock names, and the lock
+        /// does not pin the dependency within the requirement, so
+        /// `celesta plugin update <id>` would lock one.
+        update: bool,
     },
 }
 
@@ -3135,10 +3145,17 @@ pub(crate) mod tests {
     }
 
     /// Why [`LOCKED_ID`] 1.0.0 in `folder`'s store does not run while
-    /// [`DEPENDENCY_ID`] cannot.
-    fn dependency_cannot_run(folder: &Path) -> String {
+    /// [`DEPENDENCY_ID`] cannot, naming `celesta plugin update` when
+    /// `update`: the lock does not pin the dependency within the
+    /// requirement.
+    fn dependency_cannot_run(folder: &Path, update: bool) -> String {
+        let hint = if update {
+            format!("; run `celesta plugin update {LOCKED_ID}`")
+        } else {
+            String::new()
+        };
         format!(
-            "{} was skipped: it needs {DEPENDENCY_ID} ^0.12.0, and no plugin {DEPENDENCY_ID} can run; run `celesta plugin update {LOCKED_ID}`",
+            "{} was skipped: it needs {DEPENDENCY_ID} ^0.12.0, and no plugin {DEPENDENCY_ID} can run{hint}",
             folder.join("store").join(LOCKED_ID).join("1.0.0").display()
         )
     }
@@ -3148,7 +3165,8 @@ pub(crate) mod tests {
         let folder = tempfile::tempdir().unwrap();
         let tree_hash = install_dependent(folder.path());
         let mut registry = locked_project(folder.path(), tree_hash);
-        // The lock has the dependency, which is not installed.
+        // The lock has the dependency, which is not installed: that says
+        // what to do, so the dependent names no update.
         let lock = &mut registry.project.as_mut().unwrap().lock;
         *lock = crate::registry::tests::lock(&[
             (LOCKED_ID, "1.0.0", &[("any", tree_hash)]),
@@ -3174,7 +3192,7 @@ pub(crate) mod tests {
                     (
                         LOCKED_ID.to_owned(),
                         "1.0.0".to_owned(),
-                        dependency_cannot_run(folder.path())
+                        dependency_cannot_run(folder.path(), false)
                     ),
                 ]
             })
@@ -3202,7 +3220,7 @@ pub(crate) mod tests {
                 plugins: vec![(
                     LOCKED_ID.to_owned(),
                     "1.0.0".to_owned(),
-                    dependency_cannot_run(folder.path())
+                    dependency_cannot_run(folder.path(), true)
                 )]
             })
         );

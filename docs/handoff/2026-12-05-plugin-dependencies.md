@@ -78,11 +78,19 @@ the ruling is what is described.
    - `<dir> was skipped: it needs voicevox ^0.12.0, and no plugin voicevox can run`
      (missing, turned off, or itself skipped);
    - `…, and voicevox 0.11.0 is the one that runs`;
-   - `…, and voicevox waits for your approval`.
+   - `…, and voicevox waits for your approval; allow it in the app's Plugins
+     tab; celesta-exporter also takes --allow-plugin voicevox`.
 
-   For the locked copy the message ends `` ; run `celesta plugin update
-   <id>` `` and the plugin is `LockProblem::Unsatisfied`, so the exporter and
-   the MCP server stop before rendering.
+   For the locked copy the plugin is `LockProblem::Unsatisfied`, so the
+   exporter and the MCP server stop before rendering. Its message ends
+   `` ; run `celesta plugin update <id>` `` only when the lock does not pin
+   the dependency within the requirement (a format 1 lock written before
+   the plugin needed it, a lock entry outside the requirement, or a stale
+   local manifest): `UnmetDependency::error` sets
+   `DiscoveryError::UnmetDependency::update`. A dependency the lock pins
+   within the requirement names no update (its own message, such as `it is
+   not installed`, says what to do), and a waiting one says how to allow it
+   instead.
 6. **Project commands.** `add`, `install`, and `update` lock what the
    project's plugins need without writing it into `celesta.config.json`.
    `add` and `install` print `locked voicevox 0.12.0 (needed by sharevox)`
@@ -190,7 +198,12 @@ The built `user/js/index.js` keeps `import { DEP_COLOR } from
   plugin in plugins/dep); user 0.1.0 (<project>/plugins/user was skipped: it
   needs dep ^0.1.0, and no plugin dep can run; run `celesta plugin update
   user`); run `celesta plugin install``. Without `--allow-plugin dep` it
-  stopped the same way.
+  stopped the same way. (Recorded before the final fixes. Since then the
+  first message has no update hint, as the lock pins `dep` within
+  `^0.1.0`, and without `--allow-plugin dep` it says `dep waits for your
+  approval; allow it in the app's Plugins tab; celesta-exporter also takes
+  --allow-plugin dep`; unit tests in `approval.rs` cover both, not re-run
+  end to end.)
 
 ## Not checked
 
