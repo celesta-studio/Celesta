@@ -184,10 +184,11 @@ declared with `defineProjectProperties()`. Long field labels wrap to two
 lines; hover over a shortened label to read it in full. A change is saved to
 the props file in use (`props.json`, or the `--props-file` the app was opened
 with) and the preview reloads. A file chosen from outside the project is copied into
-`assets/`. The panel writes the same props file you would edit, so edits from
-you and from the panel stay in step: the panel re-reads the file before each
-write and follows your changes. Keep the file valid JSON; the panel refuses to
-write over a broken one.
+`assets/`. The ↺ **Reset to default** button beside an overridden value removes
+that property from the props file, so its default applies. The panel writes
+the same props file you would edit and re-reads it before each write, so edits
+from you and the panel stay in step. Keep the file valid JSON; the panel
+refuses to write over a broken one.
 
 ## npm dependencies
 

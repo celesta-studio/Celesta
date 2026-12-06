@@ -33,6 +33,7 @@ icon_assets!(
         UnfoldHorizontal,
         MessageSquarePlus,
         MapPin,
+        RotateCcw,
     ]
 );
 
@@ -99,6 +100,7 @@ mod tests {
             IconName::Group,
             IconName::Shapes,
             IconName::CornerDownRight,
+            IconName::RotateCcw,
         ]
         .map(IconNamed::path)
         .into_iter()
