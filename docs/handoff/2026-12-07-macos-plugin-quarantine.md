@@ -115,6 +115,28 @@ new identifier, so macOS had not seen its code before.
   the unquarantined first run timed out, and the quarantined run then
   answered after 16.6 s. It was not repeated on the home volume. Whether
   that copy was approved in a Gatekeeper dialog on screen is not known.
+- After review, the note is added only while the program has never
+  answered and Celesta did not stop it through its kill handle. The
+  attribute stays on a program macOS let run, so a later crash or timeout
+  says nothing about Gatekeeper. Tests:
+  `a_quarantined_plugin_that_answered_gets_no_note` and
+  `a_quarantined_plugin_stopped_through_its_switch_gets_no_note`.
+- `cargo test --workspace --no-fail-fast` (3727 passed), `cargo clippy
+  --workspace --all-targets --features runtime-tests -- -D warnings` and
+  `cargo fmt --all -- --check` pass. The `media::tests::sibling` timing tests
+  failed while other builds loaded the machine, and passed when run alone and
+  in the full run.
+- `pnpm --filter @celesta.studio/website check`: no issues.
+
+### Still open
+
+- The approval row in the app ("Downloaded from the internet.") for a
+  quarantined plugin in the user plugin folder. This needs a screenshot
+  from a person, because the dev editor GUI does not start from an agent
+  shell.
+- No real install has confirmed that registry plugins do not carry the
+  mark. The claim rests on the code: Celesta writes those files itself,
+  and its Info.plist does not set `LSFileQuarantineEnabled`.
 
 ## Left to the builder
 
