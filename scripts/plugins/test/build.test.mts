@@ -166,6 +166,49 @@ describe('build.mts', () => {
     expect(readdirSync(join(out, 'licenses'))).toEqual(['LICENSE-A']);
   });
 
+  it('copies_skills_into_the_plugin_folder', () => {
+    const writeSkill = (folder: string) => {
+      mkdirSync(join(plugin, folder, 'references'), { recursive: true });
+      writeFileSync(join(plugin, folder, 'SKILL.md'), '---\nname: demo-skill\ndescription: Does demo things.\n---\nBody\n');
+      writeFileSync(join(plugin, folder, 'references', 'notes.md'), 'notes\n');
+      writeFileSync(join(plugin, folder, '.DS_Store'), 'junk');
+      writeFileSync(join(plugin, folder, 'references', 'Thumbs.db'), 'junk');
+    };
+    writeSkill('agent/demo-skill');
+    writeFileSync(
+      join(plugin, 'plugin.json'),
+      JSON.stringify({ id: 'demo', version: '0.1.0', cargoPackage: 'demo-plugin', skills: ['agent/demo-skill'] }),
+    );
+    const result = build(LINUX);
+    expect(result.status, result.stderr).toBe(0);
+    const copied = join(out, 'skills', 'demo-skill');
+    expect(readdirSync(copied).sort()).toEqual(['SKILL.md', 'references']);
+    expect(readdirSync(join(copied, 'references'))).toEqual(['notes.md']);
+    expect(readFileSync(join(copied, 'references', 'notes.md'), 'utf8')).toBe('notes\n');
+    expect(manifest().skills).toEqual(['skills/demo-skill']);
+
+    // A skill dropped from plugin.json does not linger, nor does a manifest entry.
+    writeFileSync(
+      join(plugin, 'plugin.json'),
+      JSON.stringify({ id: 'demo', version: '0.1.0', cargoPackage: 'demo-plugin' }),
+    );
+    expect(build(LINUX).status).toBe(0);
+    expect(existsSync(join(out, 'skills'))).toBe(false);
+    expect(manifest()).not.toHaveProperty('skills');
+  });
+
+  it('refuses a skill that is no good before Cargo builds', () => {
+    mkdirSync(join(plugin, 'agent', 'bad'), { recursive: true });
+    writeFileSync(
+      join(plugin, 'plugin.json'),
+      JSON.stringify({ id: 'demo', version: '0.1.0', cargoPackage: 'demo-plugin', skills: ['agent/bad'] }),
+    );
+    const result = build(LINUX);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('has no SKILL.md');
+    expect(existsSync(join(tree, 'ran-build'))).toBe(false);
+  });
+
   it('skips a plugin built for another system', () => {
     writeFileSync(
       join(plugin, 'plugin.json'),

@@ -1,7 +1,7 @@
 // Builds plugins into plugin directories Celesta loads: for each, its manifest
 // (celesta-plugin.json), its process when it has one, the component module
 // entries import as `@celesta-plugin/<id>` and that module's declarations
-// (js/index.d.ts and the files it imports from) when it has one, and the license files it lists, under licenses/. Each
+// (js/index.d.ts and the files it imports from) when it has one, and the license files it lists, under licenses/, and the Agent Skill folders it lists, under skills/. Each
 // plugin's plugin.json says what it has, its version and roles included. A
 // plugin with a process gives the same version in its Cargo package, and one
 // whose versions differ is refused before that plugin is built. Every
@@ -46,12 +46,12 @@
 // may pass --skip-js. Both hold only while the earlier run wrote the same
 // `celesta` range: a run for another range drops the other executables, and
 // refuses --skip-js. Each run replaces licenses/ with the files plugin.json
-// lists.
+// lists, and skills/ with the skill folders it lists.
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncOptions } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -62,6 +62,7 @@ import { licenseFiles } from './licenses.mts';
 import { buildsOn, celestaRange, checkDependencies, checkPluginSource, pluginManifest, pluginVersion } from './manifest.mts';
 import type { Built, PluginManifest, PluginSource } from './manifest.mts';
 import { rustPlatform } from './platform.mts';
+import { isOsJunkName, SKILL_MARKER, skillFolders } from './skills.mts';
 import { followerIds, workspaceVersion } from './version.mts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -251,6 +252,7 @@ const plugins = positionals.flatMap((directory) => {
   }
   orFail(() => pluginVersion({ version: plugin.version }, undefined, sourcePath));
   const licenses = orFail(() => licenseFiles(source, plugin, sourcePath));
+  const skills = orFail(() => skillFolders(source, plugin, sourcePath));
   const out = join(values.out === undefined ? join(dirname(source), 'dist') : resolve(values.out), plugin.id);
   const manifestPath = join(out, 'celesta-plugin.json');
   const previous: Partial<PluginManifest> = existsSync(manifestPath) ? readJson(manifestPath) : {};
@@ -268,7 +270,7 @@ const plugins = positionals.flatMap((directory) => {
   }
   const buildsModule = !values['skip-js'] && plugin.module !== undefined;
   const dependencies = buildsModule ? orFail(() => dependencyDeclarations(source, plugin, sourcePath)) : [];
-  return [{ source, sourcePath, plugin, licenses, out, manifestPath, previous, dependencies }];
+  return [{ source, sourcePath, plugin, licenses, skills, out, manifestPath, previous, dependencies }];
 });
 
 const runtime = join(root, 'packages', 'cli');
@@ -414,7 +416,7 @@ async function buildModule(source: string, out: string, module: string, dependen
   });
 }
 
-for (const { source, sourcePath, plugin, licenses, out, manifestPath, previous, dependencies } of plugins) {
+for (const { source, sourcePath, plugin, licenses, skills, out, manifestPath, previous, dependencies } of plugins) {
   mkdirSync(out, { recursive: true });
   // The other platforms' executables an earlier run copied here, while they
   // are, and only when it built them against a Celesta with the same range.
@@ -444,6 +446,17 @@ for (const { source, sourcePath, plugin, licenses, out, manifestPath, previous, 
     mkdirSync(join(out, 'licenses'));
     for (const { from, name } of licenses) copyFileSync(from, join(out, 'licenses', name));
   }
+
+  // Each skill's folder, but for the OS junk files Celesta's hash ignores and
+  // a marker file, which only Celesta writes.
+  rmSync(join(out, 'skills'), { recursive: true, force: true });
+  for (const { from, name } of skills) {
+    cpSync(from, join(out, 'skills', name), {
+      recursive: true,
+      filter: (path) => !isOsJunkName(basename(path)) && path !== join(from, SKILL_MARKER),
+    });
+  }
+  built = { ...built, skills: skills.map(({ name }) => name) };
 
   const manifest = orFail(() => pluginManifest(plugin, built, sourcePath, followers));
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
