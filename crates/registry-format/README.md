@@ -132,8 +132,9 @@ The registry checks more when a version is published, and accepts it only if:
 - every id is registered, is not a media plugin, and has a published, not withdrawn version
   the requirement matches.
 
-It does not check the dependency graph: a cycle, or a plugin whose dependencies cannot all
-be installed together, is found by the client that resolves them.
+It does not check the dependency graph. A cycle is allowed: the client resolves one like any
+other graph. A plugin whose dependencies cannot all be installed together is found by the
+client that resolves them.
 
 ### `search.json`
 
