@@ -149,8 +149,9 @@ marker:
   replaces it.
 - **Marked but no longer wanted** (plugin removed or blocked): delete when
   unmodified; warn and keep when modified (`--force` deletes).
-- Two plugins offering the same skill name: the first in lock order wins;
-  the other is skipped with a warning.
+- Two plugins offering the same skill name: the first wins, registry
+  plugins before the project's own plugins and each group by id (the order
+  `celesta.lock` lists them in); the other is skipped with a warning.
 
 Writes go through a temporary folder renamed into place. A failed sync never
 fails the plugin command that triggered it: that command warns

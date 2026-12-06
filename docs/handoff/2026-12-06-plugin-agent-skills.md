@@ -65,15 +65,17 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
     Celesta's and is skipped with a warning; an unmodified copy is replaced
     when the plugin's version or content differs; a modified copy is kept with
     a warning (`--force` replaces or removes it); a marked copy nobody wants is
-    removed when unmodified; two plugins with one skill name keep the first in
-    lock order. Writes go through `.celesta-tmp-<name>` renamed into place; a
+    removed when unmodified; of two plugins with one skill name, the first
+    wins: registry plugins come before the project's own (`local`) plugins,
+    each group by id, as `celesta.lock` lists them. Writes go through `.celesta-tmp-<name>` renamed into place; a
     swap renames the old copy aside to `.celesta-tmp-old-<name>`, renames the
     new one in, then deletes the old one, and removal renames then deletes.
     The next sync deletes stale `.celesta-tmp-*` folders; one it cannot
     delete is a warning (`could not remove .claude/skills/.celesta-tmp-x:
     <error>`), and the sync goes on. A target reached
-    twice (`.claude/skills` a link to `.agents/skills`) finds its copies up to
-    date the second time.
+    twice (`.claude/skills` a link to `.agents/skills`) is synced once, under
+    its first name: `targets` drops a folder whose canonical path it has
+    already seen, so the second name is never looked at.
 - `crates/cli`: `celesta skills sync [--force] [--dry-run]` and
   `celesta skills list`, with the global `--project`; `plugin add`, `remove`,
   `install` (not `--global`), and `update` call `sync_after_change`. With
@@ -161,12 +163,37 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
   `-p celesta-mcp`; `pnpm --dir scripts/plugins test` (the build's skill
   validation and a repository test over the first-party skills);
   `pnpm --dir packages/website test` (en/ja parity and chapter counts).
-- Four `celesta-mcp` integration tests need the codec test plugin built
-  first; they fail without it.
-- `cargo clippy --workspace --all-targets -- -D warnings` reports an
-  unfulfilled `clippy::result_large_err` expectation at
-  `crates/mcp/src/inspect.rs:279` with the local toolchain. It also fails on
-  `main`; this change did not cause it.
+- `cargo test --workspace` and `cargo clippy --workspace --all-targets --
+  -D warnings` pass (exit 0), at 464f01f1 and again after the review fixes
+  (3661 tests passed, 0 failed, 2 ignored); `cargo fmt --check` passes.
+- Two problems show up only when `celesta-mcp` is built on its own
+  (`-p celesta-mcp`), not in the workspace run: four of its integration tests
+  fail without the codec test plugin built, and clippy reports an unfulfilled
+  `clippy::result_large_err` expectation at `crates/mcp/src/inspect.rs:279`.
+  Neither comes from this change.
+- By hand, end to end (macOS, the debug `celesta` from this branch, a scratch
+  `HOME`): `node scripts/plugins/build.mts plugins/voicevox`, then a scratch
+  project with `.claude/`, a copy of `plugins/dist/voicevox` in
+  `plugins/voicevox`, and `celesta.config.json` declaring
+  `"plugins": {"dependencies": {"voicevox": "0.11.0"}, "paths": ["./plugins"]}`.
+  - `celesta plugin install` (`--offline` refuses a project with no lock, so
+    it ran online and only warned that the advisory list had not arrived)
+    wrote `celesta.lock` with `voicevox` under `local` and printed
+    `added celesta-voicevox (voicevox 0.11.0) to .claude/skills`. The copy
+    has `SKILL.md`, `references/`, and `.celesta-skill.json` with `plugin`,
+    `version`, `hash`, and `"name": "celesta-voicevox"`.
+  - After editing its `SKILL.md`, `celesta skills sync` warned
+    `.claude/skills/celesta-voicevox was changed after Celesta wrote it;
+    skipped (use --force to replace it)` and kept the edit; `celesta skills
+    list` showed `.claude/skills/celesta-voicevox  voicevox 0.11.0  modified`.
+  - `celesta skills sync --force` printed `updated celesta-voicevox (voicevox
+    0.11.0) in .claude/skills` and restored the plugin's file; `list` then
+    showed `current`.
+  - `cp -R` of the copy to `.claude/skills/my-voice`: `celesta skills sync`
+    and, after editing it, `celesta skills sync --force` left it alone and
+    printed nothing.
+  - `celesta plugin remove voicevox` printed `removed voicevox` and
+    `removed celesta-voicevox from .claude/skills`; only `my-voice` was left.
 - `crates/cli/tests/skills.rs` covers `plugin install --json`: the skill
   change lines go to stderr and stdout stays one JSON report.
 - Tests that were not written: the update trigger, `skills sync --force` in
