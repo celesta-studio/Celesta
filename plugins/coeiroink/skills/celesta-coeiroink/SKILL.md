@@ -7,8 +7,6 @@ description: Synthesize narration and character dialogue with a local COEIROINK 
 
 Characters, subtitles, timing a script from its voices, voice folders and ducking are engine-neutral and live in the core `celesta` skill (its dialogue reference); this skill covers only what is COEIROINK-specific. Add the plugin with `celesta plugin add coeiroink`; **never `npm install` it**.
 
-The shared narration details (lines, options, cache, errors) are written once in the `celesta-voicevox` skill; it arrives with `celesta plugin add voicevox`, or ask for the `voicevox` plugin's docs.
-
 COEIROINK v2 (default port **50032**, served while the COEIROINK app is
 open) does **not** serve VOICEVOX's API: no `/audio_query`, `/synthesis`,
 or `/version`, so `@celesta-plugin/voicevox` cannot use it. Use
@@ -32,9 +30,10 @@ export async function prepare() {
 }
 ```
 
-Same lines, options (`cacheDir`, `concurrency`, `timeout`, `signal`,
-`revision`, `refresh`), cache layout, and `line.narration` shape as
-VOICEVOX's `prepareNarration()` (the `celesta-voicevox` skill), except:
+The lines, options, cache, and `line.narration` are in
+[references/narration.md](references/narration.md), which is the whole
+reference for `prepareNarration()`. What sets COEIROINK apart from a
+VOICEVOX Engine:
 
 - A voice's sound is `settings` (not `query`): `speedScale` (1),
   `pitchScale` (0), `intonationScale` (1), `volumeScale` (1),
