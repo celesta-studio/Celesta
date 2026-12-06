@@ -26,7 +26,7 @@ Celesta が値を書き込むのは、ファイルに直接書かれた要素、
 | A layout component sets this value | 要素が受け取った値が書かれた値と違う。レイアウトコンポーネントなどの親が値を置き換えている |
 | May be set by a spread ({...props}) | 要素に `{...props}` があり、その要素自身には値がない。または値の後ろにスプレッドがある |
 | May be set by `style` | `<Text>` のフォントや色の行で、`style` がオブジェクトとして書かれていない、または値を指定しうるスプレッドがある（[プロパティとテキストの編集](/ja/docs/editor-properties/)を参照） |
-| Rendered `<count>` times from this element | `.map()` の中の要素、またはフレームに 2 回以上描かれる自作コンポーネントの中の要素で、編集すると全部のコピーが動いてしまう。コンポーネントの場合は、そのコピーを描画する呼び出しがそれだけを描いていれば、**This scene** で選んだコピーだけを動かせる（[1 つのシーンだけを変えるか、すべてのシーンを変えるか](/ja/docs/editor-scenes/)を参照） |
+| Rendered `<count>` times from this element | `.map()` の中の要素、またはフレームに 2 回以上描かれる自作コンポーネントの中の要素で、編集すると全部のコピーが動いてしまう。コンポーネントの場合は、そのコピーを描画する呼び出しがそれだけを描いていれば、**This scene** で選んだコピーだけを動かせる（[共有された要素の編集](/ja/docs/editor-scenes/)を参照） |
 | Can’t tell which frame this animation reads | `frame` が複数のフレームのどれかを持ちうる（要素を囲む `<Sequence>` や `<FreezeFrame>` ごとに別のフレームになる）うえ、それらのフレームが同じ値の別々のキーフレームを指している |
 | This file is outside the project | 値が、エントリファイルのフォルダの外にあるファイル、または `node_modules` の中に書かれている。要素のファイルか、呼び出し側で指定された値なら呼び出しのファイル |
 | Couldn’t find this element in the source | プレビューが見つけた位置に、ファイルの要素がもうない（保存後の再読み込み中など） |

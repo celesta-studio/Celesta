@@ -56,8 +56,12 @@ unchanged; anchors that moved to a new chapter now break on old links, such as
   "the next section") that now cross chapters became links.
 - Each new chapter has a short introduction in both locales, and the first
   chapter of each new group lists the others.
-- The ja Overview headings are 仕組み, はじめ方, and ドキュメントの構成. The ja `editor-scenes` chapter keeps the long heading as its title and uses
-  `navigation.title: '編集の範囲を選ぶ'` in the sidebar.
+- The ja Overview headings are 仕組み, はじめ方, and ドキュメントの構成. The ja
+  `editor-scenes` chapter is titled 共有された要素の編集, and the links to it
+  use that title.
+- Chapter descriptions say what the reader can do or needs to know (for
+  example, that `--loudness` targets -14 LUFS), not only which topics the
+  chapter covers.
 - New Japanese text (Overview, chapter introductions, pointers) was written
   with the yomiyasu skill (`run --material <English> --final`, then
   `verify`); commas after short topics were removed per its lint.
