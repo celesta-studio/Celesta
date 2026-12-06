@@ -1644,8 +1644,11 @@ mod global {
 
     #[test]
     fn a_global_install_keeps_settings_changed_during_its_download() {
+        // Loading keeps only absolute directories, and `/plugins/off` is not
+        // one on Windows.
+        let directory = std::env::temp_dir().join("acme-off");
         let (_machine, settings, result) = install_while_settings_change(|saved| {
-            saved["disabledPlugins"] = json!([{ "id": "acme.off", "directory": "/plugins/off" }]);
+            saved["disabledPlugins"] = json!([{ "id": "acme.off", "directory": directory }]);
         });
 
         result.unwrap();
