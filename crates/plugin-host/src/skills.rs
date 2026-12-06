@@ -12,7 +12,9 @@ use sha2::{Digest, Sha256};
 use celesta_registry_format::{AdvisoryList, Target};
 
 use crate::lock::{LockError, Lockfile};
-use crate::manifest::{MANIFEST, Manifest, manifest_path, skill_leaves_plugin};
+use crate::manifest::{
+    MANIFEST, Manifest, SKILLS_NOT_A_LIST, manifest_path, skill_leaves_plugin, skills_type_problem,
+};
 use crate::{cached_advisories, is_build, is_valid_id, registry_store_dir};
 
 /// The file that marks a skill folder as one Celesta copied.
@@ -281,7 +283,9 @@ pub fn project_skills(
 
     for (id, local) in &lock.local {
         let folder = local.directory(root);
-        let manifest = folder.as_deref().and_then(read_manifest_file);
+        let manifest = folder
+            .as_deref()
+            .and_then(|folder| read_manifest_file(id, folder, &mut out));
         let (Some(folder), Some(manifest)) = (folder, manifest) else {
             out.kept.insert(id.clone());
             out.warnings.push(format!(
@@ -296,8 +300,16 @@ pub fn project_skills(
     Ok(out)
 }
 
-fn read_manifest_file(folder: &Path) -> Option<Manifest> {
-    serde_json::from_slice(&fs::read(folder.join(MANIFEST)).ok()?).ok()
+/// The manifest in `folder`. A `skills` value that is not a list reads as
+/// no skills, with a warning in `out`.
+fn read_manifest_file(id: &str, folder: &Path, out: &mut ProjectSkills) -> Option<Manifest> {
+    let text = fs::read_to_string(folder.join(MANIFEST)).ok()?;
+    let manifest: Manifest = serde_json::from_str(&text).ok()?;
+    if let Some(value) = skills_type_problem(&text) {
+        out.warnings
+            .push(format!("{id}: skills {value} {SKILLS_NOT_A_LIST}"));
+    }
+    Some(manifest)
 }
 
 fn collect(
@@ -307,7 +319,7 @@ fn collect(
     version: semver::Version,
     folder: &Path,
 ) {
-    match read_manifest_file(folder) {
+    match read_manifest_file(id, folder, out) {
         Some(manifest) => collect_from(out, taken, id, version, folder, &manifest),
         None => {
             out.kept.insert(id.to_string());
@@ -653,6 +665,46 @@ mod project_tests {
         assert_eq!(skills.warnings.len(), 1);
         assert!(skills.warnings[0].starts_with("local.flag is not in "));
         assert!(skills.warnings[0].ends_with("; its skills were left as they are"));
+    }
+
+    #[test]
+    fn a_skills_value_that_is_not_a_list_is_a_warning() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, store, build) = stored(t.path());
+        fs::write(
+            build.join(MANIFEST),
+            json!({ "id": "acme.charts", "version": "1.0.0", "protocol": 1, "skills": "skills/chart-help" })
+                .to_string(),
+        )
+        .unwrap();
+        let mut lock = Lockfile::load(&root).unwrap().unwrap();
+        lock.plugins.insert(
+            "acme.charts".into(),
+            registry_plugin("1.0.0", tree_hash(&build).unwrap()),
+        );
+        let plugin = root.join("plugins/flag");
+        write_plugin(&plugin, "local.flag", "0.3.0", &["flag-help"]);
+        fs::write(
+            plugin.join(MANIFEST),
+            json!({ "id": "local.flag", "version": "0.3.0", "protocol": 1, "skills": {"a": 1} })
+                .to_string(),
+        )
+        .unwrap();
+        lock.local
+            .insert("local.flag".into(), local_plugin("plugins/flag", "0.3.0"));
+        lock.save(&root).unwrap();
+
+        let skills = project_skills(&root, Some(&store), None).unwrap();
+        assert!(skills.wanted.is_empty());
+        // Read, not kept: their copies are not wanted any more.
+        assert!(skills.kept.is_empty(), "{skills:?}");
+        assert_eq!(
+            skills.warnings,
+            [
+                r#"acme.charts: skills "skills/chart-help" is not a list of folders"#,
+                r#"local.flag: skills {"a":1} is not a list of folders"#,
+            ]
+        );
     }
 
     #[test]

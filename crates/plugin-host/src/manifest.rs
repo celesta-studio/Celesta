@@ -138,10 +138,40 @@ pub struct Manifest {
     /// Folders of Agent Skills the plugin ships, relative to the plugin
     /// directory. Discovery keeps the plugin when one cannot be used and
     /// reports it ([`DiscoveryError::BadSkill`]); [`Manifest::skill_dirs`]
-    /// leaves such a path out.
-    #[serde(default)]
+    /// leaves such a path out. Read leniently, as Celesta before skills
+    /// ignored the field: a value that is not a list of strings means no
+    /// skills ([`skills_type_problem`]), never an unreadable manifest.
+    #[serde(default, deserialize_with = "deserialize_skills")]
     pub skills: Vec<String>,
 }
+
+/// A manifest's `skills`: the list, or none when it is not a list of
+/// strings.
+fn deserialize_skills<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    Ok(skills_list(serde_json::Value::deserialize(deserializer)?).unwrap_or_default())
+}
+
+fn skills_list(value: serde_json::Value) -> Option<Vec<String>> {
+    serde_json::from_value(value).ok()
+}
+
+/// The manifest `text`'s `skills` as written, when it is there but not a
+/// list of strings, so it reads as no skills.
+pub(crate) fn skills_type_problem(text: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Skills {
+        skills: Option<serde_json::Value>,
+    }
+    let value = serde_json::from_str::<Skills>(text).ok()?.skills?;
+    skills_list(value.clone())
+        .is_none()
+        .then(|| value.to_string())
+}
+
+/// Why [`skills_type_problem`] found a manifest's `skills` unusable.
+pub(crate) const SKILLS_NOT_A_LIST: &str = "is not a list of folders";
 
 /// What a plugin's process does, as its manifest and its `hello` say.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -944,6 +974,13 @@ pub(crate) fn read_manifest(
                 }),
         )
         .collect();
+    if let Some(value) = skills_type_problem(&text) {
+        skipped.push(DiscoveryError::BadSkill {
+            id: manifest.id.clone(),
+            path: value,
+            reason: SKILLS_NOT_A_LIST.into(),
+        });
+    }
     skipped.extend(skill_problems(&manifest, directory));
     Ok(Some((
         PluginEntry {
@@ -1718,6 +1755,53 @@ pub(crate) mod tests {
         }))
         .unwrap();
         assert!(without.skills.is_empty());
+    }
+
+    #[test]
+    fn a_skills_value_of_the_wrong_type_reads_as_none() {
+        for skills in [
+            serde_json::json!("skills/x"),
+            serde_json::json!({ "a": "skills/a" }),
+            serde_json::json!(["skills/a", 3]),
+        ] {
+            let text = serde_json::json!({
+                "id": "p", "version": "1", "protocol": 1, "skills": skills,
+            })
+            .to_string();
+            let manifest: Manifest = serde_json::from_str(&text).unwrap();
+            assert!(manifest.skills.is_empty(), "{skills}");
+            assert_eq!(skills_type_problem(&text), Some(skills.to_string()));
+        }
+        for text in [
+            r#"{"id": "p", "version": "1", "protocol": 1}"#,
+            r#"{"id": "p", "version": "1", "protocol": 1, "skills": []}"#,
+            // `null` is no value, as when the field is left out.
+            r#"{"id": "p", "version": "1", "protocol": 1, "skills": null}"#,
+            r#"{"id": "p", "version": "1", "protocol": 1, "skills": ["skills/a"]}"#,
+        ] {
+            assert_eq!(skills_type_problem(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn discovery_keeps_a_plugin_whose_skills_are_not_a_list() {
+        let root = tempfile::tempdir().unwrap();
+        let plugin = root.path().join("p");
+        write_plugin(&plugin, "p", "1.0.0");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(plugin.join(MANIFEST)).unwrap()).unwrap();
+        manifest["skills"] = serde_json::json!("skills/x");
+        std::fs::write(plugin.join(MANIFEST), manifest.to_string()).unwrap();
+
+        let (found, errors) = discover(std::slice::from_ref(&plugin));
+        assert_eq!(found.len(), 1, "{errors:?}");
+        assert!(found[0].manifest.skills.is_empty());
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(matches!(&errors[0], DiscoveryError::BadSkill { id, .. } if id == "p"));
+        assert_eq!(
+            errors[0].to_string(),
+            r#"plugin p: skill "skills/x" is not a list of folders"#
+        );
     }
 
     #[test]
