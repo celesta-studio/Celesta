@@ -12,7 +12,7 @@ const slugs = [
   'animation', 'motion-toolkit', 'text-camera-lines', 'layout', 'text-fonts', 'media', 'dialogue', 'data', 'export',
   'reference',
   'math', 'math-noise', 'math-shaping', 'code', 'code-typing', 'voicevox', 'aivis-speech', 'sharevox', 'coeiroink', 'lottie', 'score',
-  'examples', 'timelines', 'build-from-source', 'troubleshooting', 'plugins', 'headless-linux',
+  'examples', 'timelines', 'build-from-source', 'troubleshooting', 'plugins', 'headless-linux', 'updates',
 ];
 const groups = ['getting-started', 'guides', 'reference', 'packages', 'more'];
 
