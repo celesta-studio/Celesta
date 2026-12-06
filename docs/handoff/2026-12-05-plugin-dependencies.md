@@ -101,6 +101,13 @@ the ruling is what is described.
    instead.
 6. **Project commands.** `add`, `install`, and `update` lock what the
    project's plugins need without writing it into `celesta.config.json`.
+   `add <id>` without a requirement chooses the version to write with
+   `added_version`: a resolution of the whole project (its requirements,
+   lock, and folders, as `lock_project` resolves it) with `id` added at
+   `*` and named for update, so a dependency only a project folder
+   satisfies, or an existing requirement that rules out the newest
+   version of a dependency, no longer makes it fail where `add <id>@<req>`
+   succeeds. The media check and the rollback are unchanged.
    `add` and `install` print `locked voicevox 0.12.0 (needed by sharevox)`
    for each transitive entry they lock; `update`'s change lines end
    `(needed by …)`; `list` marks entries `(needed by …)` and `--json` gives

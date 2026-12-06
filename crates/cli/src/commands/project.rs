@@ -8,11 +8,10 @@ use std::process::ExitCode;
 
 use celesta_plugin_host::{LOCK_FILE, Lockfile, check_lock, project_dependencies};
 use celesta_registry_client::{
-    EditError, ProjectError, ResolveInput, ResolveWarning, Update,
-    add_dependency as add_to_project, check_pin, install_locked, local_lock_is_current,
-    lock_project, remove_dependency as remove_from_project, resolve_fetching,
+    EditError, ProjectError, ResolveWarning, Update, add_dependency as add_to_project,
+    added_version, check_pin, install_locked, local_lock_is_current, lock_project,
+    remove_dependency as remove_from_project,
 };
-use celesta_registry_format::{AdvisoryList, Index};
 use semver::{Version, VersionReq};
 use serde_json::json;
 
@@ -27,8 +26,9 @@ fn not_a_dependency(id: &str) -> Failure {
 }
 
 /// Adds `spec` (`id[@req]`) to the project's dependencies, locks it, and
-/// installs it. Without a requirement, the version resolution chooses is
-/// written, so `acme.charts` 1.2.3 is written as `"1.2.3"` (`^1.2.3`). A
+/// installs it. Without a requirement, the version that resolving the whole
+/// project with `id` at any version chooses is written, so `acme.charts`
+/// 1.2.3 is written as `"1.2.3"` (`^1.2.3`). A
 /// media plugin needs `pin`, and `pin` needs a media plugin. On any failure
 /// `celesta.config.json` and `celesta.lock` are put back as they were.
 pub fn add(session: &Session, root: &Path, spec: &str, pin: bool) -> ExitCode {
@@ -41,15 +41,8 @@ pub fn add(session: &Session, root: &Path, spec: &str, pin: bool) -> ExitCode {
     };
     // As the user wrote it, which `parse_spec` accepted.
     let written = requirement.map(|_| &spec[id.len() + 1..]);
-    let advisories = advisories::refresh(session);
-    finish(add_dependency(
-        session,
-        root,
-        &id,
-        written,
-        pin,
-        advisories.as_ref(),
-    ))
+    advisories::refresh(session);
+    finish(add_dependency(session, root, &id, written, pin))
 }
 
 fn add_dependency(
@@ -58,7 +51,6 @@ fn add_dependency(
     id: &str,
     written: Option<&str>,
     pin: bool,
-    advisories: Option<&AdvisoryList>,
 ) -> Result<(), Failure> {
     let requirement = match written {
         Some(text) => text.to_owned(),
@@ -67,7 +59,7 @@ fn add_dependency(
             // none that suits the project.
             let index = session.registry.index(id, session.now)?;
             check_pin(&index, id, pin).map_err(edit_failure)?;
-            newest(session, root, id, index, advisories)?.to_string()
+            added_version(&session.environment(), root, id)?.to_string()
         }
     };
     let previous = Lockfile::load(root)?;
@@ -106,40 +98,6 @@ fn edit_failure(error: EditError) -> Failure {
         }
     }
     Failure::from(error)
-}
-
-/// The version of `id` that resolution chooses for the project with any
-/// version allowed.
-fn newest(
-    session: &Session,
-    root: &Path,
-    id: &str,
-    index: Index,
-    advisories: Option<&AdvisoryList>,
-) -> Result<Version, Failure> {
-    let targets = project_dependencies(root)?.project_targets();
-    let dependencies = BTreeMap::from([(id.to_owned(), VersionReq::STAR)]);
-    let indexes = BTreeMap::from([(id.to_owned(), index)]);
-    // Its warnings come again from locking the project.
-    let (resolution, _) = resolve_fetching(
-        &session.environment(),
-        ResolveInput {
-            dependencies: &dependencies,
-            indexes: &indexes,
-            advisories,
-            celesta: &session.celesta,
-            targets: &targets,
-            host: &session.host,
-            registry: session.registry.base(),
-            previous: None,
-            update: &Update::All,
-            local: &BTreeMap::new(),
-            absent: &BTreeSet::new(),
-            prefer: &BTreeMap::new(),
-            constraints: &BTreeMap::new(),
-        },
-    )?;
-    Ok(resolution.lock.plugins[id].version.clone())
 }
 
 /// Removes `id` from the project's dependencies and from `celesta.lock`,

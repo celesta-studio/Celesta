@@ -446,6 +446,85 @@ pub fn resolve_fetching(
     }
 }
 
+/// What [`resolve_project`] found.
+struct ProjectResolution {
+    resolution: Resolution,
+    /// Every index resolution read.
+    indexes: BTreeMap<String, Index>,
+    folders: ProjectFolders,
+    advisories: Option<AdvisoryList>,
+}
+
+/// Resolves the project in `root` as [`lock_project`] does, with
+/// `dependencies` as its requirements and `previous` its lock: the media
+/// plugins its folders take are left out of resolution, and the other
+/// plugins of its folders are candidates. Writes nothing.
+fn resolve_project(
+    env: &Environment,
+    root: &Path,
+    dependencies: &BTreeMap<String, VersionReq>,
+    targets: &[Target],
+    previous: Option<&Lockfile>,
+    update: &Update,
+) -> Result<ProjectResolution, ProjectError> {
+    let folders = project_folders(root, previous, dependencies)?;
+    let mut resolved = dependencies.clone();
+    resolved.retain(|id, _| !folders.media.contains_key(id));
+    let advisories = env.registry.cached_advisories()?;
+    let (resolution, indexes) = resolve_fetching(
+        env,
+        ResolveInput {
+            dependencies: &resolved,
+            indexes: &BTreeMap::new(),
+            advisories: advisories.as_ref(),
+            celesta: env.celesta,
+            targets,
+            host: env.host,
+            registry: env.registry.base(),
+            previous,
+            update,
+            local: &folders.candidates,
+            absent: &BTreeSet::new(),
+            prefer: &BTreeMap::new(),
+            constraints: &BTreeMap::new(),
+        },
+    )
+    .map_err(|error| with_folders(root, dependencies, error))?;
+    Ok(ProjectResolution {
+        resolution,
+        indexes,
+        folders,
+        advisories,
+    })
+}
+
+/// The version of `id` that locking the project in `root` chooses once
+/// `id` is added to its dependencies at any version, as `add` without a
+/// requirement asks: the project's requirements, its lock, and its own
+/// folders all count, and `id` takes the newest version they allow.
+/// Writes nothing.
+pub fn added_version(env: &Environment, root: &Path, id: &str) -> Result<Version, ProjectError> {
+    let project = project_dependencies(root)?;
+    let previous = Lockfile::load(root)?;
+    let mut dependencies = project.dependencies.clone();
+    dependencies.insert(id.to_owned(), VersionReq::STAR);
+    let resolved = resolve_project(
+        env,
+        root,
+        &dependencies,
+        &project.project_targets(),
+        previous.as_ref(),
+        &Update::Only(BTreeSet::from([id.to_owned()])),
+    )?;
+    let version = resolved
+        .resolution
+        .lock
+        .version(id)
+        .or_else(|| resolved.folders.media.get(id).map(|media| &media.version))
+        .expect("resolution locks every dependency of the project");
+    Ok(version.clone())
+}
+
 /// Resolves the project's dependencies and what they need, writes
 /// `celesta.lock`, and installs each locked version's build for the host
 /// (else its `any` build) that the store or a bundled copy does not
@@ -463,29 +542,19 @@ pub fn lock_project(
 ) -> Result<LockOutcome, ProjectError> {
     let project = project_dependencies(root)?;
     let previous = Lockfile::load(root)?;
-    let folders = project_folders(root, previous.as_ref(), &project.dependencies)?;
-    let mut dependencies = project.dependencies.clone();
-    dependencies.retain(|id, _| !folders.media.contains_key(id));
-    let advisories = env.registry.cached_advisories()?;
-    let (resolution, indexes) = resolve_fetching(
+    let ProjectResolution {
+        resolution,
+        indexes,
+        folders,
+        advisories,
+    } = resolve_project(
         env,
-        ResolveInput {
-            dependencies: &dependencies,
-            indexes: &BTreeMap::new(),
-            advisories: advisories.as_ref(),
-            celesta: env.celesta,
-            targets: &project.project_targets(),
-            host: env.host,
-            registry: env.registry.base(),
-            previous: previous.as_ref(),
-            update,
-            local: &folders.candidates,
-            absent: &BTreeSet::new(),
-            prefer: &BTreeMap::new(),
-            constraints: &BTreeMap::new(),
-        },
-    )
-    .map_err(|error| with_folders(root, &project.dependencies, error))?;
+        root,
+        &project.dependencies,
+        &project.project_targets(),
+        previous.as_ref(),
+        update,
+    )?;
     let mut lock = resolution.lock;
     lock.local
         .extend(folders.media.into_iter().map(|(id, media)| {

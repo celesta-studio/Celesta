@@ -213,7 +213,7 @@ Celesta は、ロックしたバージョンを、`--plugin-dir` と `CELESTA_PL
 | --- | --- |
 | `celesta plugin search <text>` | ID か説明にその文字列を含むレジストリのプラグインを、最新バージョンと説明と一緒に一覧表示します。 |
 | `celesta plugin info <id>` | プラグインの公開者と役割、最も新しいバージョンのライセンス（宣言がなければ `license: not declared`）とそのバージョンが必要とするプラグイン（`dependencies:` の後に 1 行ずつ）、各バージョンの対応する Celesta のバージョン・ターゲット・状態（`published`、`deprecated`、`yanked`、`withdrawn`、`blocked (<advisory>)`）、このプロジェクトがロックしているか、すべてのプロジェクト用にインストールされているかを表示します。 |
-| `celesta plugin add <id>[@<req>]` | プラグインを `plugins.dependencies` に加えてロックし、ダウンロードします。要件を省略すると、選んだバージョンを `"1.2.3"`（1.2.3 以降の 1.x）のように書きます。途中で失敗したときは、`celesta.config.json` と `celesta.lock` は元のままです。 |
+| `celesta plugin add <id>[@<req>]` | プラグインを `plugins.dependencies` に加えてロックし、ダウンロードします。要件を省略すると、プロジェクトのほかの要件、ロック、プロジェクト自身のフォルダーにあるプラグインと合う最新のバージョンを選び、`"1.2.3"`（1.2.3 以降の 1.x）のように書きます。途中で失敗したときは、`celesta.config.json` と `celesta.lock` は元のままです。 |
 | `celesta plugin remove <id>` | プラグインを `plugins.dependencies` と `celesta.lock` から外し、そのプラグインだけが必要としていたプラグインもロックから外します。ネットワークは使いません。ほかのロックしたプラグインがまだ必要とするプラグインは、ロックに残ります。ダウンロードしたものは `gc` まで残ります。 |
 | `celesta plugin install` | `celesta.lock` にあるものをダウンロードします。ロックが `celesta.config.json` と合わないとき（まだない、または要件が変わった）は、先にプロジェクトをロックし直し、まだ合うロック済みのバージョンはそのまま残して、`wrote celesta.lock` と表示します。 |
 | `celesta plugin install --locked` | ロックにあるものをそのままダウンロードします。ロックを変える必要があれば、変えずに失敗します。 |

@@ -32,8 +32,9 @@ pub use offer::{
 };
 pub use project::{
     BundledPlugins, Environment, GlobalOutcome, InstallOutcome, LockOutcome, Progress,
-    ProjectError, UninstallOutcome, holds_locked_build, install_global, install_locked,
-    local_lock_is_current, lock_project, resolve_fetching, uninstall_global, update_global,
+    ProjectError, UninstallOutcome, added_version, holds_locked_build, install_global,
+    install_locked, local_lock_is_current, lock_project, resolve_fetching, uninstall_global,
+    update_global,
 };
 pub use refresh::{AdvisoryRefresh, refresh_advisories_within};
 pub use registry::{OFFICIAL_REGISTRY, Registry, official_root_key};

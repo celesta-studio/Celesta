@@ -756,3 +756,86 @@ fn updating_a_plugin_moves_a_dependency_whose_id_sorts_first() {
         Some("1.1.0")
     );
 }
+
+/// Writes a built plugin `id` at `version` into `folder`, needing
+/// `dependencies`.
+fn write_folder_plugin(folder: &Path, id: &str, version: &str, dependencies: Value) {
+    fs::create_dir_all(folder).unwrap();
+    let manifest = json!({
+        "id": id,
+        "version": version,
+        "name": "Tool",
+        "protocol": 1,
+        "celesta": celesta_registry_client::testing::celesta_range(),
+        "roles": ["content"],
+        "dependencies": dependencies,
+    });
+    fs::write(
+        folder.join("celesta-plugin.json"),
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn add_without_a_version_uses_a_dependency_only_a_project_folder_has() {
+    let home = Home::new();
+    let registry = registry();
+    registry.publish("voicevox", "2.0.0", &["any"]);
+    registry.publish("sharevox", "1.0.0", &["any"]);
+    registry.edit("sharevox", "1.0.0", |entry| {
+        entry["dependencies"] = json!({ "voicevox": "^1" })
+    });
+    let project = home.project("{ \"plugins\": { \"paths\": [\"./plugins\"] } }\n");
+    write_folder_plugin(
+        &project.join("plugins").join("voicevox"),
+        "voicevox",
+        "1.0.0",
+        json!({}),
+    );
+
+    let output = run(&home, &registry, &project, &["add", "sharevox"]);
+    assert_exit(&output, 0);
+    assert_eq!(
+        config(&project)["plugins"]["dependencies"],
+        json!({ "sharevox": "1.0.0" })
+    );
+    assert_eq!(lock(&project)["local"]["voicevox"]["version"], "1.0.0");
+    assert_eq!(
+        locked_version(&project, "sharevox").as_deref(),
+        Some("1.0.0")
+    );
+}
+
+#[test]
+fn add_without_a_version_stays_within_the_project_requirements() {
+    let home = Home::new();
+    let registry = registry();
+    registry.publish("voicevox", "1.0.0", &["any"]);
+    registry.publish("voicevox", "2.0.0", &["any"]);
+    registry.publish("sharevox", "1.0.0", &["any"]);
+    registry.edit("sharevox", "1.0.0", |entry| {
+        entry["dependencies"] = json!({ "voicevox": "^1" })
+    });
+    registry.publish("sharevox", "2.0.0", &["any"]);
+    registry.edit("sharevox", "2.0.0", |entry| {
+        entry["dependencies"] = json!({ "voicevox": "^2" })
+    });
+    let project = home.project("{ \"plugins\": { \"dependencies\": { \"voicevox\": \"^1\" } } }\n");
+    assert_exit(&run(&home, &registry, &project, &["install"]), 0);
+
+    let output = run(&home, &registry, &project, &["add", "sharevox"]);
+    assert_exit(&output, 0);
+    assert_eq!(
+        config(&project)["plugins"]["dependencies"]["sharevox"],
+        "1.0.0"
+    );
+    assert_eq!(
+        locked_version(&project, "sharevox").as_deref(),
+        Some("1.0.0")
+    );
+    assert_eq!(
+        locked_version(&project, "voicevox").as_deref(),
+        Some("1.0.0")
+    );
+}
