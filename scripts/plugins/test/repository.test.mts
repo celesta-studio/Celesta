@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { cargoMetadata } from '../cargo.mts';
 import { checkPluginSource, type PluginSource } from '../manifest.mts';
+import { skillFolders } from '../skills.mts';
 import { FOLLOWS_CELESTA, workspaceVersion } from '../version.mts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -79,5 +80,20 @@ describe("the repository's plugins", () => {
   it.each(FOLLOWS_CELESTA)("%s gives Celesta's version", (folder) => {
     const plugin: PluginSource = JSON.parse(readFileSync(join(root, folder, 'plugin.json'), 'utf8'));
     expect(plugin.version).toBe(workspaceVersion(readFileSync(join(root, 'Cargo.toml'), 'utf8')));
+  });
+});
+
+// The first-party plugins that document a content API for agents; the media
+// plugins (ffmpeg, avfoundation, mediafoundation) have nothing to document.
+const CONTENT_PLUGINS = ['voicevox', 'aivis-speech', 'sharevox', 'coeiroink', 'code', 'score', 'lottie', 'vrm'];
+
+describe('the first-party content plugins', () => {
+  it.each(CONTENT_PLUGINS)('%s ships a skill', (id) => {
+    const source = join(root, 'plugins', id);
+    const plugin: PluginSource = JSON.parse(readFileSync(join(source, 'plugin.json'), 'utf8'));
+    expect(plugin.skills).toEqual([`skills/celesta-${id}`]);
+    expect(skillFolders(source, plugin, join(source, 'plugin.json'))).toEqual([
+      { from: join(source, 'skills', `celesta-${id}`), name: `celesta-${id}` },
+    ]);
   });
 });

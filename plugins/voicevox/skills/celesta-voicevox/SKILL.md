@@ -1,0 +1,115 @@
+---
+name: celesta-voicevox
+description: Synthesize narration and character dialogue with a local VOICEVOX Engine, and lip-sync mouths to VOICEVOX phoneme and mora timing. Use when a Celesta project imports `@celesta-plugin/voicevox` (prepareNarration, lipSyncFromVoicevox, timingFromVoicevox), mentions VOICEVOX, or needs voices generated from a script.
+---
+
+# VOICEVOX voices for Celesta (`@celesta-plugin/voicevox`)
+
+`@celesta-plugin/voicevox` is a first-party Celesta plugin. **Never `npm install` it**: a project declares it with `celesta plugin add voicevox` when the user wants it added, and Celesta copies its declarations for **File > Set Up TypeScript** / `--init`. The old `@celesta.studio/voicevox` import still works and warns.
+
+It makes voices with a local VOICEVOX Engine and times a character's mouth to the engine's own phoneme timing. Characters, subtitles, timing a script from its voices, voice folders, ducking, PSD portraits and blinking are engine-neutral and live in the core `celesta` skill (its dialogue reference); this skill covers only what is VOICEVOX-specific.
+
+- [Synthesizing a script](#synthesizing-a-script): `prepareNarration()` in `prepare()`.
+- [Lip sync and mora timing](references/lip-sync.md): `lipSyncFromVoicevox()` and `timingFromVoicevox()` for a query you already have.
+- Other engines that serve VOICEVOX's API have their own skills: `celesta-sharevox` (`@celesta-plugin/sharevox`), `celesta-aivis-speech` (`@celesta-plugin/aivis-speech`), `celesta-coeiroink` (`@celesta-plugin/coeiroink`).
+
+## Synthesizing a script
+
+`prepareNarration(lines, options)` from `@celesta-plugin/voicevox` makes the voices
+for a script with a local VOICEVOX Engine in `prepare()`, so no WAV paths or
+query files are written by hand. It returns the lines with `audio`,
+`lipSync`, and `narration` set, in order, ready for `planDialogue()`. The
+engine is never installed or started for you; start it first, e.g.
+`docker run --rm -p 127.0.0.1:50021:50021 voicevox/voicevox_engine:cpu-ubuntu24.04-latest`.
+
+```tsx
+import { planDialogue } from '@celesta.studio/character';
+import type { DialoguePlan } from '@celesta.studio/character';
+import { prepareNarration } from '@celesta-plugin/voicevox';
+import type { NarratedLine, NarrationLine } from '@celesta-plugin/voicevox';
+
+const SCRIPT: NarrationLine[] = [
+  { id: 'intro', speaker: 'zunda', text: 'HPが1です。', spokenText: 'エイチピーがいちです。' },
+  { id: 'reply', speaker: 'metan', text: '危ないわね。', expression: 'surprised' },
+];
+
+let plan: DialoguePlan<NarratedLine>;
+export async function prepare() {
+  const lines = await prepareNarration(SCRIPT, {
+    speakers: {
+      zunda: { baseUrl: 'http://127.0.0.1:50021', styleId: 3 },
+      metan: { baseUrl: 'http://127.0.0.1:50021', styleId: 2, query: { speedScale: 1.1 } },
+    },
+    cacheDir: './.celesta/voices', // the default; relative to the entry file
+  });
+  plan = await planDialogue(lines, { fps: 30 });
+}
+// <DialogueSeries plan={plan} views={{ zunda: zundaView, metan: metanView }} />
+```
+
+Each line is a `DialogueLine` plus:
+
+| Field | Notes |
+| --- | --- |
+| `id` | Required and unique; errors name it. |
+| `speaker` | Key of `options.speakers` (and of `<DialogueSeries views>`). |
+| `spokenText` | What the engine reads, e.g. a reading for `HP` or text without `<Span>`s; the `DialogueLine` field (see "Spoken text and subtitle text" in the `celesta` skill's dialogue reference). Defaults to `text`, which must then be a string. |
+| `voice` | Per-line override of the speaker's settings (`styleId`, `query`, `interrogativeUpspeak`, `katakanaEnglish`, `revision`); `query` merges field by field. |
+
+A line that already has `audio` is returned as it is and never synthesized,
+so recorded and synthesized lines mix in one script.
+
+A speaker (`VoicevoxVoice`): `baseUrl` (required), `styleId` (from the
+engine's `GET /speakers`, `styles[].id`), `query` (`speedScale`,
+`pitchScale`, `intonationScale`, `volumeScale`, `prePhonemeLength`,
+`postPhonemeLength`, `pauseLength`, `pauseLengthScale`,
+`outputSamplingRate`, `outputStereo`, set over the engine's query before
+`/synthesis`), `interrogativeUpspeak` (default true; also used for the lip
+sync), `katakanaEnglish`, `revision`.
+
+Options: `speakers` (required), `cacheDir` (default `./.celesta/voices`),
+`concurrency` (lines synthesized at once, default 2), `timeout` (ms per
+engine request, default 60000), `signal` (an `AbortSignal`), `revision`
+(part of every line's key), `refresh` (`true` or line ids: synthesize again
+even when cached), `frameRate` (lip-sync phoneme grid, as in
+`lipSyncFromVoicevox`).
+
+`line.narration`: `audio` and `metadata` (absolute paths of the WAV and its
+JSON), `duration` (seconds measured from the WAV), `query` (the full query
+that was synthesized, unknown fields included; pass it to
+`timingFromVoicevox(query, { interrogativeUpspeak })` for mora times),
+`spokenText`, `interrogativeUpspeak`, `key`, `cached`.
+
+**Cache.** A line's key is its spoken text, `styleId`, `query` settings,
+`interrogativeUpspeak`, `katakanaEnglish`, the speaker's, line's, and
+script's `revision`, and a cache format version. Display `text` (when
+`spokenText` is set), expression, order, gaps, scenes, and `baseUrl` are not
+in it, so changing them synthesizes nothing; changing one spoken line
+synthesizes only that line, and identical lines share one synthesis. A hit
+reads files only: **the engine need not be running** to reopen or export an
+unchanged script. The cache cannot see the engine's user dictionary, an
+engine update, or new voice models; bump `revision` (on the speaker for
+one voice, in the options for all) or pass `refresh` after changing them.
+Keep `cacheDir` out of version control.
+
+Entries are `<key>.wav` and `<key>.json`, each written to a temporary file
+and renamed; the JSON records the WAV's size and hash and is written last.
+A missing, mismatched, or undecodable entry is synthesized again, and a
+failed or cancelled line leaves no entry.
+
+**Errors.** A failure rejects with a `NarrationError` that names the line,
+its speaker, and the `stage` (`config`, `audio_query`, `synthesis`,
+`write`), e.g. `prepareNarration(): line "reply" (speaker "metan") failed
+at synthesis: http://127.0.0.1:50021/synthesis answered 422: …`. An unknown
+speaker or a line without spoken text fails before any request. Lines that
+succeeded stay cached, so fixing the cause and reloading redoes only the
+failed ones. Nothing is written to stdout.
+
+Limits: VOICEVOX Engine only (for SHAREVOX, use the same call from
+`@celesta-plugin/sharevox` (the `celesta-sharevox` skill); for COEIROINK v2,
+`@celesta-plugin/coeiroink` (the `celesta-coeiroink` skill); for AivisSpeech,
+synthesize yourself and use `@celesta-plugin/aivis-speech` (the
+`celesta-aivis-speech` skill)); the user
+dictionary is not synchronized; frames never call the engine, so all
+synthesis happens in `prepare()`. `packages/cli/examples/with-narration.tsx`
+in the Celesta repository is a runnable two-speaker example.
