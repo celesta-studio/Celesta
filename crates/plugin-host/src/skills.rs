@@ -625,6 +625,7 @@ mod project_tests {
                 },
             )]),
             version: version.parse().unwrap(),
+            dependencies: BTreeMap::new(),
             other: Map::new(),
         }
     }
@@ -633,6 +634,7 @@ mod project_tests {
         LocalPlugin {
             path: path.into(),
             version: version.parse().unwrap(),
+            dependencies: BTreeMap::new(),
             other: Map::new(),
         }
     }
