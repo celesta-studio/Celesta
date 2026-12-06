@@ -948,6 +948,33 @@ fn write_config_with_paths(root: &Path, dependencies: &[(&str, &str)]) {
 }
 
 #[test]
+fn a_resolved_lock_with_transitive_entries_passes_check_lock() {
+    let registry = TestRegistry::new();
+    registry.publish("core", "1.0.0", &RELEASE);
+    publish_needing(&registry, "voicevox", "0.12.0", json!({ "core": "^1" }));
+    publish_needing(
+        &registry,
+        "sharevox",
+        "0.12.0",
+        json!({ "voicevox": "^0.12.0" }),
+    );
+    let root = project(&[("sharevox", "^0.12.0")]);
+    let machine = Machine::new(&registry);
+    lock_project(&machine.env(), root.path(), &Update::Keep).unwrap();
+
+    let lock = Lockfile::load(root.path()).unwrap().unwrap();
+    assert_eq!(
+        lock.plugins.keys().collect::<Vec<_>>(),
+        ["core", "sharevox", "voicevox"]
+    );
+    let project = project_dependencies(root.path()).unwrap();
+    assert_eq!(
+        celesta_plugin_host::check_lock(Some(&lock), &project, &machine.celesta),
+        Ok(())
+    );
+}
+
+#[test]
 fn install_locked_accepts_a_lock_with_transitive_entries() {
     let registry = TestRegistry::new();
     registry.publish("voicevox", "0.12.0", &RELEASE);

@@ -121,6 +121,9 @@ version requirement on it, in the same syntax as `celesta` above; absent when th
 (the registry leaves it out rather than writing `{}`). The schema and the parsers check
 shape: each key is a registry id (`is_registry_id`) and each value parses as a
 `VersionReq` (`InvalidDependency` otherwise, carrying the key, or `key: requirement`).
+A version's `dependencies` in the index equal those of its published manifest
+(`celesta-plugin.json`): discovery reads the manifest, while resolution records the index's in
+`celesta.lock`, which the lock check reads, so the two must agree.
 
 The registry checks more when a version is published, and accepts it only if:
 

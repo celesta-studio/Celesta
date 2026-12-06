@@ -136,7 +136,9 @@ The maintainer picked A.
   bounded (a fixed number of steps) and fails with a message rather than run long
   (designer's call).
 - Fetching follows the graph: an index is fetched the first time an id is required.
-- Cycles are allowed: one version per id makes them harmless.
+- Cycles are allowed: one version per id makes them harmless. The repository's build and
+  publish scripts still refuse a cycle among the repository's own plugins, which could be
+  neither type-checked nor published in order.
 - A dependency on a media plugin, or on an id the registry and the project's folders do
   not have, fails.
 - Errors name every requirement on the id and where it comes from:

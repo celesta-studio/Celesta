@@ -98,8 +98,10 @@ the ruling is what is described.
    `(needed by …)`; `list` marks entries `(needed by …)` and `--json` gives
    `neededBy`; `info` prints `dependencies:` and one `  <id> <req>` line
    for the highest version, in text only (`info` has no JSON output). `remove`
-   drops the id from the config, then every lock entry outside the closure;
-   an id still needed stays locked and the command prints `voicevox stays
+   drops the id from the config, then every lock entry outside the closure:
+   it prunes the whole lock to the closure, so it also drops entries that
+   were already orphans before the removal, not only what the removed id
+   needed; an id still needed stays locked and the command prints `voicevox stays
    locked: sharevox needs it`. A media plugin a project lists stays locked
    from its folder outside resolution, as before.
 7. **Global installs.** `install_global` resolves the asked-for plugin and
@@ -141,7 +143,10 @@ the ruling is what is described.
     becomes `celestaRange`. `inputs.mts` adds a plugin's dependencies'
     inputs to its own, so `affected.mts` tests dependents.
     `publish-plugins.py` sends plugins in dependency order and fails on a
-    cycle before sending anything.
+    cycle before sending anything. So the build and publish scripts refuse
+    a dependency cycle among the repository's plugins (they could be
+    neither type-checked nor published in order), although the resolver
+    accepts cycles.
 11. **Project types.** No change: the existing project-types refresh stages
     the declarations of every discovered plugin, transitive ones included,
     in `.celesta/plugins/<id>/` (see End to end).
