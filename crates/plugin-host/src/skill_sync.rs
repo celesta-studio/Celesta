@@ -177,9 +177,13 @@ enum Existing {
 }
 
 /// The folders in `dir` named like a skill, by name; none when `dir` does
-/// not exist.
+/// not exist. An entry whose name is a skill name only in lowercase
+/// (`Chart-Help`) is the same folder on a case-insensitive file system, so
+/// it takes that name as [`Existing::Foreign`] unless the exact name is
+/// there too.
 fn existing(dir: &Path) -> io::Result<BTreeMap<String, Existing>> {
     let mut out = BTreeMap::new();
+    let mut variants = Vec::new();
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
@@ -191,6 +195,10 @@ fn existing(dir: &Path) -> io::Result<BTreeMap<String, Existing>> {
             continue;
         };
         if !is_skill_name(&name) {
+            let lower = name.to_ascii_lowercase();
+            if is_skill_name(&lower) {
+                variants.push(lower);
+            }
             continue;
         }
         let path = entry.path();
@@ -209,6 +217,9 @@ fn existing(dir: &Path) -> io::Result<BTreeMap<String, Existing>> {
             None => Existing::Foreign,
         };
         out.insert(name, state);
+    }
+    for name in variants {
+        out.entry(name).or_insert(Existing::Foreign);
     }
     Ok(out)
 }
@@ -231,20 +242,25 @@ fn sync_target(
     }
     let existing = existing(&target.dir)?;
     let text = target.text;
-    let changed = |name: &str| {
+    let changed = |name: &str, action: &str| {
         format!(
-            "{text}/{name} was changed after Celesta wrote it; skipped (use --force to replace it)"
+            "{text}/{name} was changed after Celesta wrote it; skipped (use --force to {action} it)"
         )
     };
+    let not_ours =
+        |name: &str| format!("{text}/{name} exists and was not written by Celesta; skipped");
 
     for (skill, hash) in skills.wanted.iter().zip(hashes) {
         let name = &skill.info.name;
         let update = match existing.get(name) {
+            // Something the listing did not show is at the destination.
+            None if fs::symlink_metadata(target.dir.join(name)).is_ok() => {
+                report.warnings.push(not_ours(name));
+                continue;
+            }
             None => false,
             Some(Existing::Foreign) => {
-                report.warnings.push(format!(
-                    "{text}/{name} exists and was not written by Celesta; skipped"
-                ));
+                report.warnings.push(not_ours(name));
                 continue;
             }
             Some(Existing::Marked { marker, .. }) if skills.kept.contains(&marker.plugin) => {
@@ -255,7 +271,7 @@ fn sync_target(
                 continue;
             }
             Some(Existing::Marked { modified: true, .. }) if !options.force => {
-                report.warnings.push(changed(name));
+                report.warnings.push(changed(name, "replace"));
                 continue;
             }
             Some(Existing::Marked { marker, modified }) => {
@@ -265,8 +281,9 @@ fn sync_target(
                 true
             }
         };
-        if !options.dry_run {
-            write_copy(&target.dir, skill)?;
+        if !options.dry_run && !write_copy(&target.dir, skill, update)? {
+            report.warnings.push(not_ours(name));
+            continue;
         }
         let (target, name, plugin, version) = (
             text.to_string(),
@@ -300,11 +317,11 @@ fn sync_target(
             continue;
         }
         if *modified && !options.force {
-            report.warnings.push(changed(name));
+            report.warnings.push(changed(name, "remove"));
             continue;
         }
         if !options.dry_run {
-            fs::remove_dir_all(target.dir.join(name))?;
+            remove_copy(&target.dir, name)?;
         }
         report.changes.push(SkillChange::Removed {
             target: text.to_string(),
@@ -341,15 +358,44 @@ fn remove_entry(path: &Path, is_dir: bool) -> io::Result<()> {
     }
 }
 
+/// Removes whatever is at `path`, if anything, without following a link.
+fn clear(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => remove_entry(path, meta.is_dir()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Where a copy being replaced or removed is moved before it is deleted, so
+/// a deletion that stops halfway leaves only a temporary folder.
+fn old_path(target: &Path, name: &str) -> PathBuf {
+    target.join(format!("{TEMP_PREFIX}old-{name}"))
+}
+
+/// Removes the copy `<target>/<name>`: renamed out of place, then deleted.
+fn remove_copy(target: &Path, name: &str) -> io::Result<()> {
+    let old = old_path(target, name);
+    clear(&old)?;
+    fs::rename(target.join(name), &old)?;
+    fs::remove_dir_all(&old)
+}
+
 /// Writes `skill` into `target` as `<target>/<name>`: copied with its marker
-/// into a temporary folder, which replaces the old copy.
-fn write_copy(target: &Path, skill: &PluginSkill) -> io::Result<()> {
+/// into a temporary folder that is renamed into place. With `replace`, the
+/// old copy (one the plan found marked) is renamed out of the way first and
+/// deleted afterwards. Without it, nothing at the destination is ever
+/// removed: when something is there, nothing is written and the result is
+/// `false`.
+fn write_copy(target: &Path, skill: &PluginSkill, replace: bool) -> io::Result<bool> {
     fs::create_dir_all(target)?;
     let name = &skill.info.name;
-    let temp = target.join(format!("{TEMP_PREFIX}{name}"));
-    if let Ok(meta) = fs::symlink_metadata(&temp) {
-        remove_entry(&temp, meta.is_dir())?;
+    let dest = target.join(name);
+    if !replace && fs::symlink_metadata(&dest).is_ok() {
+        return Ok(false);
     }
+    let temp = target.join(format!("{TEMP_PREFIX}{name}"));
+    clear(&temp)?;
     let written = copy_tree(&skill.dir, &temp, true).and_then(|()| {
         let hash = skill_hash(&temp).map_err(io::Error::other)?;
         SkillMarker {
@@ -363,11 +409,22 @@ fn write_copy(target: &Path, skill: &PluginSkill) -> io::Result<()> {
         let _ = fs::remove_dir_all(&temp);
         return Err(e);
     }
-    let dest = target.join(name);
-    if let Ok(meta) = fs::symlink_metadata(&dest) {
-        remove_entry(&dest, meta.is_dir())?;
+    if !replace {
+        fs::rename(&temp, &dest)?;
+        return Ok(true);
     }
-    fs::rename(&temp, &dest)
+    let old = old_path(target, name);
+    let moved = clear(&old).and_then(|()| fs::rename(&dest, &old));
+    if let Err(e) = moved {
+        let _ = fs::remove_dir_all(&temp);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&temp, &dest) {
+        let _ = fs::rename(&old, &dest);
+        return Err(e);
+    }
+    fs::remove_dir_all(&old)?;
+    Ok(true)
 }
 
 /// Copies the files and folders of `from` into a new folder `to`, skipping
@@ -544,6 +601,7 @@ mod tests {
     const NOT_OURS: &str =
         ".claude/skills/chart-help exists and was not written by Celesta; skipped";
     const CHANGED: &str = ".claude/skills/chart-help was changed after Celesta wrote it; skipped (use --force to replace it)";
+    const CHANGED_UNWANTED: &str = ".claude/skills/chart-help was changed after Celesta wrote it; skipped (use --force to remove it)";
 
     #[test]
     fn automatic_writes_nothing_without_agent_folders() {
@@ -777,12 +835,146 @@ mod tests {
         f.write(".claude/skills/chart-help/SKILL.md", "edited");
 
         let v2 = f.skill("acme.charts", "1.1.0", "chart-help", "new");
-        for skills in [wanted(&[&v1]), wanted(&[&v2]), ProjectSkills::default()] {
+        for skills in [wanted(&[&v1]), wanted(&[&v2])] {
             let report = sync_skills(&f.root, &skills, AUTO).unwrap();
             assert!(report.changes.is_empty());
             assert_eq!(report.warnings, [CHANGED]);
         }
+        let report = sync_skills(&f.root, &ProjectSkills::default(), AUTO).unwrap();
+        assert!(report.changes.is_empty());
+        assert_eq!(report.warnings, [CHANGED_UNWANTED]);
         assert_eq!(f.read(".claude/skills/chart-help/SKILL.md"), "edited");
+    }
+
+    #[test]
+    fn a_differently_cased_folder_is_not_replaced() {
+        // On a case-insensitive file system (macOS, Windows) `Chart-Help`
+        // is the folder `chart-help` would be written to; on any file
+        // system the name counts as taken.
+        let f = Fixture::new();
+        f.write(".claude/skills/Chart-Help/SKILL.md", "mine");
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        for options in [AUTO, FORCE] {
+            let report = sync_skills(&f.root, &wanted(&[&s]), options).unwrap();
+            assert!(report.changes.is_empty(), "{report:?}");
+            assert_eq!(report.warnings, [NOT_OURS]);
+        }
+        assert_eq!(f.read(".claude/skills/Chart-Help/SKILL.md"), "mine");
+        let statuses = list_skills(&f.root, &wanted(&[&s]));
+        assert_eq!(statuses[0].state, SkillState::Skipped);
+    }
+
+    #[test]
+    fn adding_never_removes_what_is_at_the_destination() {
+        let f = Fixture::new();
+        f.write(".claude/skills/chart-help/SKILL.md", "mine");
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        let target = f.path(".claude/skills");
+        assert!(!write_copy(&target, &s, false).unwrap());
+        assert_eq!(f.read(".claude/skills/chart-help/SKILL.md"), "mine");
+        assert_eq!(entries(&target), ["chart-help"]);
+
+        // Not even a link that leads nowhere.
+        #[cfg(unix)]
+        {
+            fs::remove_dir_all(target.join("chart-help")).unwrap();
+            std::os::unix::fs::symlink(f.path("nowhere"), target.join("chart-help")).unwrap();
+            assert!(!write_copy(&target, &s, false).unwrap());
+            assert!(
+                fs::symlink_metadata(target.join("chart-help"))
+                    .unwrap()
+                    .is_symlink()
+            );
+            assert_eq!(entries(&target), ["chart-help"]);
+        }
+    }
+
+    /// Makes `dir`'s contents undeletable (unix) until the guard drops.
+    #[cfg(unix)]
+    struct Locked(PathBuf);
+
+    #[cfg(unix)]
+    impl Locked {
+        fn new(dir: PathBuf) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+            Locked(dir)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_update_that_cannot_delete_the_old_copy_still_swaps_it() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        let v1 = f.skill("acme.charts", "1.0.0", "chart-help", "old");
+        fs::create_dir(v1.dir.join("references")).unwrap();
+        fs::write(v1.dir.join("references/a.md"), "a").unwrap();
+        sync_skills(&f.root, &wanted(&[&v1]), AUTO).unwrap();
+
+        let v2 = f.skill("acme.charts", "1.1.0", "chart-help", "new");
+        {
+            let mut locked = Locked::new(f.path(".claude/skills/chart-help/references"));
+            assert!(sync_skills(&f.root, &wanted(&[&v2]), AUTO).is_err());
+            // The new copy is complete and marked; only a temporary is left.
+            let copy = f.path(".claude/skills/chart-help");
+            assert!(
+                f.read(".claude/skills/chart-help/SKILL.md")
+                    .ends_with("new")
+            );
+            assert_eq!(
+                SkillMarker::read(&copy).unwrap().version,
+                Version::new(1, 1, 0)
+            );
+            let names = entries(&f.path(".claude/skills"));
+            assert_eq!(names.len(), 2, "{names:?}");
+            assert!(names[0].starts_with(".celesta-tmp-"), "{names:?}");
+            // The undeletable folder moved with the old copy.
+            locked.0 = f.path(".claude/skills").join(&names[0]).join("references");
+        }
+        let report = sync_skills(&f.root, &wanted(&[&v2]), AUTO).unwrap();
+        assert_eq!(report, SyncReport::default());
+        assert_eq!(entries(&f.path(".claude/skills")), ["chart-help"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_removal_that_cannot_finish_leaves_no_half_copy() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        fs::create_dir(s.dir.join("references")).unwrap();
+        fs::write(s.dir.join("references/a.md"), "a").unwrap();
+        sync_skills(&f.root, &wanted(&[&s]), AUTO).unwrap();
+        {
+            let mut locked = Locked::new(f.path(".claude/skills/chart-help/references"));
+            assert!(sync_skills(&f.root, &ProjectSkills::default(), AUTO).is_err());
+            let names = entries(&f.path(".claude/skills"));
+            assert_eq!(names.len(), 1, "{names:?}");
+            assert!(names[0].starts_with(".celesta-tmp-"), "{names:?}");
+            // The undeletable folder moved with the old copy.
+            locked.0 = f.path(".claude/skills").join(&names[0]).join("references");
+        }
+        let report = sync_skills(&f.root, &ProjectSkills::default(), AUTO).unwrap();
+        assert_eq!(report, SyncReport::default());
+        assert!(entries(&f.path(".claude/skills")).is_empty());
     }
 
     #[test]
