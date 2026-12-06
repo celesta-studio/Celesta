@@ -48,7 +48,9 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
     skills, discovery reports `BadSkill` (`plugin p: skill "skills/x" is not
     a list of folders`) and keeps the plugin, and `read_project_skills`
     warns the same way. `null` counts as absent.
-  - `skills.rs`: `read_skill` (front matter), `skill_hash`, `SkillMarker`, and
+  - `skills.rs`: `read_skill` (front matter; a `SKILL.md` that is a symbolic
+    link or not a file is `SkillError::NotAFile`, as the build refuses
+    links, so such a skill never becomes a `PluginSkill`), `skill_hash`, `SkillMarker`, and
     `read_project_skills`, which gives `ProjectSkills { wanted, kept, warnings }`
     from `celesta.lock` alone: registry plugins from the store (only a folder
     that passes the `tree_hash` build check), local plugins from the project's
@@ -98,7 +100,10 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
   it; the working directory by default). With a project, its locked plugins'
   skills are topics `<name>` and `<name>/<path>` (other Markdown files), or
   `plugin:<name>` when the name is a core topic, served from the plugin's
-  folder. An unreadable lock does not fail the tool: core topics still read.
+  folder. Both `<name>` and `<name>/<path>` read through `read_inside`, which
+  canonicalizes the file and refuses one outside the skill's folder (an
+  unknown topic), so a `SKILL.md` linked out of the skill is never served.
+  An unreadable lock does not fail the tool: core topics still read.
 - `scripts/plugins/build.mts`: copies each listed skill folder to
   `<out>/skills/<name>/`, replaces `<out>/skills/` on each run, writes the
   list into `celesta-plugin.json`, and fails on a missing `SKILL.md`, missing

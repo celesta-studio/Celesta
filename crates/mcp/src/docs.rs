@@ -196,7 +196,7 @@ fn plugin_topic(name: &str, plugins: &[PluginSkill]) -> Option<String> {
         .iter()
         .find(|skill| topic_name(skill) == skill_name)?;
     let Some(path) = path else {
-        let text = std::fs::read_to_string(skill.dir.join("SKILL.md")).ok()?;
+        let text = read_inside(&skill.dir, Path::new("SKILL.md"))?;
         return Some(strip_front_matter(&text).to_owned());
     };
     let relative = Path::new(path);
@@ -209,7 +209,13 @@ fn plugin_topic(name: &str, plugins: &[PluginSkill]) -> Option<String> {
     {
         return None;
     }
-    let dir = skill.dir.canonicalize().ok()?;
+    read_inside(&skill.dir, relative)
+}
+
+/// The text of `relative` in `dir`, when the file it resolves to (links
+/// followed) is inside `dir`.
+fn read_inside(dir: &Path, relative: &Path) -> Option<String> {
+    let dir = dir.canonicalize().ok()?;
     let file = dir.join(relative).canonicalize().ok()?;
     if !file.starts_with(&dir) {
         return None;
@@ -340,6 +346,31 @@ mod tests {
                 "{topic}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_skill_md_leaving_the_skill_is_unknown() {
+        let t = tempfile::tempdir().unwrap();
+        let skill = plugin_skill(t.path(), "celesta-voicevox", "d", "# V\n");
+        let outside = t.path().join("secret.md");
+        std::fs::write(&outside, "---\nname: x\ndescription: d\n---\nsecret").unwrap();
+        std::fs::remove_file(skill.dir.join("SKILL.md")).unwrap();
+        std::os::unix::fs::symlink(&outside, skill.dir.join("SKILL.md")).unwrap();
+        let skills = std::slice::from_ref(&skill);
+        let error = read(Some("celesta-voicevox"), skills).unwrap_err();
+        let reference = read(Some("no-such-topic"), skills).unwrap_err();
+        assert_eq!(
+            error.replace("\"celesta-voicevox\"", "X"),
+            reference.replace("\"no-such-topic\"", "X")
+        );
+        assert!(!error.contains("secret"), "{error}");
+
+        // A link that stays inside the skill still reads.
+        std::fs::write(skill.dir.join("real.md"), "# Real\n").unwrap();
+        std::fs::remove_file(skill.dir.join("SKILL.md")).unwrap();
+        std::os::unix::fs::symlink("real.md", skill.dir.join("SKILL.md")).unwrap();
+        assert_eq!(read(Some("celesta-voicevox"), skills).unwrap(), "# Real\n");
     }
 
     #[test]

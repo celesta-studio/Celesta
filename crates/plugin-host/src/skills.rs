@@ -36,6 +36,8 @@ pub struct SkillInfo {
 pub enum SkillError {
     #[error("{} has no SKILL.md", dir.display())]
     Missing { dir: PathBuf },
+    #[error("{}: SKILL.md is a symbolic link or not a file", dir.display())]
+    NotAFile { dir: PathBuf },
     #[error("{}: {reason}", dir.display())]
     FrontMatter { dir: PathBuf, reason: String },
     #[error("{}: skill name `{name}` must be the folder name, lowercase letters, digits and `-`, at most 64 characters", dir.display())]
@@ -90,9 +92,25 @@ fn is_block_scalar(value: &str) -> bool {
 
 /// Reads `SKILL.md` in `dir`: the `name:` and `description:` of its front
 /// matter, each a single-line value (a block scalar is an error). The name
-/// must be a valid skill name equal to the folder name.
+/// must be a valid skill name equal to the folder name. A `SKILL.md` that is
+/// a symbolic link, which could lead out of the skill, or not a file is
+/// refused, as the build refuses it.
 pub fn read_skill(dir: &Path) -> Result<SkillInfo, SkillError> {
     let file = dir.join("SKILL.md");
+    match fs::symlink_metadata(&file) {
+        Ok(meta) if !meta.file_type().is_file() => {
+            return Err(SkillError::NotAFile {
+                dir: dir.to_path_buf(),
+            });
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err(SkillError::Missing {
+                dir: dir.to_path_buf(),
+            });
+        }
+        Err(e) => return Err(io_err(&file, e)),
+    }
     let text = match fs::read_to_string(&file) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -487,6 +505,32 @@ mod tests {
             "---\nname: other\ndescription: d\n---\n",
         );
         assert!(matches!(read_skill(&dir), Err(SkillError::BadName { .. })));
+    }
+
+    #[test]
+    fn rejects_a_skill_md_that_is_a_link_or_a_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("s");
+        fs::create_dir_all(dir.join("SKILL.md")).unwrap();
+        assert!(matches!(read_skill(&dir), Err(SkillError::NotAFile { .. })));
+        #[cfg(unix)]
+        {
+            let outside = t.path().join("outside.md");
+            fs::write(&outside, "---\nname: l\ndescription: d\n---\n").unwrap();
+            let dir = t.path().join("l");
+            fs::create_dir(&dir).unwrap();
+            std::os::unix::fs::symlink(&outside, dir.join("SKILL.md")).unwrap();
+            match read_skill(&dir) {
+                Err(error @ SkillError::NotAFile { .. }) => assert_eq!(
+                    error.to_string(),
+                    format!(
+                        "{}: SKILL.md is a symbolic link or not a file",
+                        dir.display()
+                    )
+                ),
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     #[test]
