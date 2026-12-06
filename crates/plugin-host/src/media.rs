@@ -117,7 +117,8 @@ pub struct MediaMuxerEntry {
     /// The file types it writes: lowercase, without the dot.
     #[serde(default)]
     pub extensions: Vec<String>,
-    /// The video codec families it takes.
+    /// The video codec families it takes; empty for an audio-only muxer,
+    /// which then lists at least one audio codec.
     #[serde(default)]
     pub video: Vec<String>,
     /// The audio codec families it takes; None when it takes no audio track.
@@ -447,11 +448,20 @@ fn normalize_muxer(muxer: &mut MediaMuxerEntry) -> Result<(), String> {
     if muxer.extensions.is_empty() {
         return Err("it has no \"extensions\"".into());
     }
-    if muxer.video.is_empty() {
-        return Err("it has no \"video\" codecs".into());
+    // An audio-only muxer lists no video codecs; one that writes several
+    // files is for frames and must take video.
+    let audio_only = muxer.audio.as_ref().is_some_and(|audio| !audio.is_empty());
+    if muxer.video.is_empty() && (!audio_only || muxer.sequence) {
+        return Err(if muxer.sequence {
+            "it has no \"video\" codecs".into()
+        } else {
+            "it has no \"video\" or \"audio\" codecs".into()
+        });
     }
     normalize_extensions(&mut muxer.extensions);
-    normalize_codecs(&mut muxer.video)?;
+    if !muxer.video.is_empty() {
+        normalize_codecs(&mut muxer.video)?;
+    }
     for codec in muxer.audio.iter_mut().flatten() {
         *codec = codec_family(codec);
     }
@@ -1493,14 +1503,38 @@ mod tests {
                 { "id": "a", "name": "A", "extensions": ["x"], "video": ["avc1"], "defaultAudio": "mp4a" },
                 { "id": "no-ext", "name": "N", "extensions": [], "video": ["avc1"] },
                 { "id": "no-video", "name": "N", "extensions": ["x"], "video": [] },
+                { "id": "no-codec", "name": "N", "extensions": ["x"], "video": [], "audio": [] },
+                { "id": "frames", "name": "N", "extensions": ["x"], "audio": ["lpcm"], "sequence": true },
+                { "id": "silent-default", "name": "N", "extensions": ["x"], "audio": ["lpcm"], "defaultVideo": "avc1" },
             ],
         }));
         assert!(media.muxers.is_empty(), "{media:?}");
-        assert_eq!(reasons.len(), 4, "{reasons:?}");
+        assert_eq!(reasons.len(), 7, "{reasons:?}");
         assert!(reasons[0].contains("defaultVideo"), "{reasons:?}");
         assert!(reasons[1].contains("defaultAudio"), "{reasons:?}");
         assert!(reasons[2].contains("extensions"), "{reasons:?}");
-        assert!(reasons[3].contains("video"), "{reasons:?}");
+        assert!(reasons[3].contains("\"video\" or \"audio\""), "{reasons:?}");
+        assert!(reasons[4].contains("\"video\" or \"audio\""), "{reasons:?}");
+        assert!(reasons[5].contains("\"video\" codecs"), "{reasons:?}");
+        assert!(reasons[6].contains("defaultVideo"), "{reasons:?}");
+    }
+
+    #[test]
+    fn an_audio_only_muxer_lists_no_video() {
+        let (media, reasons) = discovered(serde_json::json!({
+            "muxers": [
+                { "id": "m4a", "name": "M4A", "extensions": [".M4A"], "audio": ["mp4a.40.2"],
+                  "defaultAudio": "mp4a" },
+            ],
+        }));
+        assert!(reasons.is_empty(), "{reasons:?}");
+        let [muxer] = media.muxers.as_slice() else {
+            panic!("one muxer: {media:?}");
+        };
+        assert!(muxer.video.is_empty());
+        assert_eq!(muxer.extensions, ["m4a"]);
+        assert_eq!(muxer.audio.as_deref(), Some(&["mp4a".to_owned()][..]));
+        assert_eq!(muxer.default_video, None);
     }
 
     #[test]

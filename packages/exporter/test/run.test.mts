@@ -43,7 +43,7 @@ test('a video output carries its tracks', { skip }, async () => {
   assert.equal(output.type, 'video');
   if (output.type !== 'video') return;
   assert.equal(output.muxer, 'ffmpeg/mp4');
-  assert.equal(output.video.codec, 'avc1.64001f');
+  assert.equal(output.video?.codec, 'avc1.64001f');
   assert.equal(output.audio, null);
   assert.deepEqual(output.files, ['/work/film.mp4']);
   assert.deepEqual((events[0] as { event: string; muxerName: string }).muxerName, 'MP4');

@@ -121,6 +121,10 @@ pub enum ExportError {
         muxer: ComponentRef,
         reason: String,
     },
+    /// `--audio-encoder none` (or MCP's `audioEncoder: "none"`) with a muxer
+    /// that writes only audio, which would leave the file empty.
+    #[error("{muxer} writes only audio, so the audio cannot be left out")]
+    AudioRequired { muxer: ComponentRef },
     /// A component that is not installed, is not of the kind it was chosen
     /// as, or that its plugin describes as unavailable.
     #[error("{component} is unavailable: {reason}")]

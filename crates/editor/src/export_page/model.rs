@@ -127,12 +127,12 @@ pub(crate) struct EncoderPick {
     pub(crate) settings: Settings,
 }
 
-/// The muxer and encoders the page exports with; `audio` is `None`
-/// when the export has no audio.
+/// The muxer and encoders the page exports with; `video` is `None` for a
+/// muxer that writes only audio, and `audio` when the export has no audio.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DialogChoice {
     pub(crate) muxer: ComponentRef,
-    pub(crate) video: EncoderPick,
+    pub(crate) video: Option<EncoderPick>,
     pub(crate) audio: Option<EncoderPick>,
 }
 
@@ -193,6 +193,9 @@ pub(crate) enum Asked {
 struct Chosen {
     /// The choice's video encoder was chosen.
     video: bool,
+    /// The video encoder chosen, with its settings, set aside while the
+    /// muxer writes only audio.
+    video_aside: Option<EncoderPick>,
     audio: ChosenAudio,
 }
 
@@ -427,6 +430,23 @@ impl ExportModel {
         self.choice.as_ref()
     }
 
+    /// Whether the export has video: not for a muxer that writes only
+    /// audio, nor before there is a choice.
+    pub(crate) fn exports_video(&self) -> bool {
+        self.choice
+            .as_ref()
+            .is_some_and(|choice| choice.video.is_some())
+    }
+
+    /// Whether the chosen muxer writes only audio, so the audio cannot be
+    /// left out.
+    pub(crate) fn audio_only(&self) -> bool {
+        self.choice
+            .as_ref()
+            .and_then(|choice| self.muxer(&choice.muxer))
+            .is_some_and(|entry| entry.video.is_empty())
+    }
+
     /// Whether the export has audio: an audio encoder is chosen and the
     /// muxer takes audio.
     pub(crate) fn exports_audio(&self) -> bool {
@@ -444,14 +464,17 @@ impl ExportModel {
         selected: Option<(PresetSource, String)>,
         asked: Asked,
     ) {
-        let video = pick(&resolved.video);
+        let video = resolved.video.as_ref().map(pick);
         let audio = resolved.audio.as_ref().map(pick);
         let takes_audio = takes_audio(&resolved.muxer.entry);
         let previous = self.choice.take();
         self.chosen = match asked {
-            Asked::Preset(base) => preset_chosen(&base, &video, audio.as_ref(), takes_audio),
+            Asked::Preset(base) => {
+                preset_chosen(&base, video.as_ref(), audio.as_ref(), takes_audio)
+            }
             Asked::Defaults => Chosen {
                 video: false,
+                video_aside: None,
                 audio: if audio.is_none() && takes_audio {
                     ChosenAudio::None
                 } else {
@@ -459,9 +482,21 @@ impl ExportModel {
                 },
             },
             Asked::Container => {
-                let video_kept = previous
-                    .as_ref()
-                    .is_some_and(|previous| previous.video.component == video.component);
+                // A video encoder chosen before is set aside while the new
+                // muxer writes only audio, and still chosen when the
+                // resolve kept it.
+                let chosen_video = if self.chosen.video {
+                    previous
+                        .as_ref()
+                        .and_then(|previous| previous.video.clone())
+                } else {
+                    self.chosen.video_aside.take()
+                };
+                let (video_kept, video_aside) = match (chosen_video, &video) {
+                    (Some(chosen), None) => (false, Some(chosen)),
+                    (Some(chosen), Some(video)) => (chosen.component == video.component, None),
+                    (None, _) => (false, None),
+                };
                 let audio = match std::mem::take(&mut self.chosen.audio) {
                     ChosenAudio::Encoder => kept_audio(
                         previous.and_then(|previous| previous.audio),
@@ -474,7 +509,8 @@ impl ExportModel {
                     other => other,
                 };
                 Chosen {
-                    video: self.chosen.video && video_kept,
+                    video: video_kept,
+                    video_aside,
                     audio,
                 }
             }
@@ -503,7 +539,7 @@ impl ExportModel {
             let takes_audio = self.muxer(&choice.muxer).is_some_and(takes_audio);
             self.chosen = preset_chosen(
                 &preset.output,
-                &choice.video,
+                choice.video.as_ref(),
                 choice.audio.as_ref(),
                 takes_audio,
             );
@@ -572,10 +608,13 @@ impl ExportModel {
     /// What a container change to `muxer` resolves: each encoder chosen
     /// in the page or named by the applied preset, with its settings,
     /// when `muxer` takes a codec it writes; else the muxer's default, as
-    /// for an encoder that was a default. Audio chosen out stays out;
-    /// audio a muxer took none of comes back.
+    /// for an encoder that was a default. Audio chosen out stays out, but
+    /// for a muxer that writes only audio; audio a muxer took none of
+    /// comes back, as does a video encoder set aside while it wrote only
+    /// audio.
     pub(crate) fn container_choice(&self, muxer: &ComponentRef) -> OutputChoice {
         let entry = self.muxer(muxer);
+        let audio_only = entry.is_some_and(|entry| entry.video.is_empty());
         let kept = |pick: &EncoderPick, track: Track| {
             let accepted: &[String] = match (entry, track) {
                 (Some(entry), Track::Video) => &entry.video,
@@ -592,12 +631,13 @@ impl ExportModel {
         };
         let (video, audio) = match &self.choice {
             Some(choice) => (
-                if self.chosen.video {
-                    kept(&choice.video, Track::Video)
-                } else {
-                    EncoderChoice::default()
+                match (&choice.video, &self.chosen.video_aside) {
+                    (Some(video), _) if self.chosen.video => kept(video, Track::Video),
+                    (_, Some(aside)) => kept(aside, Track::Video),
+                    _ => EncoderChoice::default(),
                 },
                 match (&self.chosen.audio, &choice.audio) {
+                    (ChosenAudio::None, _) if audio_only => AudioChoice::default(),
                     (ChosenAudio::None, _) => AudioChoice::None,
                     (ChosenAudio::Encoder, Some(audio)) | (ChosenAudio::SetAside(audio), _) => {
                         AudioChoice::Encode(kept(audio, Track::Audio))
@@ -616,7 +656,9 @@ impl ExportModel {
     }
 
     /// Chooses `track`'s encoder with its default settings; `None` leaves
-    /// the audio out (the video always has one).
+    /// the audio out (the video always has one). Nothing changes for the
+    /// video of an output that writes only audio, or for leaving its audio
+    /// out.
     pub(crate) fn choose_encoder(&mut self, track: Track, component: Option<ComponentRef>) {
         let Some(choice) = &mut self.choice else {
             return;
@@ -625,12 +667,14 @@ impl ExportModel {
             component,
             settings: Settings::new(),
         });
+        let audio_only = choice.video.is_none();
         match (track, pick) {
-            (Track::Video, Some(pick)) => {
-                choice.video = pick;
+            (Track::Video, Some(pick)) if !audio_only => {
+                choice.video = Some(pick);
                 self.chosen.video = true;
             }
-            (Track::Video, None) => return,
+            (Track::Video, _) => return,
+            (Track::Audio, None) if audio_only => return,
             (Track::Audio, pick) => {
                 self.chosen.audio = match pick {
                     Some(_) => ChosenAudio::Encoder,
@@ -708,7 +752,10 @@ impl ExportModel {
             return Err(self.error.clone().unwrap_or_else(|| CHECKING.to_owned()));
         };
         self.usable(&choice.muxer, ComponentKind::Muxer)?;
-        let video = self.encoder_choice(&choice.video, ComponentKind::VideoEncoder)?;
+        let video = match &choice.video {
+            Some(video) => self.encoder_choice(video, ComponentKind::VideoEncoder)?,
+            None => EncoderChoice::default(),
+        };
         let audio = match &choice.audio {
             Some(audio) => {
                 AudioChoice::Encode(self.encoder_choice(audio, ComponentKind::AudioEncoder)?)
@@ -753,7 +800,10 @@ impl ExportModel {
         };
         PresetOutput {
             muxer: Some(choice.muxer.to_string()),
-            video: Some(saved(&choice.video, ComponentKind::VideoEncoder)),
+            video: choice
+                .video
+                .as_ref()
+                .map(|video| saved(video, ComponentKind::VideoEncoder)),
             audio: Some(match &choice.audio {
                 Some(audio) => PresetAudio::Encode(saved(audio, ComponentKind::AudioEncoder)),
                 None => PresetAudio::None(NoAudio::None),
@@ -823,7 +873,7 @@ impl ExportModel {
     fn pick(&self, track: Track) -> Option<&EncoderPick> {
         let choice = self.choice.as_ref()?;
         match track {
-            Track::Video => Some(&choice.video),
+            Track::Video => choice.video.as_ref(),
             Track::Audio => choice.audio.as_ref(),
         }
     }
@@ -831,7 +881,7 @@ impl ExportModel {
     fn pick_mut(&mut self, track: Track) -> Option<&mut EncoderPick> {
         let choice = self.choice.as_mut()?;
         match track {
-            Track::Video => Some(&mut choice.video),
+            Track::Video => choice.video.as_mut(),
             Track::Audio => choice.audio.as_mut(),
         }
     }
@@ -925,7 +975,7 @@ fn takes_audio(muxer: &MediaMuxerEntry) -> bool {
 /// or where the muxer takes audio).
 fn preset_chosen(
     base: &PresetOutput,
-    video: &EncoderPick,
+    video: Option<&EncoderPick>,
     audio: Option<&EncoderPick>,
     takes_audio: bool,
 ) -> Chosen {
@@ -934,12 +984,15 @@ fn preset_chosen(
             .is_some_and(|named| named == *component)
     };
     Chosen {
-        video: names(
-            base.video
-                .as_ref()
-                .and_then(|video| video.component.as_deref()),
-            &video.component,
-        ),
+        video: video.is_some_and(|video| {
+            names(
+                base.video
+                    .as_ref()
+                    .and_then(|video| video.component.as_deref()),
+                &video.component,
+            )
+        }),
+        video_aside: None,
         audio: match (&base.audio, audio) {
             (Some(PresetAudio::None(_)), _) => ChosenAudio::None,
             (_, None) if takes_audio => ChosenAudio::None,
@@ -1631,12 +1684,15 @@ mod tests {
     fn a_container_change_takes_the_muxers_default_encoders() {
         let registry = registry_with_mov();
         let mut model = resolved_model(&registry, "export.mp4");
-        assert_eq!(model.choice().unwrap().video.component, reference("b/x264"));
+        assert_eq!(
+            model.choice().unwrap().video.as_ref().unwrap().component,
+            reference("b/x264")
+        );
 
         // x264 was the default, not a choice: QuickTime's default is ProRes.
         change_container(&registry, &mut model, "b/mov");
         assert_eq!(
-            model.choice().unwrap().video.component,
+            model.choice().unwrap().video.as_ref().unwrap().component,
             reference("b/prores")
         );
 
@@ -1646,7 +1702,59 @@ mod tests {
         model.choose_encoder(Track::Video, Some(reference("b/x264")));
         model.set_setting(Track::Video, "crf", number(20.0));
         change_container(&registry, &mut model, "b/mov");
-        let video = &model.choice().unwrap().video;
+        let video = model.choice().unwrap().video.as_ref().unwrap();
+        assert_eq!(video.component, reference("b/x264"));
+        assert_eq!(
+            video.settings,
+            Settings::from([("crf".to_owned(), number(20.0))])
+        );
+    }
+
+    /// `b` with an audio-only M4A muxer.
+    fn registry_with_m4a() -> MediaRegistry {
+        let mut b = bundled();
+        b.media.muxers.push(MediaMuxerEntry {
+            id: "m4a".into(),
+            name: "M4A".into(),
+            extensions: vec!["m4a".into()],
+            video: Vec::new(),
+            audio: Some(vec!["mp4a".into()]),
+            default_video: None,
+            default_audio: Some("mp4a".into()),
+            trims_leading_audio: true,
+            sequence: false,
+        });
+        MediaRegistry::new(vec![project(), b])
+    }
+
+    #[test]
+    fn an_audio_only_container_sets_the_video_aside_and_keeps_the_audio() {
+        let registry = registry_with_m4a();
+        let mut model = resolved_model(&registry, "export.mp4");
+        model.choose_encoder(Track::Video, Some(reference("b/x264")));
+        model.set_setting(Track::Video, "crf", number(20.0));
+        model.choose_encoder(Track::Audio, None);
+        assert!(model.exports_video() && !model.audio_only());
+
+        // M4A writes no video, and its audio cannot be left out.
+        change_container(&registry, &mut model, "b/m4a");
+        assert!(!model.exports_video() && model.audio_only());
+        let choice = model.choice().unwrap();
+        assert_eq!(choice.video, None);
+        assert_eq!(
+            choice.audio.as_ref().map(|audio| audio.component.clone()),
+            Some(reference("b/aac"))
+        );
+        // A video choice means nothing while the file is audio only.
+        model.choose_encoder(Track::Video, Some(reference("b/vp9")));
+        model.choose_encoder(Track::Audio, None);
+        let choice = model.choice().unwrap();
+        assert_eq!(choice.video, None);
+        assert!(choice.audio.is_some());
+
+        // Back in a video container, the video chosen before comes back.
+        change_container(&registry, &mut model, "b/mp4");
+        let video = model.choice().unwrap().video.as_ref().unwrap();
         assert_eq!(video.component, reference("b/x264"));
         assert_eq!(
             video.settings,
@@ -1725,9 +1833,12 @@ mod tests {
         // The saved preset names x264, so QuickTime keeps it with its CRF.
         change_container(&registry, &mut model, "b/mov");
         let choice = model.choice().unwrap();
-        assert_eq!(choice.video.component, reference("b/x264"));
         assert_eq!(
-            choice.video.settings,
+            choice.video.as_ref().unwrap().component,
+            reference("b/x264")
+        );
+        assert_eq!(
+            choice.video.as_ref().unwrap().settings,
             Settings::from([("crf".to_owned(), number(22.0))])
         );
         assert_eq!(
@@ -1794,7 +1905,10 @@ mod tests {
         );
         change_container(&registry, &mut model, "b/mov");
         let choice = model.choice().unwrap();
-        assert_eq!(choice.video.component, reference("b/x264"));
+        assert_eq!(
+            choice.video.as_ref().unwrap().component,
+            reference("b/x264")
+        );
         assert_eq!(choice.audio, None);
 
         // `last` names components too, but none counts as chosen: only its
@@ -1815,7 +1929,10 @@ mod tests {
         );
         change_container(&registry, &mut model, "b/mov");
         let choice = model.choice().unwrap();
-        assert_eq!(choice.video.component, reference("b/prores"));
+        assert_eq!(
+            choice.video.as_ref().unwrap().component,
+            reference("b/prores")
+        );
         assert_eq!(choice.audio, None);
     }
 
@@ -1986,7 +2103,10 @@ mod tests {
             None,
             path.to_str().unwrap(),
         );
-        assert_eq!(resolved.video.reference, reference("b/prores"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("b/prores")
+        );
     }
 
     #[test]
@@ -2075,7 +2195,10 @@ mod tests {
         let (resolved, output, warning) =
             first_available(&registry, &outputs, &[NO_FEATURE_PACK]).unwrap();
         assert_eq!(output, PathBuf::from("export.mov"));
-        assert_eq!(resolved.video.reference, reference("b/prores"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("b/prores")
+        );
         // As the view applies it: no error, and the reason among the warnings.
         dialog.apply(&resolved, None, Asked::Defaults);
         dialog.warnings.extend(warning);
@@ -2103,7 +2226,10 @@ mod tests {
         let outputs = model(&registry).first_outputs(None);
         let (resolved, output, warning) = first_available(&registry, &outputs, &[]).unwrap();
         assert_eq!(output, PathBuf::from("export.mp4"));
-        assert_eq!(resolved.video.reference, reference("mediafoundation/h264"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("mediafoundation/h264")
+        );
         assert_eq!(warning, None);
     }
 
@@ -2121,7 +2247,10 @@ mod tests {
         assert!(dialog.warnings.is_empty(), "{:?}", dialog.warnings);
         let choice = dialog.choice().unwrap();
         assert_eq!(choice.muxer, reference("b/mp4"));
-        assert_eq!(choice.video.component, reference("ffmpeg-x264/libx264"));
+        assert_eq!(
+            choice.video.as_ref().unwrap().component,
+            reference("ffmpeg-x264/libx264")
+        );
     }
 
     #[test]
@@ -2177,7 +2306,10 @@ mod tests {
         // H.264 encoder; the dialog moves on to MOV and says why.
         assert_eq!(output, PathBuf::from("export.mov"));
         assert_eq!(resolved.muxer.reference, reference("b/mov"));
-        assert_eq!(resolved.video.reference, reference("b/prores"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("b/prores")
+        );
         let warning = page.warning_text(&warning.expect("the reason MP4 was passed over"));
         assert!(warning.contains("b/mp4 is unavailable"), "{warning}");
     }
@@ -2205,10 +2337,10 @@ mod tests {
             dialog.choice(),
             Some(&DialogChoice {
                 muxer: reference("b/mp4"),
-                video: EncoderPick {
+                video: Some(EncoderPick {
                     component: reference("b/x264"),
                     settings: Settings::from([("crf".to_owned(), number(20.0))]),
-                },
+                }),
                 audio: Some(EncoderPick {
                     component: reference("b/aac"),
                     settings: Settings::new(),

@@ -763,3 +763,93 @@ export default function Root() {
         "the files differ"
     );
 }
+
+/// An audio-only file of a React entry holds the entry's sound over the
+/// range, and its subtitles are written beside it. It needs no GPU.
+#[test]
+fn exports_a_react_entrys_sound_alone() {
+    let runtime_path = crate::runtime();
+    let directory = tempfile::tempdir_in(root().join("packages/cli")).unwrap();
+    write_audio(
+        &directory.path().join("tone.ctc"),
+        48_000,
+        1,
+        &sine(440.0, 48_000, 2.0),
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("captions.srt"),
+        "1\n00:00:00,000 --> 00:00:02,000\nHello\n",
+    )
+    .unwrap();
+    let entry = directory.path().join("film.tsx");
+    std::fs::write(
+        &entry,
+        r##"
+import { Composition, Rect, Audio, Subtitles, parseSubtitles } from '@celesta.studio/react';
+import captions from './captions.srt';
+const cues = parseSubtitles(captions, { fps: 2 });
+export default function Root() {
+  return <Composition width={64} height={64} fps={2} durationInFrames={4}>
+    <Rect width={32} height={32} fill="#ff0000" />
+    <Audio src="./tone.ctc" />
+    <Subtitles cues={cues} />
+  </Composition>;
+}
+"##,
+    )
+    .unwrap();
+    let output = directory.path().join("film.ctsa");
+    let subtitles = directory.path().join("film.vtt");
+    let mut events = Vec::new();
+    crate::exporter(ExportOptions {
+        range: Some(ExportRange::new(Time::new(1, 2), Time::new(3, 2))),
+        subtitles: vec![subtitles.clone()],
+        ..ExportOptions::default()
+    })
+    .export_react_entry_cancellable(
+        &entry,
+        &ReactRuntimeOptions::new("node", runtime_path),
+        &output,
+        &ExportCancellation::default(),
+        |event| events.push(event),
+    )
+    .unwrap_or_else(|error| panic!("React audio-only export failed: {error}"));
+
+    let written: Vec<&ExportedFile> = events
+        .iter()
+        .filter_map(|event| match event {
+            ExportProgress::Wrote(file) => Some(file),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(
+            written[..],
+            [
+                ExportedFile::Video {
+                    video: None,
+                    audio: Some(_),
+                    loudness: Some(_),
+                    ..
+                },
+                ExportedFile::Subtitles { cues: 1, .. }
+            ]
+        ),
+        "{written:?}"
+    );
+    let media = read(&output);
+    assert!(media.video.is_none());
+    let audio = media.audio.as_ref().expect("the file has the tone");
+    // One second of the range, stereo at the entry's 48 kHz.
+    assert_eq!(audio.samples.len(), 48_000 * 2);
+    let peak = audio
+        .samples
+        .iter()
+        .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+    assert!(peak > 0.05, "peak {peak}");
+    assert_eq!(
+        std::fs::read_to_string(&subtitles).unwrap(),
+        "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello\n"
+    );
+}

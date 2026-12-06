@@ -22,6 +22,12 @@ pub enum ResolveWarning {
     },
     /// Audio options given with a base that leaves the audio out.
     AudioOptionsIgnored { base: String },
+    /// A base's video encoder or options with a muxer that takes no video
+    /// (an audio-only muxer); they are left out.
+    NoVideo { base: String, muxer: ComponentRef },
+    /// A base that leaves the audio out, with a muxer that writes only
+    /// audio; the audio is kept, with the default encoder.
+    AudioKept { base: String, muxer: ComponentRef },
     /// A base's value the schema does not take; the default is used.
     StaleValue {
         base: String,
@@ -62,6 +68,14 @@ impl fmt::Display for ResolveWarning {
             Self::AudioOptionsIgnored { base } => {
                 write!(f, "audio options are ignored: {base} leaves the audio out")
             }
+            Self::NoVideo { base, muxer } => write!(
+                f,
+                "{base}: its video settings are left out ({muxer} writes only audio)"
+            ),
+            Self::AudioKept { base, muxer } => write!(
+                f,
+                "{base} leaves the audio out, but {muxer} writes only audio; the audio is kept"
+            ),
             Self::StaleValue {
                 base,
                 component,
@@ -122,6 +136,20 @@ mod tests {
             (
                 ResolveWarning::AudioOptionsIgnored { base: base() },
                 "audio options are ignored: preset `Web` leaves the audio out",
+            ),
+            (
+                ResolveWarning::NoVideo {
+                    base: base(),
+                    muxer: reference("ffmpeg/m4a"),
+                },
+                "preset `Web`: its video settings are left out (ffmpeg/m4a writes only audio)",
+            ),
+            (
+                ResolveWarning::AudioKept {
+                    base: base(),
+                    muxer: reference("ffmpeg/wav"),
+                },
+                "preset `Web` leaves the audio out, but ffmpeg/wav writes only audio; the audio is kept",
             ),
             (
                 ResolveWarning::StaleValue {

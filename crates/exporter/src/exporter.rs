@@ -11,7 +11,7 @@ use crate::render::{
     ensure_not_cancelled, frame_count, open_video_output, validate_dimensions, validate_output,
 };
 use crate::subtitles;
-use celesta_composition::Time;
+use celesta_composition::{AudioGraph, Time};
 use celesta_evaluator::Evaluator;
 use celesta_media::{
     AudioBuffer, AudioMixError, MediaBackend, MediaRegistry, mix_audio_graph_unclipped_cancellable,
@@ -208,6 +208,35 @@ impl Exporter {
             frame_rate: project.settings.frame_rate,
             frames: full_frame_count,
         }));
+        if !session.encodes_video() {
+            // An audio-only output: no frame is rendered, so the size does
+            // not matter; the mix runs here and the muxer opens with it.
+            if full_frame_count == 0 {
+                return Err(ExportError::EmptyTimeline);
+            }
+            let window = self.project_window(project, duration, full_frame_count)?;
+            let evaluator = Evaluator::new(project).map_err(ExportError::Evaluation)?;
+            let graph = evaluator.audio_graph().map_err(ExportError::Evaluation)?;
+            let (graph, audio_duration) = if self.options.range.is_some() {
+                (
+                    shifted_audio_graph(&graph, window.start).map_err(ExportError::Time)?,
+                    window.duration,
+                )
+            } else {
+                (graph, duration)
+            };
+            let file = staged.insert(stage_beside(output_path)?);
+            session.open_audio_output(file.path())?;
+            let (loudness, timing) = self.encode_audio_output(
+                &graph,
+                asset_root,
+                audio_duration,
+                session,
+                cancellation,
+                progress,
+            )?;
+            return Ok((window, Some(loudness), timing));
+        }
         validate_dimensions(project.settings.width, project.settings.height)?;
         if full_frame_count == 0 {
             return Err(ExportError::EmptyTimeline);
@@ -374,6 +403,54 @@ impl Exporter {
         })
     }
 
+    /// Mixes `graph` over `duration` and encodes it into `session`, an
+    /// audio-only output ([`ExportSession::open_audio_output`]): the mix's
+    /// loudness and how long it took. A graph with no clips is encoded as
+    /// silence, with a warning, since the file would be empty otherwise.
+    pub(crate) fn encode_audio_output(
+        &self,
+        graph: &AudioGraph,
+        asset_root: &Path,
+        duration: Time,
+        session: &mut ExportSession,
+        cancellation: &ExportCancellation,
+        progress: &mut impl FnMut(ExportProgress),
+    ) -> Result<(AudioLoudness, ExportTiming), ExportError> {
+        if graph.clips.is_empty() {
+            progress(ExportProgress::Warning(SILENT_AUDIO_OUTPUT.to_owned()));
+        }
+        progress(ExportProgress::MixingAudio);
+        let started = Instant::now();
+        let mut audio_decoder =
+            MediaBackend::with_registry(self.media()).with_kill_switch(cancellation.plugins());
+        let mut mix = mix_audio_graph_unclipped_cancellable(
+            graph,
+            asset_root,
+            duration,
+            &mut audio_decoder,
+            || cancellation.is_cancelled(),
+        )
+        .map_err(|error| audio_mix_error(error, cancellation))?;
+        let (loudness, warnings) = finish_mix(&mut mix, self.options.loudness.as_ref(), || {
+            cancellation.is_cancelled()
+        })
+        .map_err(|error| audio_mix_error(error, cancellation))?;
+        let mix_took = started.elapsed();
+        for warning in warnings {
+            progress(ExportProgress::Warning(warning));
+        }
+        ensure_not_cancelled(cancellation)?;
+        session.encode_audio(&mix, self.options.looping)?;
+        Ok((
+            loudness,
+            ExportTiming {
+                mix: Some(mix_took),
+                mix_done_at_frame: Some(0),
+                ..ExportTiming::default()
+            },
+        ))
+    }
+
     /// Publishes the staged video at `output_path`: `files`, the muxer's,
     /// with the staged output named by its published path.
     pub(crate) fn publish_video(
@@ -478,6 +555,10 @@ impl Exporter {
             .publish(self.options.overwrite, progress)
     }
 }
+
+/// The warning an audio-only export of a composition without sound gives.
+pub(crate) const SILENT_AUDIO_OUTPUT: &str =
+    "the composition has no sound, so the audio-only file is silent";
 
 /// The warning for a loudness target on an output without an audio track.
 pub(crate) const NO_AUDIO_TRACK_LOUDNESS: &str =

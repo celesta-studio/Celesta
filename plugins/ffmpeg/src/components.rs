@@ -203,17 +203,32 @@ pub(crate) enum MuxerFormat {
     Mp4,
     Mov,
     Webm,
+    /// MPEG-4 audio (`.m4a`): AAC alone, through libavformat's `ipod`.
+    M4a,
+    /// RIFF WAVE: PCM alone.
+    Wav,
 }
 
 impl MuxerFormat {
-    pub(crate) const ALL: [Self; 3] = [Self::Mp4, Self::Mov, Self::Webm];
+    pub(crate) const ALL: [Self; 5] = [Self::Mp4, Self::Mov, Self::Webm, Self::M4a, Self::Wav];
 
-    /// The component's id, which is also libavformat's name for it.
+    /// The component's id.
     pub(crate) const fn id(self) -> &'static str {
         match self {
             Self::Mp4 => "mp4",
             Self::Mov => "mov",
             Self::Webm => "webm",
+            Self::M4a => "m4a",
+            Self::Wav => "wav",
+        }
+    }
+
+    /// libavformat's name for its muxer: the id, but for M4A, which
+    /// libavformat writes as `ipod`.
+    pub(crate) const fn format_name(self) -> &'static str {
+        match self {
+            Self::M4a => "ipod",
+            other => other.id(),
         }
     }
 
@@ -223,10 +238,13 @@ impl MuxerFormat {
 
     /// `Ok` when the linked FFmpeg has its muxer, else why not.
     pub(crate) fn availability(self) -> Result<(), String> {
-        let name = CString::new(self.id()).expect("muxer names have no NUL");
+        let name = CString::new(self.format_name()).expect("muxer names have no NUL");
         // SAFETY: `name` is NUL-terminated and outlives the call.
         if unsafe { av_guess_format(name.as_ptr(), null(), null()) }.is_null() {
-            Err(format!("this FFmpeg build has no {} muxer", self.id()))
+            Err(format!(
+                "this FFmpeg build has no {} muxer",
+                self.format_name()
+            ))
         } else {
             Ok(())
         }
@@ -235,13 +253,13 @@ impl MuxerFormat {
     /// Its settings schema.
     pub(crate) fn settings(self) -> Vec<SettingField> {
         match self {
-            Self::Mp4 | Self::Mov => vec![field(
+            Self::Mp4 | Self::Mov | Self::M4a => vec![field(
                 "faststart",
                 "Fast start",
                 SettingValue::Boolean(true),
                 SettingKind::Boolean,
             )],
-            Self::Webm => Vec::new(),
+            Self::Webm | Self::Wav => Vec::new(),
         }
     }
 }

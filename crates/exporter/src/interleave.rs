@@ -88,6 +88,9 @@ pub(crate) struct Interleaver {
     /// The most bytes staged in memory at once.
     peak_staged_bytes: usize,
     spill: Option<SpillFile>,
+    /// The muxer track the audio packets go to: [`AUDIO_TRACK`] after the
+    /// video, or 0 when the file has no video.
+    audio_track: usize,
 }
 
 /// A packet's bytes, side data included.
@@ -115,6 +118,16 @@ impl Interleaver {
             staged_bytes: 0,
             peak_staged_bytes: 0,
             spill: None,
+            audio_track: AUDIO_TRACK,
+        }
+    }
+
+    /// An interleaver for a file with only an audio track, its first.
+    pub(crate) fn audio_only(spill_dir: &Path) -> Self {
+        Self {
+            video_finished: true,
+            audio_track: 0,
+            ..Self::new(1, spill_dir)
         }
     }
 
@@ -217,7 +230,7 @@ impl Interleaver {
             } else {
                 let packet = self.audio.pop_front().expect("audio front exists");
                 ready.push(TrackPacket {
-                    track: AUDIO_TRACK,
+                    track: self.audio_track,
                     packet,
                 });
             }

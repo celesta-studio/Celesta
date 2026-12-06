@@ -23,8 +23,8 @@ mod wav;
 
 pub use celesta_plugin_host::PLUGIN_PATH_ENV;
 pub use components::{
-    AUDIO_CODEC, AUDIO_ENCODER_ID, DECODER_ID, DECODER_NAME, MUXER_ID, VIDEO_CODEC,
-    VIDEO_ENCODER_ID,
+    AUDIO_CODEC, AUDIO_ENCODER_ID, AUDIO_EXTENSION, AUDIO_MUXER_ID, DECODER_ID, DECODER_NAME,
+    MUXER_ID, VIDEO_CODEC, VIDEO_ENCODER_ID,
 };
 pub use format::{StoredAudio, StoredVideo, TestMedia, read, write_audio, write_rgba_video};
 pub use home::isolated_home_env;
@@ -35,9 +35,9 @@ use celesta_media::{
     AudioBuffer, AudioEncoder, AudioEncoderOpened, AudioEncoderRequest, AudioStream,
     ComponentDescription, Decoder, Encoded, InvalidSetting, MediaError, MediaProbe, MediaProvider,
     MediaRegistry, Muxer, MuxerRequest, Packet, PixelFormat, ProviderFactory, RegisteredPlugin,
-    SessionId, SettingValue, Settings, TrackConfig, TrackPacket, VideoEncoder, VideoEncoderOpened,
-    VideoEncoderRequest, VideoFrame, VideoRequest, VideoStream, settings::validate,
-    timestamps_match,
+    SessionId, SettingValue, Settings, Track, TrackConfig, TrackPacket, VideoEncoder,
+    VideoEncoderOpened, VideoEncoderRequest, VideoFrame, VideoRequest, VideoStream,
+    settings::validate, timestamps_match,
 };
 use celesta_plugin_host::MediaOrigin;
 use format::{Kind, MuxWriter, Scanned, VideoHeader, invalid};
@@ -649,7 +649,19 @@ impl AudioEncoder for TestCodec {
 
 impl Muxer for TestCodec {
     fn open_muxer(&mut self, request: &MuxerRequest<'_>) -> Result<SessionId, MediaError> {
-        check_component("muxer", request.component, MUXER_ID)?;
+        if request.component == AUDIO_MUXER_ID {
+            if request
+                .tracks
+                .iter()
+                .any(|track| matches!(track, Track::Video { .. }))
+            {
+                return Err(MediaError::Codec(format!(
+                    "{AUDIO_MUXER_ID} takes no video track"
+                )));
+            }
+        } else {
+            check_component("muxer", request.component, MUXER_ID)?;
+        }
         settings_for(&[], request.settings)?;
         let writer = MuxWriter::create(request.output, request.tracks, request.leading_audio)?;
         let session = self.next_session();

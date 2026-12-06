@@ -662,18 +662,7 @@ impl ReactBridge {
         master_volume: f64,
         entry_dir: &Path,
     ) -> Result<ReactMedia, ReactBridgeError> {
-        // In the preview a scene that throws contributes no audio on its
-        // frames instead of failing the sweep, as its picture does.
-        let request = if self.preview {
-            serde_json::json!({ "collectAudio": true, "preview": true })
-        } else {
-            serde_json::json!({ "collectAudio": true })
-        };
-        let reports = match self.request_response(request)? {
-            Response::CollectedAudio { collected_audio } => collected_audio,
-            Response::Err { error } => return Err(ReactBridgeError::Render(error)),
-            _ => return Err(ReactBridgeError::UnexpectedResponse),
-        };
+        let reports = self.collect_audio_reports()?;
         Ok(ReactMedia {
             audio: AudioGraph {
                 sample_rate,
@@ -682,6 +671,28 @@ impl ReactBridge {
             },
             video_clip_ids: react_video_clip_ids(&reports),
         })
+    }
+
+    /// Every `<Audio>` (and `<Video>` soundtrack) report of every frame of
+    /// the composition, as a video export's frames report them, from the
+    /// sweep [`Self::collect_audio_graph`] builds its graph from: Node
+    /// evaluates the frames without building their scenes. Per-frame
+    /// duplicates are kept; [`merge_react_audio_clips`] collapses them.
+    pub fn collect_audio_reports(
+        &mut self,
+    ) -> Result<Vec<ReactAudioClipDescriptor>, ReactBridgeError> {
+        // In the preview a scene that throws contributes no audio on its
+        // frames instead of failing the sweep, as its picture does.
+        let request = if self.preview {
+            serde_json::json!({ "collectAudio": true, "preview": true })
+        } else {
+            serde_json::json!({ "collectAudio": true })
+        };
+        match self.request_response(request)? {
+            Response::CollectedAudio { collected_audio } => Ok(collected_audio),
+            Response::Err { error } => Err(ReactBridgeError::Render(error)),
+            _ => Err(ReactBridgeError::UnexpectedResponse),
+        }
     }
 
     /// The subtitles shown on `frames` frames from zero-based frame `first`

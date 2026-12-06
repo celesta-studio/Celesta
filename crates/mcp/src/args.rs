@@ -174,9 +174,11 @@ pub struct ExportVideoArgs {
     /// The video to write: its extension picks the muxer from the installed
     /// media plugins (with those that come with Celesta, `.mov` ProRes 4444
     /// with alpha, `.webm` VP9 with alpha, and `.mp4` H.264/AAC, which needs
-    /// a native H.264 encoder or an optional H.264 plugin; `.gif`, an
-    /// animated GIF without sound, is built in) unless `muxer` names one. Leave it out to write only the `subtitles` files, which
-    /// evaluates the frames without rendering or encoding them.
+    /// a native H.264 encoder or an optional H.264 plugin, and the
+    /// audio-only `.m4a` AAC and `.wav` PCM, which hold the mix alone and
+    /// render no frame; `.gif`, an animated GIF without sound, is built in)
+    /// unless `muxer` names one. Leave it out to write only the `subtitles`
+    /// files, which evaluates the frames without rendering or encoding them.
     output: Option<PathBuf>,
     /// Replace `output` if it exists.
     overwrite: Option<bool>,
@@ -194,7 +196,8 @@ pub struct ExportVideoArgs {
     /// `id` and its `options` by key (see `describe_component`).
     video_encoder: Option<EncoderArg>,
     /// The audio encoder like `videoEncoder`, or `"none"` for a video
-    /// without audio.
+    /// without audio (refused for an audio-only file, error code
+    /// `audio_required`).
     audio_encoder: Option<AudioEncoderArg>,
     /// The video plays in a loop (Shorts, TikTok): encode its sound to run
     /// from its end into its start, so the first hit is not smeared on

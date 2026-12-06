@@ -157,7 +157,8 @@ pub enum Output {
         duration: f64,
         /// The muxer that wrote it, `<plugin>/<component>`.
         muxer: String,
-        video: Encoded,
+        /// `null` when the file has no video track: an audio-only output.
+        video: Option<Encoded>,
         /// `null` when the video has no audio track.
         audio: Option<Encoded>,
         /// The mix's loudness, when the video has sound.
@@ -365,7 +366,8 @@ pub enum Event {
     Output {
         muxer: String,
         muxer_name: String,
-        video: Encoder,
+        /// `null` for an audio-only output.
+        video: Option<Encoder>,
         /// `null` when the video has no audio track.
         audio: Option<Encoder>,
     },
@@ -451,7 +453,7 @@ fn output_event(plan: OutputPlan) -> Event {
     Event::Output {
         muxer: plan.muxer.to_string(),
         muxer_name: plan.muxer_name,
-        video: plan.video.into(),
+        video: plan.video.map(Encoder::from),
         audio: plan.audio.map(Encoder::from),
     }
 }
@@ -597,7 +599,7 @@ fn output(file: ExportedFile, frame_rate: Option<Rational>) -> Output {
             start: seconds(first_frame, rate),
             duration: seconds(frames, rate),
             muxer: muxer.to_string(),
-            video: video.into(),
+            video: video.map(Encoded::from),
             audio: audio.map(Encoded::from),
             loudness: loudness.map(Loudness::from),
             alpha,
@@ -750,6 +752,14 @@ fn classify_for(
             Some(unsupported_output_hint(path, extensions, target)),
         ),
         ExportError::IncompatibleComponents { .. } => ("incompatible_components", None),
+        ExportError::AudioRequired { .. } => (
+            "audio_required",
+            fixed(if cli {
+                "leave out --audio-encoder none, or write a video file such as .mp4"
+            } else {
+                "leave out audioEncoder \"none\", or write a video file such as .mp4"
+            }),
+        ),
         // A component no installed plugin offers: its plugin is missing, has
         // no such component, or is installed but not allowed, which is
         // skipped and so reads as not installed.
@@ -1161,10 +1171,10 @@ mod tests {
             first_frame: 0,
             frames: 30,
             muxer: reference("celesta-test-codec/file"),
-            video: TrackInfo {
+            video: Some(TrackInfo {
                 component: reference("celesta-test-codec/video"),
                 codec: "ctst".to_owned(),
-            },
+            }),
             audio: None,
             alpha: false,
             files: vec![PathBuf::from(path)],
@@ -2002,11 +2012,11 @@ mod tests {
         let plan = OutputPlan {
             muxer: reference("ffmpeg/mp4"),
             muxer_name: "MP4".to_owned(),
-            video: EncoderPlan {
+            video: Some(EncoderPlan {
                 component: reference("ffmpeg/libx264"),
                 name: "H.264 (x264)".to_owned(),
                 settings: vec!["Slow".to_owned(), "CRF 20".to_owned()],
-            },
+            }),
             audio: None,
         };
         assert_eq!(

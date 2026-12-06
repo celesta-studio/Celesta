@@ -64,7 +64,10 @@ interface RenderOptions {
 }
 
 export interface VideoOptions extends SourceOptions, RunOptions, RenderOptions {
-  /** The `.mp4`, `.mov`, `.webm` or `.gif` file. Leave it out to write only `subtitles`. */
+  /**
+   * The `.mp4`, `.mov`, `.webm` or `.gif` file, or an audio-only `.m4a` (AAC)
+   * or `.wav` (PCM) of the mix. Leave it out to write only `subtitles`.
+   */
   output?: string;
   /** Export from this time. */
   from?: Timecode;
@@ -184,7 +187,8 @@ export type ExportOutput =
       duration: number;
       /** The muxer component that wrote it. */
       muxer: string;
-      video: { component: string; codec: string };
+      /** The video track, or `null` for an audio-only file (`.m4a`, `.wav`). */
+      video: { component: string; codec: string } | null;
       /** The audio track, or `null` for a silent video. */
       audio: { component: string; codec: string } | null;
       /** The mix's loudness, when the video has sound. */
@@ -332,7 +336,8 @@ export type ProgressEvent =
       event: 'output';
       muxer: string;
       muxerName: string;
-      video: { component: string; name: string; settings: string[] };
+      /** `null` when the muxer writes only audio. */
+      video: { component: string; name: string; settings: string[] } | null;
       audio: { component: string; name: string; settings: string[] } | null;
     }
   | { event: 'wrote'; output: ExportOutput };

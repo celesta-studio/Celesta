@@ -227,7 +227,8 @@ pub(crate) fn absolute(path: &Path) -> PathBuf {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ExportedTracks {
     pub muxer: ComponentRef,
-    pub video: TrackInfo,
+    /// `None` for an audio-only output.
+    pub video: Option<TrackInfo>,
     pub audio: Option<TrackInfo>,
     pub alpha: bool,
     /// The files the muxer wrote, as it named them (the staged output).
@@ -701,7 +702,7 @@ impl ExportSession {
         }
         let used = [
             Some(resolved.muxer.plugin),
-            Some(resolved.video.plugin),
+            resolved.video.as_ref().map(|video| video.plugin),
             resolved.audio.as_ref().map(|audio| audio.plugin),
         ];
         self.processes
@@ -731,13 +732,17 @@ impl ExportSession {
         frame_rate: Rational,
         frames: u64,
     ) -> Vec<String> {
-        match &self.resolved {
-            Some(resolved)
-                if resolved.video.reference.plugin == celesta_plugin_host::RESERVED_PLUGIN_ID
-                    && resolved.video.reference.component == celesta_media_image::GIF =>
+        match self
+            .resolved
+            .as_ref()
+            .and_then(|resolved| resolved.video.as_ref())
+        {
+            Some(video)
+                if video.reference.plugin == celesta_plugin_host::RESERVED_PLUGIN_ID
+                    && video.reference.component == celesta_media_image::GIF =>
             {
                 celesta_media_image::gif_warnings(
-                    &resolved.video.settings,
+                    &video.settings,
                     width,
                     height,
                     frame_rate,
@@ -746,6 +751,14 @@ impl ExportSession {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Whether the resolved output has a video track to encode: not when
+    /// its muxer writes only audio.
+    pub(crate) fn encodes_video(&self) -> bool {
+        self.resolved
+            .as_ref()
+            .is_some_and(|resolved| resolved.video.is_some())
     }
 
     /// Whether the resolved output has an audio track to encode.
@@ -821,9 +834,13 @@ impl ExportSession {
     /// The process of plugin `plugin`, started if it is not running: the
     /// video encoder's with a ring sized from the formats it described.
     fn plugin(&mut self, plugin: usize) -> Result<&mut Plugin, MediaError> {
-        let ring = match &self.resolved {
-            Some(resolved) if resolved.video.plugin == plugin => {
-                Self::ring_for(Some(&resolved.video.input_formats), self.frame)
+        let ring = match self
+            .resolved
+            .as_ref()
+            .and_then(|resolved| resolved.video.as_ref())
+        {
+            Some(video) if video.plugin == plugin => {
+                Self::ring_for(Some(&video.input_formats), self.frame)
             }
             _ => None,
         };
@@ -904,6 +921,22 @@ impl ExportSession {
         Ok(opened)
     }
 
+    /// Starts an output that writes only audio (its muxer takes no video)
+    /// into `staged`: the muxer opens once the mix is encoded, and there is
+    /// no video to wait for.
+    pub(crate) fn open_audio_output(&mut self, staged: &Path) -> Result<(), ExportError> {
+        if self.encodes_video() {
+            return Err(self.error(MUXER_STAGE, not_ready("a video to encode")));
+        }
+        let spill = staged
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        self.interleaver = Some(Interleaver::audio_only(spill));
+        self.staged = Some(staged.to_owned());
+        Ok(())
+    }
+
     fn try_open_video(
         &mut self,
         width: u32,
@@ -911,7 +944,11 @@ impl ExportSession {
         frame_rate: Rational,
         offered: &[PixelFormat],
     ) -> Result<VideoEncoderOpened, MediaError> {
-        let video = &self.resolved()?.video;
+        let video = self
+            .resolved()?
+            .video
+            .as_ref()
+            .ok_or_else(|| not_ready("no video encoder: the output writes only audio"))?;
         let (plugin, component, settings) = (
             video.plugin,
             video.reference.component.clone(),
@@ -1006,7 +1043,7 @@ impl ExportSession {
     /// The video encoder's plugin and session, and the next frame's
     /// composition frame and pts.
     fn next_frame(&self) -> Result<(usize, SessionId, u64, i64), MediaError> {
-        let plugin = self.resolved()?.video.plugin;
+        let plugin = self.video_plugin()?;
         let video = self
             .video
             .as_ref()
@@ -1158,7 +1195,7 @@ impl ExportSession {
             return Err(not_ready("its audio already"));
         }
         if self.interleaver.is_none() {
-            return Err(not_ready("no open video encoder"));
+            return Err(not_ready("no open output"));
         }
         let resolved = self.resolved()?;
         let audio = resolved
@@ -1200,7 +1237,16 @@ impl ExportSession {
     /// config now: before the first frame (a project's export) there are
     /// none, and after the last (a React entry's) the finish waits for them
     /// anyway.
+    /// An audio-only output cannot leave its audio out; its export encodes
+    /// a silent mix instead.
     pub(crate) fn no_audio(&mut self) -> Result<(), ExportError> {
+        if let Some(resolved) = &self.resolved
+            && resolved.video.is_none()
+        {
+            return Err(ExportError::AudioRequired {
+                muxer: resolved.muxer.reference.clone(),
+            });
+        }
         if matches!(self.audio, AudioTrack::Undecided) {
             let Some(interleaver) = self.interleaver.as_mut() else {
                 return Err(self.error(MUXER_STAGE, not_ready("no open video encoder")));
@@ -1208,22 +1254,34 @@ impl ExportSession {
             interleaver.finish_audio();
             self.audio = AudioTrack::None;
         }
-        if let Some(resolved) = &self.resolved {
-            self.drain(resolved.video.plugin)?;
+        if let Ok(plugin) = self.video_plugin() {
+            self.drain(plugin)?;
         }
         self.flush(false)
+    }
+
+    /// The video encoder's plugin, when the output has video.
+    fn video_plugin(&self) -> Result<usize, MediaError> {
+        self.resolved()?
+            .video
+            .as_ref()
+            .map(|video| video.plugin)
+            .ok_or_else(|| not_ready("no video encoder: the output writes only audio"))
     }
 
     /// Opens the muxer, once the video's config is known and the audio is
     /// decided (none, or its config known). The open waits for the answers
     /// the muxer's plugin owes, which a process that also encodes may.
     fn try_open_muxer(&mut self) -> Result<(), ExportError> {
-        let due = self.muxer.is_none()
-            && self
-                .video
+        let video_ready = if self.encodes_video() {
+            self.video
                 .as_ref()
                 .is_some_and(|video| video.config.is_some())
-            && !matches!(self.audio, AudioTrack::Undecided);
+        } else {
+            self.interleaver.is_some()
+        };
+        let due =
+            self.muxer.is_none() && video_ready && !matches!(self.audio, AudioTrack::Undecided);
         let Some(plugin) = self.resolved.as_ref().map(|resolved| resolved.muxer.plugin) else {
             return Ok(());
         };
@@ -1239,11 +1297,24 @@ impl ExportSession {
         if self.muxer.is_some() {
             return Ok(());
         }
-        let Some(video) = &self.video else {
-            return Ok(());
-        };
-        let Some(config) = &video.config else {
-            return Ok(());
+        let video = if self.encodes_video() {
+            let Some(video) = &self.video else {
+                return Ok(());
+            };
+            let Some(config) = &video.config else {
+                return Ok(());
+            };
+            Some(Track::Video {
+                config: config.clone(),
+                timescale: video.frame_rate.numerator,
+                width: video.width,
+                height: video.height,
+                frame_rate: video.frame_rate,
+                color: MediaColor::bt709_limited(),
+                alpha: video.alpha,
+            })
+        } else {
+            None
         };
         let audio = match &self.audio {
             AudioTrack::Undecided => return Ok(()),
@@ -1261,16 +1332,10 @@ impl ExportSession {
                 delay: *delay,
             }),
         };
-        let mut tracks = vec![Track::Video {
-            config: config.clone(),
-            timescale: video.frame_rate.numerator,
-            width: video.width,
-            height: video.height,
-            frame_rate: video.frame_rate,
-            color: MediaColor::bt709_limited(),
-            alpha: video.alpha,
-        }];
-        tracks.extend(audio);
+        let tracks: Vec<Track> = video.into_iter().chain(audio).collect();
+        if tracks.is_empty() {
+            return Err(not_ready("no track to write"));
+        }
         let muxer = &self.resolved()?.muxer;
         let (plugin, component, settings) = (
             muxer.plugin,
@@ -1371,7 +1436,7 @@ impl ExportSession {
     }
 
     fn finish_video(&mut self, session: SessionId) -> Result<Encoded, MediaError> {
-        let plugin = self.resolved()?.video.plugin;
+        let plugin = self.video_plugin()?;
         let registry = self.registry.clone();
         self.plugin(plugin)?
             .provider
@@ -1405,15 +1470,20 @@ impl ExportSession {
         if let Some(interleaver) = self.interleaver.as_mut() {
             interleaver.finish_video();
         }
-        let Some((codec, alpha)) = self
-            .video
-            .as_ref()
-            .and_then(|video| Some((video.config.as_ref()?.codec.clone(), video.alpha)))
-        else {
-            return Err(self.error(
-                VIDEO_STAGE,
-                MediaError::Codec("the encoder produced no configuration".to_owned()),
-            ));
+        let video = if self.encodes_video() {
+            let Some(video) = self
+                .video
+                .as_ref()
+                .and_then(|video| Some((video.config.as_ref()?.codec.clone(), video.alpha)))
+            else {
+                return Err(self.error(
+                    VIDEO_STAGE,
+                    MediaError::Codec("the encoder produced no configuration".to_owned()),
+                ));
+            };
+            Some(video)
+        } else {
+            None
         };
         if matches!(self.audio, AudioTrack::Undecided) {
             return Err(self.error(MUXER_STAGE, not_ready("no audio decided")));
@@ -1442,12 +1512,19 @@ impl ExportSession {
             }),
             _ => None,
         };
+        let (video, alpha) = match (video, &resolved.video) {
+            (Some((codec, alpha)), Some(encoder)) => (
+                Some(TrackInfo {
+                    component: encoder.reference.clone(),
+                    codec,
+                }),
+                alpha,
+            ),
+            _ => (None, false),
+        };
         Ok(ExportedTracks {
             muxer: resolved.muxer.reference.clone(),
-            video: TrackInfo {
-                component: resolved.video.reference.clone(),
-                codec,
-            },
+            video,
             audio,
             alpha,
             files,
@@ -1472,9 +1549,10 @@ impl ExportSession {
             process.in_flight() == 0
         });
         if let Some(session) = self.video.as_mut().and_then(|video| video.session.take())
+            && let Some(video) = &resolved.video
             && let Some(encoder) = self
                 .processes
-                .get_mut(&resolved.video.plugin)
+                .get_mut(&video.plugin)
                 .and_then(|process| process.provider.video_encoder())
         {
             encoder.abort_video(session);
@@ -1975,7 +2053,7 @@ mod tests {
         frames(&mut session, 5);
         session.encode_audio(&mix(48_000, 10_000), false).unwrap();
         let tracks = session.finish().unwrap();
-        assert_eq!(tracks.video.codec, "fake");
+        assert_eq!(tracks.video.as_ref().unwrap().codec, "fake");
         assert_eq!(tracks.audio.as_ref().unwrap().codec, "lpcm.f32le");
 
         let written: Vec<TrackPacket> = log_of(&log)
@@ -2025,6 +2103,94 @@ mod tests {
         let tracks = session.finish().unwrap();
         assert_eq!(tracks.audio, None);
         assert_eq!(tracks.files, [PathBuf::from("staged.fake")]);
+    }
+
+    /// A session through a plugin whose only muxer, `sound`, writes `.snd`
+    /// with `lpcm` audio and no video.
+    fn audio_only_session() -> (ExportSession, Arc<Mutex<Vec<Asked>>>) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let manifest = MediaManifest {
+            priority: 0,
+            decoders: Vec::new(),
+            video_encoders: Vec::new(),
+            audio_encoders: vec![audio_entry()],
+            muxers: vec![MediaMuxerEntry {
+                id: "sound".to_owned(),
+                name: "Sound".to_owned(),
+                extensions: vec!["snd".to_owned()],
+                video: Vec::new(),
+                audio: Some(vec!["lpcm".to_owned()]),
+                default_video: None,
+                default_audio: Some("lpcm".to_owned()),
+                trims_leading_audio: false,
+                sequence: false,
+            }],
+            presets: Vec::new(),
+        };
+        let described = vec![
+            available(ComponentKind::AudioEncoder, "pcm"),
+            available(ComponentKind::Muxer, "sound"),
+        ];
+        let plugin = fake_plugin(
+            "fake",
+            manifest,
+            described,
+            Answers::default(),
+            &log,
+            &Uses::default(),
+        );
+        let registry = Arc::new(MediaRegistry::new(vec![plugin]));
+        let mut session = ExportSession::start(registry, &ExportCancellation::default());
+        session
+            .resolve(
+                &OutputChoice::default(),
+                &PresetLookup::default(),
+                Path::new("out.snd"),
+                (2, 2),
+            )
+            .unwrap();
+        (session, log)
+    }
+
+    #[test]
+    fn an_audio_only_output_muxes_one_audio_track() {
+        let (mut session, log) = audio_only_session();
+        assert!(!session.encodes_video());
+        assert!(
+            session
+                .open_video(2, 2, RATE, &[PixelFormat::Rgba8], Path::new("x"))
+                .is_err()
+        );
+        session.open_audio_output(Path::new("staged.snd")).unwrap();
+        session.encode_audio(&mix(48_000, 1_000), false).unwrap();
+        let (tracks, _) = opened_muxer(&log).expect("the muxer opened");
+        assert!(matches!(tracks[..], [Track::Audio { .. }]), "{tracks:?}");
+        let tracks = session.finish().unwrap();
+        assert_eq!(tracks.video, None);
+        assert!(!tracks.alpha);
+        assert_eq!(tracks.audio.as_ref().unwrap().codec, "lpcm.f32le");
+        let written: Vec<usize> = log_of(&log)
+            .into_iter()
+            .filter_map(|asked| match asked {
+                Asked::WritePackets(packets) => Some(packets),
+                _ => None,
+            })
+            .flatten()
+            .map(|packet| packet.track)
+            .collect();
+        assert!(!written.is_empty());
+        assert!(written.iter().all(|&track| track == 0), "{written:?}");
+        assert_eq!(log_of(&log).last(), Some(&Asked::FinishMuxer));
+    }
+
+    #[test]
+    fn an_audio_only_output_needs_its_audio() {
+        let (mut session, _) = audio_only_session();
+        session.open_audio_output(Path::new("staged.snd")).unwrap();
+        assert!(matches!(
+            session.no_audio(),
+            Err(ExportError::AudioRequired { .. })
+        ));
     }
 
     #[test]
@@ -3461,7 +3627,10 @@ mod tests {
         let (plan, warnings) = session
             .resolve(&choice, &presets, Path::new("out.ctst"), (2, 2))
             .unwrap();
-        assert_eq!(plan.video.component.to_string(), "celesta-test-codec/video");
+        assert_eq!(
+            plan.video.unwrap().component.to_string(),
+            "celesta-test-codec/video"
+        );
         assert_eq!(
             warnings,
             ["preset `stale`: celesta-test-codec/video has no setting `speed`; it is left out"]
@@ -3581,7 +3750,7 @@ mod tests {
             .unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(plan.muxer.to_string(), "builtin/gifFile");
-        assert_eq!(plan.video.component.to_string(), "builtin/gif");
+        assert_eq!(plan.video.unwrap().component.to_string(), "builtin/gif");
         assert!(plan.audio.is_none());
         assert!(!session.encodes_audio());
         let thirty = Rational::new(30, 1);

@@ -46,12 +46,12 @@ pub struct ResolvedMuxer {
     pub schema: Vec<SettingField>,
 }
 
-/// The components an export writes with; `audio` is `None` when the
-/// export has no audio track.
+/// The components an export writes with; `video` is `None` for a muxer
+/// that writes only audio, and `audio` when the export has no audio track.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedOutput {
     pub muxer: ResolvedMuxer,
-    pub video: ResolvedEncoder,
+    pub video: Option<ResolvedEncoder>,
     pub audio: Option<ResolvedEncoder>,
     /// What the export is told before it starts: a preset's stale values
     /// and components, left out or replaced by defaults, and choices that
@@ -73,7 +73,8 @@ pub struct EncoderPlan {
 pub struct OutputPlan {
     pub muxer: ComponentRef,
     pub muxer_name: String,
-    pub video: EncoderPlan,
+    /// `None` for an audio-only output.
+    pub video: Option<EncoderPlan>,
     pub audio: Option<EncoderPlan>,
 }
 
@@ -82,7 +83,7 @@ impl ResolvedOutput {
         OutputPlan {
             muxer: self.muxer.reference.clone(),
             muxer_name: self.muxer.name.clone(),
-            video: encoder_plan(&self.video),
+            video: self.video.as_ref().map(encoder_plan),
             audio: self.audio.as_ref().map(encoder_plan),
         }
     }
@@ -147,9 +148,13 @@ pub fn encoding_label(plan: &EncoderPlan) -> String {
 ///    muxer takes, or else the base's, or else the first available one
 ///    writing the muxer's default video codec, from the muxer's plugin,
 ///    then bundled, then user plugins;
+///    A muxer that writes only audio has no video encoder: naming one or
+///    giving it options is refused, and a base's are left out;
 /// 4. the audio encoder likewise, against the default audio codec, or none
 ///    for [`AudioChoice::None`], a base leaving the audio out, or a muxer
-///    that takes no audio;
+///    that takes no audio. An audio-only muxer always has one:
+///    [`AudioChoice::None`] is [`ExportError::AudioRequired`], and a base
+///    leaving the audio out keeps it;
 /// 5. each chosen component must be described as available;
 /// 6. options are read by each field's type and validated against the
 ///    schema the description brought, over the base's options for its own
@@ -208,7 +213,10 @@ pub fn resolve_output(
     if by_default {
         let used = [
             Some((resolved.muxer.plugin, &resolved.muxer.reference)),
-            Some((resolved.video.plugin, &resolved.video.reference)),
+            resolved
+                .video
+                .as_ref()
+                .map(|video| (video.plugin, &video.reference)),
             resolved
                 .audio
                 .as_ref()
@@ -292,53 +300,106 @@ pub fn resolve_preset_output(
     }
 
     let base_video = base.and_then(|base| base.video.as_ref());
-    let video = match (
-        &choice.video.component,
-        base_video.and_then(|video| video.component.as_deref()),
-    ) {
-        (Some(reference), _) => {
+    // An audio-only muxer takes no video: a named encoder or options are
+    // refused, and a preset's are left out with a warning.
+    let audio_only = entry.video.is_empty();
+    let video = if audio_only {
+        if let Some(reference) = &choice.video.component {
             let video = named(
                 registry,
                 &components,
                 reference,
                 ComponentKind::VideoEncoder,
             )?;
-            check_writes(video, muxer, &entry.video)?;
-            Some(video)
+            return Err(ExportError::IncompatibleComponents {
+                component: video.reference.clone(),
+                muxer: muxer.reference.clone(),
+                reason: format!("{} writes only audio", muxer.reference),
+            });
         }
-        (None, Some(text)) => fallback(
-            &mut warnings,
-            name,
-            ComponentKind::VideoEncoder,
-            text,
-            preset_component(
-                registry,
-                &components,
+        if let Some(key) = choice.video.options.keys().next() {
+            return Err(ExportError::InvalidOption {
+                component: muxer.reference.clone(),
+                key: key.clone(),
+                message: format!(
+                    "needs a video encoder, and {} writes only audio",
+                    muxer.reference
+                ),
+            });
+        }
+        if base_video.is_some_and(|video| video.component.is_some() || !video.options.is_empty()) {
+            warnings.push(ResolveWarning::NoVideo {
+                base: name.to_owned(),
+                muxer: muxer.reference.clone(),
+            });
+        }
+        None
+    } else {
+        let video = match (
+            &choice.video.component,
+            base_video.and_then(|video| video.component.as_deref()),
+        ) {
+            (Some(reference), _) => {
+                let video = named(
+                    registry,
+                    &components,
+                    reference,
+                    ComponentKind::VideoEncoder,
+                )?;
+                check_writes(video, muxer, &entry.video)?;
+                Some(video)
+            }
+            (None, Some(text)) => fallback(
+                &mut warnings,
+                name,
+                ComponentKind::VideoEncoder,
                 text,
-                ComponentKind::VideoEncoder,
-                Some((muxer, &entry.video)),
-                &mut descriptions,
+                preset_component(
+                    registry,
+                    &components,
+                    text,
+                    ComponentKind::VideoEncoder,
+                    Some((muxer, &entry.video)),
+                    &mut descriptions,
+                ),
             ),
-        ),
-        (None, None) => None,
-    };
-    let video = match video {
-        Some(video) => video,
-        None => {
-            let codec = entry.default_video.as_ref().or(entry.video.first());
-            default_encoder(
-                registry,
-                &components,
-                ComponentKind::VideoEncoder,
-                muxer,
-                codec,
-                &mut descriptions,
-            )?
-        }
+            (None, None) => None,
+        };
+        Some(match video {
+            Some(video) => video,
+            None => {
+                let codec = entry.default_video.as_ref().or(entry.video.first());
+                default_encoder(
+                    registry,
+                    &components,
+                    ComponentKind::VideoEncoder,
+                    muxer,
+                    codec,
+                    &mut descriptions,
+                )?
+            }
+        })
     };
 
     let accepted_audio = entry.audio.as_ref().filter(|audio| !audio.is_empty());
     let base_audio = base.and_then(|base| base.audio.as_ref());
+    // An audio-only muxer needs its audio: leaving it out is refused, and a
+    // preset that leaves it out keeps it, with the default encoder.
+    if audio_only {
+        if matches!(choice.audio, AudioChoice::None) {
+            return Err(ExportError::AudioRequired {
+                muxer: muxer.reference.clone(),
+            });
+        }
+        if matches!(base_audio, Some(PresetAudio::None(_))) {
+            warnings.push(ResolveWarning::AudioKept {
+                base: name.to_owned(),
+                muxer: muxer.reference.clone(),
+            });
+        }
+    }
+    let base_audio =
+        base_audio.filter(|audio| !(audio_only && matches!(audio, PresetAudio::None(_))));
     let audio = match &choice.audio {
         AudioChoice::None => None,
         AudioChoice::Encode(encoder)
@@ -437,7 +498,10 @@ pub fn resolve_preset_output(
     };
 
     let muxer_description = descriptions.available(muxer)?;
-    let video_description = descriptions.available(video)?;
+    let video = match video {
+        Some(video) => Some((video, descriptions.available(video)?)),
+        None => None,
+    };
     let audio = match audio {
         Some((audio, encoder)) => Some((audio, encoder, descriptions.available(audio)?)),
         None => None,
@@ -457,15 +521,13 @@ pub fn resolve_preset_output(
         )?,
         schema: muxer_description.settings,
     };
-    let video_base = preset_options(base_video, &choice.video, video)
-        .map(|(base, portable)| (name, base, portable));
-    let video = resolved_encoder(
-        video,
-        video_description,
-        &choice.video,
-        video_base,
-        &mut warnings,
-    )?;
+    let video = video
+        .map(|(video, description)| {
+            let base = preset_options(base_video, &choice.video, video)
+                .map(|(base, portable)| (name, base, portable));
+            resolved_encoder(video, description, &choice.video, base, &mut warnings)
+        })
+        .transpose()?;
     let base_audio = match base_audio {
         Some(PresetAudio::Encode(audio)) => Some(audio),
         _ => None,
@@ -657,7 +719,8 @@ fn named<'a>(
 /// Whether a video export may write with `muxer`: not a sequence muxer,
 /// and of the built-in plugin's only `builtin/gifFile` (deviation 50 of the
 /// media components spec): the others write still images. For a component
-/// that is not a muxer this is `true`: only muxers are ever refused.
+/// that is not a muxer this is `true`: only muxers are ever refused. An
+/// audio-only muxer serves one too: the export then writes only its mix.
 pub fn serves_video(muxer: &MediaComponentInfo) -> bool {
     match &muxer.entry {
         ComponentEntry::Muxer(entry) => muxer_serves_video(&muxer.reference.plugin, entry),
@@ -983,6 +1046,21 @@ mod tests {
         }
     }
 
+    /// An audio-only muxer: AAC in `.m4a`, no video.
+    fn m4a() -> MediaMuxerEntry {
+        MediaMuxerEntry {
+            id: "m4a".into(),
+            name: "M4A".into(),
+            extensions: vec!["m4a".into()],
+            video: Vec::new(),
+            audio: Some(vec!["mp4a".into()]),
+            default_video: None,
+            default_audio: Some("mp4a".into()),
+            trims_leading_audio: true,
+            sequence: false,
+        }
+    }
+
     fn ivf() -> MediaMuxerEntry {
         MediaMuxerEntry {
             id: "ivf".into(),
@@ -1024,7 +1102,7 @@ mod tests {
                     video_encoder("vp9", "VP9", "vp09"),
                 ],
                 audio_encoders: vec![audio_encoder("aac", "AAC", "mp4a")],
-                muxers: vec![mp4(), ivf()],
+                muxers: vec![mp4(), ivf(), m4a()],
                 presets: Vec::new(),
             },
         )
@@ -1240,7 +1318,7 @@ mod tests {
             let error = resolve(&registry, &OutputChoice::default(), output).unwrap_err();
             assert!(
                 matches!(&error, ExportError::UnsupportedOutput { extensions, .. }
-                    if extensions == &["gif", "ivf", "mp4"]),
+                    if extensions == &["gif", "ivf", "m4a", "mp4"]),
                 "{output}: {error:?}"
             );
         }
@@ -1271,7 +1349,7 @@ mod tests {
             let registry = crate::media::with_builtin(plugins);
             let resolved = resolve(&registry, &OutputChoice::default(), "loop.GIF").unwrap();
             assert_eq!(resolved.muxer.reference, reference("builtin/gifFile"));
-            assert_eq!(resolved.video.reference, reference("builtin/gif"));
+            assert_eq!(resolved.video.unwrap().reference, reference("builtin/gif"));
             assert_eq!(resolved.audio, None);
         }
     }
@@ -1283,10 +1361,13 @@ mod tests {
         assert_eq!(resolved.muxer.reference, reference("b/mp4"));
         assert_eq!(resolved.muxer.plugin, 1);
         assert_eq!(resolved.muxer.entry, mp4());
-        assert_eq!(resolved.video.reference, reference("b/x264"));
-        assert_eq!(resolved.video.name, "H.264 (x264)");
-        assert_eq!(resolved.video.codecs, ["avc1"]);
-        assert_eq!(resolved.video.schema, x264_settings());
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("b/x264")
+        );
+        assert_eq!(resolved.video.as_ref().unwrap().name, "H.264 (x264)");
+        assert_eq!(resolved.video.as_ref().unwrap().codecs, ["avc1"]);
+        assert_eq!(resolved.video.as_ref().unwrap().schema, x264_settings());
         assert_eq!(
             resolved.audio.map(|audio| audio.reference),
             Some(reference("b/aac"))
@@ -1295,7 +1376,7 @@ mod tests {
         let error = resolve(&registry, &OutputChoice::default(), "film.mkv").unwrap_err();
         assert!(
             matches!(&error, ExportError::UnsupportedOutput { path, extensions }
-                if path == Path::new("film.mkv") && extensions == &["ivf", "mp4"]),
+                if path == Path::new("film.mkv") && extensions == &["ivf", "m4a", "mp4"]),
             "{error:?}"
         );
         assert_eq!(error.to_string(), "no muxer writes .mkv files");
@@ -1349,7 +1430,10 @@ mod tests {
         ]);
         let resolved = resolve(&registry, &OutputChoice::default(), "film.mp4").unwrap();
         assert_eq!(resolved.muxer.reference, reference("second/mp4"));
-        assert_eq!(resolved.video.reference, reference("second/enc"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("second/enc")
+        );
 
         let choice = OutputChoice {
             muxer: Some(reference("first/mp4")),
@@ -1357,7 +1441,10 @@ mod tests {
         };
         let resolved = resolve(&registry, &choice, "film.mp4").unwrap();
         assert_eq!(resolved.muxer.reference, reference("first/mp4"));
-        assert_eq!(resolved.video.reference, reference("first/enc"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("first/enc")
+        );
 
         // Without priorities, search order decides.
         let registry = registry_of_writers(&["first", "second"]);
@@ -1389,7 +1476,10 @@ mod tests {
         ]);
         let resolved = resolve(&registry, &OutputChoice::default(), "pic.png").unwrap();
         assert_eq!(resolved.muxer.reference, reference("u/img"));
-        assert_eq!(resolved.video.reference, reference("builtin/enc"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("builtin/enc")
+        );
     }
 
     #[test]
@@ -1402,7 +1492,10 @@ mod tests {
         let resolved = resolve(&registry, &choice, "film.mp4").unwrap();
         assert_eq!(resolved.muxer.reference, reference("u/mp4"));
         assert_eq!(resolved.muxer.plugin, 0);
-        assert_eq!(resolved.video.reference, reference("u/h264"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("u/h264")
+        );
         // `u` has no audio encoder, so a bundled one is next.
         assert_eq!(
             resolved.audio.map(|audio| audio.reference),
@@ -1420,7 +1513,10 @@ mod tests {
         let resolved = resolve(&registry, &choice, "film.mp4").unwrap();
         assert_eq!(resolved.muxer.reference, reference("p/mp4"));
         assert_eq!(resolved.muxer.plugin, 2);
-        assert_eq!(resolved.video.reference, reference("p/h264"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("p/h264")
+        );
         assert_eq!(
             resolved.audio.map(|audio| audio.reference),
             Some(reference("p/aac"))
@@ -1451,7 +1547,10 @@ mod tests {
         };
         let resolved = resolve(&only_project, &choice, "film.mp4").unwrap();
         assert_eq!(resolved.muxer.reference, reference("p/mp4"));
-        assert_eq!(resolved.video.reference, reference("p/h264"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("p/h264")
+        );
         assert_eq!(
             resolved.audio.map(|audio| audio.reference),
             Some(reference("p/aac"))
@@ -1462,7 +1561,10 @@ mod tests {
         let resolved = resolve(&registry, &OutputChoice::default(), "film.mp4").unwrap();
         assert_eq!(resolved.muxer.reference, reference("b/mp4"));
         let resolved = resolve(&registry, &with_video("p/h264"), "film.mp4").unwrap();
-        assert_eq!(resolved.video.reference, reference("p/h264"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("p/h264")
+        );
     }
 
     #[test]
@@ -1544,7 +1646,10 @@ mod tests {
 
         let resolved = resolve(&registry, &OutputChoice::default(), "film.ivf").unwrap();
         assert_eq!(resolved.muxer.reference, reference("b/ivf"));
-        assert_eq!(resolved.video.reference, reference("b/vp9"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("b/vp9")
+        );
         assert_eq!(resolved.audio, None);
 
         let choice = OutputChoice {
@@ -1570,6 +1675,88 @@ mod tests {
             matches!(&error, ExportError::IncompatibleComponents { component, muxer, .. }
                 if *component == reference("b/aac") && *muxer == reference("b/ivf")),
             "{error:?}"
+        );
+    }
+
+    #[test]
+    fn an_audio_only_muxer_has_no_video_encoder() {
+        let registry = all();
+        let resolved = resolve(&registry, &OutputChoice::default(), "voice.m4a").unwrap();
+        assert_eq!(resolved.muxer.reference, reference("b/m4a"));
+        assert_eq!(resolved.video, None);
+        assert_eq!(
+            resolved.audio.as_ref().unwrap().reference,
+            reference("b/aac")
+        );
+        let plan = resolved.plan();
+        assert_eq!(plan.video, None);
+        assert_eq!(plan.audio.unwrap().component, reference("b/aac"));
+
+        // A named video encoder or video options have nothing to write.
+        let error = resolve(&registry, &with_video("b/x264"), "voice.m4a").unwrap_err();
+        assert!(
+            matches!(&error, ExportError::IncompatibleComponents { component, muxer, reason }
+                if *component == reference("b/x264") && *muxer == reference("b/m4a")
+                    && reason == "b/m4a writes only audio"),
+            "{error:?}"
+        );
+        let error = resolve(
+            &registry,
+            &with_video_options(&[("crf", text("20"))]),
+            "voice.m4a",
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "b/m4a: crf needs a video encoder, and b/m4a writes only audio"
+        );
+
+        // Leaving the audio out would leave nothing.
+        let choice = OutputChoice {
+            audio: AudioChoice::None,
+            ..OutputChoice::default()
+        };
+        let error = resolve(&registry, &choice, "voice.m4a").unwrap_err();
+        assert!(
+            matches!(&error, ExportError::AudioRequired { muxer } if *muxer == reference("b/m4a")),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "b/m4a writes only audio, so the audio cannot be left out"
+        );
+
+        // A named audio-only muxer to another extension still writes audio.
+        let choice = OutputChoice {
+            muxer: Some(reference("b/m4a")),
+            ..OutputChoice::default()
+        };
+        let resolved = resolve(&registry, &choice, "voice.aac").unwrap();
+        assert_eq!(resolved.video, None);
+        assert!(resolved.audio.is_some());
+    }
+
+    #[test]
+    fn a_presets_video_and_no_audio_give_way_to_an_audio_only_muxer() {
+        let registry = all();
+        let (_dir, presets) = user_presets(json!([web()]));
+        let choice = OutputChoice {
+            preset: Some("web".into()),
+            muxer: Some(reference("b/m4a")),
+            ..OutputChoice::default()
+        };
+        let resolved = resolve_with(&registry, &choice, "voice.m4a", &presets).unwrap();
+        assert_eq!(resolved.video, None);
+        assert_eq!(
+            resolved.audio.as_ref().unwrap().reference,
+            reference("b/aac")
+        );
+        assert_eq!(
+            texts(&resolved.warnings),
+            [
+                "preset `web`: its video settings are left out (b/m4a writes only audio)",
+                "preset `web` leaves the audio out, but b/m4a writes only audio; the audio is kept",
+            ]
         );
     }
 
@@ -1603,7 +1790,10 @@ mod tests {
             &mut describer(&registry, &[("b/x264", reason)]),
         )
         .unwrap();
-        assert_eq!(resolved.video.reference, reference("u/h264"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("u/h264")
+        );
 
         // The muxer is checked too.
         let error = resolve_output(
@@ -1649,13 +1839,23 @@ mod tests {
             "film.mp4",
         )
         .unwrap();
-        assert_eq!(resolved.video.settings["crf"], SettingValue::Number(20.0));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().settings["crf"],
+            SettingValue::Number(20.0)
+        );
         // Defaults fill the rest; the hidden bitrate is left out.
         assert_eq!(
-            resolved.video.settings["preset"],
+            resolved.video.as_ref().unwrap().settings["preset"],
             SettingValue::String("medium".into())
         );
-        assert!(!resolved.video.settings.contains_key("bitrate"));
+        assert!(
+            !resolved
+                .video
+                .as_ref()
+                .unwrap()
+                .settings
+                .contains_key("bitrate")
+        );
 
         let invalid = |options: &[(&str, SettingInput)]| match resolve(
             &registry,
@@ -1731,9 +1931,10 @@ mod tests {
         let plan = resolved.plan();
         assert_eq!(plan.muxer, reference("b/mp4"));
         assert_eq!(plan.muxer_name, "MP4");
-        assert_eq!(plan.video.component, reference("b/x264"));
-        assert_eq!(plan.video.settings, ["Slow", "CRF 20"]);
-        assert_eq!(encoding_label(&plan.video), "H.264 (x264) · Slow · CRF 20");
+        let video = plan.video.as_ref().unwrap();
+        assert_eq!(video.component, reference("b/x264"));
+        assert_eq!(video.settings, ["Slow", "CRF 20"]);
+        assert_eq!(encoding_label(video), "H.264 (x264) · Slow · CRF 20");
         let audio = plan.audio.unwrap();
         assert_eq!(audio.component, reference("b/aac"));
         assert_eq!(encoding_label(&audio), "AAC");
@@ -1754,7 +1955,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            resolved.plan().video.settings,
+            resolved.plan().video.unwrap().settings,
             [
                 "Average bitrate",
                 "Bitrate 4000000 bit/s",
@@ -1825,9 +2026,15 @@ mod tests {
         let (_dir, presets) = user_presets(json!([web()]));
         let resolved = resolve_with(&registry, &named_preset("web"), "film.mov", &presets).unwrap();
         assert_eq!(resolved.muxer.reference, reference("b/mp4"));
-        assert_eq!(resolved.video.reference, reference("b/x264"));
-        assert_eq!(resolved.video.settings["crf"], num(20.0));
-        assert_eq!(resolved.video.settings["preset"], string("slow"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("b/x264")
+        );
+        assert_eq!(resolved.video.as_ref().unwrap().settings["crf"], num(20.0));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().settings["preset"],
+            string("slow")
+        );
         assert_eq!(resolved.audio, None);
     }
 
@@ -1838,16 +2045,22 @@ mod tests {
         let mut choice = with_video_options(&[("crf", text("22"))]);
         choice.preset = Some("web".into());
         let resolved = resolve_with(&registry, &choice, "film.mp4", &presets).unwrap();
-        assert_eq!(resolved.video.settings["crf"], num(22.0));
-        assert_eq!(resolved.video.settings["preset"], string("slow"));
+        assert_eq!(resolved.video.as_ref().unwrap().settings["crf"], num(22.0));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().settings["preset"],
+            string("slow")
+        );
         assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
 
         // Another encoder drops the preset's options without a warning.
         let mut choice = with_video("u/h264");
         choice.preset = Some("web".into());
         let resolved = resolve_with(&registry, &choice, "film.mp4", &presets).unwrap();
-        assert_eq!(resolved.video.reference, reference("u/h264"));
-        assert!(resolved.video.settings.is_empty());
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("u/h264")
+        );
+        assert!(resolved.video.as_ref().unwrap().settings.is_empty());
         assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
 
         // An explicit audio encoder replaces the preset's "none".
@@ -1866,14 +2079,17 @@ mod tests {
         let (_dir, presets) =
             user_presets(json!([{ "name": "crf", "video": { "options": { "crf": 20 } } }]));
         let resolved = resolve_with(&registry, &named_preset("crf"), "film.mp4", &presets).unwrap();
-        assert_eq!(resolved.video.reference, reference("b/x264"));
-        assert_eq!(resolved.video.settings["crf"], num(20.0));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("b/x264")
+        );
+        assert_eq!(resolved.video.as_ref().unwrap().settings["crf"], num(20.0));
 
         // Not to an encoder the choice names.
         let mut choice = with_video("u/h264");
         choice.preset = Some("crf".into());
         let resolved = resolve_with(&registry, &choice, "film.mp4", &presets).unwrap();
-        assert!(resolved.video.settings.is_empty());
+        assert!(resolved.video.as_ref().unwrap().settings.is_empty());
         assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
     }
 
@@ -1883,7 +2099,7 @@ mod tests {
         let (_dir, presets) = user_presets(json!([{ "name": "old",
             "video": { "component": "b/x264", "options": { "crf": 99, "speed": 1 } } }]));
         let resolved = resolve_with(&registry, &named_preset("old"), "film.mp4", &presets).unwrap();
-        assert_eq!(resolved.video.settings["crf"], num(18.0));
+        assert_eq!(resolved.video.as_ref().unwrap().settings["crf"], num(18.0));
         assert!(
             matches!(&resolved.warnings[0], ResolveWarning::StaleValue { label, .. } if label == "CRF"),
             "{:?}",
@@ -1922,9 +2138,12 @@ mod tests {
         let (_dir, presets) = user_presets(json!([stale("b/gone")]));
         let resolved =
             resolve_with(&registry, &named_preset("stale"), "film.mp4", &presets).unwrap();
-        assert_eq!(resolved.video.reference, reference("b/x264"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("b/x264")
+        );
         // The preset's options went with its encoder.
-        assert_eq!(resolved.video.settings["crf"], num(18.0));
+        assert_eq!(resolved.video.as_ref().unwrap().settings["crf"], num(18.0));
         assert_eq!(
             texts(&resolved.warnings),
             ["preset `stale`: b/gone is unavailable (not installed); using the default instead"]
@@ -1933,7 +2152,10 @@ mod tests {
         let (_dir, presets) = user_presets(json!([stale("nonsense")]));
         let resolved =
             resolve_with(&registry, &named_preset("stale"), "film.mp4", &presets).unwrap();
-        assert_eq!(resolved.video.reference, reference("b/x264"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("b/x264")
+        );
         assert_eq!(
             texts(&resolved.warnings),
             [
@@ -1944,7 +2166,10 @@ mod tests {
         let (_dir, presets) = user_presets(json!([stale("b/vp9")]));
         let resolved =
             resolve_with(&registry, &named_preset("stale"), "film.mp4", &presets).unwrap();
-        assert_eq!(resolved.video.reference, reference("b/x264"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("b/x264")
+        );
         assert_eq!(
             texts(&resolved.warnings),
             [
@@ -1962,8 +2187,11 @@ mod tests {
             &mut describer(&registry, &[("b/x264", reason)]),
         )
         .unwrap();
-        assert_eq!(resolved.video.reference, reference("u/h264"));
-        assert!(resolved.video.settings.is_empty());
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("u/h264")
+        );
+        assert!(resolved.video.as_ref().unwrap().settings.is_empty());
         assert_eq!(
             texts(&resolved.warnings),
             [format!(
@@ -2036,8 +2264,11 @@ mod tests {
         let (_dir, presets) = lookup(Some(presets_file(json!([web()]), Some("web"))), None);
         let resolved =
             resolve_with(&registry, &OutputChoice::default(), "film.mp4", &presets).unwrap();
-        assert_eq!(resolved.video.settings["crf"], num(20.0));
-        assert_eq!(resolved.video.settings["preset"], string("slow"));
+        assert_eq!(resolved.video.as_ref().unwrap().settings["crf"], num(20.0));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().settings["preset"],
+            string("slow")
+        );
         assert_eq!(resolved.audio, None);
         assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
 
@@ -2048,8 +2279,11 @@ mod tests {
             &presets,
         )
         .unwrap();
-        assert_eq!(resolved.video.settings["crf"], num(22.0));
-        assert_eq!(resolved.video.settings["preset"], string("slow"));
+        assert_eq!(resolved.video.as_ref().unwrap().settings["crf"], num(22.0));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().settings["preset"],
+            string("slow")
+        );
         assert_eq!(resolved.audio, None);
 
         // `--audio-encoder none` names a component: no default preset.
@@ -2058,8 +2292,11 @@ mod tests {
             ..OutputChoice::default()
         };
         let resolved = resolve_with(&registry, &choice, "film.mp4", &presets).unwrap();
-        assert_eq!(resolved.video.settings["crf"], num(18.0));
-        assert_eq!(resolved.video.settings["preset"], string("medium"));
+        assert_eq!(resolved.video.as_ref().unwrap().settings["crf"], num(18.0));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().settings["preset"],
+            string("medium")
+        );
         for choice in [
             with_video("b/x264"),
             with_audio("b/aac"),
@@ -2069,7 +2306,11 @@ mod tests {
             },
         ] {
             let resolved = resolve_with(&registry, &choice, "film.mp4", &presets).unwrap();
-            assert_eq!(resolved.video.settings["crf"], num(18.0), "{choice:?}");
+            assert_eq!(
+                resolved.video.as_ref().unwrap().settings["crf"],
+                num(18.0),
+                "{choice:?}"
+            );
         }
     }
 
@@ -2082,7 +2323,7 @@ mod tests {
         let components = |resolved: &ResolvedOutput| {
             (
                 resolved.muxer.reference.clone(),
-                resolved.video.reference.clone(),
+                resolved.video.as_ref().unwrap().reference.clone(),
                 resolved.audio.as_ref().map(|audio| audio.reference.clone()),
             )
         };
@@ -2165,7 +2406,11 @@ mod tests {
         );
         for choice in [named_preset("web"), OutputChoice::default()] {
             let resolved = resolve_with(&registry, &choice, "film.mp4", &presets).unwrap();
-            assert_eq!(resolved.video.settings["crf"], num(20.0), "{choice:?}");
+            assert_eq!(
+                resolved.video.as_ref().unwrap().settings["crf"],
+                num(20.0),
+                "{choice:?}"
+            );
             assert_eq!(texts(&resolved.warnings), [expected.as_str()], "{choice:?}");
         }
 
@@ -2185,9 +2430,15 @@ mod tests {
         let mut choice = with_video("b/x264");
         choice.preset = Some("web".into());
         let resolved = resolve_with(&registry, &choice, "film.mp4", &presets).unwrap();
-        assert_eq!(resolved.video.reference, reference("b/x264"));
-        assert_eq!(resolved.video.settings["crf"], num(20.0));
-        assert_eq!(resolved.video.settings["preset"], string("slow"));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().reference,
+            reference("b/x264")
+        );
+        assert_eq!(resolved.video.as_ref().unwrap().settings["crf"], num(20.0));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().settings["preset"],
+            string("slow")
+        );
         assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
     }
 
@@ -2200,8 +2451,11 @@ mod tests {
         );
         let resolved =
             resolve_with(&registry, &OutputChoice::default(), "film.mp4", &presets).unwrap();
-        assert_eq!(resolved.video.settings["crf"], num(20.0));
-        assert_eq!(resolved.video.settings["preset"], string("slow"));
+        assert_eq!(resolved.video.as_ref().unwrap().settings["crf"], num(20.0));
+        assert_eq!(
+            resolved.video.as_ref().unwrap().settings["preset"],
+            string("slow")
+        );
         assert_eq!(resolved.audio, None);
         assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
     }
@@ -2359,8 +2613,14 @@ mod tests {
                     resolved.warnings
                 );
                 assert_eq!(resolved.muxer.reference, reference("ffmpeg/mp4"));
-                assert_eq!(resolved.video.settings["rateControl"], string(bitrate_mode));
-                assert_eq!(resolved.video.settings["bitrate"], num(video_bps));
+                assert_eq!(
+                    resolved.video.as_ref().unwrap().settings["rateControl"],
+                    string(bitrate_mode)
+                );
+                assert_eq!(
+                    resolved.video.as_ref().unwrap().settings["bitrate"],
+                    num(video_bps)
+                );
                 let audio = resolved.audio.as_ref().unwrap();
                 assert_eq!(audio.reference, reference("ffmpeg/aac"));
                 assert_eq!(audio.settings["bitrate"], num(audio_bps));

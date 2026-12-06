@@ -95,14 +95,16 @@ pub struct CompositionInfo {
     reason = "one is reported per file written, and matching it is plainer unboxed"
 )]
 pub enum ExportedFile {
-    /// A video of `frames` frames starting at composition frame `first_frame`.
+    /// A video of `frames` frames starting at composition frame `first_frame`,
+    /// or an audio-only file of the same span (`video` is `None`).
     Video {
         path: PathBuf,
         first_frame: u64,
         frames: u64,
         /// The muxer that wrote it.
         muxer: ComponentRef,
-        video: TrackInfo,
+        /// The video track; `None` for an audio-only file.
+        video: Option<TrackInfo>,
         /// The audio track, when the file has one.
         audio: Option<TrackInfo>,
         /// Whether the encoded video keeps the composition's alpha, as its
