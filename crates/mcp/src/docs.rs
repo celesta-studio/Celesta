@@ -140,6 +140,11 @@ pub static TOPICS: &[Topic] = &[
     reference!("errors", "Error messages and warnings, and how to fix them"),
 ];
 
+/// Whether `name` is a topic that comes with Celesta.
+pub fn is_core_topic(name: &str) -> bool {
+    TOPICS.iter().any(|topic| topic.name == name)
+}
+
 /// The topic's Markdown, or the table of contents without one. `plugins`
 /// are the skills the project's lock brings.
 #[cfg(test)]
@@ -199,7 +204,7 @@ pub fn read_with(
 /// A skill's topic: its name, or `plugin:<name>` when a core topic has it.
 fn topic_name(skill: &PluginSkill) -> String {
     let name = &skill.info.name;
-    if TOPICS.iter().any(|topic| topic.name == name) {
+    if is_core_topic(name) {
         format!("plugin:{name}")
     } else {
         name.clone()

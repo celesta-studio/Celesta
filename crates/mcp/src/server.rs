@@ -9,7 +9,7 @@ use celesta_exporter::components::{
 use celesta_exporter::report::{self, HintStyle};
 use celesta_exporter::{ExportError, media_registry, project_plugins};
 use celesta_media::{MediaRegistry, RegisteredPlugin};
-use celesta_plugin_host::{InstalledPlugins, PluginKillSwitch};
+use celesta_plugin_host::{InstalledPlugins, PluginKillSwitch, PluginSkill};
 use celesta_react_bridge::{
     TemplateError, initialize_project, list_templates, project_templates_dir, runtime_paths,
 };
@@ -234,6 +234,20 @@ fn docs_project_root(project: Option<&Path>) -> PathBuf {
     }
 }
 
+/// The plugin skills `read_docs` needs for `topic`, and why they could not
+/// be read. A core topic needs none, so the project's lock is not read (nor
+/// its plugins' folders hashed); the index and any other topic read them. A
+/// lock problem never fails the tool: the core topics still read.
+fn docs_skills(topic: Option<&str>, project: Option<&Path>) -> (Vec<PluginSkill>, Option<String>) {
+    if topic.is_some_and(docs::is_core_topic) {
+        return (Vec::new(), None);
+    }
+    match celesta_plugin_host::read_project_skills(&docs_project_root(project)) {
+        Ok(skills) => (skills.wanted, None),
+        Err(error) => (Vec::new(), Some(error.to_string())),
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct InitProjectArgs {
     /// The folder to create the project in; created when missing.
@@ -248,12 +262,7 @@ impl CelestaServer {
         description = "Read Celesta's documentation as Markdown: how to write React compositions and .celesta.json projects, animation, text, media, dialogue, loops, export options, and error codes. Call without a topic to list the topics."
     )]
     fn read_docs(&self, Parameters(args): Parameters<ReadDocsArgs>) -> CallToolResult {
-        let root = docs_project_root(args.project.as_deref());
-        // A lock problem never fails the tool: the core topics still read.
-        let (skills, unreadable) = match celesta_plugin_host::read_project_skills(&root) {
-            Ok(skills) => (skills.wanted, None),
-            Err(error) => (Vec::new(), Some(error.to_string())),
-        };
+        let (skills, unreadable) = docs_skills(args.topic.as_deref(), args.project.as_deref());
         match docs::read_with(args.topic.as_deref(), &skills, unreadable.as_deref()) {
             Ok(markdown) => CallToolResult::success(vec![ContentBlock::text(markdown)]),
             Err(message) => usage_error(&message),
@@ -530,6 +539,21 @@ mod tests {
 
     fn registry(plugins: Vec<RegisteredPlugin>) -> Arc<MediaRegistry> {
         Arc::new(MediaRegistry::new(plugins))
+    }
+
+    #[test]
+    fn core_topics_do_not_read_the_lock() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("celesta.config.json"), "{}").unwrap();
+        std::fs::write(t.path().join("celesta.lock"), "not json").unwrap();
+        let project = Some(t.path());
+        assert_eq!(docs_skills(Some("overview"), project), (Vec::new(), None));
+        assert_eq!(docs_skills(Some("errors"), project), (Vec::new(), None));
+        for topic in [None, Some("celesta-voicevox"), Some("nope")] {
+            let (skills, unreadable) = docs_skills(topic, project);
+            assert!(skills.is_empty());
+            assert!(unreadable.is_some(), "{topic:?}");
+        }
     }
 
     #[test]
