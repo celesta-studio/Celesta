@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 
+import { isDocumentation } from '../changes.mts';
 import { cargoMetadata } from './cargo.mts';
 import type { CargoMetadata } from './cargo.mts';
 import { licenseFiles } from './licenses.mts';
@@ -28,6 +29,7 @@ export const SHARED_INPUTS: string[] = [
   'scripts/build-ffmpeg-linux.sh',
   'scripts/check-ffmpeg-features.ps1',
   'scripts/plugins',
+  'scripts/changes.mts',
   'scripts/report-skipped-tests.mts',
   // The build checks plugin.json's dependencies with its id and requirement rules.
   'crates/registry-format/schema/v1/index.schema.json',
@@ -490,7 +492,10 @@ function repositoryPattern(glob: unknown, where: string, pattern: unknown = glob
 /**
  * The plugins `changed` affects. `null` (no base revision to compare with)
  * affects every plugin. Each plugin's `because` is the first changed path
- * that a shared input or one of its own inputs covers.
+ * that a shared input or one of its own inputs covers. Documentation
+ * (changes.mts's isDocumentation) affects none: a README.md in a package a
+ * plugin is built from, or a Markdown license file it ships, such as
+ * packaging/FFMPEG-SOURCE.md, which repositoryPlugins checks exists.
  *
  * @param changed Repository-relative paths, in `git diff` order.
  */
@@ -504,7 +509,9 @@ export function affectedPlugins(
     const because =
       changed === null
         ? 'no base revision'
-        : changed.find((path) => [...shared, ...inputs].some((input) => covers(input, path)));
+        : changed.find(
+            (path) => !isDocumentation(path) && [...shared, ...inputs].some((input) => covers(input, path)),
+          );
     if (because !== undefined) affected.push({ id, directory, workspace, cargoPackage, jsPackage, because });
   }
   return affected.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
