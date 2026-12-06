@@ -1695,3 +1695,48 @@ fn a_named_update_stays_within_what_a_kept_plugin_needing_it_asks() {
     assert_eq!(lock.plugins["sharevox"].version, v("1.0.0"));
     assert_eq!(lock.plugins["voicevox"].version, v("1.5.0"));
 }
+
+#[test]
+fn a_version_within_the_constraints_is_tried_first() {
+    // Installed `x` 1.0.0 needs `a.lib` ^1; the newest `a.lib` the project
+    // allows breaks it, and trying every combination of the ids after it
+    // before an older `a.lib` would exhaust the step bound.
+    let ten = |id: &str| {
+        build(
+            id,
+            &[],
+            (0..10)
+                .map(|minor| version(&format!("1.{minor}.0"), "*", &all()))
+                .collect(),
+        )
+    };
+    let mut case = Case::new(
+        &[
+            ("a.lib", ">=1.1"),
+            ("b", "*"),
+            ("c", "*"),
+            ("d", "*"),
+            ("e", "*"),
+        ],
+        vec![
+            build(
+                "a.lib",
+                &[],
+                vec![
+                    version("1.0.0", "*", &all()),
+                    version("1.1.0", "*", &all()),
+                    version("2.0.0", "*", &all()),
+                ],
+            ),
+            ten("b"),
+            ten("c"),
+            ten("d"),
+            ten("e"),
+        ],
+    );
+    case.constraints
+        .insert("a.lib".into(), vec![(plugin("x", "1.0.0"), req("^1"))]);
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins["a.lib"].version, v("1.1.0"));
+    assert_eq!(lock.plugins["e"].version, v("1.9.0"));
+}

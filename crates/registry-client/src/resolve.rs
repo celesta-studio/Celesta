@@ -457,7 +457,12 @@ impl<'s> Search<'s> {
         {
             return Ok(());
         }
-        let candidates = self.registry(&id, &requirements)?;
+        let mut candidates = self.registry(&id, &requirements)?;
+        // The constraints are checked only on a complete resolution, but
+        // the versions that meet those that apply now go first, keeping
+        // their order, so the search rarely has to come back for them.
+        let constraints = self.constraints(chosen, &id);
+        candidates.sort_by_key(|candidate| !meets(&constraints, candidate.version()));
         if candidates.is_empty() && !tried_folder {
             return Err(self.no_candidate(&id, &requirements));
         }

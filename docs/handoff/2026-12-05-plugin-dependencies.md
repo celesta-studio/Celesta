@@ -154,8 +154,13 @@ the ruling is what is described.
    complete resolution is checked against them (`Search::complete`), so an
    installed plugin that the new one replaces through another id
    (`acme.app` → `acme.wrapper` → `acme.tool` 2.0) no longer holds back
-   an id chosen before it. The first resolution a constraint refused is
-   the error when the search has no other. Installing a plugin by name empties its
+   an id chosen before it. So that this does not turn a quick success
+   into `TooComplex`, an id's registry candidates that meet the
+   constraints applying at that point (requirer not chosen yet) are
+   tried first, in their usual order (a stable sort in `Search::search`);
+   the leaf check still decides, so the search stays complete. The first
+   resolution a constraint refused is the error when the search has no
+   other. Installing a plugin by name empties its
    `for`; `update_global` (the editor's Update) keeps it. The settings are read
    again after the downloads, and only the install's entries (versions,
    tree hashes, `for`) are merged into what is saved then, so a change
