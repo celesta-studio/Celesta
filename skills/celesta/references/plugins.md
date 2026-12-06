@@ -589,8 +589,9 @@ them, and `celesta plugin install` fails for a listed media plugin in a
 project folder whose manifest has them (`<id> is a media plugin; media
 plugins cannot have dependencies`, `media_dependency`). `build.mts`
 checks the key in `plugin.json`, copies it, keeps `@celesta-plugin/<id>`
-imports out of the bundle, and type-checks against each dependency's declarations from the plugin folder
-of that id beside the plugin's folder, else from `CELESTA_PLUGIN_PATH`.
+imports out of the bundle, and type-checks against each dependency's
+declarations from the plugin folder of that id beside the plugin's
+folder, else from `CELESTA_PLUGIN_PATH`.
 The registry serves each version's `dependencies` in `index/<id>.json` and
 refuses at publish a version whose dependency it has no matching published,
 non-media version of, so dependencies are published first. `"workspace"`

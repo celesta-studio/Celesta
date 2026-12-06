@@ -305,7 +305,8 @@ fn folder_error(
 /// The ids the search takes first, each with its rank: 0 for an id whose
 /// entry in the previous lock needs an id `update` names alone
 /// ([`Update::Only`]), directly or through others, and is not named
-/// itself; 1 for a named id.
+/// itself; 1 for a named id. An id a named one needs in turn, in a cycle
+/// with it, is not ranked: pinning it first would hold the named id back.
 fn early_ids(input: &ResolveInput) -> BTreeMap<String, u8> {
     let Update::Only(named) = input.update else {
         return BTreeMap::new();
@@ -314,11 +315,30 @@ fn early_ids(input: &ResolveInput) -> BTreeMap<String, u8> {
     let Some(previous) = input.previous else {
         return early;
     };
+    // What the named ids need in the previous lock, directly or through
+    // others.
+    let mut reached = BTreeSet::new();
+    let mut queue: Vec<String> = named.iter().cloned().collect();
+    while let Some(id) = queue.pop() {
+        let dependencies = previous
+            .plugins
+            .get(&id)
+            .map(|locked| &locked.dependencies)
+            .or_else(|| previous.local.get(&id).map(|local| &local.dependencies));
+        for dependency in dependencies.into_iter().flat_map(BTreeMap::keys) {
+            if reached.insert(dependency.clone()) {
+                queue.push(dependency.clone());
+            }
+        }
+    }
+    let mut followed: BTreeSet<String> = named.clone();
     let mut queue: Vec<String> = named.iter().cloned().collect();
     while let Some(id) = queue.pop() {
         for needer in previous.needed_by(&id) {
-            if !early.contains_key(&needer) {
-                early.insert(needer.clone(), 0);
+            if followed.insert(needer.clone()) {
+                if !reached.contains(&needer) {
+                    early.insert(needer.clone(), 0);
+                }
                 queue.push(needer);
             }
         }

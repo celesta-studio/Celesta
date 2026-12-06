@@ -1771,3 +1771,42 @@ fn a_constraint_met_first_is_the_conflict_told() {
         "no version of lib meets every requirement: app 2.0.0 asks for ^2, x 1.0.0 asks for ^1"
     );
 }
+
+#[test]
+fn a_named_update_moves_a_plugin_in_a_cycle_with_it() {
+    // `t` and `l` need each other. `t` 1.1.0 needs `l` ^2, and `l` 2.0.0
+    // needs `t` ^1, which `t` 1.1.0 meets: updating `t` does not pin `l`
+    // first, as `l` is one `t` itself needs.
+    let mut case = Case::new(
+        &[("l", "*"), ("t", "*")],
+        vec![
+            build(
+                "t",
+                &[],
+                vec![
+                    needs(version("1.0.0", "*", &all()), &[("l", "^1")]),
+                    needs(version("1.1.0", "*", &all()), &[("l", "^2")]),
+                ],
+            ),
+            build(
+                "l",
+                &[],
+                vec![
+                    needs(version("1.0.0", "*", &all()), &[("t", "^1")]),
+                    needs(version("2.0.0", "*", &all()), &[("t", "^1")]),
+                ],
+            ),
+        ],
+    );
+    case.previous = Some(lock(
+        "0.10.0",
+        vec![
+            ("l", locked_needing("1.0.0", &[("t", "^1")])),
+            ("t", locked_needing("1.0.0", &[("l", "^1")])),
+        ],
+    ));
+    case.update = Update::Only(BTreeSet::from(["t".to_owned()]));
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins["t"].version, v("1.1.0"));
+    assert_eq!(lock.plugins["l"].version, v("2.0.0"));
+}

@@ -77,8 +77,11 @@ the ruling is what is described.
    then takes its newest version within that plugin's requirement
    (`update voicevox` keeps `sharevox` 1.0.0 needing `^1`, and moves
    `voicevox` within `^1`), before a kept entry it would need to move
-   is pinned, whatever order the ids sort in. `add <id>` of an id the
-   lock holds as a dependency goes the same way. New errors: `Conflict` (`no version of voicevox meets every
+   is pinned, whatever order the ids sort in. A needer that the named id
+   itself reaches through the previous lock's `dependencies` (a cycle
+   with it) is not ranked first, so `update t` with `t` and `l` needing
+   each other can still move both. `add <id>` of an id the lock holds as
+   a dependency goes the same way. New errors: `Conflict` (`no version of voicevox meets every
    requirement: the project asks for =0.11.0, sharevox 0.12.0 asks for
    ^0.12.0[: <why the fitting one was refused>]`), `MediaDependency`,
    `TooComplex`, `NotFound` (`… is neither in the registry nor in a plugin
