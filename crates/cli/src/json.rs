@@ -143,6 +143,7 @@ impl Error {
             ProjectError::LockMismatch { .. } => "lock_hash_mismatch",
             ProjectError::Settings(_) | ProjectError::GlobalPluginsChanged { .. } => "settings",
             ProjectError::NeededBy { .. } => "plugin_needed",
+            ProjectError::MediaWithDependencies { .. } => "media_dependency",
         };
         let mut result = Self::new(code, &error);
         let (id, version, status, advisory_id) = match error {

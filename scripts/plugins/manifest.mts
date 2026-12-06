@@ -212,9 +212,11 @@ const WORKSPACE = 'workspace';
  * key starting with `@` names a runtime package, which a plugin does not
  * depend on. `"workspace"` is taken only from a plugin in `followers` (the
  * ids of the plugins that follow Celesta's version) for another one there.
+ * A media plugin has none: it runs as a program of its own and cannot import
+ * a plugin's module.
  */
 export function checkDependencies(
-  source: Pick<PluginSource, 'id' | 'dependencies'>,
+  source: Pick<PluginSource, 'id' | 'dependencies' | 'roles'>,
   sourcePath: string,
   followers: ReadonlySet<string>,
 ): void {
@@ -223,6 +225,9 @@ export function checkDependencies(
   if (dependencies === undefined) return;
   if (typeof dependencies !== 'object' || dependencies === null || Array.isArray(dependencies)) {
     throw new Error(`${sourcePath}: dependencies must be an object of plugin ids to version requirements`);
+  }
+  if (source.roles?.includes('media') && Object.keys(dependencies).length > 0) {
+    throw new Error(`${sourcePath}: ${source.id} is a media plugin; media plugins cannot have dependencies`);
   }
   for (const [id, requirement] of Object.entries(dependencies)) {
     if (id.startsWith('@')) {

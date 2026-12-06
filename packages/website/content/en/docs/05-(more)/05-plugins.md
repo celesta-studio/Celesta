@@ -404,6 +404,7 @@ The first covers a needed plugin that is missing, turned off, or itself skipped,
 | --- | --- | --- |
 | `no version of voicevox meets every requirement: …` | `dependency_conflict` | No version meets all the requirements listed. Change the project's requirement, or update or remove the plugin whose requirement does not fit. A reason after the last requirement, such as `: yanked`, says why the version that would fit was refused. |
 | `sharevox depends on acme.codec, which is a media plugin; a plugin cannot depend on one` | `media_dependency` | The plugin is broken: a media plugin cannot be a dependency. Tell its publisher. |
+| `acme.codec is a media plugin; media plugins cannot have dependencies` | `media_dependency` | A media plugin in one of the project's folders declares `dependencies`. Remove them from its manifest and build it again. |
 | `the plugins' requirements are too tangled to resolve within 10000 steps` | `resolution_too_complex` | Celesta gave up looking for versions that fit together. Narrow the project's requirements, such as to the versions the lock had, and tell the publishers of the plugins involved. |
 | `voicevox is neither in the registry nor in a plugin folder of the project (needed by sharevox 0.12.0)` | `plugin_not_found` | A plugin needs a plugin that cannot be found. Build it into a project folder, or tell the plugin's publisher. |
 
@@ -413,6 +414,7 @@ A plugin lists the plugins it needs in its manifest's `dependencies`, from plugi
 
 - A key is a plugin id, not a package. A plugin does not depend on `react` or the `@celesta.studio/*` packages: they come with Celesta at its version, and the manifest's `celesta` range already covers them. A key such as `@celesta.studio/character` is refused with `@celesta.studio/character: runtime packages ship with Celesta; the manifest's celesta range covers them`.
 - `builtin`, the plugin's own id, and a media plugin cannot be dependencies either. A module cannot import a media plugin.
+- A media plugin cannot have dependencies: it runs as a program of its own and cannot import a plugin's module. `build.mts` refuses them, and `celesta plugin install` fails for a media plugin in a project folder whose manifest has them: `acme.codec is a media plugin; media plugins cannot have dependencies`.
 - A requirement is a Cargo version requirement such as `"0.2"` or `">=0.2.1, <0.4"`, without `||`, hyphen ranges, or build metadata.
 
 `build.mts` refuses such an entry. Celesta leaves out an entry it cannot use from a built manifest, says why (`plugins/sharevox/celesta-plugin.json: a dependency was left out: …`), and keeps the plugin's other dependencies.

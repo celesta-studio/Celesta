@@ -27,7 +27,14 @@ the ruling is what is described.
    celesta range covers them`), `builtin`, the plugin's own id, a key that
    is not an id, and a value that is not a requirement. Media plugins are
    refused by resolution, by `build.mts`, and by the registry at publish,
-   since discovery has no registry kind for the target.
+   since discovery has no registry kind for the target. A media plugin
+   cannot have dependencies itself (it runs as its own program and cannot
+   import a module): `checkDependencies` refuses them in its `plugin.json`,
+   and `lock_project` (through `resolve_project`) fails before writing
+   anything when a media plugin of the project's folders that the project
+   lists declares them (`ProjectError::MediaWithDependencies`: `acme.codec
+   is a media plugin; media plugins cannot have dependencies`, JSON code
+   `media_dependency`), rather than lock it without them.
 2. **Registry format.** A version entry of `index/<id>.json` gains optional
    `dependencies` (`VersionEntry::dependencies`, `BTreeMap<String,
    VersionReq>`); `format` stays 1. The schema's new `$defs/requirement`

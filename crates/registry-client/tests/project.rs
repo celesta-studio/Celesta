@@ -932,6 +932,32 @@ fn a_plugin_cannot_take_a_media_plugin_from_a_project_folder() {
     assert_eq!(lock.local["acme.codec"].path, "plugins/codec");
 }
 
+#[test]
+fn a_media_plugin_in_a_project_folder_cannot_have_dependencies() {
+    let registry = TestRegistry::new();
+    registry.publish("acme.helper", "1.0.0", &RELEASE);
+    let root = project_with_local(&[("acme.codec", "1")], &[]);
+    write_plugin_with_roles(
+        &root.path().join("plugins").join("codec"),
+        "acme.codec",
+        "1.0.0",
+        json!({ "acme.helper": "^1" }),
+        &["media"],
+    );
+    let machine = Machine::offline(&registry);
+
+    let error = lock_project(&machine.env(), root.path(), &Update::Keep).unwrap_err();
+    assert!(
+        matches!(&error, ProjectError::MediaWithDependencies { id } if id == "acme.codec"),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "acme.codec is a media plugin; media plugins cannot have dependencies"
+    );
+    assert!(!root.path().join(LOCK_FILE).exists());
+}
+
 fn write_config_with_paths(root: &Path, dependencies: &[(&str, &str)]) {
     let dependencies: serde_json::Map<_, _> = dependencies
         .iter()

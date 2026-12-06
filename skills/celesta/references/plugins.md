@@ -514,6 +514,7 @@ import { Vrm } from '@celesta-plugin/vrm';
 | `<id> is not in the registry, and plugins/<id> holds version <v>, which <req> does not allow` or `…, and no plugin folder of the project (plugins.paths) holds it` | From `celesta plugin install`/`update`: neither the registry nor a project folder satisfies the dependency. Build the project's plugin, or fix the requirement or `plugins.paths`, as the user wants. |
 | `no version of <id> meets every requirement: the project asks for <req>, <plugin> <version> asks for <req>[: <reason>]` (`dependency_conflict`) | From `add`/`install`/`update`/`install --global`: no single version fits every requirement on the id (the project's and the needing plugins'; for `--global`, other global plugins'). A trailing reason (`: yanked`) says why the one that would fit was refused. Do not edit the lock or add the needed plugin to get past it: tell the user which requirements clash; changing a requirement or removing a plugin is their call. |
 | `<plugin> depends on <id>, which is a media plugin; a plugin cannot depend on one` (`media_dependency`) | The plugin's published dependencies are broken. Nothing in the project fixes it; tell the user (and the plugin's publisher). |
+| `<id> is a media plugin; media plugins cannot have dependencies` (`media_dependency`) | From `add`/`install`/`update`: a media plugin in a project folder that the project lists declares `dependencies`. Tell the user; its manifest (or `plugin.json`) must drop them and the plugin be rebuilt. |
 | `the plugins' requirements are too tangled to resolve within 10000 steps` (`resolution_too_complex`) | The search for versions that fit together gave up. Tell the user; narrowing the project's requirements (with their agreement) can help. |
 | `<id> is neither in the registry nor in a plugin folder of the project (needed by <plugin> <version>)` (`plugin_not_found`) | A plugin needs a plugin nobody has. Tell the user; building it into a project folder works if they have its source. |
 | `<id> is needed by <ids>; uninstall <first> first` (`plugin_needed`) | Uninstalling a global plugin that another global plugin needs, from the app. Uninstall the one that needs it first, if the user wants both gone. |
@@ -580,7 +581,11 @@ hyphen ranges, or build metadata). Keys are plugin ids, never packages:
 `@celesta.studio/*` and `react` ship with Celesta and the `celesta` range
 covers them (`@…: runtime packages ship with Celesta; the manifest's
 celesta range covers them`); `builtin`, the plugin's own id, and media
-plugins are refused too. `build.mts` checks the key in `plugin.json`,
+plugins are refused too. A media plugin cannot have `dependencies` at all
+(it runs as its own program and imports no module): `build.mts` refuses
+them, and `celesta plugin install` fails for a listed media plugin in a
+project folder whose manifest has them (`<id> is a media plugin; media
+plugins cannot have dependencies`, `media_dependency`). `build.mts` checks the key in `plugin.json`,
 copies it, keeps `@celesta-plugin/<id>` imports out of the bundle, and
 type-checks against each dependency's declarations from the plugin folder
 of that id beside the plugin's folder, else from `CELESTA_PLUGIN_PATH`.

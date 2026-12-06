@@ -330,6 +330,14 @@ describe('dependencies', () => {
     );
   });
 
+  it('refuses dependencies in a media plugin, which cannot import a module', () => {
+    const media = { ...source({ voicevox: '0.12' }, 'acme.codec'), roles: ['media'] };
+    expect(() => checkDependencies(media, sourcePath, followers)).toThrow(
+      `${sourcePath}: acme.codec is a media plugin; media plugins cannot have dependencies`,
+    );
+    expect(() => checkDependencies({ ...media, dependencies: {} }, sourcePath, followers)).not.toThrow();
+  });
+
   it.each([['a list', ['voicevox']], ['a string', 'voicevox'], ['null', null]])('refuses dependencies that are %s', (_, dependencies) => {
     expect(() => checkDependencies(source(dependencies), sourcePath, followers)).toThrow(
       `${sourcePath}: dependencies must be an object of plugin ids to version requirements`,

@@ -152,6 +152,11 @@ pub enum ProjectError {
         /// The ids of the global plugins that need it, in settings order.
         dependents: Vec<String>,
     },
+    /// A media plugin of the project's folders that the project lists
+    /// declares `dependencies`: media plugins run as programs of their own
+    /// and cannot import a plugin's module.
+    #[error("{id} is a media plugin; media plugins cannot have dependencies")]
+    MediaWithDependencies { id: String },
     /// The global plugins in the settings changed while `id` was being
     /// installed, so what was resolved may not suit them.
     #[error(
@@ -464,7 +469,9 @@ struct ProjectResolution {
 /// Resolves the project in `root` as [`lock_project`] does, with
 /// `dependencies` as its requirements and `previous` its lock: the media
 /// plugins its folders take are left out of resolution, and the other
-/// plugins of its folders are candidates. Writes nothing.
+/// plugins of its folders are candidates. A media plugin its folders take
+/// that declares `dependencies` is refused
+/// ([`ProjectError::MediaWithDependencies`]). Writes nothing.
 fn resolve_project(
     env: &Environment,
     root: &Path,
@@ -474,6 +481,13 @@ fn resolve_project(
     update: &Update,
 ) -> Result<ProjectResolution, ProjectError> {
     let folders = project_folders(root, previous, dependencies)?;
+    if let Some((id, _)) = folders
+        .media
+        .iter()
+        .find(|(_, media)| !media.dependencies.is_empty())
+    {
+        return Err(ProjectError::MediaWithDependencies { id: id.clone() });
+    }
     let mut resolved = dependencies.clone();
     resolved.retain(|id, _| !folders.media.contains_key(id));
     let advisories = env.registry.cached_advisories()?;

@@ -404,6 +404,7 @@ plugins/sharevox was skipped: it needs voicevox ^0.12.0, and voicevox waits for 
 | --- | --- | --- |
 | `no version of voicevox meets every requirement: …` | `dependency_conflict` | 示されたすべての要件を満たすバージョンがありません。プロジェクトの要件を変えるか、要件が合わないプラグインを更新するか外します。最後の要件の後に `: yanked` のような理由があるときは、要件に合うはずのバージョンが選ばれなかった理由です。 |
 | `sharevox depends on acme.codec, which is a media plugin; a plugin cannot depend on one` | `media_dependency` | プラグインが壊れています。メディアプラグインは依存先になれません。公開者に知らせてください。 |
+| `acme.codec is a media plugin; media plugins cannot have dependencies` | `media_dependency` | プロジェクトのフォルダーにあるメディアプラグインが `dependencies` を宣言しています。マニフェストから取り除き、ビルドし直してください。 |
 | `the plugins' requirements are too tangled to resolve within 10000 steps` | `resolution_too_complex` | Celesta は、互いに合うバージョンを探すのをあきらめました。ロックにあったバージョンに合わせるなどしてプロジェクトの要件を狭め、関係するプラグインの公開者に知らせてください。 |
 | `voicevox is neither in the registry nor in a plugin folder of the project (needed by sharevox 0.12.0)` | `plugin_not_found` | プラグインが、見つからないプラグインを必要としています。それをプロジェクトのフォルダにビルドするか、プラグインの公開者に知らせてください。 |
 
@@ -413,6 +414,7 @@ plugins/sharevox was skipped: it needs voicevox ^0.12.0, and voicevox waits for 
 
 - キーはパッケージではなく、プラグインの ID です。プラグインは `react` や `@celesta.studio/*` パッケージには依存しません。これらは Celesta と一緒にそのバージョンで入っていて、マニフェストの `celesta` の範囲がすでにカバーしています。`@celesta.studio/character` のようなキーは `@celesta.studio/character: runtime packages ship with Celesta; the manifest's celesta range covers them` として断られます。
 - `builtin`、プラグイン自身の ID、メディアプラグインも依存先にはなれません。モジュールはメディアプラグインを読み込めません。
+- メディアプラグインは依存関係を持てません。メディアプラグインは独立したプログラムとして動き、プラグインのモジュールを読み込めないためです。`build.mts` はそれを断り、プロジェクトのフォルダーにあるメディアプラグインのマニフェストにあると、`celesta plugin install` は `acme.codec is a media plugin; media plugins cannot have dependencies` で失敗します。
 - 要件は `"0.2"` や `">=0.2.1, <0.4"` のような Cargo のバージョン要件で、`||`、ハイフンの範囲、ビルドメタデータは使えません。
 
 `build.mts` はこのような項目を断ります。ビルド済みのマニフェストに使えない項目があると、Celesta はその項目だけを除き、理由を示して（`plugins/sharevox/celesta-plugin.json: a dependency was left out: …`）、プラグインのほかの依存関係は残します。
