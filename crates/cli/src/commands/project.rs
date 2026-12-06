@@ -346,7 +346,8 @@ fn warn_about_locked_states(session: &Session, lock: &Lockfile) {
 }
 
 /// Resolves the project's dependencies again, `id` alone when given, to the
-/// newest versions their requirements allow, and installs them. A project
+/// newest versions their requirements allow, and installs them. `id` may be
+/// a plugin the lock holds only because a locked plugin needs it. A project
 /// with no dependencies and no lock has nothing to update, and no lock is
 /// written for it.
 pub fn update(session: &Session, root: &Path, id: Option<&str>) -> ExitCode {
@@ -359,16 +360,25 @@ pub fn update(session: &Session, root: &Path, id: Option<&str>) -> ExitCode {
             }
             Err(error) => return finish(Err(error.into())),
         },
-        Some(id) => match project_dependencies(root) {
-            Ok(project) if project.dependencies.contains_key(id) => {
-                Update::Only(BTreeSet::from([id.to_owned()]))
-            }
-            Ok(_) => return finish(Err(not_a_dependency(id))),
-            Err(error) => return finish(Err(error.into())),
+        Some(id) => match is_locked_or_required(root, id) {
+            Ok(true) => Update::Only(BTreeSet::from([id.to_owned()])),
+            Ok(false) => return finish(Err(not_a_dependency(id))),
+            Err(error) => return finish(Err(error)),
         },
     };
     advisories::refresh(session);
     finish(update_project(session, root, &update))
+}
+
+/// Whether the project needs `id`: it lists it, or the lock reaches it
+/// from what the project lists, as a dependency of a locked plugin.
+fn is_locked_or_required(root: &Path, id: &str) -> Result<bool, Failure> {
+    let project = project_dependencies(root)?;
+    if project.dependencies.contains_key(id) {
+        return Ok(true);
+    }
+    let lock = Lockfile::load(root)?;
+    Ok(lock.is_some_and(|lock| lock.requirements(&project.dependencies).contains_key(id)))
 }
 
 fn update_project(session: &Session, root: &Path, update: &Update) -> Result<(), Failure> {

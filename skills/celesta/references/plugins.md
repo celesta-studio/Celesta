@@ -156,7 +156,8 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
 - Use them only for what the user asked: `add` when they want a registry
   plugin in the project (it writes the config, the lock, and downloads;
   on failure both files stay as they were), `update` when they want newer
-  versions. Never edit `celesta.lock`, and do not delete it to get past an
+  versions (`update <id>` takes an id the config lists or one the lock
+  holds only because a locked plugin needs it). Never edit `celesta.lock`, and do not delete it to get past an
   error. `add` refuses a media plugin: install it with
   `install --global <id>`, or `add <id> --pin` to lock it to one project.
   A requirement (Cargo semantics) matches a pre-release only when it names

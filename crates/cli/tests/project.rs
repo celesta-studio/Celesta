@@ -671,3 +671,55 @@ fn install_names_the_transitive_locks_it_writes() {
         "{stdout}"
     );
 }
+
+#[test]
+fn update_moves_a_plugin_locked_only_as_a_dependency() {
+    let home = Home::new();
+    let registry = registry();
+    publish_sharevox(&registry);
+    let project = home.project("{}\n");
+    assert_exit(&run(&home, &registry, &project, &["add", "sharevox"]), 0);
+    registry.publish("voicevox", "0.12.1", &["any"]);
+    registry.publish("sharevox", "1.1.0", &["any"]);
+    registry.edit("sharevox", "1.1.0", |entry| {
+        entry["dependencies"] = json!({ "voicevox": "^0.12.0" })
+    });
+
+    let output = run(&home, &registry, &project, &["update", "voicevox"]);
+    assert_exit(&output, 0);
+    assert_eq!(
+        trimmed_stdout(&output),
+        "voicevox 0.12.0 -> 0.12.1 (needed by sharevox)\ninstalled voicevox 0.12.1"
+    );
+    assert_eq!(
+        locked_version(&project, "sharevox").as_deref(),
+        Some("1.0.0")
+    );
+    // The config still lists only what the project asked for.
+    assert_eq!(
+        config(&project)["plugins"]["dependencies"],
+        json!({ "sharevox": "1.0.0" })
+    );
+}
+
+#[test]
+fn a_lock_with_transitive_entries_is_satisfied_and_installs_locked() {
+    let home = Home::new();
+    let registry = registry();
+    publish_sharevox(&registry);
+    let project = home.project("{ \"plugins\": { \"dependencies\": { \"sharevox\": \"1\" } } }\n");
+    assert_exit(&run(&home, &registry, &project, &["install"]), 0);
+    let lock_before = fs::read(project.join("celesta.lock")).unwrap();
+
+    let output = run(&home, &registry, &project, &["install"]);
+    assert_exit(&output, 0);
+    assert_eq!(trimmed_stdout(&output), "celesta.lock is satisfied");
+    assert_eq!(fs::read(project.join("celesta.lock")).unwrap(), lock_before);
+
+    let other = Home::new();
+    let output = run(&other, &registry, &project, &["install", "--locked"]);
+    assert_exit(&output, 0);
+    assert!(other.store().join("voicevox").join("0.12.0").is_dir());
+    assert!(other.store().join("sharevox").join("1.0.0").is_dir());
+    assert_eq!(fs::read(project.join("celesta.lock")).unwrap(), lock_before);
+}
