@@ -22,9 +22,11 @@ pub const RELEASE_TARGETS: [&str; 3] = ["macos-aarch64", "windows-x86_64", "linu
 struct ProjectConfig {
     #[serde(default)]
     plugins: ProjectPlugins,
-    /// `false` turns off the automatic copy of plugin skills.
+    /// Read as written: only a literal `false` turns off the automatic copy
+    /// of plugin skills, and a mistyped value must not make the file
+    /// unreadable for the settings that matter to other callers.
     #[serde(default)]
-    agent_skills: Option<bool>,
+    agent_skills: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -176,7 +178,7 @@ pub fn agent_skills_enabled(root: &Path) -> bool {
     !matches!(
         read_config(&root.join(PROJECT_CONFIG)),
         Ok(Some(ProjectConfig {
-            agent_skills: Some(false),
+            agent_skills: Some(serde_json::Value::Bool(false)),
             ..
         }))
     )

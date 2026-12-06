@@ -738,5 +738,11 @@ mod project_tests {
         assert!(!agent_skills_enabled(t.path()));
         fs::write(&config, "not json").unwrap();
         assert!(agent_skills_enabled(t.path()));
+        for typo in [r#""false""#, r#""no""#, "0", "null"] {
+            fs::write(&config, format!(r#"{{"agentSkills": {typo}}}"#)).unwrap();
+            assert!(agent_skills_enabled(t.path()), "{typo}");
+            assert!(crate::project_dependencies(t.path()).is_ok(), "{typo}");
+            assert!(crate::project_plugin_paths(t.path()).is_ok(), "{typo}");
+        }
     }
 }
