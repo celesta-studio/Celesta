@@ -1496,3 +1496,87 @@ fn a_diamond_without_a_way_out_names_the_conflict() {
         "no version of c meets every requirement: a 1.0.0 asks for ^1, b 2.0.0 asks for ^2"
     );
 }
+
+#[test]
+fn a_named_update_moves_what_it_needs_whatever_the_id_order() {
+    // The project needs any `acme.lib` and `acme.tool` ^1, both locked at
+    // 1.0.0; `acme.tool` 1.1.0 needs `acme.lib` ^2. `acme.lib` sorts first,
+    // but updating `acme.tool` chooses it before the kept `acme.lib`.
+    let mut case = Case::new(
+        &[("acme.lib", "*"), ("acme.tool", "^1")],
+        vec![
+            build(
+                "acme.lib",
+                &[],
+                vec![version("1.0.0", "*", &all()), version("2.0.0", "*", &all())],
+            ),
+            build(
+                "acme.tool",
+                &[],
+                vec![
+                    version("1.0.0", "*", &all()),
+                    needs(version("1.1.0", "*", &all()), &[("acme.lib", "^2")]),
+                ],
+            ),
+        ],
+    );
+    case.previous = Some(lock(
+        "0.10.0",
+        vec![
+            ("acme.lib", locked("1.0.0", "*")),
+            ("acme.tool", locked("1.0.0", "*")),
+        ],
+    ));
+    case.update = Update::Only(BTreeSet::from(["acme.tool".to_owned()]));
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins["acme.tool"].version, v("1.1.0"));
+    assert_eq!(lock.plugins["acme.lib"].version, v("2.0.0"));
+
+    // Without the update, both stay.
+    case.update = Update::Keep;
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins["acme.tool"].version, v("1.0.0"));
+    assert_eq!(lock.plugins["acme.lib"].version, v("1.0.0"));
+}
+
+#[test]
+fn a_named_update_of_a_dependency_goes_before_unrelated_kept_entries() {
+    // `z.app` needs `m.tool`; updating `m.tool`, whose 1.1.0 needs `a.lib`
+    // ^2, takes `z.app` (which leads to it) and then `m.tool` before `a.lib`.
+    let mut case = Case::new(
+        &[("a.lib", "*"), ("z.app", "*")],
+        vec![
+            build(
+                "a.lib",
+                &[],
+                vec![version("1.0.0", "*", &all()), version("2.0.0", "*", &all())],
+            ),
+            build(
+                "m.tool",
+                &[],
+                vec![
+                    version("1.0.0", "*", &all()),
+                    needs(version("1.1.0", "*", &all()), &[("a.lib", "^2")]),
+                ],
+            ),
+            build(
+                "z.app",
+                &[],
+                vec![needs(version("1.0.0", "*", &all()), &[("m.tool", "^1")])],
+            ),
+        ],
+    );
+    case.previous = Some(lock(
+        "0.10.0",
+        vec![
+            ("a.lib", locked("1.0.0", "*")),
+            ("m.tool", locked("1.0.0", "*")),
+            ("z.app", locked_needing("1.0.0", &[("m.tool", "^1")])),
+        ],
+    ));
+    case.update = Update::Only(BTreeSet::from(["m.tool".to_owned()]));
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins["m.tool"].version, v("1.1.0"));
+    assert_eq!(lock.plugins["a.lib"].version, v("2.0.0"));
+    assert_eq!(lock.plugins["z.app"].version, v("1.0.0"));
+}

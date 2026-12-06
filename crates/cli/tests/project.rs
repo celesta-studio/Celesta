@@ -723,3 +723,36 @@ fn a_lock_with_transitive_entries_is_satisfied_and_installs_locked() {
     assert!(other.store().join("sharevox").join("1.0.0").is_dir());
     assert_eq!(fs::read(project.join("celesta.lock")).unwrap(), lock_before);
 }
+
+#[test]
+fn updating_a_plugin_moves_a_dependency_whose_id_sorts_first() {
+    let home = Home::new();
+    let registry = registry();
+    registry.publish("acme.lib", "1.0.0", &["any"]);
+    registry.publish("acme.tool", "1.0.0", &["any"]);
+    let project = home.project(
+        "{ \"plugins\": { \"dependencies\": { \"acme.lib\": \"*\", \"acme.tool\": \"^1\" } } }\n",
+    );
+    assert_exit(&run(&home, &registry, &project, &["install"]), 0);
+    registry.publish("acme.lib", "2.0.0", &["any"]);
+    registry.publish("acme.tool", "1.1.0", &["any"]);
+    registry.edit("acme.tool", "1.1.0", |entry| {
+        entry["dependencies"] = json!({ "acme.lib": "^2" })
+    });
+
+    let output = run(&home, &registry, &project, &["update", "acme.tool"]);
+    assert_exit(&output, 0);
+    assert_eq!(
+        trimmed_stdout(&output),
+        "acme.lib 1.0.0 -> 2.0.0 (needed by acme.tool)\nacme.tool 1.0.0 -> 1.1.0\n\
+         installed acme.lib 2.0.0\ninstalled acme.tool 1.1.0"
+    );
+    assert_eq!(
+        locked_version(&project, "acme.lib").as_deref(),
+        Some("2.0.0")
+    );
+    assert_eq!(
+        locked_version(&project, "acme.tool").as_deref(),
+        Some("1.1.0")
+    );
+}

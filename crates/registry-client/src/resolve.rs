@@ -204,7 +204,10 @@ pub fn resolve(input: &ResolveInput) -> Result<Resolution, ResolveError> {
 ///
 /// The search is depth-first: it takes the smallest id something requires
 /// and has no version yet, tries its candidates best first, and backtracks
-/// when an id is left with none that meets every requirement on it.
+/// when an id is left with none that meets every requirement on it. An id
+/// `update` names goes before the others, then an id that needs one in the
+/// previous lock, so a named id takes its newest version before a kept
+/// entry it would need to move is pinned.
 ///
 /// A project folder's plugin takes its id whenever its version meets every
 /// requirement on the id in the resolution found. When the search gave the
@@ -217,11 +220,13 @@ pub fn resolve_with_bound(input: &ResolveInput, steps: usize) -> Result<Resoluti
     targets.sort();
     targets.dedup();
 
+    let early = early_ids(input);
     let mut folder_only = BTreeSet::new();
     let chosen = loop {
         let mut search = Search {
             input,
             targets: &targets,
+            early: &early,
             bound: steps,
             steps: 0,
             first: None,
@@ -285,6 +290,29 @@ pub fn resolve_with_bound(input: &ResolveInput, steps: usize) -> Result<Resoluti
     })
 }
 
+/// The ids the search takes first, each with its rank: 0 for an id
+/// `update` names alone ([`Update::Only`]), 1 for one whose entry in the
+/// previous lock needs a named id, directly or through others.
+fn early_ids(input: &ResolveInput) -> BTreeMap<String, u8> {
+    let Update::Only(named) = input.update else {
+        return BTreeMap::new();
+    };
+    let mut early: BTreeMap<String, u8> = named.iter().map(|id| (id.clone(), 0)).collect();
+    let Some(previous) = input.previous else {
+        return early;
+    };
+    let mut queue: Vec<String> = named.iter().cloned().collect();
+    while let Some(id) = queue.pop() {
+        for needer in previous.needed_by(&id) {
+            if !early.contains_key(&needer) {
+                early.insert(needer.clone(), 1);
+                queue.push(needer);
+            }
+        }
+    }
+    early
+}
+
 /// Every requirement on an id, and where it comes from.
 type Requirements = [(Requirer, VersionReq)];
 
@@ -334,6 +362,8 @@ struct Search<'s> {
     input: &'s ResolveInput<'s>,
     /// The project's targets, sorted.
     targets: &'s [Target],
+    /// The ids taken before the others ([`early_ids`]).
+    early: &'s BTreeMap<String, u8>,
     bound: usize,
     steps: usize,
     /// The first id met with no candidate at all, which is what the user
@@ -466,7 +496,8 @@ impl Search<'_> {
                 .any(|candidate| candidate.dependencies().contains_key(id))
     }
 
-    /// The smallest id something requires that has no version yet.
+    /// The id something requires that has no version yet: the earliest
+    /// ([`early_ids`]), then the smallest.
     fn next(&self, chosen: &BTreeMap<String, Candidate>) -> Option<String> {
         let needed = chosen
             .values()
@@ -476,7 +507,7 @@ impl Search<'_> {
             .keys()
             .chain(needed)
             .filter(|id| !chosen.contains_key(*id))
-            .min()
+            .min_by_key(|id| (self.early.get(*id).copied().unwrap_or(u8::MAX), *id))
             .cloned()
     }
 

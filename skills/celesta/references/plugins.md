@@ -115,7 +115,9 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
   by sharevox)`); never add the needed plugins to the config yourself.
   One version per id must meet every requirement, the project's and each
   locked plugin's. `install` locks them the same way; `update sharevox`
-  moves `voicevox` only when the new `sharevox` needs it to; `list` and
+  moves `voicevox` only when the new `sharevox` needs it to (the named
+  plugin takes its newest allowed version first, moving what it needs even
+  when the project lists that); `list` and
   `list --json` mark them (`(needed by sharevox)`, `neededBy`); `info`
   prints `dependencies:` (text only: `info` has no `--json`). `remove
   sharevox` also drops what only it needed; removing a plugin another
