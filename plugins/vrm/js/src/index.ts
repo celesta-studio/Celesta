@@ -57,6 +57,11 @@ export interface VrmMotion {
   loop?: boolean;
   /** Frames over which it blends in from the motion before it. Default 0. */
   fadeIn?: number;
+  /**
+   * The curve of the blend, named as a keyframe's `easing` is. The motion
+   * before it fades out along the same curve. Default linear.
+   */
+  fadeInEasing?: Easing;
 }
 
 /** VRM 1.0's humanoid bones (`hips`, `head`, `leftUpperArm`, …). */
@@ -166,6 +171,7 @@ export interface VrmMotionData {
   from: number;
   loop?: boolean;
   fadeIn?: number;
+  fadeInEasing?: Easing;
 }
 
 const VOWELS: Record<MouthShape, Vowel | undefined> = {
@@ -341,11 +347,16 @@ function motionData(motions: VrmMotion[], fps: number): VrmMotionData[] {
     if (fadeIn !== undefined && !(Number.isFinite(fadeIn) && fadeIn >= 0)) {
       throw new Error(`Vrm motion ${index} fadeIn is a number of frames, 0 or more`);
     }
+    const { fadeInEasing } = motion;
+    if (fadeInEasing !== undefined && typeof fadeInEasing !== 'string') {
+      throw new Error(`Vrm motion ${index} fadeInEasing is the name of an easing, such as 'ease-in-out'`);
+    }
     return {
       clip: `motion${clipIndex(motions, index)}`,
       from: from / fps,
       ...(motion.loop ? { loop: true } : {}),
       ...(fadeIn !== undefined ? { fadeIn: fadeIn / fps } : {}),
+      ...(fadeInEasing !== undefined ? { fadeInEasing } : {}),
     };
   });
 }

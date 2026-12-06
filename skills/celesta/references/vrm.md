@@ -42,7 +42,7 @@ Keep `motion`, `motions`, and `tracks` **constant across frames** (spring-bone s
   src="./avatar.vrm"
   motions={[
     { src: './walk.vrma', loop: true },
-    { src: './idle.vrma', from: 90, loop: true, fadeIn: 15 },
+    { src: './idle.vrma', from: 90, loop: true, fadeIn: 15, fadeInEasing: 'ease-in-out' },
   ]}
   tracks={{
     head: {
@@ -58,7 +58,7 @@ Keep `motion`, `motions`, and `tracks` **constant across frames** (spring-bone s
 ```
 
 - **`motion`:** One `.vrma` asset. Plays once from local frame 0 and holds the last pose. Equivalent to `motions={[{ src: './wave.vrma' }]}`; providing both props throws.
-- **`motions` (`VrmMotion[]`):** `{ src: './clip.vrma', from?: 0, loop?: false, fadeIn?: 0 }` (`VRMC_vrm_animation` 1.0, `from` and `fadeIn` in sequence frames). Retargets bone rotations and scales hip translation by avatar hip height.
+- **`motions` (`VrmMotion[]`):** `{ src: './clip.vrma', from?: 0, loop?: false, fadeIn?: 0, fadeInEasing?: 'linear' }` (`VRMC_vrm_animation` 1.0, `from` and `fadeIn` in sequence frames). `fadeInEasing` is any keyframe easing name and shapes the blend; the previous motion fades out along the same curve. A non-easing name throws. Retargets bone rotations and scales hip translation by avatar hip height.
 - **`tracks` (`Partial<Record<VrmHumanBone, VrmTrack>>`):** Additive keyframed bone rotations (`pitch`, `yaw`, `roll` in degrees) and `hips`-only translations (`x`, `y`, `z` in meters). Valid `VrmHumanBone` names: `hips`, `spine`, `chest`, `upperChest`, `neck`, `head`, `leftEye`, `rightEye`, `jaw`, `{left,right}{Shoulder,UpperArm,LowerArm,Hand,UpperLeg,LowerLeg,Foot,Toes}`, and finger bones `{left,right}{ThumbMetacarpal,ThumbProximal,ThumbDistal,{Index,Middle,Ring,Little}{Proximal,Intermediate,Distal}}` (note: `leftEye`/`rightEye` tracks throw if the avatar uses bone-driven `lookAt`).
 
 ## Spring bones, caching, notices, and limits
