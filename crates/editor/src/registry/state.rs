@@ -1242,6 +1242,7 @@ mod tests {
                 LocalPlugin {
                     path: "plugins/p".to_owned(),
                     version: "1.0.0".parse().unwrap(),
+                    dependencies: BTreeMap::new(),
                     other: Default::default(),
                 },
             )]
