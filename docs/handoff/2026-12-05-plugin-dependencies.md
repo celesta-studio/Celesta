@@ -48,12 +48,17 @@ the ruling is what is described.
    including ones that arrive later; otherwise the registry's candidates
    follow (fetched lazily: `IndexNeeded`, looped on by
    `resolve_fetching`). A folder takes its id whenever its version meets
-   every requirement on the id in the final resolution: when a search
-   ends with the registry's copy of such an id (the folder's own
-   dependencies failed), `resolve_with_bound` searches again with the
-   folder as the id's only candidate and returns that run's result, so
-   the error names the failing dependency (`no version of core meets
-   every requirement: voicevox 0.12.5 asks for ^2`). The registry fallback
+   every requirement on the id in the final resolution. This is checked
+   per resolution, not per id: a complete resolution that gives such an
+   id to the registry's copy (the folder's own dependencies failed) is
+   refused at the leaf (`Search::complete`) and the search backtracks, so
+   another branch whose requirements rule the folder out still takes the
+   registry's version (`acme.tool` 1.0.0 needing `acme.lib ^2` beside a
+   folder `acme.lib` 1.0.0). When no branch works and a leaf was refused
+   so, `folder_error` searches again with the folder as those ids' only
+   candidate, only for the error, which names the failing dependency
+   (`no version of core meets every requirement: voicevox 0.12.5 asks
+   for ^2`). The registry fallback
    is only for a folder version that fails a requirement on its own id. A folder plugin that nothing requires is not
    locked, and its dependencies are not resolved: an author lists a plugin
    under development in `plugins.dependencies`. Kept entries: a locked

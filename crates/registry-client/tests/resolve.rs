@@ -1580,3 +1580,38 @@ fn a_named_update_of_a_dependency_goes_before_unrelated_kept_entries() {
     assert_eq!(lock.plugins["a.lib"].version, v("2.0.0"));
     assert_eq!(lock.plugins["z.app"].version, v("1.0.0"));
 }
+
+#[test]
+fn a_folder_plugin_whose_dependency_fails_leaves_the_registry_to_other_branches() {
+    // `acme.tool` 2.0.0 takes any `acme.lib`, 1.0.0 needs ^2. The folder's
+    // `acme.lib` 1.0.0 needs a `core` the registry lacks; the registry's
+    // `acme.lib` 2.0.0 works. With `acme.tool` 2.0.0 the folder would take
+    // the id and fail, but `acme.tool` 1.0.0 rules the folder out.
+    let mut case = Case::new(
+        &[("acme.tool", "*")],
+        vec![
+            build(
+                "acme.tool",
+                &[],
+                vec![
+                    needs(version("1.0.0", "*", &all()), &[("acme.lib", "^2")]),
+                    needs(version("2.0.0", "*", &all()), &[("acme.lib", "*")]),
+                ],
+            ),
+            build("acme.lib", &[], vec![version("2.0.0", "*", &all())]),
+            build("core", &[], vec![version("1.0.0", "*", &all())]),
+        ],
+    );
+    case.local.insert(
+        "acme.lib".into(),
+        LocalCandidate {
+            path: "plugins/acme.lib".into(),
+            version: v("1.0.0"),
+            dependencies: deps(&[("core", "^9")]),
+        },
+    );
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins["acme.tool"].version, v("1.0.0"));
+    assert_eq!(lock.plugins["acme.lib"].version, v("2.0.0"));
+    assert!(lock.local.is_empty());
+}
