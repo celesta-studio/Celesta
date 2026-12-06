@@ -4,5 +4,6 @@
   "version": "0.11.0",
   "license": "MIT OR Apache-2.0",
   "module": "../../packages/aivis-speech/src/index.ts",
-  "licenses": ["../../LICENSE-MIT", "../../LICENSE-APACHE"]
+  "licenses": ["../../LICENSE-MIT", "../../LICENSE-APACHE"],
+  "skills": ["skills/celesta-aivis-speech"]
 }
