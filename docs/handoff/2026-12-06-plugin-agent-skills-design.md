@@ -162,7 +162,8 @@ fails the plugin command that triggered it: that command warns
   line per change (`added voicevox (voicevox 0.11.0) to .claude/skills`).
 - `celesta skills list [--project <dir>]`: each skill of each locked plugin
   and its state per target: current, outdated, modified, not synced, skipped
-  (name taken).
+  (name taken). With neither `.claude/` nor `.agents/`, each skill is listed
+  as not synced in `.claude/skills`, the target an explicit sync creates.
 - `celesta plugin add`, `install` (not `--global`), `update`, and `remove`
   run the automatic sync after they succeed.
 

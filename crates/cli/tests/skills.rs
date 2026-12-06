@@ -157,6 +157,23 @@ fn skills_list_states() {
 }
 
 #[test]
+fn skills_list_without_agent_folders_reports_not_synced() {
+    let home = Home::new();
+    let registry = registry();
+    publish_skill(&registry, "1.2.3");
+    let project = home.project("{}\n");
+    assert_exit(&run(&home, &registry, &project, &["add", "acme.charts"]), 0);
+
+    let output = skills(&home, &project, &["list"]);
+    assert_exit(&output, 0);
+    assert_eq!(
+        stdout(&output).trim(),
+        ".claude/skills/acme-charts  acme.charts 1.2.3  not synced"
+    );
+    assert!(!project.join(".claude").exists());
+}
+
+#[test]
 fn skills_list_without_plugin_skills() {
     let home = Home::new();
     let project = home.project("{}\n");

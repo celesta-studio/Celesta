@@ -26,7 +26,9 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
   `celesta_plugin_host::project_root`. Automatic sync writes into a target
   only when `.claude/` or `.agents/` exists; `celesta skills sync` creates
   `.claude/skills` when neither does. `"agentSkills": false` in
-  `celesta.config.json` turns off automatic sync only.
+  `celesta.config.json` turns off automatic sync only. `celesta skills list`
+  with neither folder reports each skill as `not synced` in
+  `.claude/skills`, the target `celesta skills sync` would create.
 - Change lines: `added <name> (<id> <version>) to <target>`,
   `updated <name> (<id> <version>) in <target>`, `removed <name> from <target>`.
 - A failed automatic sync prints `could not sync agent skills: <reason>` as a
