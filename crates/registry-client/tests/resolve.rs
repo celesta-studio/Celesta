@@ -1664,3 +1664,34 @@ fn a_constraint_gives_way_to_a_requirer_reached_later_through_another_id() {
     assert_eq!(lock.plugins["acme.tool"].version, v("2.0.0"));
     assert_eq!(lock.plugins["acme.lib"].version, v("2.0.0"));
 }
+
+#[test]
+fn a_named_update_stays_within_what_a_kept_plugin_needing_it_asks() {
+    // sharevox 1.0.0, locked, needs voicevox ^1; sharevox 1.1.0 needs ^2.
+    // Updating voicevox keeps sharevox, so voicevox moves within ^1.
+    let mut case = Case::new(
+        &[("sharevox", "*"), ("voicevox", "*")],
+        vec![
+            build(
+                "sharevox",
+                &[],
+                vec![
+                    needs(version("1.0.0", "*", &all()), &[("voicevox", "^1")]),
+                    needs(version("1.1.0", "*", &all()), &[("voicevox", "^2")]),
+                ],
+            ),
+            voicevox(&["1.0.0", "1.5.0", "2.0.0"]),
+        ],
+    );
+    case.previous = Some(lock(
+        "0.10.0",
+        vec![
+            ("sharevox", locked_needing("1.0.0", &[("voicevox", "^1")])),
+            ("voicevox", locked("1.0.0", "*")),
+        ],
+    ));
+    case.update = Update::Only(BTreeSet::from(["voicevox".to_owned()]));
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins["sharevox"].version, v("1.0.0"));
+    assert_eq!(lock.plugins["voicevox"].version, v("1.5.0"));
+}

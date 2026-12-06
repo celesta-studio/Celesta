@@ -70,10 +70,15 @@ the ruling is what is described.
    locked, and its dependencies are not resolved: an author lists a plugin
    under development in `plugins.dependencies`. Kept entries: a locked
    version stays unless `update` names it or it no longer meets every
-   requirement. The ids `update` names are chosen first, then the ids
-   whose entries in the previous lock lead to one (`early_ids`), so a
-   named plugin takes its newest version before a kept entry it would
-   need to move is pinned, whatever order the ids sort in. New errors: `Conflict` (`no version of voicevox meets every
+   requirement. With `Update::Only`, the ids whose entries in the
+   previous lock lead to a named id (and are not named) are chosen
+   first, then the named ids, then the rest (`early_ids`). So a kept
+   plugin that needs the named id is pinned first, and the named id
+   then takes its newest version within that plugin's requirement
+   (`update voicevox` keeps `sharevox` 1.0.0 needing `^1`, and moves
+   `voicevox` within `^1`), before a kept entry it would need to move
+   is pinned, whatever order the ids sort in. `add <id>` of an id the
+   lock holds as a dependency goes the same way. New errors: `Conflict` (`no version of voicevox meets every
    requirement: the project asks for =0.11.0, sharevox 0.12.0 asks for
    ^0.12.0[: <why the fitting one was refused>]`), `MediaDependency`,
    `TooComplex`, `NotFound` (`… is neither in the registry nor in a plugin

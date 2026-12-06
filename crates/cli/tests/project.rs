@@ -937,3 +937,37 @@ fn install_locks_again_what_a_build_needs_and_the_lock_misses() {
         Some("1.0.0")
     );
 }
+
+#[test]
+fn adding_a_locked_dependency_keeps_the_plugin_that_needs_it() {
+    let home = Home::new();
+    let registry = registry();
+    registry.publish("voicevox", "1.0.0", &["any"]);
+    registry.publish("sharevox", "1.0.0", &["any"]);
+    registry.edit("sharevox", "1.0.0", |entry| {
+        entry["dependencies"] = json!({ "voicevox": "^1" })
+    });
+    let project = home.project("{ \"plugins\": { \"dependencies\": { \"sharevox\": \"*\" } } }\n");
+    assert_exit(&run(&home, &registry, &project, &["install"]), 0);
+    registry.publish("voicevox", "1.5.0", &["any"]);
+    registry.publish("voicevox", "2.0.0", &["any"]);
+    registry.publish("sharevox", "1.1.0", &["any"]);
+    registry.edit("sharevox", "1.1.0", |entry| {
+        entry["dependencies"] = json!({ "voicevox": "^2" })
+    });
+
+    let output = run(&home, &registry, &project, &["add", "voicevox"]);
+    assert_exit(&output, 0);
+    assert_eq!(
+        config(&project)["plugins"]["dependencies"],
+        json!({ "sharevox": "*", "voicevox": "1.5.0" })
+    );
+    assert_eq!(
+        locked_version(&project, "sharevox").as_deref(),
+        Some("1.0.0")
+    );
+    assert_eq!(
+        locked_version(&project, "voicevox").as_deref(),
+        Some("1.5.0")
+    );
+}

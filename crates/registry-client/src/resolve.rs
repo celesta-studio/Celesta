@@ -205,10 +205,12 @@ pub fn resolve(input: &ResolveInput) -> Result<Resolution, ResolveError> {
 ///
 /// The search is depth-first: it takes the smallest id something requires
 /// and has no version yet, tries its candidates best first, and backtracks
-/// when an id is left with none that meets every requirement on it. An id
-/// `update` names goes before the others, then an id that needs one in the
-/// previous lock, so a named id takes its newest version before a kept
-/// entry it would need to move is pinned.
+/// when an id is left with none that meets every requirement on it. With
+/// [`Update::Only`], an id whose entry in the previous lock needs a named
+/// one goes first, then the named ids, then the others: a plugin that
+/// needs a named id keeps its locked version unless nothing else works,
+/// and the named id then takes its newest version within that plugin's
+/// requirement, before a kept entry it would need to move is pinned.
 ///
 /// A project folder's plugin takes its id whenever its version meets every
 /// requirement on the id in the resolution found. A complete resolution
@@ -303,14 +305,15 @@ fn folder_error(
     }
 }
 
-/// The ids the search takes first, each with its rank: 0 for an id
-/// `update` names alone ([`Update::Only`]), 1 for one whose entry in the
-/// previous lock needs a named id, directly or through others.
+/// The ids the search takes first, each with its rank: 0 for an id whose
+/// entry in the previous lock needs an id `update` names alone
+/// ([`Update::Only`]), directly or through others, and is not named
+/// itself; 1 for a named id.
 fn early_ids(input: &ResolveInput) -> BTreeMap<String, u8> {
     let Update::Only(named) = input.update else {
         return BTreeMap::new();
     };
-    let mut early: BTreeMap<String, u8> = named.iter().map(|id| (id.clone(), 0)).collect();
+    let mut early: BTreeMap<String, u8> = named.iter().map(|id| (id.clone(), 1)).collect();
     let Some(previous) = input.previous else {
         return early;
     };
@@ -318,7 +321,7 @@ fn early_ids(input: &ResolveInput) -> BTreeMap<String, u8> {
     while let Some(id) = queue.pop() {
         for needer in previous.needed_by(&id) {
             if !early.contains_key(&needer) {
-                early.insert(needer.clone(), 1);
+                early.insert(needer.clone(), 0);
                 queue.push(needer);
             }
         }

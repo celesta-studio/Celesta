@@ -116,8 +116,9 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
   One version per id must meet every requirement, the project's and each
   locked plugin's. `install` locks them the same way; `update sharevox`
   moves `voicevox` only when the new `sharevox` needs it to (the named
-  plugin takes its newest allowed version first, moving what it needs even
-  when the project lists that); `list` and
+  plugin takes the newest version that the plugins needing it allow,
+  moving what it needs even when the project lists that); `update
+  voicevox` keeps `sharevox` and stays within its requirement; `list` and
   `list --json` mark them (`(needed by sharevox)`, `neededBy`); `info`
   prints `dependencies:` (text only: `info` has no `--json`). `remove
   sharevox` also drops what only it needed; removing a plugin another
@@ -586,9 +587,9 @@ plugins are refused too. A media plugin cannot have `dependencies` at all
 (it runs as its own program and imports no module): `build.mts` refuses
 them, and `celesta plugin install` fails for a listed media plugin in a
 project folder whose manifest has them (`<id> is a media plugin; media
-plugins cannot have dependencies`, `media_dependency`). `build.mts` checks the key in `plugin.json`,
-copies it, keeps `@celesta-plugin/<id>` imports out of the bundle, and
-type-checks against each dependency's declarations from the plugin folder
+plugins cannot have dependencies`, `media_dependency`). `build.mts`
+checks the key in `plugin.json`, copies it, keeps `@celesta-plugin/<id>`
+imports out of the bundle, and type-checks against each dependency's declarations from the plugin folder
 of that id beside the plugin's folder, else from `CELESTA_PLUGIN_PATH`.
 The registry serves each version's `dependencies` in `index/<id>.json` and
 refuses at publish a version whose dependency it has no matching published,
