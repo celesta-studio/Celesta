@@ -318,7 +318,7 @@ removed 2 unfinished downloads
 
 ### エージェントスキル
 
-プラグインは [Agent Skills](https://agentskills.io) を同梱できます。`SKILL.md` を置いたフォルダで、Claude Code や Codex などのコーディングエージェントに、そのプラグインの使い方を教えます。Celesta は、プロジェクトの `celesta.lock` にあるプラグインのスキルをプロジェクトのエージェント用フォルダにコピーするので、エージェントはプロジェクトのそばでスキルを見つけられます。たとえば `@celesta-plugin/voicevox` には `celesta-voicevox` スキルが付いています。
+プラグインは [Agent Skills](https://agentskills.io) を同梱できます。`SKILL.md` を置いたフォルダで、Claude Code や Codex などのコーディングエージェントに、そのプラグインの使い方を教えます。Celesta は、プロジェクトの `celesta.lock` にあるプラグインのスキルをプロジェクトのエージェント用フォルダにコピーするので、エージェントはプロジェクトのそばでスキルを見つけられます。たとえば `@celesta-plugin/voicevox` には `celesta-voicevox` スキルが付いています。ほかのプラグインが必要とするためにロックに入ったプラグイン（[ほかのプラグインを必要とするプラグイン](#ほかのプラグインを必要とするプラグイン)）のスキルも、同じようにコピーします。
 
 ```sh
 celesta skills sync          # ロックしたプラグインのスキルをプロジェクトにコピーする
@@ -346,7 +346,7 @@ removed celesta-voicevox from .claude/skills
 
 `celesta skills list` は、ロックしたプラグインの各スキルについて、フォルダごとの状態（`current`、`outdated`、`modified`、`not synced`、`skipped`）を表示します。`.claude/` も `.agents/` もないプロジェクトでは、`celesta skills sync` のコピー先になる `.claude/skills` について、各スキルを `not synced` と表示します。メディアプラグインのように全プロジェクト向けにインストールしたプラグインはプロジェクトに属さないので、スキルを持ちません。
 
-MCP サーバの `read_docs` ツールも、これらのスキルを返します。`project` にプロジェクトのフォルダかその中のファイルを渡すと（省略するとサーバの作業ディレクトリ）、Celesta に付属のトピックのあとに、プロジェクトがロックしたプラグインのスキルごとのトピックが並びます。トピック名はスキルの名前（`celesta-voicevox`）で、スキルのほかの Markdown ファイルは `celesta-voicevox/references/narration.md` のように指定します。Celesta に付属のトピックと同じ名前のスキルは `plugin:<name>` と表示されます。内容はプロジェクトのコピーではなくプラグイン自身のフォルダから読むので、`.claude/` も `.agents/` もないプロジェクトのエージェントでも読めます。
+MCP サーバの `read_docs` ツールも、これらのスキルを返します。`project` にプロジェクトのフォルダかその中のファイルを渡すと（省略するとサーバの作業ディレクトリ）、Celesta に付属のトピックのあとに、プロジェクトがロックしたプラグインのスキルごとのトピックが並びます。トピック名はスキルの名前（`celesta-voicevox`）で、スキルのほかの Markdown ファイルは `celesta-voicevox/references/lip-sync.md` のように指定します。Celesta に付属のトピックと同じ名前のスキルは `plugin:<name>` と表示されます。内容はプロジェクトのコピーではなくプラグイン自身のフォルダから読むので、`.claude/` も `.agents/` もないプロジェクトのエージェントでも読めます。
 
 ## ほかのプラグインを必要とするプラグイン
 

@@ -318,7 +318,7 @@ When a remembered project's lock cannot be read, `gc` removes nothing and names 
 
 ### Agent skills
 
-A plugin can ship [Agent Skills](https://agentskills.io): folders with a `SKILL.md` that teach a coding agent such as Claude Code or Codex how to use the plugin. Celesta copies the skills of the plugins in a project's `celesta.lock` into the project's agent folders, so the agent finds them next to the project. `@celesta-plugin/voicevox`, for example, comes with the `celesta-voicevox` skill.
+A plugin can ship [Agent Skills](https://agentskills.io): folders with a `SKILL.md` that teach a coding agent such as Claude Code or Codex how to use the plugin. Celesta copies the skills of the plugins in a project's `celesta.lock` into the project's agent folders, so the agent finds them next to the project. `@celesta-plugin/voicevox`, for example, comes with the `celesta-voicevox` skill. A plugin the lock holds because another plugin needs it (see [Plugins that need other plugins](#plugins-that-need-other-plugins)) brings its skills too.
 
 ```sh
 celesta skills sync          # copy the skills of the locked plugins into the project
@@ -346,7 +346,7 @@ Each copy holds a `.celesta-skill.json` that records the plugin, its version, a 
 
 `celesta skills list` shows each skill of each locked plugin and its state in each folder: `current`, `outdated`, `modified`, `not synced`, or `skipped`. In a project with neither `.claude/` nor `.agents/`, it lists each skill as `not synced` in `.claude/skills`, where `celesta skills sync` would copy it. Plugins you installed for every project, such as the media plugins, have no project and bring no skills.
 
-The MCP server's `read_docs` tool also serves these skills. Give it `project`, a project folder or a file in it (the server's working directory when left out), and it lists a topic for each skill of the project's locked plugins after the topics that come with Celesta. A topic is the skill's name, `celesta-voicevox`; the other Markdown files of the skill are `celesta-voicevox/references/narration.md` and so on. A skill whose name is also a topic that comes with Celesta is listed as `plugin:<name>`. The text comes from the plugin's own folder, not from the copy in the project, so an agent that has no `.claude/` or `.agents/` folder can still read it.
+The MCP server's `read_docs` tool also serves these skills. Give it `project`, a project folder or a file in it (the server's working directory when left out), and it lists a topic for each skill of the project's locked plugins after the topics that come with Celesta. A topic is the skill's name, `celesta-voicevox`; the other Markdown files of the skill are `celesta-voicevox/references/lip-sync.md` and so on. A skill whose name is also a topic that comes with Celesta is listed as `plugin:<name>`. The text comes from the plugin's own folder, not from the copy in the project, so an agent that has no `.claude/` or `.agents/` folder can still read it.
 
 ## Plugins that need other plugins
 
