@@ -878,6 +878,34 @@ mod tests {
     }
 
     #[test]
+    fn eased_fades_are_the_same_scrubbed_as_played() {
+        let fades = |easing: &str| {
+            data(json!({ "motions": [
+                { "clip": "motion0", "loop": true },
+                { "clip": "motion0", "from": 0.5, "fadeIn": 0.5, "fadeInEasing": easing },
+                { "clip": "motion0", "from": 1.2, "loop": true, "fadeIn": 0.4, "fadeInEasing": easing },
+            ] }))
+        };
+        let eased = fades("ease-in-out-cubic");
+        let (mut played, _played) = open();
+        let frames: Vec<_> = (0..60)
+            .map(|frame| render(&mut played, f64::from(frame) / 30.0, &eased))
+            .collect();
+        let (mut scrubbed, _scrubbed) = open();
+        for frame in [45, 3, 59, 20, 0, 33, 17] {
+            let time = f64::from(frame) / 30.0;
+            assert!(
+                render(&mut scrubbed, time, &eased) == frames[frame as usize],
+                "frame {frame}"
+            );
+        }
+        // The springs read the eased pose, not the linear one.
+        let (mut linear, _linear) = open();
+        let time = 20.0 / 30.0;
+        assert!(render(&mut linear, time, &fades("linear")).1 != frames[20].1);
+    }
+
+    #[test]
     fn between_steps_the_last_step_holds() {
         let (mut model, _files) = open();
         let still = PerformanceData::default();
