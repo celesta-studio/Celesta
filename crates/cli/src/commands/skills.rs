@@ -43,7 +43,11 @@ pub fn list(root: &Path) -> ExitCode {
     for warning in &skills.warnings {
         report::warn(warning);
     }
-    let statuses = list_skills(root, &skills);
+    let list = list_skills(root, &skills);
+    for warning in &list.warnings {
+        report::warn(warning);
+    }
+    let statuses = list.statuses;
     if statuses.is_empty() {
         println!("no plugin skills");
         return ExitCode::SUCCESS;

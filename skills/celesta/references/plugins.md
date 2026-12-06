@@ -237,6 +237,9 @@ skill's state; `--force` replaces or removes a copy the user edited. A
 folder with a skill's name that carries no marker is the user's: leave it.
 So is a copy under another name (`my-voice` copied from `celesta-voicevox`):
 its marker's `name` does not match the folder, so sync never touches it.
+An agent folder that is a symbolic link out of the project (`.claude` to
+`~/.claude`) is skipped with a warning, so sync never writes or deletes
+there.
 The MCP `read_docs` tool takes `project` (a project folder or a file in it)
 and then also lists a topic per skill of the project's locked plugins
 (`<name>`, `<name>/<file>`, `plugin:<name>` when the name is a core topic).
