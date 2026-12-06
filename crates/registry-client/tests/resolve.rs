@@ -1740,3 +1740,34 @@ fn a_version_within_the_constraints_is_tried_first() {
     assert_eq!(lock.plugins["a.lib"].version, v("1.1.0"));
     assert_eq!(lock.plugins["e"].version, v("1.9.0"));
 }
+
+#[test]
+fn a_constraint_met_first_is_the_conflict_told() {
+    // `app` 2.0.0 needs `lib` ^2, which installed `x` 1.0.0 cannot use;
+    // `app` 1.0.0 needs a plugin nobody has. The first is what is told.
+    let mut case = Case::new(
+        &[("app", "*")],
+        vec![
+            build(
+                "app",
+                &[],
+                vec![
+                    needs(version("1.0.0", "*", &all()), &[("gone", "^1")]),
+                    needs(version("2.0.0", "*", &all()), &[("lib", "^2")]),
+                ],
+            ),
+            build(
+                "lib",
+                &[],
+                vec![version("1.0.0", "*", &all()), version("2.0.0", "*", &all())],
+            ),
+        ],
+    );
+    case.absent.insert("gone".into());
+    case.constraints
+        .insert("lib".into(), vec![(plugin("x", "1.0.0"), req("^1"))]);
+    assert_eq!(
+        case.run().unwrap_err().to_string(),
+        "no version of lib meets every requirement: app 2.0.0 asks for ^2, x 1.0.0 asks for ^1"
+    );
+}

@@ -238,10 +238,7 @@ pub fn resolve_with_bound(input: &ResolveInput, steps: usize) -> Result<Resoluti
             } else {
                 folder_error(input, &targets, &early, steps, search.passed_over.clone())
             };
-            let why = folder
-                .or(search.first)
-                .or(search.clash)
-                .or(search.constrained);
+            let why = folder.or(search.first).or(search.clash);
             return Err(why.expect("every dead end records why"));
         }
     }
@@ -293,7 +290,7 @@ fn folder_error(
             Ok(()) => return None,
             Err(Stop::Abort(error)) => return Some(error),
             Err(Stop::Dead) => {
-                if let Some(why) = search.first.or(search.clash).or(search.constrained) {
+                if let Some(why) = search.first.or(search.clash) {
                     return Some(why);
                 }
                 if search.passed_over.is_subset(&folder_only) {
@@ -393,9 +390,6 @@ struct Search<'s> {
     /// The ids a complete resolution gave to the registry although their
     /// project folder's plugin met every requirement on them.
     passed_over: BTreeSet<String>,
-    /// The first complete resolution a constraint refused, told when
-    /// nothing else says why no branch works.
-    constrained: Option<ResolveError>,
 }
 
 impl<'s> Search<'s> {
@@ -416,7 +410,6 @@ impl<'s> Search<'s> {
             clash: None,
             folder_only,
             passed_over: BTreeSet::new(),
-            constrained: None,
         }
     }
 
@@ -500,11 +493,9 @@ impl<'s> Search<'s> {
             if meets(&constraints, candidate.version()) {
                 continue;
             }
-            if self.constrained.is_none() {
-                let mut requirements = self.required(chosen, id);
-                requirements.extend(constraints);
-                self.constrained = Some(self.refused(id, &requirements));
-            }
+            let mut requirements = self.required(chosen, id);
+            requirements.extend(constraints);
+            self.refused(id, &requirements);
             return Err(Stop::Dead);
         }
         Ok(())
@@ -529,22 +520,25 @@ impl<'s> Search<'s> {
             .collect()
     }
 
-    /// Why the version of `id` chosen does not meet `requirements`: a
-    /// conflict, with why the version that meets them all was refused
-    /// when no candidate does.
-    fn refused(&self, id: &str, requirements: &Requirements) -> ResolveError {
+    /// Records why the version of `id` chosen does not meet
+    /// `requirements`, the constraints among them, in the order the
+    /// search meets it: as [`Self::first`] when no candidate meets them
+    /// all, with why the version that does was refused; as
+    /// [`Self::clash`] when one does, which backtracking may reach.
+    fn refused(&mut self, id: &str, requirements: &Requirements) {
         let candidate = self.folder(id, requirements).is_some()
             || self.input.indexes.get(id).is_some_and(|index| {
                 !choose(self.input, id, requirements, index, self.targets, &[]).is_empty()
             });
         if candidate {
-            ResolveError::Conflict {
+            self.clash.get_or_insert_with(|| ResolveError::Conflict {
                 id: id.to_owned(),
                 requirements: requirements.to_vec(),
                 reason: String::new(),
-            }
+            });
         } else {
-            self.unmet(id, requirements)
+            let error = self.unmet(id, requirements);
+            self.first.get_or_insert(error);
         }
     }
 

@@ -158,9 +158,13 @@ the ruling is what is described.
    into `TooComplex`, an id's registry candidates that meet the
    constraints applying at that point (requirer not chosen yet) are
    tried first, in their usual order (a stable sort in `Search::search`);
-   the leaf check still decides, so the search stays complete. The first
-   resolution a constraint refused is the error when the search has no
-   other. Installing a plugin by name empties its
+   the leaf check still decides, so the search stays complete. A
+   resolution a constraint refused is recorded as the search meets it,
+   like any other dead end (`Search::refused`): as the first error when
+   no version meets the requirements and the constraint together, else
+   as the first clash, so the error names the constraint (`no version of
+   lib meets every requirement: app 2.0.0 asks for ^2, x 1.0.0 asks for
+   ^1`) rather than a later branch's. Installing a plugin by name empties its
    `for`; `update_global` (the editor's Update) keeps it. The settings are read
    again after the downloads, and only the install's entries (versions,
    tree hashes, `for`) are merged into what is saved then, so a change
