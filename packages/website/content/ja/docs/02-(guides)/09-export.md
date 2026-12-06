@@ -21,7 +21,7 @@ MP4 を選ばなかった理由と使えるようにする方法が **Preset** �
 タイトルバーの **Export**、または **File → Export…**（`⌘ Shift E`、`Ctrl Shift E`）で書き出しページを開きます。ページは左側の **Assets** パネルと入れ替わり、ビューア、右のドック、タイムラインはそのまま残るため、コンポジションを確認しながら設定できます。ページを閉じるには、もう一度 **Export** を押すか、パネルの閉じるボタン（×）を押すか、Escape キーを押します。選択した内容は保持されます。上から順に次の項目があります。
 
 - **Preset**：Celesta の既定の設定を使う **None** に続いて、プロジェクトのプリセットが **This project**、自分のプリセットが **My presets** の下に並びます（後述の「書き出しプリセット」）。
-- **Container**：ファイルを書くマルチプレクサーです。H.264 の動画なら **MP4 · FFmpeg**、透過動画なら **QuickTime · FFmpeg** か **WebM · FFmpeg**（後述の「透過動画」）、アニメーション GIF なら **GIF · Built-in**（後述の「アニメーション GIF」）、音声だけなら **M4A · FFmpeg** か **WAV · FFmpeg**（後述の「音声のみ」）を選びます。
+- **Container**：ファイルを書くマルチプレクサーです。H.264 の動画なら **MP4 · FFmpeg**、透過動画なら **QuickTime · FFmpeg** か **WebM · FFmpeg**（後述の「透過動画」）、アニメーション GIF なら **GIF · Built-in**（後述の「アニメーション GIF」）、音声だけなら **M4A · FFmpeg**、**WAV · FFmpeg**、**MP3 · FFmpeg** のいずれか（後述の「音声のみ」）を選びます。
 - **Range**：**Whole composition**（全体）か、タイムラインで In と Out（`I` と `O`）を使って指定した開始・終了です。**Clear** で全体に戻せます。
 - **Video** セクション：映像エンコーダーとその設定です。エンコーダーの分け方どおりにまとまって並びます。ほかの選択のときだけ効く設定は、その選択をするまで隠れています。使うことの少ない設定は **Advanced** の中にあり、最初は閉じています。
 - **Audio** セクション：音声エンコーダーとその設定です。音声のない動画にするには **None** を選びます。最後に **Loudness** があり、**Off**、**Streaming (-14 LUFS)**、**Broadcast (-23 LUFS)** のいずれかで、サウンドトラックをラウドネスの目標値に合わせます（後述の「配信・放送向けのラウドネス」）。選んだ値はアプリを終了するまで保たれます。音声エンコーダーが **None** のときや、コンテナが音声を受け付けないときは、書き出しに音声が入らないので、**Loudness** は無効になり、音声を書き出さない旨の注記が表示されます。M4A のように音声だけを書くコンテナでは **None** は選べず、**Video** セクションには映像を書き出さない旨だけが表示されます。
@@ -82,7 +82,7 @@ PowerShell を使います。`C:\path\to\Celesta` を Celesta のインストー
 :::
 ::::
 
-出力の拡張子で書き出すファイルの種類が決まります。`.mp4` は H.264 映像と AAC 音声、`.mov` と `.webm` は透過動画（後述の「透過動画」）、`.gif` はアニメーション GIF（後述の「アニメーション GIF」）、`.m4a` と `.wav` は音声のみ（後述の「音声のみ」）、`.png`、`.jpg`、`.webp` は静止画（後述の「静止画とコンタクトシート」）です。既存の出力ファイルを置き換えるには `--overwrite` を追加します。`--from` と `--to` で時間範囲を指定できます。
+出力の拡張子で書き出すファイルの種類が決まります。`.mp4` は H.264 映像と AAC 音声、`.mov` と `.webm` は透過動画（後述の「透過動画」）、`.gif` はアニメーション GIF（後述の「アニメーション GIF」）、`.m4a`、`.wav`、`.mp3` は音声のみ（後述の「音声のみ」）、`.png`、`.jpg`、`.webp` は静止画（後述の「静止画とコンタクトシート」）です。既存の出力ファイルを置き換えるには `--overwrite` を追加します。`--from` と `--to` で時間範囲を指定できます。
 
 ::::tabs[書き出しを行う OS]{default="macOS"}
 :::tab[macOS]
@@ -170,6 +170,7 @@ Celesta は動画を 3 つのメディアコンポーネントで書き出しま
 | | `alpha` | `true` または `false`（`true`） |
 | `ffmpeg/aac`、`ffmpeg/opus` | `bitrate` | 32000〜512000 ビット毎秒（192000） |
 | `ffmpeg/pcm` | `format` | `s16le`、`s24le`、`f32le`（`s24le`） |
+| `ffmpeg/libmp3lame` | `bitrate` | 32000〜320000 ビット毎秒（192000）。32 kHz 未満では、LAME は 160000 までしか使いません |
 
 マルチプレクサーは既定の設定のままです。MP4 と MOV は `faststart` 付きで書き出し、インデックスを先頭に置くので、ブラウザはダウンロードが終わる前に再生を始められます。
 
@@ -428,20 +429,21 @@ Celesta-export --react badge.tsx badge.gif --video-option transparent=true
 
 ## 音声のみ
 
-出力を `.m4a` か `.wav` にすると、サウンドトラックだけを書き出します。書き出す範囲のコンポジションのミックスで、映像は入りません。`.m4a` は AAC（`ffmpeg/m4a` と `ffmpeg/aac`）、`.wav` は 24 bit PCM（`ffmpeg/wav` と `ffmpeg/pcm`。16 bit 整数や 32 bit 浮動小数点にするには `--audio-option format=s16le` か `format=f32le`）です。フレームを描画しないので GPU は要らず、同じ長さの動画よりずっと短い時間で書き出せます。アプリでは書き出しページの **Container** で **M4A · FFmpeg** か **WAV · FFmpeg** を選びます。
+出力を `.m4a`、`.wav`、`.mp3` のいずれかにすると、サウンドトラックだけを書き出します。書き出す範囲のコンポジションのミックスで、映像は入りません。`.m4a` は AAC（`ffmpeg/m4a` と `ffmpeg/aac`）、`.wav` は 24 bit PCM（`ffmpeg/wav` と `ffmpeg/pcm`。16 bit 整数や 32 bit 浮動小数点にするには `--audio-option format=s16le` か `format=f32le`）、`.mp3` は LAME でエンコードした固定 192 kbit/s の MP3（`ffmpeg/mp3` と `ffmpeg/libmp3lame`。ビットレートを変えるには `--audio-option bitrate=320000` のように指定し、上限は 320 kbit/s）です。フレームを描画しないので GPU は要らず、同じ長さの動画よりずっと短い時間で書き出せます。アプリでは書き出しページの **Container** で **M4A · FFmpeg**、**WAV · FFmpeg**、**MP3 · FFmpeg** のいずれかを選びます。
 
 ```sh
 Celesta-export --react film.tsx soundtrack.m4a
 Celesta-export --react film.tsx soundtrack.wav --loudness streaming
+Celesta-export --react film.tsx soundtrack.mp3 --audio-option bitrate=320000
 Celesta-export --react film.tsx narration.wav --from 10 --to 40 --subtitles narration.srt
 ```
 
-- `--from` と `--to`、`--loudness`、`--true-peak`、`--peak-handling`、`--subtitles` は動画と同じように使えます。`--loop` を付けると、M4A の音声は MP4 と同じくサウンドトラックの末尾から始まります。WAV は付けないときと同じに書き出します。
+- `--from` と `--to`、`--loudness`、`--true-peak`、`--peak-handling`、`--subtitles` は動画と同じように使えます。`--loop` を付けると、M4A の音声は MP4 と同じくサウンドトラックの末尾から始まります。WAV と MP3 は付けないときと同じに書き出します。
+- MP3 の音声はサンプル単位で元のミックスと同じ長さです。エンコーダーの遅延と末尾の詰め物の長さを LAME タグに書くので、FFmpeg をはじめ、タグを読むプレーヤーはそれを除いて再生します。タグを読まないプレーヤーでは、前後に数十ミリ秒の無音が入ります。
 - 音のないコンポジションは、コンポジションと同じ長さの無音として書き出し、警告を出します。
 - `--audio-encoder none` はエラーコード `audio_required` で拒否されます。ファイルに映像がないので、映像エンコーダーや `--video-option` を指定しても拒否されます。プリセットの映像の設定は使われず、音声を外すプリセットでも音声は残ります。どちらも警告が出ます。
 - `--frame`、`--frames`、`--every`、`--contact-sheet` は、音声だけのマルチプレクサーでは書き出せません。
 - `--json` の結果では、そのファイルの `"video"` は `null` です。
-- MP3 はまだ書き出せません。
 
 ## 透過動画
 
@@ -590,7 +592,7 @@ Celesta は[メディアプラグイン](/ja/docs/plugins/#メディアプラグ
 :::
 ::::
 
-スクリプトや AI エージェント向けには `--json` を追加します。進捗は表示されず、完了時に JSON を 1 行だけ出力します。状態、生成ファイル、警告、読み込み後のサイズ・fps・フレーム数、失敗時のエラーコードとメッセージが含まれます。生成ファイルのうち動画には `"muxer"`（`"ffmpeg/mp4"` など）、`"video"` と `"audio"`（エンコーダーの `"component"` と書き出したコーデック文字列の `"codec"`、たとえば `"avc1.64001F"`。音声のない動画では `"audio"` が、音声だけの `.m4a` と `.wav` では `"video"` が `null`）、`"alpha"`（`true` または `false`）、マルチプレクサーが書いたすべてのファイルの `"files"` が付きます。音声のある動画には `"loudness"`（`"integratedLufs"`、`"truePeakDbtp"`、`--loudness` を付けたときは掛けたゲインの `"gainDb"`）も付きます。コンポーネントに関するエラーコードは、`unsupported_output`（出力の拡張子を書けるマルチプレクサーがない）、`component_unavailable`（コンポーネントがインストールされていないか、ここでは使えない。理由付き）、`incompatible_components`（マルチプレクサーがエンコーダーのコーデックを受け付けない）、`invalid_option`（エンコーダーにない設定や受け付けない値）、`unknown_preset`（その名前のプリセットがどのプリセットファイルにも組み込みにもない）、`invalid_presets`（プリセットファイルを読めないか、プリセットファイルではない）、`audio_required`（音声だけのファイルから音声を外そうとした）です。引数が拒否された場合は、状態とエラーのみです。
+スクリプトや AI エージェント向けには `--json` を追加します。進捗は表示されず、完了時に JSON を 1 行だけ出力します。状態、生成ファイル、警告、読み込み後のサイズ・fps・フレーム数、失敗時のエラーコードとメッセージが含まれます。生成ファイルのうち動画には `"muxer"`（`"ffmpeg/mp4"` など）、`"video"` と `"audio"`（エンコーダーの `"component"` と書き出したコーデック文字列の `"codec"`、たとえば `"avc1.64001F"`。音声のない動画では `"audio"` が、音声だけの `.m4a`、`.wav`、`.mp3` では `"video"` が `null`）、`"alpha"`（`true` または `false`）、マルチプレクサーが書いたすべてのファイルの `"files"` が付きます。音声のある動画には `"loudness"`（`"integratedLufs"`、`"truePeakDbtp"`、`--loudness` を付けたときは掛けたゲインの `"gainDb"`）も付きます。コンポーネントに関するエラーコードは、`unsupported_output`（出力の拡張子を書けるマルチプレクサーがない）、`component_unavailable`（コンポーネントがインストールされていないか、ここでは使えない。理由付き）、`incompatible_components`（マルチプレクサーがエンコーダーのコーデックを受け付けない）、`invalid_option`（エンコーダーにない設定や受け付けない値）、`unknown_preset`（その名前のプリセットがどのプリセットファイルにも組み込みにもない）、`invalid_presets`（プリセットファイルを読めないか、プリセットファイルではない）、`audio_required`（音声だけのファイルから音声を外そうとした）です。引数が拒否された場合は、状態とエラーのみです。
 
 スクリプトが対応したい警告は `"codedWarnings"` にも入ります。各項目は安定したコード `"code"` と `"message"` を持ちます（該当がなければキーはありません）。`nondeterministic_render` は、コンポジションが描画中に `Math.random()` や、現在時刻を取得する `Date.now()` などの関数を呼び出したことを表します（[アニメーション](/ja/docs/animation/)を参照）。`rough_scenes` は、書き出した範囲にラフカットのシーン（`<Composition chapters>` で `status: 'rough'` のもの。[シーン・キュー・拍](/ja/docs/motion-toolkit/)を参照）があり、仮のカードのまま動画に入ったことを表します。代わりに書き出しを止めるには `--final` を付けます。このとき何も書き出さず、エラーコード `rough_scenes` で失敗します。MCP の `export_video` ツールと `@celesta.studio/exporter` も `final` を受け付け、`codedWarnings` を返します。
 

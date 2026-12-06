@@ -86,11 +86,12 @@ Software rendering is much slower than a GPU; see
 
 `celesta-exporter`, `celesta-mcp`, and `celesta` link no FFmpeg. The image bundles the
 standard LGPL `ffmpeg` process under `/opt/celesta/plugins`, for decoding,
-ProRes/MOV, VP9/Opus WebM, AAC/PCM and muxing. FFmpeg is linked into that
-program statically; libopus and libvpx (both BSD licensed) come from the
-image's `libopus0` and `libvpx12` packages. The exact binary and
+ProRes/MOV, VP9/Opus WebM, AAC/PCM, MP3 and muxing. FFmpeg is linked into that
+program statically; libopus and libvpx (both BSD licensed) and LAME (LGPL 2.0
+or later) come from the image's `libopus0`, `libvpx12`, and `libmp3lame0`
+packages. The exact binary and
 source-package versions of every shared object the program loads but glibc's
-own (these two, zlib, and the GCC runtime) are recorded in
+own (these three, zlib, and the GCC runtime) are recorded in
 `/opt/celesta/plugins/ffmpeg/licenses/native/debian-packages.json` beside
 their copyright files; each entry's `copyright_from` names the package the
 file comes from, a same-source sibling when the package has no doc folder of

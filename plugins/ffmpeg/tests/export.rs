@@ -1,7 +1,7 @@
 //! The standard FFmpeg plugin checked through the real exporter, in this
 //! process and linked against the standard (LGPL) build: what it writes for
 //! ProRes MOV and VP9 WebM (codecs, colors, alpha, audio streams), the
-//! audio-only M4A and WAV, and what its decoder reads back. The exporter's own tests run on the test codec;
+//! audio-only M4A, WAV, and MP3, and what its decoder reads back. The exporter's own tests run on the test codec;
 //! these hold the contract with FFmpeg. MP4, whose H.264 is the x264
 //! plugin's, is tested there.
 
@@ -11,6 +11,7 @@ mod exporting;
 mod files;
 
 use celesta_codec_ffmpeg::{FfmpegBackend, FfmpegCodec};
+use celesta_composition::{Rational, Time};
 use celesta_exporter::report::{self, HintStyle};
 use celesta_exporter::{
     AudioChoice, EncoderChoice, ExportError, ExportOptions, LoudnessTarget, OutputChoice,
@@ -41,11 +42,13 @@ fn the_ffmpeg_codec_has_every_format_encoder() {
         (ComponentKind::AudioEncoder, "aac"),
         (ComponentKind::AudioEncoder, "opus"),
         (ComponentKind::AudioEncoder, "pcm"),
+        (ComponentKind::AudioEncoder, "libmp3lame"),
         (ComponentKind::Muxer, "mp4"),
         (ComponentKind::Muxer, "mov"),
         (ComponentKind::Muxer, "webm"),
         (ComponentKind::Muxer, "m4a"),
         (ComponentKind::Muxer, "wav"),
+        (ComponentKind::Muxer, "mp3"),
     ] {
         let component = described
             .iter()
@@ -53,6 +56,16 @@ fn the_ffmpeg_codec_has_every_format_encoder() {
             .unwrap_or_else(|| panic!("{id} is described"));
         assert!(component.available, "{id}: {:?}", component.reason);
     }
+    // `--describe` and `describe_component` look an id up without its
+    // kind, so no two components may share one.
+    let mut ids: Vec<&str> = described
+        .iter()
+        .map(|component| component.id.as_str())
+        .collect();
+    ids.sort_unstable();
+    let before = ids.len();
+    ids.dedup();
+    assert_eq!(ids.len(), before, "a component id is used twice");
 }
 
 /// The first video frame of `path` as `rgba64le` samples, decoded with
@@ -656,4 +669,116 @@ fn an_m4a_takes_aac_and_needs_it() {
     });
     assert!(error.to_string().contains("writes only audio"), "{error}");
     assert!(!directory.path().join("x.m4a").exists());
+}
+
+/// `.mp3` holds the mix alone: LAME's MP3 after an ID3v2 tag, at the
+/// bitrate asked, as long as the composition (the LAME tag tells the
+/// decoder the encoder's delay and padding to drop), with no frame rendered.
+#[test]
+fn an_mp3_holds_the_mix_alone() {
+    install();
+    let directory = tempfile::tempdir().unwrap();
+    let mut project = with_audio(
+        transparent_project(directory.path()),
+        directory.path(),
+        "sine=frequency=440:sample_rate=44100:duration=1",
+        "tone.wav",
+    );
+    // MPEG-1 Layer III's rate, which takes 128 kbit/s (8 kHz goes no
+    // higher than 64).
+    project.settings.sample_rate = 44_100;
+    let output = directory.path().join("sound.mp3");
+    let options = ExportOptions {
+        output: OutputChoice {
+            audio: AudioChoice::Encode(EncoderChoice {
+                component: None,
+                options: exporting::options(&[("bitrate", "128000")]),
+            }),
+            ..OutputChoice::default()
+        },
+        ..ExportOptions::default()
+    };
+    exporter(options)
+        .export_project(&project, directory.path(), &output)
+        .unwrap();
+    let url = output.to_string_lossy().into_owned();
+    assert!(find_video_stream_info(&url).unwrap().is_none());
+    assert_eq!(audio_stream(&url), ("mp3".to_owned(), 44_100));
+    let Some(StreamInfo::Audio { bit_rate, .. }) = find_audio_stream_info(&url).unwrap() else {
+        panic!("the MP3 has no audio stream");
+    };
+    assert_eq!(bit_rate, 128_000);
+    // Sample for sample: the decoder drops the delay and the padding.
+    let (samples, _) = files::decoded_audio(&output);
+    assert_eq!(samples.len(), 44_100);
+    let peak = samples
+        .iter()
+        .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+    assert!(peak > 0.05, "peak {peak}");
+    let bytes = std::fs::read(&output).unwrap();
+    assert_eq!(&bytes[..3], b"ID3", "an ID3v2 tag first");
+    assert!(
+        bytes
+            .windows(4)
+            .any(|window| window == b"Info" || window == b"Xing"),
+        "a Xing/LAME frame"
+    );
+}
+
+/// An MP3 whose last frames are padding still ends where the mix does: 11
+/// frames at 30 fps (16,170 samples at 44.1 kHz) leave LAME a frame short by
+/// a few samples and then one of padding alone, and the LAME tag counts both.
+#[test]
+fn an_mp3_ends_where_the_mix_does_after_a_frame_of_padding() {
+    install();
+    let directory = tempfile::tempdir().unwrap();
+    let mut project = with_audio(
+        transparent_project(directory.path()),
+        directory.path(),
+        "sine=frequency=440:sample_rate=44100:duration=1",
+        "tone.wav",
+    );
+    project.settings.sample_rate = 44_100;
+    project.settings.frame_rate = Rational::new(30, 1);
+    project.settings.duration = Some(Time::new(11, 30));
+    let output = directory.path().join("short.mp3");
+    exporter(ExportOptions::default())
+        .export_project(&project, directory.path(), &output)
+        .unwrap();
+    let (samples, _) = files::decoded_audio(&output);
+    assert_eq!(samples.len(), 16_170);
+}
+
+/// MP3 is all `.mp3` takes, and leaving the audio out of it leaves nothing.
+#[test]
+fn an_mp3_takes_mp3_and_needs_it() {
+    install();
+    let directory = tempfile::tempdir().unwrap();
+    let project = transparent_project(directory.path());
+    let output = directory.path().join("x.mp3");
+    let refuse = |audio: AudioChoice| {
+        exporter(ExportOptions {
+            output: OutputChoice {
+                audio,
+                ..OutputChoice::default()
+            },
+            ..ExportOptions::default()
+        })
+        .export_project(&project, directory.path(), &output)
+        .unwrap_err()
+    };
+    let error = refuse(AudioChoice::None);
+    assert!(
+        matches!(error, ExportError::AudioRequired { .. }),
+        "{error}"
+    );
+    let error = refuse(AudioChoice::Encode(EncoderChoice {
+        component: Some(component("ffmpeg/aac")),
+        options: Default::default(),
+    }));
+    assert!(
+        matches!(error, ExportError::IncompatibleComponents { .. }),
+        "{error}"
+    );
+    assert!(!output.exists());
 }

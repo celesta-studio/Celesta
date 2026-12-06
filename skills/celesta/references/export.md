@@ -118,7 +118,7 @@ Use `.mp4` when an H.264 encoder is installed. x264-only options such as
 
 Video export needs non-zero, even `width` and `height`. The output's
 extension picks a video (`.mp4`, `.mov`, `.webm`, `.gif`), the soundtrack
-alone (`.m4a`, `.wav`), or, with a frame selection, stills (`.png`, `.jpg`,
+alone (`.m4a`, `.wav`, `.mp3`), or, with a frame selection, stills (`.png`, `.jpg`,
 `.jpeg`, `.webp`).
 
 ## Encoders and settings
@@ -141,6 +141,7 @@ available. Linux needs the separate `ffmpeg-x264` download for H.264. See
 | `.webm` | `ffmpeg/webm` | `ffmpeg/vp9` | `ffmpeg/opus` |
 | `.m4a` | `ffmpeg/m4a` | none (audio only) | `ffmpeg/aac` |
 | `.wav` | `ffmpeg/wav` | none (audio only) | `ffmpeg/pcm` |
+| `.mp3` | `ffmpeg/mp3` | none (audio only) | `ffmpeg/libmp3lame` (LAME) |
 
 There is no codec-neutral quality setting: a non-default export uses the
 chosen encoder's own keys. The standard and optional FFmpeg plugins offer these settings:
@@ -158,6 +159,7 @@ chosen encoder's own keys. The standard and optional FFmpeg plugins offer these 
 | | `alpha` | `true` or `false` (`true`) |
 | `ffmpeg/aac`, `ffmpeg/opus` | `bitrate` | 32000–512000 bit/s (192000) |
 | `ffmpeg/pcm` | `format` | `s16le`, `s24le`, `f32le` (`s24le`) |
+| `ffmpeg/libmp3lame` | `bitrate` | 32000–320000 bit/s, constant (192000); at most 160000 below 32 kHz |
 
 Muxers keep their defaults (MP4 and MOV: `faststart` on). For any other
 component, or to confirm these, ask the exporter first:
@@ -499,7 +501,8 @@ Celesta-export --describe builtin/gif
 
 ## Audio only
 
-A `.m4a` (AAC) or `.wav` (24-bit PCM) output holds the composition's mix
+A `.m4a` (AAC), `.wav` (24-bit PCM), or `.mp3` (LAME MP3, 192 kbit/s
+CBR) output holds the composition's mix
 over the exported span and no video. No frame is rendered, so it needs no
 GPU and is far quicker than a video; use it to hand narration or music to
 another tool, or to check the mix by ear.
@@ -507,13 +510,18 @@ another tool, or to check the mix by ear.
 ```sh
 Celesta-export --json --react film.tsx soundtrack.m4a
 Celesta-export --json --react film.tsx soundtrack.wav --loudness streaming
+Celesta-export --json --react film.tsx soundtrack.mp3 --audio-option bitrate=320000
 Celesta-export --json --react film.tsx narration.wav --from 10 --to 40 --subtitles narration.srt
 ```
 
 - `--from`/`--to`, `--loudness`, `--true-peak`, `--peak-handling`, and
   `--subtitles` work as for a video; `--loop` starts an M4A's sound from
-  the soundtrack's end, as an MP4's, and changes nothing for WAV.
-  `--audio-option format=s16le|s24le|f32le` sets the WAV's sample format.
+  the soundtrack's end, as an MP4's, and changes nothing for WAV or MP3.
+  `--audio-option format=s16le|s24le|f32le` sets the WAV's sample format,
+  `--audio-option bitrate=<bit/s>` the MP3's (at most 320000).
+- An MP3 decodes to exactly the mix's samples: its LAME tag carries the
+  encoder's delay and padding, which FFmpeg (and any player that reads the tag)
+  drops; other players add a few tens of milliseconds of silence.
 - A composition with no sound is written as silence, with the warning
   `the composition has no sound, so the audio-only file is silent`.
 - `--audio-encoder none` fails with `audio_required`; a video encoder or
@@ -523,8 +531,8 @@ Celesta-export --json --react film.tsx narration.wav --from 10 --to 40 --subtitl
 - Still options (`--frame`, `--frames`, `--every`, `--contact-sheet`) with
   an audio-only `--muxer` fail with `invalid_selection`.
 - The result's `video` is `null`, and so is the `output` event's.
-- MCP's `export_video` and `@celesta.studio/exporter` take `.m4a` and
-  `.wav` outputs. MP3 is not written yet.
+- MCP's `export_video` and `@celesta.studio/exporter` take `.m4a`,
+  `.wav`, and `.mp3` outputs.
 
 ## Loudness
 
@@ -676,7 +684,7 @@ props file, the result also has `propsFile` (its path) and `propsFileAuto`
   has a `type`:
   - `video`: `firstFrame`, `frames`, `start`, `duration`, `muxer`
     (`"ffmpeg/mp4"`), `video` (`{"component": "ffmpeg-x264/libx264", "codec":
-    "avc1.64001F"}`, or `null` for an audio-only `.m4a` or `.wav`), `audio` (the same shape, or `null` when the file has
+    "avc1.64001F"}`, or `null` for an audio-only `.m4a`, `.wav`, or `.mp3`), `audio` (the same shape, or `null` when the file has
     no audio stream), `alpha` (`true` when the encoder kept transparency:
     ProRes 4444 and VP9 by default), and `files` (every file the muxer
     wrote; the video's path for one file). With audio, `loudness` has
@@ -738,8 +746,8 @@ props file, the result also has `propsFile` (its path) and `propsFileAuto`
 | `empty_range` | `--from`/`--to` cover no frames of the composition. |
 | `unsupported_output` | No installed muxer writes the output's extension (normally `.mp4`, `.m4v`, `.mov`, `.webm`), and no frame selection (`--frame`, `--frames`, `--every`) makes it a still export; the hint lists the extensions there are. With no media plugin at all, the hint says how to install it (as for `no_decoder`). |
 | `component_unavailable` | A named component is not installed (check `--list-components`), or a chosen one does not work here; `message` has the reason, such as `this FFmpeg build has no libvpx-vp9`. |
-| `incompatible_components` | The named encoder writes no codec the muxer takes (H.264 in `.webm`, for example), or a video encoder was named for a muxer that writes only audio (`.m4a`, `.wav`). |
-| `audio_required` | `--audio-encoder none` (MCP `audioEncoder: "none"`) for a file that holds only audio (`.m4a`, `.wav`). Leave it out, or write a video. |
+| `incompatible_components` | The named encoder writes no codec the muxer takes (H.264 in `.webm`, for example), or a video encoder was named for a muxer that writes only audio (`.m4a`, `.wav`, `.mp3`). |
+| `audio_required` | `--audio-encoder none` (MCP `audioEncoder: "none"`) for a file that holds only audio (`.m4a`, `.wav`, `.mp3`). Leave it out, or write a video. |
 | `invalid_option` | A `--video-option`/`--audio-option` key the encoder does not have, a value of the wrong type or out of range, or a hidden field; or the plugin refused the combination. Check with `--describe`. |
 | `unknown_preset` | `--preset` names a preset in no presets file or installed media plugin (`media.presets`), or the project file's `default` does (`the default preset … is in no presets file`). For an x264 name, the hint says to use `--video-encoder ffmpeg-x264/libx264 --video-option preset=<name>` (the optional `ffmpeg-x264` plugin). See [Export presets](#export-presets). |
 | `invalid_presets` | A presets file the lookup reached cannot be read, is not valid JSON, or has a `version` other than 1; `message` starts with its path. Fix the file; do not delete a user's file without asking. |

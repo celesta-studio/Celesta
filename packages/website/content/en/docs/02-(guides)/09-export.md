@@ -22,7 +22,7 @@ keep their chosen format, and show their error instead.
 Choose **Export** in the title bar, or **File → Export…** (`⌘ Shift E`, `Ctrl Shift E`), to open the export page. It replaces the Assets panel on the left. The viewer, the right dock, and the timeline stay where they are, so you can keep looking at the composition while you choose. To leave the page, choose **Export** again, press the panel's X, or press Escape. What you chose is kept. From top to bottom, the page has:
 
 - **Preset**: **None** for Celesta's defaults, then the project's presets under **This project** and yours under **My presets** (see Export presets below).
-- **Container**: the muxer that writes the file, such as **MP4 · FFmpeg** for H.264 video, **QuickTime · FFmpeg** or **WebM · FFmpeg** for transparent video (see Transparent video below), **GIF · Built-in** for an animated GIF (see Animated GIF below), or **M4A · FFmpeg** or **WAV · FFmpeg** for the soundtrack alone (see Audio only below).
+- **Container**: the muxer that writes the file, such as **MP4 · FFmpeg** for H.264 video, **QuickTime · FFmpeg** or **WebM · FFmpeg** for transparent video (see Transparent video below), **GIF · Built-in** for an animated GIF (see Animated GIF below), or **M4A · FFmpeg**, **WAV · FFmpeg**, or **MP3 · FFmpeg** for the soundtrack alone (see Audio only below).
 - **Range**: **Whole composition**, or the start and end you set with In and Out on the timeline (`I` and `O`). **Clear** exports the whole composition again.
 - A **Video** section with the video encoder and its settings, grouped as the encoder groups them. Settings that only apply to another choice are hidden until you make it, and the rarely needed ones are under **Advanced**, closed at first.
 - An **Audio** section with the audio encoder, or **None** for a video without sound, and its settings, ending with **Loudness**: **Off**, **Streaming (-14 LUFS)**, or **Broadcast (-23 LUFS)**, to bring the soundtrack to a loudness target (see Loudness for streaming and broadcast below). The choice stays until you quit the app. When the export has no audio, because the audio encoder is **None** or the container takes no audio, **Loudness** is disabled, with a note that no audio is exported. A container that writes only audio, such as M4A, offers no **None**, and its **Video** section only says that no video is exported.
@@ -83,7 +83,7 @@ Use PowerShell. Replace `C:\path\to\Celesta` with your installed or extracted Ce
 :::
 ::::
 
-The output's extension picks the kind of file: `.mp4` for H.264 video with AAC audio, `.mov` or `.webm` for transparent video (see Transparent video below), `.gif` for an animated GIF (see Animated GIF below), `.m4a` or `.wav` for the soundtrack alone (see Audio only below), or `.png`, `.jpg`, or `.webp` for still frames (see Still frames and contact sheets below). Add `--overwrite` to replace an existing output file. Use `--from` and `--to` to select a time range:
+The output's extension picks the kind of file: `.mp4` for H.264 video with AAC audio, `.mov` or `.webm` for transparent video (see Transparent video below), `.gif` for an animated GIF (see Animated GIF below), `.m4a`, `.wav`, or `.mp3` for the soundtrack alone (see Audio only below), or `.png`, `.jpg`, or `.webp` for still frames (see Still frames and contact sheets below). Add `--overwrite` to replace an existing output file. Use `--from` and `--to` to select a time range:
 
 ::::tabs[Exporter platform]{default="macOS"}
 :::tab[macOS]
@@ -171,6 +171,7 @@ Celesta writes a video with three media components: a muxer, which writes the fi
 | | `alpha` | `true` or `false` (`true`) |
 | `ffmpeg/aac`, `ffmpeg/opus` | `bitrate` | 32000–512000 bits per second (192000) |
 | `ffmpeg/pcm` | `format` | `s16le`, `s24le`, or `f32le` (`s24le`) |
+| `ffmpeg/libmp3lame` | `bitrate` | 32000–320000 bits per second (192000); below 32 kHz, LAME takes at most 160000 |
 
 Muxers keep their defaults: MP4 and MOV are written with `faststart`, which puts the index first so a browser can start playing before the download ends.
 
@@ -429,20 +430,21 @@ Celesta-export --react badge.tsx badge.gif --video-option transparent=true
 
 ## Audio only
 
-A `.m4a` or `.wav` output holds the soundtrack alone: the composition's mix over the exported range, with no video. `.m4a` is AAC (`ffmpeg/m4a` with `ffmpeg/aac`), and `.wav` is 24-bit PCM (`ffmpeg/wav` with `ffmpeg/pcm`; `--audio-option format=s16le` or `format=f32le` for 16-bit integer or 32-bit float). No frame is rendered, so it needs no GPU and takes far less time than a video of the same length. In the app, choose **M4A · FFmpeg** or **WAV · FFmpeg** as the export page's **Container**.
+A `.m4a`, `.wav`, or `.mp3` output holds the soundtrack alone: the composition's mix over the exported range, with no video. `.m4a` is AAC (`ffmpeg/m4a` with `ffmpeg/aac`), `.wav` is 24-bit PCM (`ffmpeg/wav` with `ffmpeg/pcm`; `--audio-option format=s16le` or `format=f32le` for 16-bit integer or 32-bit float), and `.mp3` is MP3 encoded by LAME at a constant 192 kbit/s (`ffmpeg/mp3` with `ffmpeg/libmp3lame`; `--audio-option bitrate=320000` for another bitrate, at most 320 kbit/s). No frame is rendered, so it needs no GPU and takes far less time than a video of the same length. In the app, choose **M4A · FFmpeg**, **WAV · FFmpeg**, or **MP3 · FFmpeg** as the export page's **Container**.
 
 ```sh
 Celesta-export --react film.tsx soundtrack.m4a
 Celesta-export --react film.tsx soundtrack.wav --loudness streaming
+Celesta-export --react film.tsx soundtrack.mp3 --audio-option bitrate=320000
 Celesta-export --react film.tsx narration.wav --from 10 --to 40 --subtitles narration.srt
 ```
 
-- `--from` and `--to`, `--loudness`, `--true-peak`, `--peak-handling`, and `--subtitles` work as they do for a video. `--loop` starts an M4A's sound from the end of the soundtrack, as an MP4's; a WAV is written as without it.
+- `--from` and `--to`, `--loudness`, `--true-peak`, `--peak-handling`, and `--subtitles` work as they do for a video. `--loop` starts an M4A's sound from the end of the soundtrack, as an MP4's; a WAV or MP3 is written as without it.
+- An MP3 holds the sound sample for sample: its LAME tag tells a player the encoder's delay and padding to leave out, as players that read the tag, FFmpeg's among them, do; a player that does not plays a few hundredths of a second of silence at either end.
 - A composition with no sound is written as silence as long as the composition, with a warning.
 - `--audio-encoder none` is refused with the error code `audio_required`. A video encoder or `--video-option` is refused, since the file has no video. A preset's video settings are left out, and a preset that leaves the audio out has it kept, each with a warning.
 - `--frame`, `--frames`, `--every`, and `--contact-sheet` cannot write with an audio-only muxer.
 - In the `--json` result, the file's `"video"` is `null`.
-- MP3 is not written yet.
 
 ## Transparent video
 
@@ -591,7 +593,7 @@ Both the editor and exporter accept --driver auto (default), vulkan, dx12 (Windo
 :::
 ::::
 
-For scripts and AI agents, add `--json`. The exporter then prints no progress, only one line of JSON when it finishes: the status, every file it wrote, warnings, the composition's size, fps and frame count once the exporter has loaded it, and on failure an error code and message. Each video entry in the list of written files has `"muxer"` (such as `"ffmpeg/mp4"`), `"video"` and `"audio"` (the encoder's `"component"` and the `"codec"` string it wrote, such as `"avc1.64001F"`; `"audio"` is `null` for a video without sound, and `"video"` for an audio-only `.m4a` or `.wav`), `"alpha"` (`true` or `false`), and `"files"`, every file the muxer wrote. A video with sound has `"loudness"`: `"integratedLufs"`, `"truePeakDbtp"`, and with `--loudness` the `"gainDb"` it applied. The error codes about components are `unsupported_output` (no muxer writes the output's extension), `component_unavailable` (a component is not installed or does not work here, with the reason), `incompatible_components` (the muxer does not take the encoder's codec), `invalid_option` (a setting the encoder does not have or a value it does not take), `unknown_preset` (no presets file or built-in preset has the preset's name), `invalid_presets` (a presets file cannot be read or is not one), and `audio_required` (the audio is left out of a file that holds only audio). When the arguments are rejected, the JSON has only the status and the error.
+For scripts and AI agents, add `--json`. The exporter then prints no progress, only one line of JSON when it finishes: the status, every file it wrote, warnings, the composition's size, fps and frame count once the exporter has loaded it, and on failure an error code and message. Each video entry in the list of written files has `"muxer"` (such as `"ffmpeg/mp4"`), `"video"` and `"audio"` (the encoder's `"component"` and the `"codec"` string it wrote, such as `"avc1.64001F"`; `"audio"` is `null` for a video without sound, and `"video"` for an audio-only `.m4a`, `.wav`, or `.mp3`), `"alpha"` (`true` or `false`), and `"files"`, every file the muxer wrote. A video with sound has `"loudness"`: `"integratedLufs"`, `"truePeakDbtp"`, and with `--loudness` the `"gainDb"` it applied. The error codes about components are `unsupported_output` (no muxer writes the output's extension), `component_unavailable` (a component is not installed or does not work here, with the reason), `incompatible_components` (the muxer does not take the encoder's codec), `invalid_option` (a setting the encoder does not have or a value it does not take), `unknown_preset` (no presets file or built-in preset has the preset's name), `invalid_presets` (a presets file cannot be read or is not one), and `audio_required` (the audio is left out of a file that holds only audio). When the arguments are rejected, the JSON has only the status and the error.
 
 Warnings that scripts may want to act on also appear in `"codedWarnings"`, each with a stable `"code"` and its `"message"` (the key is absent when there are none). `nondeterministic_render` means the composition called `Math.random()`, `Date.now()`, or another clock while rendering (see [Animation](/en/docs/animation/)). `rough_scenes` means the exported span holds scenes of a rough cut (`status: 'rough'` in `<Composition chapters>`, see [Scenes, cues & beats](/en/docs/motion-toolkit/)), which are in the video as placeholder cards. Add `--final` to refuse them instead: the export then writes nothing and fails with the error code `rough_scenes`. The MCP `export_video` tool and `@celesta.studio/exporter` take `final` and report `codedWarnings` too.
 

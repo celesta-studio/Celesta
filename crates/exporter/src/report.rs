@@ -970,6 +970,7 @@ fn codec_name(codec: &str) -> Option<&'static str> {
         "mp4a" => "AAC",
         "opus" => "Opus",
         "lpcm" => "PCM",
+        "mp3" => "MP3",
         _ => return None,
     })
 }

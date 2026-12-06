@@ -1,10 +1,11 @@
-//! The audio encoders: AAC (FFmpeg's `aac`) and Opus (libopus) on
-//! libavcodec, fed through an `AVAudioFifo` in frames of the encoder's frame
+//! The audio encoders: AAC (FFmpeg's `aac`), Opus (libopus), and MP3
+//! (libmp3lame) on libavcodec, fed through an `AVAudioFifo` in frames of the encoder's frame
 //! size, and PCM, which needs no codec and is packed here.
 //!
 //! The parameters are those of `main`'s `mux_audio`, so the decoded audio is
 //! the same: AAC and Opus at 192 kbit/s by default, AAC at the mix's rate
-//! when it takes it, Opus at 48 kHz, and PCM converted from `f32` exactly as
+//! when it takes it, Opus at 48 kHz, MP3 (which `main` never wrote) like
+//! AAC, and PCM converted from `f32` exactly as
 //! libswresample and `pcm_s24le` did.
 
 use crate::components::AudioCodec;
@@ -22,8 +23,8 @@ use ffmpeg_sys_next::{
 use std::ffi::{CString, c_int, c_void};
 use std::ptr::{null, null_mut};
 
-/// The rate AAC falls back to when it does not take the mix's, and the only
-/// one Opus takes.
+/// The rate AAC and MP3 fall back to when they do not take the mix's, and
+/// the only one Opus takes.
 const FALLBACK_RATE: u32 = 48_000;
 
 /// An open audio encoder.
@@ -167,6 +168,7 @@ pub(crate) fn open(
             let config = TrackConfig {
                 codec: match codec {
                     AudioCodec::Aac => "mp4a.40.2",
+                    AudioCodec::Mp3 => "mp3",
                     _ => "opus",
                 }
                 .to_owned(),
@@ -199,9 +201,9 @@ impl CodecEncoder {
         let rate = c_int::try_from(sample_rate).map_err(|_| {
             MediaError::Codec(format!("a sample rate of {sample_rate} is too large"))
         })?;
-        // AAC takes planar samples; libopus interleaved ones, as `main`'s
-        // filter graph gave it.
-        let format = if name == "aac" {
+        // AAC and LAME take planar samples; libopus interleaved ones, as
+        // `main`'s filter graph gave it.
+        let format = if matches!(name, "aac" | "libmp3lame") {
             AVSampleFormat::AV_SAMPLE_FMT_FLTP
         } else {
             AVSampleFormat::AV_SAMPLE_FMT_FLT
