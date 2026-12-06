@@ -26,7 +26,8 @@
     "audioEncoders": [
       { "id": "aac", "name": "AAC", "codecs": ["mp4a"] },
       { "id": "opus", "name": "Opus", "codecs": ["opus"] },
-      { "id": "pcm", "name": "PCM", "codecs": ["lpcm"] }
+      { "id": "pcm", "name": "PCM", "codecs": ["lpcm"] },
+      { "id": "mp3", "name": "MP3 (LAME)", "codecs": ["mp3"] }
     ],
     "muxers": [
       { "id": "mp4", "name": "MP4", "extensions": ["mp4", "m4v"],
@@ -41,7 +42,9 @@
       { "id": "m4a", "name": "M4A", "extensions": ["m4a"],
         "audio": ["mp4a"], "defaultAudio": "mp4a", "trimsLeadingAudio": true },
       { "id": "wav", "name": "WAV", "extensions": ["wav"],
-        "audio": ["lpcm"], "defaultAudio": "lpcm" }
+        "audio": ["lpcm"], "defaultAudio": "lpcm" },
+      { "id": "mp3", "name": "MP3", "extensions": ["mp3"],
+        "audio": ["mp3"], "defaultAudio": "mp3" }
     ],
     "presets": [
       {

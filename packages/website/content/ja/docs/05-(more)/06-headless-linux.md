@@ -87,7 +87,7 @@ celesta plugin install --global ffmpeg-x264 --json
 
 ```sh title="FFmpeg プラグインをソースからビルド（Ubuntu 22.04）"
 cd ~/celesta
-sudo apt-get install -y --no-install-recommends nasm zlib1g-dev libx264-dev libvpx-dev libopus-dev
+sudo apt-get install -y --no-install-recommends nasm zlib1g-dev libx264-dev libvpx-dev libopus-dev libmp3lame-dev
 FFMPEG_VARIANT=standard scripts/build-ffmpeg-linux.sh ~/ffmpeg8-standard
 FFMPEG_VARIANT=x264 scripts/build-ffmpeg-linux.sh ~/ffmpeg8-x264
 PKG_CONFIG_PATH=~/ffmpeg8-standard/lib/pkgconfig FFMPEG_X264_PKG_CONFIG_PATH=~/ffmpeg8-x264/lib/pkgconfig \

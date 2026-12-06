@@ -6,7 +6,7 @@
 
 ## 1. OS を準備する
 
-メディアプラグインは FFmpeg 8.1.x を 2 つのビルドに分けます。`ffmpeg` は標準の LGPL ビルド（デコード、ProRes、VP9、AAC、Opus、PCM、マルチプレクサー）で、zlib と、BSD ライセンスの libopus・libvpx をリンクします。追加の `ffmpeg-x264` は libx264 による H.264 を提供し、GPL を有効にするのはこのビルドだけです。2 つのビルド先の prefix は必ず別々にしてください。
+メディアプラグインは FFmpeg 8.1.x を 2 つのビルドに分けます。`ffmpeg` は標準の LGPL ビルド（デコード、ProRes、VP9、AAC、Opus、PCM、MP3、マルチプレクサー）で、zlib と、BSD ライセンスの libopus・libvpx、LGPL 2.0 以降の LAME をリンクします。追加の `ffmpeg-x264` は libx264 による H.264 を提供し、GPL を有効にするのはこのビルドだけです。2 つのビルド先の prefix は必ず別々にしてください。
 
 手順 2 でソースを取得した後、リポジトリのルートで OS に合うコマンドを実行します。プラグインをビルドするシェルで、設定した環境変数を保持してください。
 
@@ -16,7 +16,7 @@
 Xcode Command Line Tools と Homebrew を用意します。スクリプトは、各構成（`standard`・`x264`）ごとに別の prefix へ FFmpeg の dylib を構築します。
 
 ```sh title="ネイティブビルドの依存関係"
-brew install pkg-config nasm x264 libvpx opus
+brew install pkg-config nasm x264 libvpx opus lame
 export PKG_CONFIG_PATH="$(brew --prefix x264)/lib/pkgconfig:$(brew --prefix opus)/lib/pkgconfig:$(brew --prefix libvpx)/lib/pkgconfig"
 for variant in standard x264; do
   FFMPEG_VARIANT="$variant" scripts/build-ffmpeg-linux.sh "$PWD/plugins/target/ffmpeg/$variant"
@@ -25,14 +25,14 @@ export PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/standard/lib/pkgconfig"
 export FFMPEG_X264_PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/x264/lib/pkgconfig"
 ```
 
-標準版は Homebrew の `opus` と `libvpx`、x264 版は `x264` をリンクします。スクリプトの実行中は、それらの `pkgconfig` フォルダを `PKG_CONFIG_PATH` に含めてください。
+標準版は Homebrew の `opus`・`libvpx`・`lame`、x264 版は `x264` をリンクします。スクリプトの実行中は、`lame` 以外の `pkgconfig` フォルダを `PKG_CONFIG_PATH` に含めてください。FFmpeg は LAME を pkg-config なしで探します。スクリプトは Homebrew の `lame` か、`LAME_PREFIX` で指定した prefix を使います。
 
 ローカル利用には Homebrew の `ffmpeg@8` も標準プラグインで使えます。`brew install ffmpeg@8 pkg-config` の後、`PKG_CONFIG_PATH="$(brew --prefix ffmpeg@8)/lib/pkgconfig"` を設定します。ローカル環境ではシステムの GPL 構成も利用できますが、標準プラグインは libx264 のエンコーダーを公開しません。
 
 :::
 :::tab[Windows]
 
-Windows では vcpkg 2026.07.29（FFmpeg 8.1.x）と MSVC のビルドツールを使います。`ffmpeg[zlib,opus,vpx]`（標準）と `ffmpeg[x264]` を `x64-windows-static-md` triplet で、それぞれ別の vcpkg インストール先に構築します。`VCPKG_ROOT` に標準版のルート、`FFMPEG_X264_VCPKG_ROOT` に x264 版のルートを指定します（triplet は必要に応じて `FFMPEG_X264_VCPKGRS_TRIPLET` で指定できます）。完全な設定例はリポジトリの `setup-ffmpeg` CI アクションにあります。ローカル利用には開発ライブラリ付きのシステム FFmpeg 8.1.x（GPL 構成を含む）も使えます。配布パッケージには上記のライセンス構成の分離が必要です。
+Windows では vcpkg 2026.07.29（FFmpeg 8.1.x）と MSVC のビルドツールを使います。`ffmpeg[zlib,opus,vpx,mp3lame]`（標準）と `ffmpeg[x264]` を `x64-windows-static-md` triplet で、それぞれ別の vcpkg インストール先に構築します。`VCPKG_ROOT` に標準版のルート、`FFMPEG_X264_VCPKG_ROOT` に x264 版のルートを指定します（triplet は必要に応じて `FFMPEG_X264_VCPKGRS_TRIPLET` で指定できます）。完全な設定例はリポジトリの `setup-ffmpeg` CI アクションにあります。ローカル利用には開発ライブラリ付きのシステム FFmpeg 8.1.x（GPL 構成を含む）も使えます。配布パッケージには上記のライセンス構成の分離が必要です。
 
 :::
 :::tab[Linux]
@@ -40,7 +40,7 @@ Windows では vcpkg 2026.07.29（FFmpeg 8.1.x）と MSVC のビルドツール�
 スクリプトは FFmpeg の静的ライブラリを構築します。Debian と Ubuntu では、ネイティブビルドとエディターに必要なシステムライブラリを先にインストールします。
 
 ```sh title="ネイティブビルドの依存関係"
-sudo apt-get install -y build-essential nasm pkg-config curl xz-utils zlib1g-dev libx264-dev libvpx-dev libopus-dev libclang-dev
+sudo apt-get install -y build-essential nasm pkg-config curl xz-utils zlib1g-dev libx264-dev libvpx-dev libopus-dev libmp3lame-dev libclang-dev
 sudo apt-get install -y libasound2-dev libxkbcommon-x11-dev libfontconfig-dev
 for variant in standard x264; do
   FFMPEG_VARIANT="$variant" scripts/build-ffmpeg-linux.sh "$PWD/plugins/target/ffmpeg/$variant"
@@ -49,12 +49,12 @@ export PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/standard/lib/pkgconfig"
 export FFMPEG_X264_PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/x264/lib/pkgconfig"
 ```
 
-標準版には `libopus-dev` と `libvpx-dev`、x264 版には `libx264-dev` が必要です。
+標準版には `libopus-dev`・`libvpx-dev`・`libmp3lame-dev`、x264 版には `libx264-dev` が必要です。
 
 :::
 ::::
 
-ローカルビルドではシステムの FFmpeg 8.1.x も利用できますが、標準版の FFmpeg には libvpx と libopus が含まれている必要があります。`scripts/plugins/build.mts` はネイティブビルドのたびに `--check-build` でエンコーダーを実際に開き、足りなければ停止します。`--distribution` を指定すると、配置の前に `--check-license` でライセンスも検査します。標準版の配布には LGPL のみの FFmpeg が必要です。配布用の検査は対象 OS・アーキテクチャ上で実行してください。クロスビルドで検査を省略することはできません。
+ローカルビルドではシステムの FFmpeg 8.1.x も利用できますが、標準版の FFmpeg には libvpx・libopus・libmp3lame が含まれている必要があります。`scripts/plugins/build.mts` はネイティブビルドのたびに `--check-build` でエンコーダーを実際に開き、足りなければ停止します。`--distribution` を指定すると、配置の前に `--check-license` でライセンスも検査します。標準版の配布には LGPL のみの FFmpeg が必要です。配布用の検査は対象 OS・アーキテクチャ上で実行してください。クロスビルドで検査を省略することはできません。
 
 ## 2. ソースを取得する
 

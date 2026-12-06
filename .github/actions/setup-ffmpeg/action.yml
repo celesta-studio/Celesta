@@ -2,7 +2,7 @@ name: Set up FFmpeg 8.1
 # Cargo features unify; use independent native installs and select one per binary.
 description: >
   Installs the two FFmpeg 8.1.x builds Celesta links against, each in its own
-  prefix: the standard LGPL build (zlib, libopus, libvpx) for the ffmpeg
+  prefix: the standard LGPL build (zlib, libopus, libvpx, LAME) for the ffmpeg
   plugin and the GPL x264 build for the optional ffmpeg-x264 plugin. Windows
   downloads them as the Celesta.FFmpeg.Windows.Standard and
   Celesta.FFmpeg.Windows.X264 packages (VCPKG_ROOT, VCPKGRS_TRIPLET, and
@@ -25,7 +25,7 @@ runs:
           echo "FFMPEG_VERSION=$FFMPEG_VERSION" >> "$GITHUB_ENV"
           echo "FFMPEG_PREFIX=$RUNNER_TEMP/ffmpeg-variants" >> "$GITHUB_ENV"
         fi
-        echo "FFMPEG_FEATURES=standard[zlib,opus,vpx],x264" >> "$GITHUB_ENV"
+        echo "FFMPEG_FEATURES=standard[zlib,opus,vpx,mp3lame],x264" >> "$GITHUB_ENV"
 
     # Windows downloads the FFmpeg that .github/workflows/ffmpeg-windows.yml
     # builds with vcpkg and publishes to GitHub Packages. Building it here took
@@ -55,7 +55,7 @@ runs:
         $roots = @{}
         $versions = @()
         foreach ($package in @(
-            @{ Variant = 'Standard'; Version = $env:STANDARD_PACKAGE_VERSION; Sha256 = $env:STANDARD_PACKAGE_SHA256; Notice = 'FFMPEG-SOURCE.md'; Ports = @('ffmpeg', 'zlib', 'opus', 'libvpx'); Features = 'zlib,opus,vpx'; License = 'LGPL-2.1-or-later' },
+            @{ Variant = 'Standard'; Version = $env:STANDARD_PACKAGE_VERSION; Sha256 = $env:STANDARD_PACKAGE_SHA256; Notice = 'FFMPEG-SOURCE.md'; Ports = @('ffmpeg', 'zlib', 'opus', 'libvpx', 'mp3lame'); Features = 'zlib,opus,vpx,mp3lame'; License = 'LGPL-2.1-or-later' },
             @{ Variant = 'X264'; Version = $env:X264_PACKAGE_VERSION; Sha256 = $env:X264_PACKAGE_SHA256; Notice = 'GPL-SOURCE-OFFER.md'; Ports = @('ffmpeg', 'x264'); Features = 'x264'; License = 'GPL-2.0-or-later' })) {
           $id = "celesta.ffmpeg.windows.$($package.Variant.ToLowerInvariant())"
           if (-not $package.Version -or -not $package.Sha256) {
@@ -104,7 +104,7 @@ runs:
       env:
         HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
         HOMEBREW_NO_INSTALL_CLEANUP: '1'
-      run: brew install pkg-config nasm x264 libvpx opus
+      run: brew install pkg-config nasm x264 libvpx opus lame
 
     - name: Install Linux build dependencies
       if: runner.os == 'Linux'
@@ -112,7 +112,7 @@ runs:
       run: |
         sudo apt-get update
         # libclang-dev is for bindgen in ffmpeg-sys-next, not for FFmpeg itself.
-        sudo apt-get install -y --no-install-recommends nasm zlib1g-dev libx264-dev libvpx-dev libopus-dev libclang-dev
+        sudo apt-get install -y --no-install-recommends nasm zlib1g-dev libx264-dev libvpx-dev libopus-dev libmp3lame-dev libclang-dev
 
     - name: Fingerprint the runner and codec dependencies
       if: runner.os != 'Windows'
@@ -126,8 +126,8 @@ runs:
         echo "FFMPEG_IMAGE_OS=${image_os:-$RUNNER_OS}" >> "$GITHUB_ENV"
         echo "FFMPEG_IMAGE_VERSION=${ImageVersion:-unknown}" >> "$GITHUB_ENV"
         case "$RUNNER_OS" in
-          macOS) dependencies="$(brew list --versions x264 libvpx opus)" ;;
-          Linux) dependencies="$(dpkg-query -W libx264-dev libvpx-dev libopus-dev zlib1g-dev)" ;;
+          macOS) dependencies="$(brew list --versions x264 libvpx opus lame)" ;;
+          Linux) dependencies="$(dpkg-query -W libx264-dev libvpx-dev libopus-dev libmp3lame-dev zlib1g-dev)" ;;
         esac
         fingerprint="$(printf '%s' "$dependencies" | openssl dgst -sha256 | awk '{print $NF}')"
         echo "FFMPEG_DEPS_HASH=$fingerprint" >> "$GITHUB_ENV"

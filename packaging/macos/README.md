@@ -16,14 +16,14 @@ dependencies:
 
 ```sh
 sudo xcode-select --switch /Applications/Xcode.app
-brew install pkg-config nasm dylibbundler libvpx opus
+brew install pkg-config nasm dylibbundler libvpx opus lame
 PKG_CONFIG_PATH="$(brew --prefix libvpx)/lib/pkgconfig:$(brew --prefix opus)/lib/pkgconfig" \
   scripts/build-ffmpeg-linux.sh "$PWD/plugins/target/ffmpeg/standard"
 export PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/standard/lib/pkgconfig"
 ```
 
 Run the commands from the repository root. The app bundles only the standard
-LGPL FFmpeg plugin (with libopus and libvpx). The x264 encoder is a separate
+LGPL FFmpeg plugin (with libopus, libvpx, and LAME). The x264 encoder is a separate
 download; see [plugin packaging](../plugins/README.md). The default
 distribution gate rejects a GPL FFmpeg build; local builds may use one.
 
@@ -204,13 +204,13 @@ Celesta's own executables link no FFmpeg. Of the FFmpeg plugins, only `ffmpeg`
 (standard LGPL) is staged under `Contents/Resources/PlugIns`, with its own
 `Frameworks/` and `licenses/`.
 The plugin's `Frameworks/` holds the FFmpeg dylibs built from source and the
-Homebrew libopus and libvpx (BSD licensed) they link; the app's
+Homebrew libopus and libvpx (BSD licensed) and LAME (LGPL 2.0 or later) they link; the app's
 `licenses/homebrew.json` and `licenses/native/` carry those formulas'
 notices. The formulas come from the libraries dylibbundler bundles into either
 `Frameworks/`: `package-macos.py` follows `otool -L` from each program before
 bundling, fails if a library is neither a Homebrew formula's nor an FFmpeg
 library built from source, or if `Frameworks/` ends up holding anything else,
-and fails if `opus` or `libvpx` is missing. The app's Rust/native inventory excludes the optional x264 crate.
+and fails if `opus`, `libvpx`, or `lame` is missing. The app's Rust/native inventory excludes the optional x264 crate.
 The package smoke test exports ProRes/MOV and WebM and rejects an accidentally
 bundled x264 plugin. The optional `ffmpeg-x264` ZIP is built separately by
 [`package-media-plugins.py`](../../scripts/package-media-plugins.py), signed

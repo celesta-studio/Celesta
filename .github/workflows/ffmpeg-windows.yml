@@ -5,7 +5,8 @@ name: FFmpeg for Windows
 # downloads:
 #
 # - Celesta.FFmpeg.Windows.Standard: LGPL FFmpeg with zlib, libopus, and
-#   libvpx (both BSD licensed), for the bundled ffmpeg plugin.
+#   libvpx (both BSD licensed), and LAME (LGPL 2.0 or later), for the bundled
+#   ffmpeg plugin.
 # - Celesta.FFmpeg.Windows.X264: GPL FFmpeg with libx264, for the optional
 #   ffmpeg-x264 download.
 #
@@ -38,11 +39,11 @@ jobs:
       matrix:
         include:
           - variant: Standard
-            features: zlib,opus,vpx
+            features: zlib,opus,vpx,mp3lame
             license: LGPL-2.1-or-later
             notice: FFMPEG-SOURCE.md
             # vcpkg's ports whose copyright files the package must carry.
-            ports: ffmpeg,zlib,opus,libvpx
+            ports: ffmpeg,zlib,opus,libvpx,mp3lame
           - variant: X264
             features: x264
             license: GPL-2.0-or-later

@@ -52,7 +52,7 @@ def stage_ffmpeg(install):
     run("node", ROOT / "scripts/plugins/build.mts", ROOT / "plugins/ffmpeg", "--distribution", "--out", plugins)
     plugin = plugins / "ffmpeg"
     program = media.packaging.plugin_program(plugin)
-    media.linux_dependencies(plugin, program, ("libopus.so", "libvpx.so"))
+    media.linux_dependencies(plugin, program, ("libopus.so", "libvpx.so", "libmp3lame.so"))
     run(program, "--check-license")
     run(program, "--check-build")
     for path in (install, *install.rglob("*")):
