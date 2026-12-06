@@ -1810,3 +1810,123 @@ fn a_named_update_moves_a_plugin_in_a_cycle_with_it() {
     assert_eq!(lock.plugins["t"].version, v("1.1.0"));
     assert_eq!(lock.plugins["l"].version, v("2.0.0"));
 }
+
+/// Ten versions of `id`, 1.0.0 to 1.9.0, needing nothing.
+fn ten_versions(id: &str) -> Index {
+    build(
+        id,
+        &[],
+        (0..10)
+            .map(|minor| version(&format!("1.{minor}.0"), "*", &all()))
+            .collect(),
+    )
+}
+
+#[test]
+fn a_constraint_whose_requirer_cannot_take_part_prunes_at_once() {
+    // Installed `acme.tool` needs `a.lib` ^1. `acme.app` 2.0.0 needs
+    // `a.lib` ^2 and four ids of ten versions each, none of which reaches
+    // `acme.tool`; `acme.app` 1.0.0 works with `a.lib` ^1.
+    let mut case = Case::new(
+        &[("acme.app", "*")],
+        vec![
+            build(
+                "acme.app",
+                &[],
+                vec![
+                    needs(version("1.0.0", "*", &all()), &[("a.lib", "^1")]),
+                    needs(
+                        version("2.0.0", "*", &all()),
+                        &[
+                            ("a.lib", "^2"),
+                            ("b", "*"),
+                            ("c", "*"),
+                            ("d", "*"),
+                            ("e", "*"),
+                        ],
+                    ),
+                ],
+            ),
+            build(
+                "a.lib",
+                &[],
+                vec![version("1.0.0", "*", &all()), version("2.0.0", "*", &all())],
+            ),
+            ten_versions("b"),
+            ten_versions("c"),
+            ten_versions("d"),
+            ten_versions("e"),
+            build("acme.tool", &[], vec![version("1.0.0", "*", &all())]),
+        ],
+    );
+    case.constraints.insert(
+        "a.lib".into(),
+        vec![(plugin("acme.tool", "1.0.0"), req("^1"))],
+    );
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins["acme.app"].version, v("1.0.0"));
+    assert_eq!(lock.plugins["a.lib"].version, v("1.0.0"));
+}
+
+#[test]
+fn a_constraint_whose_requirer_a_later_dependency_reaches_does_not_prune() {
+    // Installed `acme.tool` 1.0.0 needs `a.lib` ^1. `acme.app` needs
+    // `a.lib` ^2 and `m.mid`, which needs `z.wrap`, which needs
+    // `acme.tool` ^2: when `a.lib` is chosen, only the versions of ids not
+    // required yet reach `acme.tool`.
+    let case = || {
+        let mut case = Case::new(
+            &[("acme.app", "*")],
+            vec![
+                build(
+                    "acme.app",
+                    &[],
+                    vec![needs(
+                        version("1.0.0", "*", &all()),
+                        &[("a.lib", "^2"), ("m.mid", "*")],
+                    )],
+                ),
+                build(
+                    "m.mid",
+                    &[],
+                    vec![needs(version("1.0.0", "*", &all()), &[("z.wrap", "*")])],
+                ),
+                build(
+                    "z.wrap",
+                    &[],
+                    vec![needs(version("1.0.0", "*", &all()), &[("acme.tool", "^2")])],
+                ),
+                build(
+                    "acme.tool",
+                    &[],
+                    vec![
+                        needs(version("1.0.0", "*", &all()), &[("a.lib", "^1")]),
+                        needs(version("2.0.0", "*", &all()), &[("a.lib", "^2")]),
+                    ],
+                ),
+                build(
+                    "a.lib",
+                    &[],
+                    vec![version("1.0.0", "*", &all()), version("2.0.0", "*", &all())],
+                ),
+            ],
+        );
+        case.constraints.insert(
+            "a.lib".into(),
+            vec![(plugin("acme.tool", "1.0.0"), req("^1"))],
+        );
+        case
+    };
+    let lock = case().run().unwrap().lock;
+    assert_eq!(lock.plugins["a.lib"].version, v("2.0.0"));
+    assert_eq!(lock.plugins["acme.tool"].version, v("2.0.0"));
+
+    // An index not fetched yet may reach anything, so it does not prune
+    // either: the search goes on and asks for it.
+    let mut unfetched = case();
+    unfetched.indexes.remove("z.wrap");
+    assert_eq!(
+        unfetched.run().unwrap_err(),
+        ResolveError::IndexNeeded("z.wrap".into())
+    );
+}

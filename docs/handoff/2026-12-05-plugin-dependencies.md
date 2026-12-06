@@ -152,16 +152,26 @@ the ruling is what is described.
    plugins constrain any id that gets chosen (`constraints`), so an install
    that would move a dependency another global plugin needs fails with
    `Conflict` naming that plugin. A constraint holds only when the
-   resolution does not choose its requirer, which is known only once the
-   resolution is complete: constraints do not prune the search, and each
-   complete resolution is checked against them (`Search::complete`), so an
-   installed plugin that the new one replaces through another id
-   (`acme.app` → `acme.wrapper` → `acme.tool` 2.0) no longer holds back
-   an id chosen before it. So that this does not turn a quick success
-   into `TooComplex`, an id's registry candidates that meet the
-   constraints applying at that point (requirer not chosen yet) are
-   tried first, in their usual order (a stable sort in `Search::search`);
-   the leaf check still decides, so the search stays complete. A
+   resolution does not choose its requirer. While the requirer can still
+   be chosen in a branch, that is known only once the resolution is
+   complete, so each complete resolution is checked against the
+   constraint (`Search::complete`), and an installed plugin that the new
+   one replaces through another id (`acme.app` → `acme.wrapper` →
+   `acme.tool` 2.0) no longer holds back an id chosen before it. The
+   requirer can still be chosen when it is required, or when an id
+   required and not chosen yet reaches it through the `dependencies` of
+   any version in the indexes held, a project folder's plugin, or the
+   previous lock (`Search::reachable`); an id whose index is not fetched
+   yet counts as reaching anything, and no index is fetched for this.
+   Once the requirer cannot be chosen (`Search::settled`), the constraint
+   holds whatever comes next and prunes at once: the constrained id's
+   versions that break it are dropped at its step, and a version already
+   chosen that breaks it ends the branch. So that the other constraints
+   do not turn a quick success into `TooComplex`, an id's registry
+   candidates that meet the constraints applying at that point
+   (requirer not chosen yet) are tried first, in their usual order (a
+   stable sort in `Search::search`); the leaf check still decides, so
+   the search stays complete. A
    resolution a constraint refused is recorded as the search meets it,
    like any other dead end (`Search::refused`): as the first error when
    no version meets the requirements and the constraint together, else
@@ -246,6 +256,7 @@ the ruling is what is described.
 | `29ec8fb3` Tell a constraint's conflict in the order the search meets it | `resolve.rs`: `Search::refused` records into `first` or `clash` (round 2, M-1). |
 | `1981f29d` List the review fixes in the plugin dependencies handoff | This table's review-fix rows. |
 | `16417ecc` Let a named update move a plugin in a cycle with it | `resolve.rs`: `early_ids` leaves a named id's cycle partners unranked (round 3). |
+| This change: Apply a constraint once its requirer cannot be chosen | `resolve.rs`: `Search::settled` and `Search::reachable` prune by a constraint whose requirer no remaining id can reach (round 4). |
 
 ## Checks
 

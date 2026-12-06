@@ -441,7 +441,15 @@ impl<'s> Search<'s> {
         for (id, candidate) in chosen.iter() {
             let requirements = self.required(chosen, id);
             if meets(&requirements, candidate.version()) {
-                continue;
+                let settled = self.settled(chosen, id);
+                if meets(&settled, candidate.version()) {
+                    continue;
+                }
+                // A constraint whose requirer can no longer take part.
+                let mut requirements = requirements;
+                requirements.extend(settled);
+                self.refused(id, &requirements);
+                return Err(Stop::Dead);
             }
             if self.folder(id, &requirements).is_none()
                 && self.registry(id, &requirements)?.is_empty()
@@ -459,7 +467,9 @@ impl<'s> Search<'s> {
         let Some(id) = self.next(chosen) else {
             return self.complete(chosen);
         };
-        let requirements = self.required(chosen, &id);
+        let mut requirements = self.required(chosen, &id);
+        // A constraint whose requirer can no longer take part holds now.
+        requirements.extend(self.settled(chosen, &id));
         // A project folder's plugin goes first, and the registry is read
         // only when that branch fails, so a folder that works needs no
         // index.
@@ -471,9 +481,10 @@ impl<'s> Search<'s> {
             return Ok(());
         }
         let mut candidates = self.registry(&id, &requirements)?;
-        // The constraints are checked only on a complete resolution, but
-        // the versions that meet those that apply now go first, keeping
-        // their order, so the search rarely has to come back for them.
+        // The other constraints are checked only on a complete
+        // resolution, but the versions that meet those that apply now go
+        // first, keeping their order, so the search rarely has to come
+        // back for them.
         let constraints = self.constraints(chosen, &id);
         candidates.sort_by_key(|candidate| !meets(&constraints, candidate.version()));
         if candidates.is_empty() && !tried_folder {
@@ -519,6 +530,70 @@ impl<'s> Search<'s> {
             return Err(Stop::Dead);
         }
         Ok(())
+    }
+
+    /// The constraints on `id` whose requirer can no longer take part in
+    /// this branch ([`Self::reachable`]), so they hold whatever is chosen
+    /// next: they prune at once instead of on the complete resolution.
+    fn settled(
+        &self,
+        chosen: &BTreeMap<String, Candidate>,
+        id: &str,
+    ) -> Vec<(Requirer, VersionReq)> {
+        let constraints = self.constraints(chosen, id);
+        if constraints.is_empty() {
+            return constraints;
+        }
+        let Some(reachable) = self.reachable(chosen) else {
+            return Vec::new();
+        };
+        constraints
+            .into_iter()
+            .filter(|(requirer, _)| match requirer {
+                Requirer::Plugin { id, .. } => !reachable.contains(id),
+                Requirer::Project => true,
+            })
+            .collect()
+    }
+
+    /// The ids that may still be chosen in this branch beside those
+    /// chosen: those required and not chosen yet, and those any version
+    /// of them may need, through the indexes held, the project folders'
+    /// plugins, and the previous lock, transitively. `None` when one of
+    /// them has an index not fetched yet, which may need anything; no
+    /// index is fetched for this.
+    fn reachable(&self, chosen: &BTreeMap<String, Candidate>) -> Option<BTreeSet<String>> {
+        let input = self.input;
+        let mut reached: BTreeSet<String> = input
+            .dependencies
+            .keys()
+            .chain(chosen.values().flat_map(|c| c.dependencies().keys()))
+            .filter(|id| !chosen.contains_key(*id))
+            .cloned()
+            .collect();
+        let mut queue: Vec<String> = reached.iter().cloned().collect();
+        while let Some(id) = queue.pop() {
+            let mut needs: Vec<&String> = Vec::new();
+            if let Some(local) = input.local.get(&id) {
+                needs.extend(local.dependencies.keys());
+            }
+            if let Some(locked) = input.previous.and_then(|p| p.plugins.get(&id)) {
+                needs.extend(locked.dependencies.keys());
+            }
+            match input.indexes.get(&id) {
+                Some(index) => {
+                    needs.extend(index.versions.iter().flat_map(|v| v.dependencies.keys()));
+                }
+                None if input.absent.contains(&id) => {}
+                None => return None,
+            }
+            for need in needs {
+                if !chosen.contains_key(need) && reached.insert(need.clone()) {
+                    queue.push(need.clone());
+                }
+            }
+        }
+        Some(reached)
     }
 
     /// The constraints on `id` whose requirer `chosen` does not choose.
