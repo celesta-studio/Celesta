@@ -239,7 +239,7 @@ fn sync_target(
     report: &mut SyncReport,
 ) -> io::Result<()> {
     if !options.dry_run {
-        remove_temporaries(&target.dir)?;
+        remove_temporaries(target, report)?;
     }
     let existing = existing(&target.dir)?;
     let text = target.text;
@@ -333,17 +333,27 @@ fn sync_target(
 }
 
 /// Removes the temporary folders (and files) an interrupted sync left in
-/// `dir`.
-fn remove_temporaries(dir: &Path) -> io::Result<()> {
-    let entries = match fs::read_dir(dir) {
+/// `target`. One that cannot be removed is a warning, not a failure: it is
+/// not a skill, so it keeps no copy from being synced.
+fn remove_temporaries(target: &Target, report: &mut SyncReport) -> io::Result<()> {
+    let entries = match fs::read_dir(&target.dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
     for entry in entries {
         let entry = entry?;
-        if entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX) {
-            remove_entry(&entry.path(), entry.file_type()?.is_dir())?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(TEMP_PREFIX) {
+            continue;
+        }
+        let removed = entry
+            .file_type()
+            .and_then(|ty| remove_entry(&entry.path(), ty.is_dir()));
+        if let Err(error) = removed {
+            report
+                .warnings
+                .push(format!("could not remove {}/{name}: {error}", target.text));
         }
     }
     Ok(())
@@ -1133,6 +1143,37 @@ mod tests {
             f.read(".claude/skills/chart-help/SKILL.md")
                 .ends_with("body")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_undeletable_temporary_folder_is_a_warning() {
+        let f = Fixture::new();
+        f.write(".claude/skills/.celesta-tmp-gone/references/a.md", "half");
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        let skills = wanted(&[&s]);
+        {
+            let _locked = Locked::new(f.path(".claude/skills/.celesta-tmp-gone/references"));
+            let report = sync_skills(&f.root, &skills, AUTO).unwrap();
+            assert_eq!(
+                lines(&report),
+                ["added chart-help (acme.charts 1.0.0) to .claude/skills"]
+            );
+            assert_eq!(report.warnings.len(), 1, "{report:?}");
+            assert!(
+                report.warnings[0]
+                    .starts_with("could not remove .claude/skills/.celesta-tmp-gone: "),
+                "{report:?}"
+            );
+            assert!(f.path(".claude/skills/chart-help/SKILL.md").is_file());
+            // Every sync warns until it can be removed.
+            let report = sync_skills(&f.root, &skills, AUTO).unwrap();
+            assert!(report.changes.is_empty());
+            assert_eq!(report.warnings.len(), 1, "{report:?}");
+        }
+        let report = sync_skills(&f.root, &skills, AUTO).unwrap();
+        assert_eq!(report, SyncReport::default());
+        assert_eq!(entries(&f.path(".claude/skills")), ["chart-help"]);
     }
 
     #[cfg(unix)]
