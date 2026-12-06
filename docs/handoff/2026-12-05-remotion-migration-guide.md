@@ -4,9 +4,8 @@
 
 Give readers coming from Remotion a runnable first scene and explain both the
 frame APIs they can keep and the browser rendering features they must replace.
-Publish equivalent English and Japanese docs chapters. Cite VERSUS as a
-historical, scene-specific comparison and leave interpretation of Remotion's
-license terms to the reader's team.
+Publish equivalent English and Japanese docs chapters and leave interpretation
+of Remotion's license terms to the reader's team.
 
 ## Implementation
 
@@ -17,12 +16,8 @@ license terms to the reader's team.
   `packages/layout/src/layout.ts`, and the CLI in `crates/exporter/src/cli.rs`.
   Relative asset paths follow the React entry file. The HTML/CSS table lists
   replacements, not browser compatibility.
-- VERSUS data comes from `examples/versus/README.md`,
-  `bench/results.json`, and `bench/loop.json`; the comparison uses NEBULA,
-  not the 82-second VERSUS presentation. The exact Celesta binary build
-  revision was not recorded.
-- The first-video link points to the localized Markdown in the pinned head
-  of [#958](https://github.com/celesta-studio/Celesta/pull/958), so it works
+- The first-video link points to the localized Markdown pinned to a commit
+  from [#958](https://github.com/celesta-studio/Celesta/pull/958), so it works
   while that guide is not yet on the website. The migration chapter uses
   prefix `06-` to leave `05-` free for that guide; keep both slugs in the
   content test when both PRs land. The Zenn draft is supplied separately and
@@ -42,5 +37,5 @@ license terms to the reader's team.
   title was absent at 14, then had opacity 0, 0.5, 1 and 1, respectively.
   This evaluates the scene model; it does not test desktop MP4 export.
 - Rendered both built pages in Chrome and checked the localized sidebar,
-  TSX and shell examples, and all three tables visually. Captured full-page
+  TSX and shell examples, and both tables visually. Captured full-page
   Japanese and English screenshots.

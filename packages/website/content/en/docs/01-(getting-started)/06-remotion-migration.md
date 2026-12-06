@@ -48,15 +48,4 @@ Celesta doesn't render a DOM tree or interpret CSS. A lowercase `<div>` is rejec
 
 See [Layout & effects](/en/docs/layout/) and [Text & fonts](/en/docs/text-fonts/) for the supported props.
 
-## What VERSUS measured
-
-The [VERSUS benchmark notes](https://github.com/celesta-studio/Celesta/tree/927f1956d8028c59bc3176299cf4e6e247a78b97/examples/versus#readme) compare implementations of one motion graphic, **NEBULA**, using the same math and fonts: 1920 × 1080, 60 fps, 600 frames, no audio. These are historical medians of three runs on Windows 11 with a Core i7-13700F, RTX 4070, and 128 GB RAM. The MP4 measurement is cold CLI start to exit (H.264/libx264, medium, CRF 18; Remotion default GL and concurrency). The edit measurement changes one source color and renders frame 300 to PNG from the CLI.
-
-| Tool in that benchmark | Export 600 frames to MP4 | One color edit → frame 300 as PNG |
-| --- | ---: | ---: |
-| Remotion 4.0.532 | 46.1 s | 3.4 s |
-| Celesta (batch recorded in `7b4ef96`) | 17.6 s | 1.5 s |
-
-Celesta's exact binary revision wasn't recorded; the batch predates subsequent renderer changes. These results describe that scene and setup, not current versions or what to expect from your project.
-
 Before moving an existing project, have your team check [Remotion's official licensing page](https://www.remotion.dev/docs/license) for the terms that apply to your use and review the licenses of any assets or dependencies you plan to carry over.
