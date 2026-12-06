@@ -316,6 +316,37 @@ removed 2 unfinished downloads
 
 When a remembered project's lock cannot be read, `gc` removes nothing and names it. Fix or delete that lock, or remove the project from the list the error names (`.projects.json` in the download folder).
 
+### Agent skills
+
+A plugin can ship [Agent Skills](https://agentskills.io): folders with a `SKILL.md` that teach a coding agent such as Claude Code or Codex how to use the plugin. Celesta copies the skills of the plugins in a project's `celesta.lock` into the project's agent folders, so the agent finds them next to the project. `@celesta-plugin/voicevox`, for example, comes with the `celesta-voicevox` skill.
+
+```sh
+celesta skills sync          # copy the skills of the locked plugins into the project
+celesta skills sync --dry-run
+celesta skills list
+```
+
+The copies go to `.claude/skills/<name>/` and `.agents/skills/<name>/`, under the folder that holds `celesta.config.json`. `celesta plugin add`, `remove`, `install` (not `--global`), and `update` sync on their own after they succeed, and so do **Add to this project**, **Download**, **Update to**, **Update Plugins**, and **Remove from this project** in the Plugins tab, but only into a folder the project already has: a project with neither `.claude/` nor `.agents/` is left alone. `celesta skills sync` creates `.claude/skills/` when neither exists. To turn the automatic sync off for a project, set `"agentSkills": false` in `celesta.config.json`; `celesta skills sync` still runs when you ask for it.
+
+```text
+added celesta-voicevox (voicevox 0.11.0) to .claude/skills
+updated celesta-voicevox (voicevox 0.12.0) in .claude/skills
+removed celesta-voicevox from .claude/skills
+```
+
+Each copy holds a `.celesta-skill.json` that records the plugin, its version, and a hash of the copied files. That file is what marks a folder as Celesta's, so commit it with the skill. Sync follows these rules:
+
+- A folder with the skill's name and no marker is not Celesta's. It is skipped with a warning, so your own skills, and the `celesta` skill from `npx skills add`, stay as they are.
+- A copy you edited, which no longer matches its hash, is skipped with a warning, whether the plugin has a newer version or was removed. `celesta skills sync --force` replaces or removes it.
+- A copy of an unmodified skill is replaced when the plugin's version or files change, and deleted when the plugin leaves the lock.
+- Two plugins that bring a skill of the same name: the first in the lock's order wins, and the other is skipped with a warning.
+- A plugin that is not downloaded on this computer, one a security advisory stops, or one in a folder that is missing keeps the copies the project has, and sync says so. Turning a plugin off in the Plugins tab does not remove its skills.
+- A lock that cannot be read fails `celesta skills sync`. After a plugin command, any failure is a warning, `could not sync agent skills: …`, and the command keeps its exit status. The app lists the warnings in the Problems tab under "Agent skills".
+
+`celesta skills list` shows each skill of each locked plugin and its state in each folder: `current`, `outdated`, `modified`, `not synced`, or `skipped`. Plugins you installed for every project, such as the media plugins, have no project and bring no skills.
+
+The MCP server's `read_docs` tool also serves these skills. Give it `project`, a project folder or a file in it (the server's working directory when left out), and it lists a topic for each skill of the project's locked plugins after the topics that come with Celesta. A topic is the skill's name, `celesta-voicevox`; the other Markdown files of the skill are `celesta-voicevox/references/narration.md` and so on. A skill whose name is also a topic that comes with Celesta is listed as `plugin:<name>`. The text comes from the plugin's own folder, not from the copy in the project, so an agent that has no `.claude/` or `.agents/` folder can still read it.
+
 ## Plugins that need other plugins
 
 A plugin can build on another. A `sharevox` plugin, for example, can import `@celesta-plugin/voicevox` and keep only what differs, and say so in its manifest:
@@ -730,5 +761,13 @@ A manifest may give `license`, the license the plugin is distributed under, as a
 Each `LicenseRef-` identifier in the expression needs an entry with a `name`; `url` is optional and starts with `https://`. Celesta itself does not read these fields. The registry checks them when a version is published and refuses one it cannot read: write `AND`, `OR`, and `WITH` in capitals with single spaces, spell identifiers as the SPDX list does, and use the current ones (`GPL-2.0-only` or `GPL-2.0-or-later`, not the deprecated `GPL-2.0`). The registry's site and `celesta plugin info` show the license; a version without one is shown as not declared. In a repository plugin, `plugin.json` takes the same two keys and `scripts/plugins/build.mts` copies them into the manifest (its `licenses` key is separate: the license files to copy into the plugin's `licenses/` folder).
 
 A plugin's id uses lowercase letters, digits, `-`, `_`, and `.`, and starts with a letter or digit; `builtin` is reserved for what Celesta has built in. Every file its manifest names is a relative path inside the plugin's folder, without `..` and without a link that leads out of it. Celesta skips a plugin that breaks these rules, has no `celesta` range or a range that leaves out the running Celesta, gives a `protocol` other than its role's, has both the content and media roles, or has a component that breaks the rules above, and says why.
+
+A plugin can bring Agent Skills for the agents that use it. In a repository plugin, list the folders in `plugin.json`:
+
+```json
+"skills": ["skills/acme-charts"]
+```
+
+Each folder, relative to `plugin.json`, holds a `SKILL.md` that starts with front matter giving `name` and `description`, each on one line (no `>-` or `|` blocks). The `name` is lowercase ASCII letters, digits, and `-`, at most 64 characters, and equals the folder's name; the first-party plugins use `celesta-<id>`. Other files in the folder, such as `references/*.md`, are copied with it. `scripts/plugins/build.mts` checks all of this, rejects a symbolic link or a listed folder that leaves the plugin, and writes the built folders to `skills/<name>/` with `"skills": ["skills/<name>", …]` in `celesta-plugin.json`. A hand-written manifest may list them the same way. Celesta skips a skill listed in a manifest whose folder is missing or leaves the plugin's folder, and says why, without skipping the plugin. See [Agent skills](#agent-skills) for how they reach a project.
 
 The samples' READMEs walk through both parts. The repository's `docs/handoff/2026-11-01-plugin-system.md` describes the manifest and the protocol, the `docs/handoff/2026-11-02-plugin-*.md` notes describe what came later (such as `components`), `docs/handoff/2026-11-03-plugin-scene-content.md` describes 3D scenes and notices, `docs/handoff/2026-11-03-plugin-scene-materials.md` describes materials in WGSL, lights, render queues, and outlines, and `docs/handoff/2026-11-03-plugin-vrm.md` describes the VRM plugin and components that take a model file.
