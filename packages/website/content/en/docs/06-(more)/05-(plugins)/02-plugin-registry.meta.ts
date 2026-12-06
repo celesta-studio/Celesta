@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'plugin-registry',
   title: 'Registry plugins',
-  description: 'Add plugins from the registry to a project, lock their versions, and keep them up to date.',
+  description: 'celesta plugin add finds a plugin in Celesta\'s registry, records its exact version in celesta.lock, and downloads it, so another computer gets the same plugins.',
 });

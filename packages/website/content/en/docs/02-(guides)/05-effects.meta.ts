@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'effects',
   title: 'Effects',
-  description: 'Blur, shadows, glow, color correction, stylize effects, chroma key, custom shaders, and blend modes.',
+  description: 'Apply blur, shadows, and color filters to layers and groups, composite green-screen footage with a chroma key, and change how layers blend. Write any other effect as a WGSL shader.',
 });

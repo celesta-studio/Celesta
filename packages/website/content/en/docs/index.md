@@ -21,7 +21,7 @@ There is no keyframe for the fade in this code. `useCurrentFrame()` returns the 
 
 ## Start here
 
-To go from installing Celesta to writing and playing this title card yourself, read these chapters in order:
+Work through these steps, from installing Celesta to writing and playing this title card yourself:
 
 1. [Install Celesta](/en/docs/installation/): download the app for macOS or Windows. Everything needed to preview and export is included.
 2. [Make your first video](/en/docs/first-video/): create a project from a template, change one line, and export an MP4, without writing code.

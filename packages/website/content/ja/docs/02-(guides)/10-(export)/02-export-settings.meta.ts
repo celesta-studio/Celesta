@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'export-settings',
   title: 'エンコーダーとプリセット',
-  description: 'エンコーダーと設定を選び、プリセットに保存し、macOS と Windows ではシステムのエンコーダーを使う。',
+  description: '出力ファイルの拡張子から、コンテナとエンコーダーが自動で決まる。自分で選んだ設定はプリセットとして保存できる。macOS と Windows では OS 標準のエンコーダーも使える。',
 });

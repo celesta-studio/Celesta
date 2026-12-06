@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'editor-add',
   title: 'キャンバスに要素を追加する',
-  description: '図形やテキストを描いたり、画像や動画をドロップしたりして、要素をソースに書き込む。',
+  description: '矩形、楕円、円、テキスト、画像、動画をキャンバスに描くか、ファイルマネージャーから画像や動画をドロップすると、要素と必要なインポートがソースに書き込まれる。',
 });
