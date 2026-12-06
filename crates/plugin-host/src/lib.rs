@@ -21,6 +21,7 @@ mod media;
 mod project;
 mod registry;
 mod settings;
+mod skill_sync;
 mod skills;
 pub mod stderr;
 
@@ -65,6 +66,10 @@ pub use registry::{ProjectLock, RegistryContext, is_build, probe_registry_plugin
 pub use settings::{
     Allowance, AllowedPlugin, RegistryPlugin, SETTINGS_FILE, SettingsError, UpdateSettings,
     UserSettings, create_private_dir_all, user_settings_dir, user_settings_path,
+};
+pub use skill_sync::{
+    SkillChange, SkillState, SkillStatus, SyncMode, SyncOptions, SyncReport, list_skills,
+    sync_skills,
 };
 pub use skills::{
     PluginSkill, ProjectSkills, SKILL_MARKER, SKILL_TARGETS, SkillError, SkillInfo, SkillMarker,
