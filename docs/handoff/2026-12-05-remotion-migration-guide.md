@@ -16,12 +16,11 @@ of Remotion's license terms to the reader's team.
   `packages/layout/src/layout.ts`, and the CLI in `crates/exporter/src/cli.rs`.
   Relative asset paths follow the React entry file. The HTML/CSS table lists
   replacements, not browser compatibility.
-- The first-video link points to the localized Markdown pinned to a commit
-  from [#958](https://github.com/celesta-studio/Celesta/pull/958), so it works
-  while that guide is not yet on the website. The migration chapter uses
-  prefix `06-` to leave `05-` free for that guide; keep both slugs in the
-  content test when both PRs land. The Zenn draft is supplied separately and
-  is not published.
+- The first-video links point to `/en/docs/first-video/` and
+  `/ja/docs/first-video/` after [#958](https://github.com/celesta-studio/Celesta/pull/958)
+  merged. The content test checks that `first-video` comes before
+  `remotion-migration` in both locales. The Zenn draft is supplied separately
+  and is not published.
 
 ## Checks
 

@@ -15,7 +15,7 @@ On macOS or Windows, export from the app or run the packaged exporter (use `Cele
 Celesta-export --react first-scene.tsx first-scene.mp4
 ```
 
-For the app's full project-to-MP4 walkthrough, see [Make your first video](https://github.com/celesta-studio/Celesta/blob/402ccb615716834936dfa159b46a9e30048a05e9/packages/website/content/en/docs/01-%28getting-started%29/05-first-video.md). For output options and codec requirements, see [Export](/en/docs/export/).
+For the app's full project-to-MP4 walkthrough, see [Make your first video](/en/docs/first-video/). For output options and codec requirements, see [Export](/en/docs/export/).
 
 ## Remotion → Celesta concepts
 

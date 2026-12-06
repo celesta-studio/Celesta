@@ -15,7 +15,7 @@ macOS・Windows ではアプリから書き出すか、同梱の CLI を使い�
 Celesta-export --react first-scene.tsx first-scene.mp4
 ```
 
-プロジェクト作成から MP4 までアプリの操作を順に確認するなら、[最初の動画を作る](https://github.com/celesta-studio/Celesta/blob/402ccb615716834936dfa159b46a9e30048a05e9/packages/website/content/ja/docs/01-%28getting-started%29/05-first-video.md)を参照してください。出力オプションやコーデックの要件は[書き出し](/ja/docs/export/)にあります。
+プロジェクト作成から MP4 までアプリの操作を順に確認するなら、[最初の動画を作る](/ja/docs/first-video/)を参照してください。出力オプションやコーデックの要件は[書き出し](/ja/docs/export/)にあります。
 
 ## Remotion と Celesta の対応表
 
