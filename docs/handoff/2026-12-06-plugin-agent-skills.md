@@ -13,7 +13,10 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
   a folder (relative to the manifest) with a `SKILL.md`. Source `plugin.json`
   lists them the same way.
 - `SKILL.md` front matter: `name` and `description`, each a single-line value
-  (a `>-` or `|` block is an error; this keeps the parser small). `name` is
+  (a `>-` or `|` block is an error; this keeps the parser small). The build
+  (`scripts/plugins/skills.mts`) and `read_skill` reject the same block
+  scalar headers, `[>|][+-]?\d*[+-]?`, so a hand-written manifest cannot
+  get `>-` read as a description. `name` is
   lowercase ASCII letters, digits, and `-`, at most 64 characters, and equals
   the folder's name. First-party names are `celesta-<id>`.
 - Copies carry `.celesta-skill.json`: `{"plugin", "version", "hash", "name"}`.
