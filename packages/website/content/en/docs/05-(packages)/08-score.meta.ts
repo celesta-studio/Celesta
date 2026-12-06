@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'score',
   title: '@celesta-plugin/score',
-  description: 'Sound effects and simple music written as data and synthesized the same way every time: no audio files.',
+  description: 'Write sound effects and simple music as data, with no audio files. They sound the same every time.',
 });

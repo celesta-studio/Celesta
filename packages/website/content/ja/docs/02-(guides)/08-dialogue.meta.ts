@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'dialogue',
   title: 'キャラクターの台詞',
-  description: '立ち絵、字幕、音声、口パク。',
+  description: 'キャラクターの立ち絵に台詞の字幕と音声を付け、口の動きを合わせて会話の動画を作る。',
 });

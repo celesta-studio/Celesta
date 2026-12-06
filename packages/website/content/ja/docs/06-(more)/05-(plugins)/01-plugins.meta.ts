@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'plugins',
   title: 'コンテンツプラグイン',
-  description: 'プラグインをインストールして利用し、自作プラグインを作成する。',
+  description: 'Celesta にない機能をプラグインで追加する。インストールして承認し、コンポーネントとして使い、自分で作ることもできる。',
 });

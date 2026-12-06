@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'motion-toolkit',
   title: 'シーン・キュー・拍',
-  description: 'シーンの連続再生、トランジション、段階的な表示、拍への同期。',
+  description: 'シーンを順に並べてトランジションでつなぎ、要素を順番に登場させたり、音楽の拍に合わせたりする。',
 });

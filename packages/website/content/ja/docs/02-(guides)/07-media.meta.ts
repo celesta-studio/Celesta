@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'media',
   title: '画像・動画・音声',
-  description: 'ローカルやリモートのファイルから読み込む Image、Video、Audio レイヤー。',
+  description: '画像、動画、音声を、手元のファイルや URL から読み込んで配置する。',
 });

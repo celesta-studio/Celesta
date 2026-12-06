@@ -3,6 +3,6 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'code-typing',
   title: 'code: typing, carets & tokens',
-  description: 'Reveal code as it is typed, place carets, read tokens, and draw the lines yourself.',
+  description: 'Show code as if it is being typed, place carets, and style it token by token.',
   navigation: { title: 'Typing, carets & tokens' },
 });

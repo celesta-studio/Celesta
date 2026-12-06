@@ -3,5 +3,5 @@ import { definePageMetadata } from '@natsuneko-laboratory/makit/metadata';
 export default definePageMetadata({
   id: 'data',
   title: 'Data, properties & components',
-  description: 'Load data once, expose settings, and reuse components from JSON.',
+  description: 'Build scenes from JSON and other data, and expose settings such as colors and text that can be changed in the app or at export.',
 });
