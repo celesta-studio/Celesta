@@ -58,8 +58,8 @@ pub use media::{
 };
 pub use project::{
     ListedPluginFolders, PROJECT_CONFIG, ProjectConfigError, ProjectDependencies, RELEASE_TARGETS,
-    has_project_config, listed_project_plugin_paths, mark_project_root, project_dependencies,
-    project_plugin_paths, project_root, project_root_of_dir,
+    agent_skills_enabled, has_project_config, listed_project_plugin_paths, mark_project_root,
+    project_dependencies, project_plugin_paths, project_root, project_root_of_dir,
 };
 pub use registry::{ProjectLock, RegistryContext, is_build, probe_registry_plugin};
 pub use settings::{
@@ -67,6 +67,6 @@ pub use settings::{
     UserSettings, create_private_dir_all, user_settings_dir, user_settings_path,
 };
 pub use skills::{
-    SKILL_MARKER, SKILL_TARGETS, SkillError, SkillInfo, SkillMarker, is_skill_name, read_skill,
-    skill_hash,
+    PluginSkill, ProjectSkills, SKILL_MARKER, SKILL_TARGETS, SkillError, SkillInfo, SkillMarker,
+    is_skill_name, project_skills, read_project_skills, read_skill, skill_hash,
 };
