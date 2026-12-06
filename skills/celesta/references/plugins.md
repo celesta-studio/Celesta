@@ -139,7 +139,8 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
   plugin another global plugin needs. Uninstalling (the app's Plugins tab;
   the command has no uninstall) a plugin another global plugin needs is
   refused (`voicevox is needed by sharevox; uninstall sharevox first`);
-  uninstalling `sharevox` also uninstalls what was installed only for it.
+  uninstalling `sharevox` also uninstalls what was installed only for it,
+  even when that needs `sharevox` back; only a plugin that stays blocks it.
   In the app, such rows say `Needed by sharevox` (This project, no Remove
   when the config does not list it) or `Installed for sharevox` (Global),
   and the plugin page lists a version's Dependencies.

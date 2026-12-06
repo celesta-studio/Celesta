@@ -1518,6 +1518,72 @@ mod global {
         assert!(machine.installed("acme.lib", "2.0.0").is_some());
     }
 
+    /// Settings with `acme.a` 1.1.0, asked for by name and needing
+    /// `acme.b`, and `acme.b` 1.0.0 installed for it and needing `acme.a`
+    /// back, plus `others` (id, version, what its manifest needs), each
+    /// asked for by name.
+    fn cycle(others: &[(&str, &str, serde_json::Value)]) -> (Machine, PathBuf) {
+        let registry = TestRegistry::new();
+        let machine = Machine::offline(&registry);
+        let settings = machine.home.path().join("settings.json");
+        let mut plugins: Vec<(&str, &str, &[&str])> =
+            vec![("acme.a", "1.1.0", &[]), ("acme.b", "1.0.0", &["acme.a"])];
+        plugins.extend(
+            others
+                .iter()
+                .map(|(id, version, _)| (*id, *version, &[][..])),
+        );
+        write_settings(&settings, &plugins);
+        let store = |id, version| machine.store.path(id, &v(version));
+        write_plugin(
+            &store("acme.a", "1.1.0"),
+            "acme.a",
+            "1.1.0",
+            json!({ "acme.b": "^1" }),
+        );
+        write_plugin(
+            &store("acme.b", "1.0.0"),
+            "acme.b",
+            "1.0.0",
+            json!({ "acme.a": "^1" }),
+        );
+        for (id, version, dependencies) in others {
+            write_plugin(&store(id, version), id, version, dependencies.clone());
+        }
+        (machine, settings)
+    }
+
+    #[test]
+    fn uninstalling_a_plugin_removes_a_dependency_that_needs_it_back() {
+        let (machine, settings) = cycle(&[]);
+
+        let outcome = uninstall_global(&machine.store, &settings, "acme.a").unwrap();
+
+        assert_eq!(outcome.removed, ["acme.a", "acme.b"]);
+        assert!(recorded(&settings).is_empty());
+    }
+
+    #[test]
+    fn a_plugin_installed_apart_still_blocks_uninstalling_a_cycle() {
+        for needed in ["acme.a", "acme.b"] {
+            let (machine, settings) = cycle(&[("acme.c", "1.0.0", json!({ needed: "^1" }))]);
+            let before = fs::read(&settings).unwrap();
+
+            let error = uninstall_global(&machine.store, &settings, "acme.a").unwrap_err();
+
+            assert!(matches!(error, ProjectError::NeededBy { .. }), "{error:?}");
+            assert_eq!(fs::read(&settings).unwrap(), before, "{needed}");
+        }
+
+        // The dependency itself stays while the plugin asked for needs it.
+        let (machine, settings) = cycle(&[]);
+        let error = uninstall_global(&machine.store, &settings, "acme.b").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "acme.b is needed by acme.a; uninstall acme.a first"
+        );
+    }
+
     #[test]
     fn uninstalling_what_is_not_installed_changes_nothing() {
         let registry = TestRegistry::new();

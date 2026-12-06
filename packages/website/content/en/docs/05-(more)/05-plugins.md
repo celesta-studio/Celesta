@@ -376,7 +376,7 @@ installed sharevox 0.12.0 for every project
 - A plugin you install later by name loses its `for`: it is then one you asked for.
 - When the plugin you install needs another version of a plugin that another global plugin needs, the install fails with `no version of voicevox meets every requirement: …`, naming both, rather than break the other plugin.
 - Uninstalling a plugin that another global plugin needs is refused: `voicevox is needed by sharevox; uninstall sharevox first`.
-- Uninstalling `sharevox` also uninstalls each plugin installed only for it. One that you asked for, or that another global plugin still needs, stays.
+- Uninstalling `sharevox` also uninstalls each plugin installed only for it. One that you asked for, or that another global plugin still needs, stays. A plugin that goes with it does not stop the uninstall, even when it needs `sharevox` in turn.
 
 Whether a global plugin needs another is read from its installed manifest. An older Celesta ignores `for` and drops it when it writes the settings; such a plugin then counts as one you asked for.
 

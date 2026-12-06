@@ -135,10 +135,13 @@ the ruling is what is described.
    an id chosen before it. The first resolution a constraint refused is
    the error when the search has no other. Installing a plugin by name empties its
    `for`; `update_global` (the editor's Update) keeps it. `uninstall_global`
-   refuses while another global plugin's installed manifest needs the id
+   first computes what goes: the id and the entries whose `for` empties,
+   keeping any that a staying plugin still needs (an entry asked for by
+   name stays unless it is the id). It refuses only while a global plugin
+   that stays needs the id in its installed manifest
    (`ProjectError::NeededBy`: `voicevox is needed by sharevox; uninstall
-   sharevox first`), and uninstalls the entries whose `for` empties,
-   keeping any that a staying plugin still needs. `install --global` prints
+   sharevox first`), so a dependency installed for the id that needs it
+   back (A 1.1 needs B, B needs A `^1`) goes with it. `install --global` prints
    `installed voicevox 0.12.0 for sharevox` only for a dependency it
    installed or moved; `--json` lists every dependency first, `installed`
    or `kept`, with `neededBy`.

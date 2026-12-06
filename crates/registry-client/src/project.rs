@@ -875,10 +875,11 @@ fn install_global_as(
 /// plugin that stays needs: its `for` then names those plugins. The store
 /// keeps their files until `celesta plugin gc`.
 ///
-/// Refused when the manifest in `store` of another global plugin needs
-/// `id`, whether that plugin was asked for or installed for another: an
-/// older Celesta wrote no `for`. A manifest missing or unreadable there
-/// needs nothing.
+/// Refused when the manifest in `store` of a global plugin that stays
+/// needs `id`, whether that plugin was asked for or installed for another:
+/// an older Celesta wrote no `for`. One that goes with `id`, such as a
+/// dependency installed for it that needs it back, does not count. A
+/// manifest missing or unreadable there needs nothing.
 pub fn uninstall_global(
     store: &Store,
     settings_path: &Path,
@@ -909,14 +910,6 @@ pub fn uninstall_global(
             .map(|other| other.id.clone())
             .collect()
     };
-    let dependents = needers(id, &BTreeSet::new());
-    if !dependents.is_empty() {
-        return Err(ProjectError::NeededBy {
-            id: id.to_owned(),
-            dependents,
-        });
-    }
-
     // `id` and the entries installed only for what goes, but for those an
     // entry that stays still needs; keeping one may keep what it needs.
     let mut kept = BTreeSet::new();
@@ -948,6 +941,14 @@ pub fn uninstall_global(
         }
         kept.extend(still_needed);
     };
+    // Only `id` itself may still be needed by an entry that stays.
+    let dependents = needers(id, &gone);
+    if !dependents.is_empty() {
+        return Err(ProjectError::NeededBy {
+            id: id.to_owned(),
+            dependents,
+        });
+    }
     let kept_for: BTreeMap<String, Vec<String>> = kept
         .iter()
         .map(|stays| (stays.clone(), needers(stays, &gone)))
