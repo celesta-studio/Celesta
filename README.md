@@ -69,7 +69,14 @@ Install the [Celesta Agent Skill](skills/celesta) to teach coding agents such
 as Claude Code and Codex to write, inspect, and export compositions:
 
 ```sh
-npx skills add mika-f/celesta
+npx skills add celesta-studio/Celesta --skill celesta
+```
+
+Coming from Remotion? Install the [Celesta from Remotion skill](skills/celesta-from-remotion)
+alongside the general Celesta skill:
+
+```sh
+npx skills add celesta-studio/Celesta --skill celesta --skill celesta-from-remotion
 ```
 
 The desktop packages also ship `Celesta-mcp`, an MCP server for project
@@ -153,7 +160,7 @@ after the change.
 | [`packages/website/`](packages/website/README.md) | Official website, English and Japanese documentation, and playground |
 | [`examples/`](examples) | Complete video projects; [`packages/cli/examples/`](packages/cli/examples) has smaller API examples |
 | [`templates/`](templates) | Starter projects bundled with Celesta |
-| [`skills/celesta/`](skills/celesta) | Agent instructions, API guides, and inspection scripts |
+| [`skills/celesta/`](skills/celesta), [`skills/celesta-from-remotion/`](skills/celesta-from-remotion) | Agent instructions, API guides, inspection scripts, and Remotion migration |
 | [`HANDOFF.md`](HANDOFF.md) | Architecture, runtime constraints, and validation for contributors |
 | [`docs/handoff/`](docs/handoff) | Dated implementation notes for each feature |
 | [`docs/superpowers/`](docs/superpowers) | Design specs and implementation plans |

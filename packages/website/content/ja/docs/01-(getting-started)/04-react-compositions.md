@@ -62,6 +62,10 @@ Celesta は `.celesta/` と `tsconfig.json` をプロジェクトのルートに
 
 この設定に必要な型宣言を npm からインストールする必要はありません。新しいアプリでプロジェクトを開くと `.celesta/` が更新されます。このディレクトリは Git から自身を除外します。
 
+## Remotion プロジェクトを移行する
+
+コーディングエージェントを使う場合は、通常の Celesta スキルと一緒に [Celesta from Remotion スキル](https://github.com/celesta-studio/Celesta/tree/main/skills/celesta-from-remotion)を導入できます。エージェントが移行元のプロジェクトを調べ、HTML と CSS を Celesta のレイヤーに置き換え、書き出す前に元のシーンと比較するための手順をまとめています。
+
 ## `@celesta/*` を読み込むプロジェクト
 
 Celesta のパッケージ名は `@celesta/*` から `@celesta.studio/*`（`@celesta.studio/react` など）に変わりました。旧名をインポートするコンポジションもそのまま動作します。アプリ、CLI、Web エディターは `@celesta/react` を `@celesta.studio/react` として解決し、`.celesta/tsconfig.json` は両方の名前を同じ型宣言に対応づけます。旧名をインポートするファイルごとに `scenes/Intro.tsx imports @celesta/react, an old name; import @celesta.studio/react instead` のような警告が出ます。表示先は、アプリの **Problems** タブ、`Celesta-export` の出力（`--json` レポートの `warnings` を含む）、Web エディターのブラウザコンソールです。新しいコード、テンプレート、アプリによる編集では `@celesta.studio/*` を使います。

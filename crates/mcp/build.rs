@@ -1,9 +1,7 @@
-//! Finds the `celesta` skill that `src/docs.rs` embeds. In the repository it
-//! is `skills/celesta` at the root; a published crate cannot reach outside its
-//! own folder, so `scripts/bundle-crate-files.mjs` copies the skill into
-//! `bundled/` before `cargo publish`. Only a crate at `crates/mcp` reads the
-//! repository's copy, so a vendored crate never picks up another project's
-//! `skills/celesta`.
+//! Finds the Celesta skills that `src/docs.rs` embeds. A published crate
+//! cannot reach outside its own folder, so `scripts/bundle-crate-files.mjs`
+//! copies the docs into `bundled/` before `cargo publish`. Only a crate at
+//! `crates/mcp` reads the repository's copy.
 
 use std::path::PathBuf;
 
@@ -24,5 +22,9 @@ fn main() {
         dir.display()
     );
     println!("cargo::rerun-if-changed={}", dir.display());
+    println!(
+        "cargo::rerun-if-changed={}",
+        dir.with_file_name("celesta-from-remotion").display()
+    );
     println!("cargo::rustc-env=CELESTA_SKILL_DIR={}", dir.display());
 }
