@@ -916,11 +916,16 @@ mod project_tests {
         let plugin = root.join("plugins/p");
         write_plugin(&plugin, "local.p", "1.0.0", &[]);
         write_skill(&root, "secret"); // root/skills/secret, outside the plugin
+        // The link is made, and listed, only where the test can make one.
+        #[cfg(unix)]
+        let listed = ["../../skills/secret", "linked"].as_slice();
+        #[cfg(not(unix))]
+        let listed = ["../../skills/secret"].as_slice();
         fs::write(
             plugin.join(MANIFEST),
             json!({
                 "id": "local.p", "version": "1.0.0", "protocol": 1,
-                "skills": ["../../skills/secret", "linked"],
+                "skills": listed,
             })
             .to_string(),
         )
