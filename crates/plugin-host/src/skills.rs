@@ -256,7 +256,8 @@ pub struct PluginSkill {
 /// The skills a project's lock brings, and what could not be read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectSkills {
-    /// The skills to copy into the project, in lock order.
+    /// The skills to copy into the project: registry plugins' first, then
+    /// the project's own plugins', each by id (the lock's order).
     pub wanted: Vec<PluginSkill>,
     /// Plugins whose existing copies must be left as they are: not on this
     /// computer, or stopped by an advisory.

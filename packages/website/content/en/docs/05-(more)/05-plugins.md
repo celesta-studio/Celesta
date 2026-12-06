@@ -340,7 +340,7 @@ Each copy holds a `.celesta-skill.json` that records the plugin, its version, a 
 - A folder whose marker names another skill is not Celesta's either. If you copy `.claude/skills/celesta-voicevox` to `.claude/skills/my-voice` to make your own version, sync leaves `my-voice` alone, even with `--force`.
 - A copy you edited, which no longer matches its hash, is skipped with a warning, whether the plugin has a newer version or was removed. `celesta skills sync --force` replaces or removes it.
 - A copy of an unmodified skill is replaced when the plugin's version or files change, and deleted when the plugin leaves the lock.
-- Two plugins that bring a skill of the same name: the first in the lock's order wins, and the other is skipped with a warning.
+- Two plugins that bring a skill of the same name: plugins from the registry come before the project's own plugins (those in `plugins.paths`), and within each group the plugin whose id sorts first wins. The other is skipped with a warning.
 - A plugin that is not downloaded on this computer, one a security advisory stops, or one in a folder that is missing keeps the copies the project has, and sync says so. Turning a plugin off in the Plugins tab does not remove its skills.
 - A lock that cannot be read fails `celesta skills sync`. After a plugin command, any failure is a warning, `could not sync agent skills: …`, and the command keeps its exit status. The app lists the warnings in the Problems tab under "Agent skills".
 
