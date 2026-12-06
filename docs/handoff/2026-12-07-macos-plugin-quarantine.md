@@ -92,6 +92,30 @@ do about it.
   quarantined plugin says "Downloaded from the internet."
 - The full check with a notarized DMG in #804 stays open.
 
+### Results (2026-12-07, macOS 26, Apple Silicon, Gatekeeper on)
+
+The exporter was not built for this. A throwaway harness called
+`PluginChild::start` and `hello` on `celesta-plugin-flag` (a debug
+`cargo build`, linker-signed ad hoc). That is the code path that every
+plugin start in Celesta goes through. Each copy was re-signed ad hoc with a
+new identifier, so macOS had not seen its code before.
+
+| Copy | Result |
+| --- | --- |
+| Not quarantined | `hello` answered in 0.4 s (0.02 s on the second run). |
+| Quarantined (`0081;…;Safari;`) | `spawn` succeeded, then the process sat in exec. One run hit the 30 s `hello` deadline (`… did not answer \`hello\` within 30 s, so it was stopped; macOS may have stopped it …`). Another was killed after about 30 s (`… its process exited; macOS may have stopped it …`). |
+| Quarantine removed again | `hello` answered. |
+
+- Celesta's Allow is not involved here, and `spawn` itself does not fail.
+  The block shows up as a hang and then an exit or a timeout. That is why
+  the note is on `explain`, which covers both, and not only on the spawn
+  error.
+- One earlier run behaved differently. It ran from the scratch volume
+  (`nosuid`, `noowners`) and used the linker's original signature. There,
+  the unquarantined first run timed out, and the quarantined run then
+  answered after 16.6 s. It was not repeated on the home volume. Whether
+  that copy was approved in a Gatekeeper dialog on screen is not known.
+
 ## Left to the builder
 
 - Exact wording of the failure sentence and of the guide section, in en and ja.
