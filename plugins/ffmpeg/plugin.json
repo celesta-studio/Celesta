@@ -27,7 +27,7 @@
       { "id": "aac", "name": "AAC", "codecs": ["mp4a"] },
       { "id": "opus", "name": "Opus", "codecs": ["opus"] },
       { "id": "pcm", "name": "PCM", "codecs": ["lpcm"] },
-      { "id": "mp3", "name": "MP3 (LAME)", "codecs": ["mp3"] }
+      { "id": "libmp3lame", "name": "MP3 (LAME)", "codecs": ["mp3"] }
     ],
     "muxers": [
       { "id": "mp4", "name": "MP4", "extensions": ["mp4", "m4v"],

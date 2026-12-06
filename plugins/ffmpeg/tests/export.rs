@@ -11,6 +11,7 @@ mod exporting;
 mod files;
 
 use celesta_codec_ffmpeg::{FfmpegBackend, FfmpegCodec};
+use celesta_composition::{Rational, Time};
 use celesta_exporter::report::{self, HintStyle};
 use celesta_exporter::{
     AudioChoice, EncoderChoice, ExportError, ExportOptions, LoudnessTarget, OutputChoice,
@@ -41,7 +42,7 @@ fn the_ffmpeg_codec_has_every_format_encoder() {
         (ComponentKind::AudioEncoder, "aac"),
         (ComponentKind::AudioEncoder, "opus"),
         (ComponentKind::AudioEncoder, "pcm"),
-        (ComponentKind::AudioEncoder, "mp3"),
+        (ComponentKind::AudioEncoder, "libmp3lame"),
         (ComponentKind::Muxer, "mp4"),
         (ComponentKind::Muxer, "mov"),
         (ComponentKind::Muxer, "webm"),
@@ -55,6 +56,16 @@ fn the_ffmpeg_codec_has_every_format_encoder() {
             .unwrap_or_else(|| panic!("{id} is described"));
         assert!(component.available, "{id}: {:?}", component.reason);
     }
+    // `--describe` and `describe_component` look an id up without its
+    // kind, so no two components may share one.
+    let mut ids: Vec<&str> = described
+        .iter()
+        .map(|component| component.id.as_str())
+        .collect();
+    ids.sort_unstable();
+    let before = ids.len();
+    ids.dedup();
+    assert_eq!(ids.len(), before, "a component id is used twice");
 }
 
 /// The first video frame of `path` as `rgba64le` samples, decoded with
@@ -712,6 +723,30 @@ fn an_mp3_holds_the_mix_alone() {
             .any(|window| window == b"Info" || window == b"Xing"),
         "a Xing/LAME frame"
     );
+}
+
+/// An MP3 whose last frames are padding still ends where the mix does: 11
+/// frames at 30 fps (16,170 samples at 44.1 kHz) leave LAME a frame short by
+/// a few samples and then one of padding alone, and the LAME tag counts both.
+#[test]
+fn an_mp3_ends_where_the_mix_does_after_a_frame_of_padding() {
+    install();
+    let directory = tempfile::tempdir().unwrap();
+    let mut project = with_audio(
+        transparent_project(directory.path()),
+        directory.path(),
+        "sine=frequency=440:sample_rate=44100:duration=1",
+        "tone.wav",
+    );
+    project.settings.sample_rate = 44_100;
+    project.settings.frame_rate = Rational::new(30, 1);
+    project.settings.duration = Some(Time::new(11, 30));
+    let output = directory.path().join("short.mp3");
+    exporter(ExportOptions::default())
+        .export_project(&project, directory.path(), &output)
+        .unwrap();
+    let (samples, _) = files::decoded_audio(&output);
+    assert_eq!(samples.len(), 16_170);
 }
 
 /// MP3 is all `.mp3` takes, and leaving the audio out of it leaves nothing.
