@@ -71,8 +71,26 @@ fn unquote(value: &str) -> &str {
     v
 }
 
+/// Whether a front matter value is a YAML block scalar header (`>`, `|`,
+/// `>-`, `|+2`), whose text is on the lines after it: `[>|][+-]?\d*[+-]?`,
+/// as `scripts/plugins/skills.mts` checks.
+fn is_block_scalar(value: &str) -> bool {
+    let rest = match value.as_bytes() {
+        [b'>' | b'|', rest @ ..] => rest,
+        _ => return false,
+    };
+    let rest = rest
+        .strip_prefix(b"+")
+        .or(rest.strip_prefix(b"-"))
+        .unwrap_or(rest);
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    let rest = &rest[digits..];
+    rest.is_empty() || rest == b"+" || rest == b"-"
+}
+
 /// Reads `SKILL.md` in `dir`: the `name:` and `description:` of its front
-/// matter. The name must be a valid skill name equal to the folder name.
+/// matter, each a single-line value (a block scalar is an error). The name
+/// must be a valid skill name equal to the folder name.
 pub fn read_skill(dir: &Path) -> Result<SkillInfo, SkillError> {
     let file = dir.join("SKILL.md");
     let text = match fs::read_to_string(&file) {
@@ -100,10 +118,17 @@ pub fn read_skill(dir: &Path) -> Result<SkillInfo, SkillError> {
             closed = true;
             break;
         }
-        if let Some(v) = line.strip_prefix("name:") {
-            name = Some(unquote(v).to_string());
-        } else if let Some(v) = line.strip_prefix("description:") {
-            description = Some(unquote(v).to_string());
+        for (key, slot) in [("name", &mut name), ("description", &mut description)] {
+            let Some(v) = line.strip_prefix(key).and_then(|v| v.strip_prefix(':')) else {
+                continue;
+            };
+            let raw = v.trim();
+            if is_block_scalar(raw) {
+                return Err(front(&format!(
+                    "{key} must be on one line, not a block scalar (`{raw}`)"
+                )));
+            }
+            *slot = Some(unquote(raw).to_string());
         }
     }
     if !closed {
@@ -401,6 +426,45 @@ mod tests {
         let info = read_skill(&dir).unwrap();
         assert_eq!(info.name, "my-skill");
         assert_eq!(info.description, "Does things: well");
+    }
+
+    #[test]
+    fn rejects_block_scalars() {
+        let t = tempfile::tempdir().unwrap();
+        for (key, header) in [
+            ("description", ">-"),
+            ("description", "|"),
+            ("description", ">"),
+            ("description", "|+"),
+            ("description", "|2"),
+            ("description", ">2-"),
+            ("description", "|-12"),
+            ("name", "|"),
+            ("name", ">+"),
+        ] {
+            let front = if key == "name" {
+                format!("---\nname: {header}\n  s\ndescription: d\n---\n")
+            } else {
+                format!("---\nname: s\ndescription: {header}\n  Does things.\n---\n")
+            };
+            let dir = skill(t.path(), "s", &front);
+            match read_skill(&dir) {
+                Err(SkillError::FrontMatter { reason, .. }) => assert_eq!(
+                    reason,
+                    format!("{key} must be on one line, not a block scalar (`{header}`)")
+                ),
+                other => panic!("{header}: {other:?}"),
+            }
+        }
+        // Text that only starts like one is a value.
+        for value in ["> quoted", "|pipe", ">-x", "\">-\""] {
+            let dir = skill(
+                t.path(),
+                "s",
+                &format!("---\nname: s\ndescription: {value}\n---\n"),
+            );
+            assert!(read_skill(&dir).is_ok(), "{value}");
+        }
     }
 
     #[test]
