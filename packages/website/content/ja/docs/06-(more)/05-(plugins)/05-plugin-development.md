@@ -52,6 +52,16 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 
 マニフェストのパス（`module`、`types`、`hooks`、`ambientTypes`、各 `executable`）はプラグインのフォルダからの相対パスで、フォルダの外を指すことはできません。区切りは `/` で書いてください。`\` もどのプラットフォームでも区切りとして読むので、`js\index.js` は Windows・macOS・Linux のどれでも同じファイルを指します。
 
+macOS では、すべてのプログラムとライブラリに、少なくともアドホック署名が必要です。`cargo build` など Mac 上でリンクしたプログラムには最初からアドホック署名が付いていて、ビルドしたフォルダからそのまま動きます。`install_name_tool`、`dylibbundler`、`strip` のようにリンク後にバイナリを書き換えると署名が壊れ、プログラムの起動時に macOS が止めます。書き換えたファイルを内側のライブラリから順に署名し直し、プログラムを確認してください。
+
+```sh
+codesign --force --sign - path/to/Frameworks/libfoo.dylib
+codesign --force --sign - path/to/program
+codesign --verify --strict path/to/program
+```
+
+`codesign` は macOS に入っています。ほかの OS でクロスコンパイルしたプログラムには署名がないことがあります。その場合は `rcodesign` でアドホック署名できます。ユーザーがブラウザでダウンロードするプラグインには、アドホック署名では足りません（[macOS でダウンロードしたプラグイン](/ja/docs/plugins/#macos-でダウンロードしたプラグイン)をご覧ください）。ダウンロード後に追加の手順なしで動くプラグインを配布するには、Developer ID で署名して公証してください。モジュールでは Node.js のネイティブアドオン（`.node` ファイル）を使えません。macOS では、Celesta に同梱の Node.js がほかの開発者が署名したライブラリを読み込まないためです。JavaScript だけのモジュールはどのプラットフォームでも動きます。
+
 デスクトップアプリの Add メニューにコンポーネントを出すには、マニフェストの `components` に書きます。
 
 ```json

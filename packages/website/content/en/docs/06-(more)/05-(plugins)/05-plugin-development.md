@@ -52,6 +52,16 @@ A plugin has up to two parts, in any language, and may add hooks (see [Hooks](#h
 
 The paths in the manifest (`module`, `types`, `hooks`, `ambientTypes`, and each `executable`) are relative to the plugin's folder and may not leave it. Write them with `/`; a `\` is read as a separator too, on every platform, so `js\index.js` names the same file on Windows, macOS, and Linux.
 
+On macOS, every program and library must be signed, at least ad hoc. A program linked on a Mac, such as one from `cargo build`, is signed ad hoc already, and runs from a folder you built it into. Rewriting a binary after linking, as `install_name_tool`, `dylibbundler`, and `strip` do, breaks its signature, and macOS then stops the program when it starts. Sign the changed files again, inner libraries first, and check the program:
+
+```sh
+codesign --force --sign - path/to/Frameworks/libfoo.dylib
+codesign --force --sign - path/to/program
+codesign --verify --strict path/to/program
+```
+
+`codesign` comes with macOS. A program cross-compiled on another OS may not be signed at all; `rcodesign` can sign it ad hoc there. An ad-hoc signature is not enough for a plugin that users download with a browser (see [Plugins downloaded on macOS](/en/docs/plugins/#plugins-downloaded-on-macos)): to share a plugin that runs after such a download without extra steps, sign it with a Developer ID and notarize it. A module cannot use native Node.js addons (`.node` files): on macOS, the Node.js that comes with Celesta refuses libraries signed by another developer. Modules in plain JavaScript work on every platform.
+
 To offer components in the desktop app's Add menu, list them in the manifest's `components`:
 
 ```json
