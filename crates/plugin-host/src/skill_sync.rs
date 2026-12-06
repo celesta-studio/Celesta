@@ -475,9 +475,11 @@ pub struct SkillStatus {
 }
 
 /// The state of each wanted skill in each target whose parent folder
-/// exists, skill by skill. A target that cannot be read is left out.
+/// exists, skill by skill; with no such target, in `.claude/skills` (where
+/// `celesta skills sync` would write), so each skill is
+/// [`SkillState::NotSynced`]. A target that cannot be read is left out.
 pub fn list_skills(root: &Path, skills: &ProjectSkills) -> Vec<SkillStatus> {
-    let targets: Vec<_> = targets(root, false)
+    let targets: Vec<_> = targets(root, true)
         .into_iter()
         .filter_map(|target| Some((target.text, existing(&target.dir).ok()?)))
         .collect();
@@ -1261,8 +1263,21 @@ mod tests {
         assert_eq!(outdated.plugin, "acme.charts");
         assert_eq!(outdated.version, Version::new(1, 1, 0));
 
-        // No agent folder, no targets.
+        // No agent folder: the target an explicit sync would create.
         let g = Fixture::new();
-        assert!(list_skills(&g.root, &wanted(&[&current])).is_empty());
+        let statuses = list_skills(&g.root, &wanted(&[&current, &missing]));
+        let got: Vec<_> = statuses
+            .iter()
+            .map(|s| (s.target.as_str(), s.name.as_str(), s.state))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (".claude/skills", "current", NotSynced),
+                (".claude/skills", "missing", NotSynced),
+            ]
+        );
+        assert!(!g.path(".claude").exists());
+        assert!(list_skills(&g.root, &ProjectSkills::default()).is_empty());
     }
 }
