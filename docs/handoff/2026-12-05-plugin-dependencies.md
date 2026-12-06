@@ -244,7 +244,8 @@ the ruling is what is described.
 | `215a706b` Pin a kept plugin before the dependency an update names | `resolve.rs`: `early_ids` ranks a named id's needers before it (review round 2, I-1). |
 | `89688106` Try versions within the global constraints first | `resolve.rs`: candidates meeting the constraints that apply go first (round 2, I-2). |
 | `29ec8fb3` Tell a constraint's conflict in the order the search meets it | `resolve.rs`: `Search::refused` records into `first` or `clash` (round 2, M-1). |
-| this change | The rows above from `a6e888cd` on. |
+| `1981f29d` List the review fixes in the plugin dependencies handoff | This table's review-fix rows. |
+| `16417ecc` Let a named update move a plugin in a cycle with it | `resolve.rs`: `early_ids` leaves a named id's cycle partners unranked (round 3). |
 
 ## Checks
 
