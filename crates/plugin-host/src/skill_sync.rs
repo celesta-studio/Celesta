@@ -1,0 +1,1013 @@
+//! Copying the Agent Skills of a project's locked plugins into the project's
+//! agent folders (`.claude/skills`, `.agents/skills`), and reporting how
+//! those copies compare with what the plugins ship.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use semver::Version;
+
+use celesta_registry_format::is_os_junk_name;
+
+use crate::project::agent_skills_enabled;
+use crate::skills::{
+    PluginSkill, ProjectSkills, SKILL_MARKER, SKILL_TARGETS, SkillMarker, is_skill_name, skill_hash,
+};
+
+/// The name prefix of the folder a copy is written to before it is renamed
+/// into place. Not a skill name, so agents do not load it as a skill.
+const TEMP_PREFIX: &str = ".celesta-tmp-";
+
+/// Why a sync runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncMode {
+    /// After a plugin command: writes only into targets whose parent folder
+    /// exists, and not at all when `celesta.config.json` says
+    /// `"agentSkills": false`.
+    Automatic,
+    /// `celesta skills sync`: also creates `.claude/skills` when neither
+    /// `.claude/` nor `.agents/` exists.
+    Explicit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyncOptions {
+    pub mode: SyncMode,
+    /// Replace or delete copies that were changed after Celesta wrote them.
+    pub force: bool,
+    /// Report the changes without writing anything.
+    pub dry_run: bool,
+}
+
+/// One change a sync made (or, in a dry run, would make).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillChange {
+    Added {
+        target: String,
+        name: String,
+        plugin: String,
+        version: Version,
+    },
+    Updated {
+        target: String,
+        name: String,
+        plugin: String,
+        version: Version,
+    },
+    Removed {
+        target: String,
+        name: String,
+    },
+}
+
+impl fmt::Display for SkillChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SkillChange::Added {
+                target,
+                name,
+                plugin,
+                version,
+            } => write!(f, "added {name} ({plugin} {version}) to {target}"),
+            SkillChange::Updated {
+                target,
+                name,
+                plugin,
+                version,
+            } => write!(f, "updated {name} ({plugin} {version}) in {target}"),
+            SkillChange::Removed { target, name } => write!(f, "removed {name} from {target}"),
+        }
+    }
+}
+
+/// What a sync did: its changes, and the warnings to print (those of the
+/// [`ProjectSkills`] first).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyncReport {
+    pub changes: Vec<SkillChange>,
+    pub warnings: Vec<String>,
+}
+
+/// Copies `skills.wanted` into `root`'s agent folders and deletes the copies
+/// no plugin wants any more.
+///
+/// Only folders named like a skill are looked at. A folder without a valid
+/// marker is never written or deleted; a copy changed after Celesta wrote it
+/// is kept with a warning unless `options.force`; a copy whose plugin is in
+/// `skills.kept` is left exactly as it is. Each copy is written to a
+/// temporary folder that is renamed into place, and temporary folders an
+/// interrupted sync left are removed first. A target reached twice through a
+/// symbolic link is synced once, under its first name.
+pub fn sync_skills(
+    root: &Path,
+    skills: &ProjectSkills,
+    options: SyncOptions,
+) -> io::Result<SyncReport> {
+    let automatic = options.mode == SyncMode::Automatic;
+    if automatic && !agent_skills_enabled(root) {
+        return Ok(SyncReport::default());
+    }
+    let targets = targets(root, !automatic);
+    if targets.is_empty() {
+        return Ok(SyncReport::default());
+    }
+    let hashes = skills
+        .wanted
+        .iter()
+        .map(|skill| skill_hash(&skill.dir).map_err(io::Error::other))
+        .collect::<io::Result<Vec<_>>>()?;
+
+    let mut report = SyncReport {
+        changes: Vec::new(),
+        warnings: skills.warnings.clone(),
+    };
+    for target in &targets {
+        sync_target(target, skills, &hashes, options, &mut report)?;
+    }
+    Ok(report)
+}
+
+/// A folder skills are copied into: its name as written in
+/// [`SKILL_TARGETS`] and its path.
+struct Target {
+    text: &'static str,
+    dir: PathBuf,
+}
+
+/// The targets whose parent folder exists, each distinct folder once; with
+/// `create` and none, `.claude/skills`.
+fn targets(root: &Path, create: bool) -> Vec<Target> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for text in SKILL_TARGETS {
+        let dir = root.join(text);
+        let (Some(parent), Some(leaf)) = (dir.parent(), dir.file_name()) else {
+            continue;
+        };
+        if !parent.is_dir() {
+            continue;
+        }
+        let canonical = fs::canonicalize(&dir)
+            .or_else(|_| fs::canonicalize(parent).map(|parent| parent.join(leaf)));
+        if let Ok(canonical) = canonical
+            && seen.insert(canonical)
+        {
+            out.push(Target { text, dir });
+        }
+    }
+    if out.is_empty() && create {
+        out.push(Target {
+            text: SKILL_TARGETS[0],
+            dir: root.join(SKILL_TARGETS[0]),
+        });
+    }
+    out
+}
+
+/// A folder in a target named like a skill.
+enum Existing {
+    /// No valid marker, or not a real folder: never Celesta's to touch.
+    Foreign,
+    /// A copy Celesta wrote; `modified` when its files no longer hash to
+    /// the marker's hash.
+    Marked { marker: SkillMarker, modified: bool },
+}
+
+/// The folders in `dir` named like a skill, by name; none when `dir` does
+/// not exist.
+fn existing(dir: &Path) -> io::Result<BTreeMap<String, Existing>> {
+    let mut out = BTreeMap::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !is_skill_name(&name) {
+            continue;
+        }
+        let path = entry.path();
+        // `file_type` does not follow a symbolic link: a linked folder is
+        // not a copy Celesta wrote.
+        let marker = if entry.file_type()?.is_dir() {
+            SkillMarker::read(&path)
+        } else {
+            None
+        };
+        let state = match marker {
+            Some(marker) => {
+                let modified = skill_hash(&path).map_err(io::Error::other)? != marker.hash;
+                Existing::Marked { marker, modified }
+            }
+            None => Existing::Foreign,
+        };
+        out.insert(name, state);
+    }
+    Ok(out)
+}
+
+/// Whether a copy recorded by `marker` is not `skill`, whose files hash to
+/// `hash`.
+fn differs(marker: &SkillMarker, skill: &PluginSkill, hash: &str) -> bool {
+    marker.plugin != skill.plugin || marker.version != skill.version || marker.hash != hash
+}
+
+fn sync_target(
+    target: &Target,
+    skills: &ProjectSkills,
+    hashes: &[String],
+    options: SyncOptions,
+    report: &mut SyncReport,
+) -> io::Result<()> {
+    if !options.dry_run {
+        remove_temporaries(&target.dir)?;
+    }
+    let existing = existing(&target.dir)?;
+    let text = target.text;
+    let changed = |name: &str| {
+        format!(
+            "{text}/{name} was changed after Celesta wrote it; skipped (use --force to replace it)"
+        )
+    };
+
+    for (skill, hash) in skills.wanted.iter().zip(hashes) {
+        let name = &skill.info.name;
+        let update = match existing.get(name) {
+            None => false,
+            Some(Existing::Foreign) => {
+                report.warnings.push(format!(
+                    "{text}/{name} exists and was not written by Celesta; skipped"
+                ));
+                continue;
+            }
+            Some(Existing::Marked { marker, .. }) if skills.kept.contains(&marker.plugin) => {
+                report.warnings.push(format!(
+                    "{text}/{name} belongs to {}, whose skills were left as they are; skipped",
+                    marker.plugin
+                ));
+                continue;
+            }
+            Some(Existing::Marked { modified: true, .. }) if !options.force => {
+                report.warnings.push(changed(name));
+                continue;
+            }
+            Some(Existing::Marked { marker, modified }) => {
+                if !modified && !differs(marker, skill, hash) {
+                    continue;
+                }
+                true
+            }
+        };
+        if !options.dry_run {
+            write_copy(&target.dir, skill)?;
+        }
+        let (target, name, plugin, version) = (
+            text.to_string(),
+            name.clone(),
+            skill.plugin.clone(),
+            skill.version.clone(),
+        );
+        report.changes.push(if update {
+            SkillChange::Updated {
+                target,
+                name,
+                plugin,
+                version,
+            }
+        } else {
+            SkillChange::Added {
+                target,
+                name,
+                plugin,
+                version,
+            }
+        });
+    }
+
+    let wanted: BTreeSet<&str> = skills.wanted.iter().map(|s| s.info.name.as_str()).collect();
+    for (name, state) in &existing {
+        let Existing::Marked { marker, modified } = state else {
+            continue;
+        };
+        if wanted.contains(name.as_str()) || skills.kept.contains(&marker.plugin) {
+            continue;
+        }
+        if *modified && !options.force {
+            report.warnings.push(changed(name));
+            continue;
+        }
+        if !options.dry_run {
+            fs::remove_dir_all(target.dir.join(name))?;
+        }
+        report.changes.push(SkillChange::Removed {
+            target: text.to_string(),
+            name: name.clone(),
+        });
+    }
+    Ok(())
+}
+
+/// Removes the temporary folders (and files) an interrupted sync left in
+/// `dir`.
+fn remove_temporaries(dir: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX) {
+            remove_entry(&entry.path(), entry.file_type()?.is_dir())?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes a real folder with its contents, or a file or symbolic link
+/// without following it.
+fn remove_entry(path: &Path, is_dir: bool) -> io::Result<()> {
+    if is_dir {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+/// Writes `skill` into `target` as `<target>/<name>`: copied with its marker
+/// into a temporary folder, which replaces the old copy.
+fn write_copy(target: &Path, skill: &PluginSkill) -> io::Result<()> {
+    fs::create_dir_all(target)?;
+    let name = &skill.info.name;
+    let temp = target.join(format!("{TEMP_PREFIX}{name}"));
+    if let Ok(meta) = fs::symlink_metadata(&temp) {
+        remove_entry(&temp, meta.is_dir())?;
+    }
+    let written = copy_tree(&skill.dir, &temp, true).and_then(|()| {
+        let hash = skill_hash(&temp).map_err(io::Error::other)?;
+        SkillMarker {
+            plugin: skill.plugin.clone(),
+            version: skill.version.clone(),
+            hash,
+        }
+        .write(&temp)
+    });
+    if let Err(e) = written {
+        let _ = fs::remove_dir_all(&temp);
+        return Err(e);
+    }
+    let dest = target.join(name);
+    if let Ok(meta) = fs::symlink_metadata(&dest) {
+        remove_entry(&dest, meta.is_dir())?;
+    }
+    fs::rename(&temp, &dest)
+}
+
+/// Copies the files and folders of `from` into a new folder `to`, skipping
+/// symbolic links, OS junk files and, at the top, a marker.
+fn copy_tree(from: &Path, to: &Path, top: bool) -> io::Result<()> {
+    fs::create_dir(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let text = name.to_string_lossy();
+        if is_os_junk_name(&text) || (top && text == SKILL_MARKER) {
+            continue;
+        }
+        let ty = entry.file_type()?;
+        if ty.is_dir() {
+            copy_tree(&entry.path(), &to.join(&name), false)?;
+        } else if ty.is_file() {
+            fs::copy(entry.path(), to.join(&name))?;
+        }
+    }
+    Ok(())
+}
+
+/// How a target's copy of a wanted skill compares with the plugin's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillState {
+    /// The copy is the plugin's current skill.
+    Current,
+    /// The copy is unchanged but from another version or content.
+    Outdated,
+    /// The copy was changed after Celesta wrote it.
+    Modified,
+    /// There is no copy.
+    NotSynced,
+    /// The name is taken by a folder Celesta does not manage.
+    Skipped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillStatus {
+    pub target: String,
+    pub name: String,
+    pub plugin: String,
+    pub version: Version,
+    pub state: SkillState,
+}
+
+/// The state of each wanted skill in each target whose parent folder
+/// exists, skill by skill. A target that cannot be read is left out.
+pub fn list_skills(root: &Path, skills: &ProjectSkills) -> Vec<SkillStatus> {
+    let targets: Vec<_> = targets(root, false)
+        .into_iter()
+        .filter_map(|target| Some((target.text, existing(&target.dir).ok()?)))
+        .collect();
+    let mut out = Vec::new();
+    for skill in &skills.wanted {
+        let hash = skill_hash(&skill.dir).ok();
+        for (text, existing) in &targets {
+            let state = match existing.get(&skill.info.name) {
+                None => SkillState::NotSynced,
+                Some(Existing::Foreign) => SkillState::Skipped,
+                Some(Existing::Marked { marker, .. }) if skills.kept.contains(&marker.plugin) => {
+                    SkillState::Skipped
+                }
+                Some(Existing::Marked { modified: true, .. }) => SkillState::Modified,
+                Some(Existing::Marked { marker, .. }) => match &hash {
+                    Some(hash) if !differs(marker, skill, hash) => SkillState::Current,
+                    _ => SkillState::Outdated,
+                },
+            };
+            out.push(SkillStatus {
+                target: text.to_string(),
+                name: skill.info.name.clone(),
+                plugin: skill.plugin.clone(),
+                version: skill.version.clone(),
+                state,
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::PROJECT_CONFIG;
+    use crate::skills::{PluginSkill, SKILL_MARKER, SkillMarker, read_skill, skill_hash};
+
+    const AUTO: SyncOptions = SyncOptions {
+        mode: SyncMode::Automatic,
+        force: false,
+        dry_run: false,
+    };
+    const EXPLICIT: SyncOptions = SyncOptions {
+        mode: SyncMode::Explicit,
+        force: false,
+        dry_run: false,
+    };
+    const FORCE: SyncOptions = SyncOptions {
+        mode: SyncMode::Automatic,
+        force: true,
+        dry_run: false,
+    };
+
+    struct Fixture {
+        _temp: tempfile::TempDir,
+        root: PathBuf,
+        plugins: PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("project");
+            let plugins = temp.path().join("plugins");
+            fs::create_dir_all(&root).unwrap();
+            Fixture {
+                _temp: temp,
+                root,
+                plugins,
+            }
+        }
+
+        /// A skill `name` of `plugin` `version` whose SKILL.md ends in `body`.
+        fn skill(&self, plugin: &str, version: &str, name: &str, body: &str) -> PluginSkill {
+            let dir = self.plugins.join(plugin).join(version).join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: About {name}\n---\n{body}"),
+            )
+            .unwrap();
+            PluginSkill {
+                plugin: plugin.into(),
+                version: version.parse().unwrap(),
+                info: read_skill(&dir).unwrap(),
+                dir,
+            }
+        }
+
+        fn mkdir(&self, path: &str) {
+            fs::create_dir_all(self.root.join(path)).unwrap();
+        }
+
+        fn path(&self, path: &str) -> PathBuf {
+            self.root.join(path)
+        }
+
+        fn read(&self, path: &str) -> String {
+            fs::read_to_string(self.root.join(path)).unwrap()
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            let path = self.root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+    }
+
+    fn wanted(skills: &[&PluginSkill]) -> ProjectSkills {
+        ProjectSkills {
+            wanted: skills.iter().map(|s| (*s).clone()).collect(),
+            ..ProjectSkills::default()
+        }
+    }
+
+    fn lines(report: &SyncReport) -> Vec<String> {
+        report.changes.iter().map(ToString::to_string).collect()
+    }
+
+    const NOT_OURS: &str =
+        ".claude/skills/chart-help exists and was not written by Celesta; skipped";
+    const CHANGED: &str = ".claude/skills/chart-help was changed after Celesta wrote it; skipped (use --force to replace it)";
+
+    #[test]
+    fn automatic_writes_nothing_without_agent_folders() {
+        let f = Fixture::new();
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        let report = sync_skills(&f.root, &wanted(&[&s]), AUTO).unwrap();
+        assert_eq!(report, SyncReport::default());
+        assert!(!f.path(".claude").exists());
+        assert!(!f.path(".agents").exists());
+    }
+
+    #[test]
+    fn explicit_creates_claude_skills() {
+        let f = Fixture::new();
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        let report = sync_skills(&f.root, &wanted(&[&s]), EXPLICIT).unwrap();
+        assert_eq!(
+            lines(&report),
+            ["added chart-help (acme.charts 1.0.0) to .claude/skills"]
+        );
+        assert!(
+            f.read(".claude/skills/chart-help/SKILL.md")
+                .ends_with("body")
+        );
+        assert!(!f.path(".agents").exists());
+    }
+
+    #[test]
+    fn writes_into_both_existing_targets() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        f.mkdir(".agents");
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        let report = sync_skills(&f.root, &wanted(&[&s]), AUTO).unwrap();
+        assert_eq!(
+            lines(&report),
+            [
+                "added chart-help (acme.charts 1.0.0) to .claude/skills",
+                "added chart-help (acme.charts 1.0.0) to .agents/skills",
+            ]
+        );
+        assert!(f.path(".claude/skills/chart-help/SKILL.md").is_file());
+        assert!(f.path(".agents/skills/chart-help/SKILL.md").is_file());
+    }
+
+    #[test]
+    fn copies_carry_a_marker_with_the_hash() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        fs::create_dir(s.dir.join("references")).unwrap();
+        fs::write(s.dir.join("references/a.md"), "reference").unwrap();
+        fs::write(s.dir.join(".DS_Store"), "junk").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(s.dir.join("references/a.md"), s.dir.join("link.md")).unwrap();
+
+        sync_skills(&f.root, &wanted(&[&s]), AUTO).unwrap();
+        let copy = f.path(".claude/skills/chart-help");
+        assert_eq!(
+            f.read(".claude/skills/chart-help/references/a.md"),
+            "reference"
+        );
+        assert!(!copy.join(".DS_Store").exists());
+        assert!(fs::symlink_metadata(copy.join("link.md")).is_err());
+        let marker = SkillMarker::read(&copy).unwrap();
+        assert_eq!(
+            marker,
+            SkillMarker {
+                plugin: "acme.charts".into(),
+                version: Version::new(1, 0, 0),
+                hash: skill_hash(&s.dir).unwrap(),
+            }
+        );
+        assert_eq!(skill_hash(&copy).unwrap(), marker.hash);
+        // No temporary folder is left behind.
+        let names: Vec<_> = fs::read_dir(f.path(".claude/skills"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, ["chart-help"]);
+    }
+
+    #[test]
+    fn unchanged_copies_are_left_alone() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        f.mkdir(".agents");
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        let skills = wanted(&[&s]);
+        assert_eq!(
+            sync_skills(&f.root, &skills, AUTO).unwrap().changes.len(),
+            2
+        );
+        assert_eq!(
+            sync_skills(&f.root, &skills, AUTO).unwrap(),
+            SyncReport::default()
+        );
+    }
+
+    #[test]
+    fn a_new_version_updates_the_copy() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        let v1 = f.skill("acme.charts", "1.0.0", "chart-help", "old");
+        sync_skills(&f.root, &wanted(&[&v1]), AUTO).unwrap();
+
+        let v2 = f.skill("acme.charts", "1.1.0", "chart-help", "new");
+        let report = sync_skills(&f.root, &wanted(&[&v2]), AUTO).unwrap();
+        assert_eq!(
+            lines(&report),
+            ["updated chart-help (acme.charts 1.1.0) in .claude/skills"]
+        );
+        assert!(
+            f.read(".claude/skills/chart-help/SKILL.md")
+                .ends_with("new")
+        );
+        let marker = SkillMarker::read(&f.path(".claude/skills/chart-help")).unwrap();
+        assert_eq!(marker.version, Version::new(1, 1, 0));
+
+        // A new version with the same files is still recorded.
+        let v3 = f.skill("acme.charts", "1.2.0", "chart-help", "new");
+        let report = sync_skills(&f.root, &wanted(&[&v3]), AUTO).unwrap();
+        assert_eq!(
+            lines(&report),
+            ["updated chart-help (acme.charts 1.2.0) in .claude/skills"]
+        );
+    }
+
+    #[test]
+    fn a_removed_plugin_s_copy_is_deleted() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        let a = f.skill("acme.charts", "1.0.0", "chart-help", "a");
+        let b = f.skill("acme.charts", "1.0.0", "chart-style", "b");
+        sync_skills(&f.root, &wanted(&[&a, &b]), AUTO).unwrap();
+
+        // A newer version drops a skill.
+        let a2 = f.skill("acme.charts", "2.0.0", "chart-help", "a");
+        let report = sync_skills(&f.root, &wanted(&[&a2]), AUTO).unwrap();
+        assert_eq!(
+            lines(&report),
+            [
+                "updated chart-help (acme.charts 2.0.0) in .claude/skills",
+                "removed chart-style from .claude/skills",
+            ]
+        );
+        assert!(!f.path(".claude/skills/chart-style").exists());
+
+        // The plugin leaves the lock.
+        let report = sync_skills(&f.root, &ProjectSkills::default(), AUTO).unwrap();
+        assert_eq!(lines(&report), ["removed chart-help from .claude/skills"]);
+        assert!(!f.path(".claude/skills/chart-help").exists());
+        assert!(f.path(".claude/skills").is_dir());
+    }
+
+    #[test]
+    fn kept_plugins_keep_their_copies() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        sync_skills(&f.root, &wanted(&[&s]), AUTO).unwrap();
+        let before = fs::read(f.path(".claude/skills/chart-help/.celesta-skill.json")).unwrap();
+
+        let warning = "acme.charts 1.0.0 is not downloaded; its skills were left as they are";
+        let kept = ProjectSkills {
+            kept: ["acme.charts".to_string()].into(),
+            warnings: vec![warning.into()],
+            ..ProjectSkills::default()
+        };
+        let report = sync_skills(&f.root, &kept, FORCE).unwrap();
+        assert!(report.changes.is_empty());
+        assert_eq!(report.warnings, [warning]);
+
+        // Even edited, and even when another plugin offers the name.
+        f.write(".claude/skills/chart-help/SKILL.md", "edited");
+        let other = f.skill("other.plugin", "1.0.0", "chart-help", "other");
+        let both = ProjectSkills {
+            wanted: vec![other],
+            ..kept.clone()
+        };
+        for options in [AUTO, FORCE] {
+            let report = sync_skills(&f.root, &both, options).unwrap();
+            assert!(report.changes.is_empty(), "{report:?}");
+            assert_eq!(report.warnings[0], warning);
+        }
+        assert_eq!(f.read(".claude/skills/chart-help/SKILL.md"), "edited");
+        assert_eq!(
+            fs::read(f.path(".claude/skills/chart-help/.celesta-skill.json")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn an_unmarked_folder_is_never_touched() {
+        let f = Fixture::new();
+        f.write(".claude/skills/chart-help/SKILL.md", "mine");
+        f.write(".claude/skills/own-skill/SKILL.md", "mine too");
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        for options in [AUTO, FORCE] {
+            let report = sync_skills(&f.root, &wanted(&[&s]), options).unwrap();
+            assert!(report.changes.is_empty());
+            assert_eq!(report.warnings, [NOT_OURS]);
+        }
+        assert_eq!(f.read(".claude/skills/chart-help/SKILL.md"), "mine");
+        assert_eq!(f.read(".claude/skills/own-skill/SKILL.md"), "mine too");
+    }
+
+    #[test]
+    fn a_folder_without_a_skill_name_is_ignored() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        sync_skills(&f.root, &wanted(&[&s]), AUTO).unwrap();
+        // A marked, unmodified copy under a name that is not a skill name.
+        fs::rename(
+            f.path(".claude/skills/chart-help"),
+            f.path(".claude/skills/Chart_Help"),
+        )
+        .unwrap();
+        let report = sync_skills(&f.root, &ProjectSkills::default(), FORCE).unwrap();
+        assert_eq!(report, SyncReport::default());
+        assert!(f.path(".claude/skills/Chart_Help/SKILL.md").is_file());
+    }
+
+    #[test]
+    fn an_edited_copy_is_kept_without_force() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        let v1 = f.skill("acme.charts", "1.0.0", "chart-help", "old");
+        sync_skills(&f.root, &wanted(&[&v1]), AUTO).unwrap();
+        f.write(".claude/skills/chart-help/SKILL.md", "edited");
+
+        let v2 = f.skill("acme.charts", "1.1.0", "chart-help", "new");
+        for skills in [wanted(&[&v1]), wanted(&[&v2]), ProjectSkills::default()] {
+            let report = sync_skills(&f.root, &skills, AUTO).unwrap();
+            assert!(report.changes.is_empty());
+            assert_eq!(report.warnings, [CHANGED]);
+        }
+        assert_eq!(f.read(".claude/skills/chart-help/SKILL.md"), "edited");
+    }
+
+    #[test]
+    fn force_replaces_an_edited_copy() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        sync_skills(&f.root, &wanted(&[&s]), AUTO).unwrap();
+        f.write(".claude/skills/chart-help/SKILL.md", "edited");
+        f.write(".claude/skills/chart-help/notes.md", "added");
+
+        let report = sync_skills(&f.root, &wanted(&[&s]), FORCE).unwrap();
+        assert_eq!(
+            lines(&report),
+            ["updated chart-help (acme.charts 1.0.0) in .claude/skills"]
+        );
+        assert!(report.warnings.is_empty());
+        assert!(
+            f.read(".claude/skills/chart-help/SKILL.md")
+                .ends_with("body")
+        );
+        assert!(!f.path(".claude/skills/chart-help/notes.md").exists());
+
+        // Force deletes an edited copy no plugin wants.
+        f.write(".claude/skills/chart-help/SKILL.md", "edited");
+        let report = sync_skills(&f.root, &ProjectSkills::default(), FORCE).unwrap();
+        assert_eq!(lines(&report), ["removed chart-help from .claude/skills"]);
+        assert!(!f.path(".claude/skills/chart-help").exists());
+    }
+
+    #[test]
+    fn a_corrupt_marker_is_not_celesta_s() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        let v1 = f.skill("acme.charts", "1.0.0", "chart-help", "old");
+        let v2 = f.skill("acme.charts", "1.1.0", "chart-help", "new");
+        let marker = f.path(".claude/skills/chart-help").join(SKILL_MARKER);
+        let corrupt = [
+            "not json".to_string(),
+            "{}".to_string(),
+            format!(
+                r#"{{"plugin":"Bad Id","version":"1.0.0","hash":"{}"}}"#,
+                skill_hash(&v1.dir).unwrap()
+            ),
+        ];
+        for text in corrupt {
+            sync_skills(&f.root, &wanted(&[&v1]), AUTO).unwrap();
+            fs::write(&marker, &text).unwrap();
+
+            for options in [AUTO, FORCE] {
+                let report = sync_skills(&f.root, &wanted(&[&v2]), options).unwrap();
+                assert!(report.changes.is_empty(), "{text}");
+                assert_eq!(report.warnings, [NOT_OURS], "{text}");
+                let report = sync_skills(&f.root, &ProjectSkills::default(), options).unwrap();
+                assert_eq!(report, SyncReport::default(), "{text}");
+            }
+            assert!(
+                f.read(".claude/skills/chart-help/SKILL.md")
+                    .ends_with("old")
+            );
+            assert_eq!(fs::read_to_string(&marker).unwrap(), text);
+            // Start the next round from a folder Celesta owns again.
+            fs::remove_dir_all(f.path(".claude/skills/chart-help")).unwrap();
+        }
+    }
+
+    #[test]
+    fn stale_temporary_folders_are_removed() {
+        let f = Fixture::new();
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        // An interrupted sync left a full copy, marker included.
+        f.write(".claude/skills/.celesta-tmp-chart-help/SKILL.md", "half");
+        f.write(
+            ".claude/skills/.celesta-tmp-chart-help/.celesta-skill.json",
+            "{}",
+        );
+        f.write(".claude/skills/.celesta-tmp-gone/SKILL.md", "half");
+        f.write(".agents/skills/.celesta-tmp-other", "a file");
+
+        let report = sync_skills(&f.root, &ProjectSkills::default(), AUTO).unwrap();
+        assert_eq!(report, SyncReport::default());
+        assert!(!f.path(".claude/skills/.celesta-tmp-chart-help").exists());
+        assert!(!f.path(".claude/skills/.celesta-tmp-gone").exists());
+        assert!(!f.path(".agents/skills/.celesta-tmp-other").exists());
+
+        f.write(".claude/skills/.celesta-tmp-chart-help/SKILL.md", "half");
+        let report = sync_skills(&f.root, &wanted(&[&s]), AUTO).unwrap();
+        assert_eq!(report.changes.len(), 2);
+        assert!(!f.path(".claude/skills/.celesta-tmp-chart-help").exists());
+        assert!(
+            f.read(".claude/skills/chart-help/SKILL.md")
+                .ends_with("body")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_target_is_synced_once() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        f.mkdir(".agents/skills");
+        std::os::unix::fs::symlink(f.path(".agents/skills"), f.path(".claude/skills")).unwrap();
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        let skills = wanted(&[&s]);
+
+        let report = sync_skills(&f.root, &skills, AUTO).unwrap();
+        assert_eq!(
+            lines(&report),
+            ["added chart-help (acme.charts 1.0.0) to .claude/skills"]
+        );
+        assert!(report.warnings.is_empty());
+        assert!(f.path(".agents/skills/chart-help/SKILL.md").is_file());
+        assert_eq!(
+            sync_skills(&f.root, &skills, AUTO).unwrap(),
+            SyncReport::default()
+        );
+
+        let statuses = list_skills(&f.root, &skills);
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses[0].state, SkillState::Current);
+
+        let report = sync_skills(&f.root, &ProjectSkills::default(), AUTO).unwrap();
+        assert_eq!(lines(&report), ["removed chart-help from .claude/skills"]);
+    }
+
+    #[test]
+    fn dry_run_writes_nothing() {
+        let f = Fixture::new();
+        let v1 = f.skill("acme.charts", "1.0.0", "chart-help", "old");
+        let dry = SyncOptions {
+            dry_run: true,
+            ..EXPLICIT
+        };
+        let report = sync_skills(&f.root, &wanted(&[&v1]), dry).unwrap();
+        assert_eq!(
+            lines(&report),
+            ["added chart-help (acme.charts 1.0.0) to .claude/skills"]
+        );
+        assert!(!f.path(".claude").exists());
+
+        sync_skills(&f.root, &wanted(&[&v1]), EXPLICIT).unwrap();
+        f.write(".claude/skills/.celesta-tmp-chart-help/SKILL.md", "half");
+        let v2 = f.skill("acme.charts", "1.1.0", "chart-help", "new");
+        let report = sync_skills(&f.root, &wanted(&[&v2]), dry).unwrap();
+        assert_eq!(
+            lines(&report),
+            ["updated chart-help (acme.charts 1.1.0) in .claude/skills"]
+        );
+        let report = sync_skills(&f.root, &ProjectSkills::default(), dry).unwrap();
+        assert_eq!(lines(&report), ["removed chart-help from .claude/skills"]);
+        assert!(
+            f.read(".claude/skills/chart-help/SKILL.md")
+                .ends_with("old")
+        );
+        assert!(f.path(".claude/skills/.celesta-tmp-chart-help").exists());
+    }
+
+    #[test]
+    fn agent_skills_false_skips_automatic_only() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        f.write(PROJECT_CONFIG, r#"{"agentSkills": false}"#);
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        let skills = ProjectSkills {
+            warnings: vec!["a warning".into()],
+            ..wanted(&[&s])
+        };
+        let report = sync_skills(&f.root, &skills, AUTO).unwrap();
+        assert_eq!(report, SyncReport::default());
+        assert!(!f.path(".claude/skills").exists());
+
+        let report = sync_skills(&f.root, &skills, EXPLICIT).unwrap();
+        assert_eq!(
+            lines(&report),
+            ["added chart-help (acme.charts 1.0.0) to .claude/skills"]
+        );
+        assert_eq!(report.warnings, ["a warning"]);
+    }
+
+    #[test]
+    fn list_reports_each_state() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        f.mkdir(".agents");
+        let current = f.skill("acme.charts", "1.0.0", "current", "c");
+        let old = f.skill("acme.charts", "1.0.0", "outdated", "o");
+        let modified = f.skill("acme.charts", "1.0.0", "modified", "m");
+        sync_skills(&f.root, &wanted(&[&current, &old, &modified]), AUTO).unwrap();
+
+        let new = f.skill("acme.charts", "1.1.0", "outdated", "o2");
+        f.write(".claude/skills/modified/SKILL.md", "edited");
+        let missing = f.skill("acme.charts", "1.0.0", "missing", "n");
+        let taken = f.skill("acme.charts", "1.0.0", "taken", "t");
+        f.write(".claude/skills/taken/SKILL.md", "the user's own");
+
+        let statuses = list_skills(
+            &f.root,
+            &wanted(&[&current, &new, &modified, &missing, &taken]),
+        );
+        let got: Vec<_> = statuses
+            .iter()
+            .map(|s| (s.target.as_str(), s.name.as_str(), s.state))
+            .collect();
+        use SkillState::*;
+        assert_eq!(
+            got,
+            [
+                (".claude/skills", "current", Current),
+                (".agents/skills", "current", Current),
+                (".claude/skills", "outdated", Outdated),
+                (".agents/skills", "outdated", Outdated),
+                (".claude/skills", "modified", Modified),
+                (".agents/skills", "modified", Current),
+                (".claude/skills", "missing", NotSynced),
+                (".agents/skills", "missing", NotSynced),
+                (".claude/skills", "taken", Skipped),
+                (".agents/skills", "taken", NotSynced),
+            ]
+        );
+        let outdated = &statuses[2];
+        assert_eq!(outdated.plugin, "acme.charts");
+        assert_eq!(outdated.version, Version::new(1, 1, 0));
+
+        // No agent folder, no targets.
+        let g = Fixture::new();
+        assert!(list_skills(&g.root, &wanted(&[&current])).is_empty());
+    }
+}
