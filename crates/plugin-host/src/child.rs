@@ -108,6 +108,9 @@ pub struct PluginChild {
     pending: VecDeque<Pending>,
     /// When the last answer arrived (the process's start before any).
     last_answered: Instant,
+    /// Whether it answered anything: once it has, it ran, so macOS did not
+    /// stop it (see [`quarantine_note`]).
+    answered: bool,
 }
 
 impl PluginChild {
@@ -203,10 +206,7 @@ impl PluginChild {
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!(
-                    "could not start {name}: {error}{}",
-                    quarantine_note(executable)
-                ));
+                return Err(format!("could not start {name}: {error}"));
             }
         };
         let child = Arc::new(Mutex::new(SharedChild {
@@ -225,6 +225,7 @@ impl PluginChild {
                 program: executable.to_path_buf(),
                 pending: VecDeque::new(),
                 last_answered: Instant::now(),
+                answered: false,
             },
             shared_handle,
         ))
@@ -400,6 +401,7 @@ impl PluginChild {
             }
         };
         self.last_answered = Instant::now();
+        self.answered = true;
         match answer.kind() {
             "error" => Err(RequestError::Refused(answer)),
             found if found == expected => Ok(answer),
@@ -440,7 +442,13 @@ impl PluginChild {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .text();
-        let note = quarantine_note(&self.program);
+        // Only a process that never answered and that Celesta did not stop
+        // through its kill handle may have been stopped by macOS.
+        let note = if self.answered || lock(&self.child).killed {
+            ""
+        } else {
+            quarantine_note(&self.program)
+        };
         if tail.is_empty() {
             format!("{} is unavailable: {reason}{note}", self.name)
         } else {
@@ -489,7 +497,10 @@ impl Drop for PluginChild {
 
 /// What an error about `program` adds when the program came from the
 /// internet: on macOS, Gatekeeper stops a quarantined program that is not
-/// notarized, whatever the user allowed in Celesta. Empty otherwise.
+/// notarized, whatever the user allowed in Celesta. Empty otherwise. Only
+/// for a program that could not be started or never answered: the
+/// attribute stays on a program macOS let run, so a later failure says
+/// nothing about it.
 fn quarantine_note(program: &Path) -> &'static str {
     if cfg!(target_os = "macos") && from_the_internet(program) {
         "; macOS may have stopped it because it was downloaded from the internet and is not \
@@ -700,6 +711,64 @@ mod tests {
             quarantine_note(&program).contains("downloaded from the internet"),
             "{}",
             quarantine_note(&program)
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_quarantined_plugin_that_answered_gets_no_note() {
+        let directory = tempfile::tempdir().unwrap();
+        // `{"type":"x"}` (12 bytes) with an empty payload: it ran, so macOS
+        // did not stop it.
+        let program = script(
+            directory.path(),
+            r#"printf '\014\000\000\000{"type":"x"}\000\000\000\000'
+exec cat >/dev/null"#,
+        );
+        let mut child = start_retrying(&program, directory.path()).unwrap();
+        crate::approval::set_quarantine(&program);
+        let error = child
+            .request(hello(), "hello", Duration::from_secs(5))
+            .unwrap_err();
+        let message = error.message();
+        assert!(message.contains("with `x`, not `hello`"), "{message}");
+        assert!(
+            !message.contains("downloaded from the internet"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_quarantined_plugin_stopped_through_its_switch_gets_no_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let started = directory.path().join("started");
+        let program = script(
+            directory.path(),
+            &format!("touch '{}'\nexec sleep 30", started.display()),
+        );
+        let mut child = start_retrying(&program, directory.path()).unwrap();
+        crate::approval::set_quarantine(&program);
+        let switch = crate::PluginKillSwitch::new();
+        switch.register(child.kill_handle());
+        wait_for(&started);
+        let killer = {
+            let switch = switch.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(200));
+                switch.kill();
+            })
+        };
+        let error = child
+            .request(hello(), "hello", Duration::from_secs(30))
+            .unwrap_err();
+        killer.join().unwrap();
+        let RequestError::Stopped(message) = error else {
+            panic!("{error:?}");
+        };
+        assert!(
+            !message.contains("downloaded from the internet"),
+            "{message}"
         );
     }
 

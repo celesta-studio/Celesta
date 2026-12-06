@@ -442,6 +442,17 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn an_unmarked_folder_or_a_path_with_a_nul_did_not_come_from_the_internet() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!from_the_internet(dir.path()));
+        assert!(!from_the_internet(Path::new(std::ffi::OsStr::from_bytes(
+            b"a\0b"
+        ))));
+    }
+
+    #[test]
     fn digests_are_written_as_lowercase_hex() {
         // SHA-256 of "abc" (FIPS 180-2), as the saved fingerprints spell it.
         assert_eq!(

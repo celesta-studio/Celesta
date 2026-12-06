@@ -60,7 +60,7 @@ codesign --force --sign - path/to/program
 codesign --verify --strict path/to/program
 ```
 
-`codesign` comes with macOS. A program cross-compiled on another OS may not be signed at all; `rcodesign` can sign it ad hoc there. An ad-hoc signature is not enough for a plugin that users download with a browser (see [Plugins downloaded on macOS](/en/docs/plugins/#plugins-downloaded-on-macos)): to share a plugin that runs after such a download without extra steps, sign it with a Developer ID and notarize it. A module cannot use native Node.js addons (`.node` files): on macOS, the Node.js that comes with Celesta refuses libraries signed by another developer. Modules in plain JavaScript work on every platform.
+`codesign` comes with macOS. A program cross-compiled on another OS may not be signed at all; `rcodesign` can sign it ad hoc there. An ad-hoc signature is not enough for a plugin that users download with a browser (see [Plugins downloaded on macOS](/en/docs/plugins/#plugins-downloaded-on-macos)): to share a plugin that runs after such a download without extra steps, sign it with a Developer ID and notarize it. On macOS, a module cannot use native Node.js addons (`.node` files): the Node.js in Celesta's macOS release refuses libraries that are unsigned, signed ad hoc, or signed by another developer. Modules in plain JavaScript work on every platform.
 
 To offer components in the desktop app's Add menu, list them in the manifest's `components`:
 
