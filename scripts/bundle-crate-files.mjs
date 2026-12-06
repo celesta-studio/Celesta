@@ -8,6 +8,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const bundles = [
   ['skills/celesta/SKILL.md', 'crates/mcp/bundled/skills/celesta/SKILL.md'],
   ['skills/celesta/references', 'crates/mcp/bundled/skills/celesta/references'],
+  ['skills/celesta-from-remotion/SKILL.md', 'crates/mcp/bundled/skills/celesta-from-remotion/SKILL.md'],
   [
     'examples/editor-demo.celesta.json',
     'crates/editor/bundled/editor-demo.celesta.json',

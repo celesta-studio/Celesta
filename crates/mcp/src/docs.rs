@@ -1,7 +1,5 @@
-//! The `celesta` skill's Markdown, embedded so the docs an agent reads
+//! The Celesta skills' Markdown, embedded so the docs an agent reads
 //! match the server it runs.
-
-use std::sync::OnceLock;
 
 pub struct Topic {
     pub name: &'static str,
@@ -25,12 +23,21 @@ macro_rules! reference {
 }
 
 const SKILL: &str = include_str!(concat!(env!("CELESTA_SKILL_DIR"), "/SKILL.md"));
+const REMOTION_SKILL: &str = include_str!(concat!(
+    env!("CELESTA_SKILL_DIR"),
+    "/../celesta-from-remotion/SKILL.md"
+));
 
 pub static TOPICS: &[Topic] = &[
     Topic {
         name: "overview",
         description: "Formats, the rules that are easy to get wrong, the workflow, and the package list",
         markdown: SKILL,
+    },
+    Topic {
+        name: "celesta-from-remotion",
+        description: "Port a Remotion composition: frame APIs, HTML/CSS replacements, and verification",
+        markdown: REMOTION_SKILL,
     },
     reference!(
         "setup",
@@ -113,7 +120,9 @@ pub fn read(topic: Option<&str>) -> Result<String, String> {
         return Ok(index);
     };
     match TOPICS.iter().find(|topic| topic.name == name) {
-        Some(topic) if topic.name == "overview" => Ok(overview().to_owned()),
+        Some(topic) if matches!(topic.name, "overview" | "celesta-from-remotion") => {
+            Ok(without_front_matter(topic.markdown).to_owned())
+        }
         Some(topic) => Ok(topic.markdown.to_owned()),
         None => Err(format!(
             "unknown topic {name:?}; topics are {}",
@@ -126,15 +135,11 @@ pub fn read(topic: Option<&str>) -> Result<String, String> {
     }
 }
 
-/// `SKILL.md` without its front matter.
-fn overview() -> &'static str {
-    static OVERVIEW: OnceLock<&'static str> = OnceLock::new();
-    OVERVIEW.get_or_init(|| {
-        SKILL
-            .strip_prefix("---")
-            .and_then(|rest| rest.split_once("\n---"))
-            .map_or(SKILL, |(_, body)| body.trim_start())
-    })
+fn without_front_matter(markdown: &str) -> &str {
+    markdown
+        .strip_prefix("---")
+        .and_then(|rest| rest.split_once("\n---"))
+        .map_or(markdown, |(_, body)| body.trim_start())
 }
 
 #[cfg(test)]

@@ -62,6 +62,10 @@ If there is no `tsconfig.json`, Celesta creates one. If you already have a confi
 
 You do not need to install those declaration packages from npm for this editor setup. Celesta refreshes `.celesta/` when you open the project in a newer app version; that directory ignores itself in Git.
 
+## Bring a Remotion project
+
+If you use a coding agent, install the [Celesta from Remotion skill](https://github.com/celesta-studio/Celesta/tree/main/skills/celesta-from-remotion) alongside the general Celesta skill. It helps the agent inventory the project, replace HTML and CSS with Celesta layers, and check the port against the original before exporting.
+
 ## Projects that import `@celesta/*`
 
 The Celesta packages used to be named `@celesta/*` and are now `@celesta.studio/*`, such as `@celesta.studio/react`. Compositions that still import the old names keep working: the app, the CLI, and the web editor resolve `@celesta/react` to `@celesta.studio/react`, and `.celesta/tsconfig.json` maps both names to the same declarations. Each file that imports an old name gets a warning, such as `scenes/Intro.tsx imports @celesta/react, an old name; import @celesta.studio/react instead`: in the app's **Problems** tab, in `Celesta-export` output (and its `--json` report's `warnings`), and in the web editor's browser console. New code, the templates, and the app's own edits use `@celesta.studio/*`.

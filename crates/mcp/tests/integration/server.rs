@@ -86,10 +86,20 @@ async fn read_docs_lists_and_reads() {
     let index = call(&client, "read_docs", json!({})).await;
     assert!(!is_error(&index));
     assert!(text(&index).contains("animation"), "{}", text(&index));
+    assert!(text(&index).contains("`celesta-from-remotion`"));
 
     let export = call(&client, "read_docs", json!({ "topic": "export" })).await;
     assert!(!is_error(&export));
     assert!(text(&export).contains("JSON results"), "{}", text(&export));
+
+    let migration = call(
+        &client,
+        "read_docs",
+        json!({ "topic": "celesta-from-remotion" }),
+    )
+    .await;
+    assert!(!is_error(&migration));
+    assert!(text(&migration).starts_with("# Migrate from Remotion to Celesta"));
 
     let unknown = call(&client, "read_docs", json!({ "topic": "nope" })).await;
     assert!(is_error(&unknown));

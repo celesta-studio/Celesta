@@ -25,6 +25,10 @@ aren't drop targets.
 
 ## Pick the format
 
+Porting an existing Remotion project? Use the [Celesta from Remotion skill](../celesta-from-remotion/SKILL.md)
+for the migration workflow and API mappings, or read the `celesta-from-remotion`
+topic in Celesta MCP.
+
 | The user wants… | Write |
 | --- | --- |
 | Motion graphics, generated or data-driven scenes, reusable components, anything computed | React composition (`film.tsx`) |
