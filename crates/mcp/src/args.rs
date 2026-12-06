@@ -175,8 +175,8 @@ pub struct ExportVideoArgs {
     /// media plugins (with those that come with Celesta, `.mov` ProRes 4444
     /// with alpha, `.webm` VP9 with alpha, and `.mp4` H.264/AAC, which needs
     /// a native H.264 encoder or an optional H.264 plugin, and the
-    /// audio-only `.m4a` AAC and `.wav` PCM, which hold the mix alone and
-    /// render no frame; `.gif`, an animated GIF without sound, is built in)
+    /// audio-only `.m4a` AAC, `.wav` PCM, and `.mp3` MP3, which hold the
+    /// mix alone and render no frame; `.gif`, an animated GIF without sound, is built in)
     /// unless `muxer` names one. Leave it out to write only the `subtitles`
     /// files, which evaluates the frames without rendering or encoding them.
     output: Option<PathBuf>,

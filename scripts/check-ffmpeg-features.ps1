@@ -16,7 +16,7 @@ it on the pinned packages it downloads, so pull requests check the status
 parser against real packages. Throws with every problem it finds.
 
 .EXAMPLE
-./scripts/check-ffmpeg-features.ps1 -InstalledPath "$env:VCPKG_ROOT/installed" -Features zlib,opus,vpx -License LGPL-2.1-or-later
+./scripts/check-ffmpeg-features.ps1 -InstalledPath "$env:VCPKG_ROOT/installed" -Features zlib,opus,vpx,mp3lame -License LGPL-2.1-or-later
 #>
 param(
   # vcpkg's installed/ directory, which holds the vcpkg/status database.
