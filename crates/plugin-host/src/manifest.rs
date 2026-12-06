@@ -812,6 +812,16 @@ fn unsafe_plugin(directory: &Path, source: PluginSource) -> Option<String> {
     None
 }
 
+/// Whether the skill `path` (a manifest entry), whose folder is `folder`,
+/// leaves the plugin folder, by its text or through a link: `root` is the
+/// plugin folder's canonical path, if it has one.
+pub(crate) fn skill_leaves_plugin(root: Option<&Path>, path: &str, folder: &Path) -> bool {
+    !is_contained_path(path)
+        || root.is_some_and(|root| {
+            std::fs::canonicalize(folder).is_ok_and(|found| !found.starts_with(root))
+        })
+}
+
 /// The skills `manifest` lists that cannot be used from `directory`: a path
 /// that leaves the folder, by its text or through a link, or one that is not
 /// a folder. They never keep the plugin from being found.
@@ -822,11 +832,7 @@ fn skill_problems(manifest: &Manifest, directory: &Path) -> Vec<DiscoveryError> 
         .iter()
         .filter_map(|path| {
             let folder = manifest_path(directory, path);
-            let leaves = !is_contained_path(path)
-                || root.as_ref().is_some_and(|root| {
-                    std::fs::canonicalize(&folder).is_ok_and(|found| !found.starts_with(root))
-                });
-            let reason = if leaves {
+            let reason = if skill_leaves_plugin(root.as_deref(), path, &folder) {
                 "leaves the plugin folder"
             } else if !folder.is_dir() {
                 "is not a folder"
