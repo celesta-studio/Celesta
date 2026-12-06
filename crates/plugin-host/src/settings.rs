@@ -109,9 +109,78 @@ pub struct UserSettings {
     /// The plugins the registry client installed for the user.
     #[serde(default)]
     pub registry_plugins: Vec<RegistryPlugin>,
+    /// Whether the editor looks for a newer Celesta (see `celesta-update`).
+    /// Read leniently: users edit it by hand, and a mistake in it must not
+    /// make the whole file unreadable (and with it the projects they
+    /// trust). Left out of the file while it holds the defaults, so a later
+    /// build's defaults reach users who never changed it.
+    #[serde(
+        default,
+        deserialize_with = "UpdateSettings::lenient",
+        skip_serializing_if = "UpdateSettings::is_default"
+    )]
+    pub updates: UpdateSettings,
     /// Keys a newer build wrote, kept as they were.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// `updates` in `settings.json`: whether release packages of the editor
+/// look for a newer Celesta on their own, and whether pre-releases count.
+/// A missing key keeps its default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSettings {
+    /// `false` stops the checks the editor makes on its own; it then sends
+    /// no update request unless the user asks for one.
+    #[serde(default = "default_check")]
+    pub check: bool,
+    /// Offer pre-releases too.
+    #[serde(default)]
+    pub prerelease: bool,
+}
+
+fn default_check() -> bool {
+    true
+}
+
+impl UpdateSettings {
+    /// `updates` as the user may have written it: an object whose fields
+    /// that are not booleans keep their defaults, `true` or `false` alone
+    /// as `check`, and anything else as the defaults.
+    fn lenient<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let defaults = Self::default();
+        Ok(match value {
+            serde_json::Value::Bool(check) => Self { check, ..defaults },
+            serde_json::Value::Object(fields) => {
+                let flag = |name: &str, default: bool| {
+                    fields
+                        .get(name)
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(default)
+                };
+                Self {
+                    check: flag("check", defaults.check),
+                    prerelease: flag("prerelease", defaults.prerelease),
+                }
+            }
+            _ => defaults,
+        })
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            check: default_check(),
+            prerelease: false,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -354,6 +423,88 @@ pub enum Allowance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updates_default_to_checking_releases_only() {
+        let settings: UserSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            settings.updates,
+            UpdateSettings {
+                check: true,
+                prerelease: false
+            }
+        );
+        assert_eq!(UserSettings::default().updates, settings.updates);
+    }
+
+    #[test]
+    fn a_partial_updates_object_keeps_the_other_default() {
+        let settings: UserSettings =
+            serde_json::from_str(r#"{"updates":{"check":false}}"#).unwrap();
+        assert_eq!(
+            settings.updates,
+            UpdateSettings {
+                check: false,
+                prerelease: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_mistyped_updates_value_keeps_the_rest_of_the_settings() {
+        // `"updates": false` is the first guess at turning checks off: it
+        // turns them off, and the user's trust in projects survives.
+        let settings: UserSettings =
+            serde_json::from_str(r#"{"trustedProjects":["/work/film"],"updates":false}"#).unwrap();
+        assert_eq!(settings.trusted_projects, [PathBuf::from("/work/film")]);
+        assert!(!settings.updates.check);
+        // A field of the wrong type keeps its default; the other field reads.
+        let settings: UserSettings = serde_json::from_str(
+            r#"{"trustedProjects":["/work/film"],"updates":{"check":"false","prerelease":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.trusted_projects, [PathBuf::from("/work/film")]);
+        assert_eq!(
+            settings.updates,
+            UpdateSettings {
+                check: true,
+                prerelease: true
+            }
+        );
+        let settings: UserSettings =
+            serde_json::from_str(r#"{"trustedProjects":["/work/film"],"updates":"off"}"#).unwrap();
+        assert_eq!(settings.trusted_projects, [PathBuf::from("/work/film")]);
+        assert_eq!(settings.updates, UpdateSettings::default());
+    }
+
+    #[test]
+    fn default_updates_are_not_written() {
+        // Saving another choice does not pin today's defaults in the file.
+        let written = serde_json::to_value(UserSettings::default()).unwrap();
+        assert!(written.get("updates").is_none(), "{written}");
+        let off = UserSettings {
+            updates: UpdateSettings {
+                check: false,
+                prerelease: false,
+            },
+            ..UserSettings::default()
+        };
+        let written = serde_json::to_value(off).unwrap();
+        assert_eq!(written["updates"]["check"], serde_json::json!(false));
+    }
+
+    #[test]
+    fn updates_round_trip_beside_unknown_keys() {
+        let text = r#"{"updates":{"check":false,"prerelease":true},"futureKey":[1]}"#;
+        let settings: UserSettings = serde_json::from_str(text).unwrap();
+        let again = serde_json::to_value(&settings).unwrap();
+        assert_eq!(
+            again["updates"],
+            serde_json::json!({"check": false, "prerelease": true})
+        );
+        assert_eq!(again["futureKey"], serde_json::json!([1]));
+        assert!(!settings.other.contains_key("updates"));
+    }
 
     #[test]
     fn the_settings_folder_follows_each_platform() {

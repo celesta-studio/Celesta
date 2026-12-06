@@ -1100,6 +1100,7 @@ dependencies = [
  "celesta-remote",
  "celesta-renderer",
  "celesta-source-edit",
+ "celesta-update",
  "chrono",
  "clap",
  "dunce",
@@ -1443,6 +1444,19 @@ dependencies = [
  "oxc_span",
  "oxc_syntax",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "celesta-update"
+version = "0.11.0"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "ureq",
 ]
 
 [[package]]

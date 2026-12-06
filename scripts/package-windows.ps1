@@ -6,6 +6,9 @@ param(
     [string]$IsccPath,
     [string]$VcRedistDirectory,
     [switch]$ZipOnly,
+    # A release package: built with CELESTA_UPDATE_KIND, it checks GitHub
+    # Releases for newer versions. Without it the variable is cleared.
+    [switch]$Updates,
     [switch]$SkipBuild
 )
 
@@ -66,7 +69,14 @@ try {
         Invoke-Checked pnpm @('install', '--frozen-lockfile')
         Invoke-Checked pnpm @('--dir', 'packages/react', 'run', 'codegen')
         Invoke-Checked pnpm @('run', 'build:runtime')
-        Invoke-Checked cargo @('build', '--release', '--locked', '-p', 'celesta-editor', '-p', 'celesta-exporter', '-p', 'celesta-mcp', '-p', 'celesta-cli')
+        $previousKind = $env:CELESTA_UPDATE_KIND
+        try {
+            $env:CELESTA_UPDATE_KIND = if ($Updates) { 'windows' } else { $null }
+            Invoke-Checked cargo @('build', '--release', '--locked', '-p', 'celesta-editor', '-p', 'celesta-exporter', '-p', 'celesta-mcp', '-p', 'celesta-cli')
+        }
+        finally {
+            $env:CELESTA_UPDATE_KIND = $previousKind
+        }
     }
     $binaries = Join-Path $root 'target/release'
     Copy-Item -LiteralPath "$binaries/celesta-editor.exe" -Destination "$package/Celesta.exe"

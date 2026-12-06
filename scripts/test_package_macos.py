@@ -16,6 +16,18 @@ spec.loader.exec_module(packaging)
 
 
 class MacPackageValidationTests(unittest.TestCase):
+    def test_only_a_release_build_checks_for_updates(self):
+        base = {"PATH": "/usr/bin", "CELESTA_UPDATE_KIND": "linux-archive", "RUSTFLAGS": "-Cfoo"}
+        release = packaging.cargo_build_env(base, "aarch64-apple-darwin", updates=True)
+        self.assertEqual(release["CELESTA_UPDATE_KIND"], "macos-app")
+        self.assertEqual(release["CARGO_BUILD_TARGET"], "aarch64-apple-darwin")
+        self.assertIn("-headerpad_max_install_names", release["RUSTFLAGS"])
+        self.assertTrue(release["RUSTFLAGS"].startswith("-Cfoo"))
+        # A developer's shell cannot leak the kind into a test package.
+        test = packaging.cargo_build_env(base, "aarch64-apple-darwin", updates=False)
+        self.assertNotIn("CELESTA_UPDATE_KIND", test)
+        self.assertEqual(base["CELESTA_UPDATE_KIND"], "linux-archive")
+
     def test_captured_unicode_metadata_ignores_the_windows_ansi_code_page(self):
         payload = json.dumps({"description": "あ / codec"}, ensure_ascii=False).encode("utf-8")
         # Cargo emits UTF-8 even when Python's Windows default is cp1252.

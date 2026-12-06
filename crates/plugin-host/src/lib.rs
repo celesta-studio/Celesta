@@ -60,6 +60,6 @@ pub use project::{
 };
 pub use registry::{ProjectLock, RegistryContext, is_build, probe_registry_plugin};
 pub use settings::{
-    Allowance, AllowedPlugin, RegistryPlugin, SETTINGS_FILE, SettingsError, UserSettings,
-    create_private_dir_all, user_settings_dir, user_settings_path,
+    Allowance, AllowedPlugin, RegistryPlugin, SETTINGS_FILE, SettingsError, UpdateSettings,
+    UserSettings, create_private_dir_all, user_settings_dir, user_settings_path,
 };
