@@ -1930,3 +1930,95 @@ fn a_constraint_whose_requirer_a_later_dependency_reaches_does_not_prune() {
         ResolveError::IndexNeeded("z.wrap".into())
     );
 }
+
+#[test]
+fn a_version_the_branch_rules_out_does_not_keep_a_constraint_from_pruning() {
+    // As above, but `acme.app` 2.0.0 also needs `z.late` ^1. `z.late`
+    // 0.1.0 needs `x.old`, whose index is not fetched, yet ^1 rules that
+    // version out, so it does not keep `acme.tool`'s constraint waiting.
+    let mut case = Case::new(
+        &[("acme.app", "*")],
+        vec![
+            build(
+                "acme.app",
+                &[],
+                vec![
+                    needs(version("1.0.0", "*", &all()), &[("a.lib", "^1")]),
+                    needs(
+                        version("2.0.0", "*", &all()),
+                        &[
+                            ("a.lib", "^2"),
+                            ("b", "*"),
+                            ("c", "*"),
+                            ("d", "*"),
+                            ("e", "*"),
+                            ("z.late", "^1"),
+                        ],
+                    ),
+                ],
+            ),
+            build(
+                "a.lib",
+                &[],
+                vec![version("1.0.0", "*", &all()), version("2.0.0", "*", &all())],
+            ),
+            ten_versions("b"),
+            ten_versions("c"),
+            ten_versions("d"),
+            ten_versions("e"),
+            build(
+                "z.late",
+                &[],
+                vec![
+                    needs(version("0.1.0", "*", &all()), &[("x.old", "^1")]),
+                    version("1.0.0", "*", &all()),
+                ],
+            ),
+            build("acme.tool", &[], vec![version("1.0.0", "*", &all())]),
+        ],
+    );
+    case.constraints.insert(
+        "a.lib".into(),
+        vec![(plugin("acme.tool", "1.0.0"), req("^1"))],
+    );
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins["acme.app"].version, v("1.0.0"));
+    assert_eq!(lock.plugins["a.lib"].version, v("1.0.0"));
+}
+
+#[test]
+fn a_folder_plugin_a_constraint_refuses_lets_the_registry_take_its_id() {
+    // The project folder has `a.lib` 2.0.0, but installed `acme.tool`
+    // needs `a.lib` ^1, so the registry's 1.0.0 is not passing it over.
+    let mut case = Case::new(
+        &[("acme.app", "*")],
+        vec![
+            build(
+                "acme.app",
+                &[],
+                vec![needs(version("1.0.0", "*", &all()), &[("a.lib", "*")])],
+            ),
+            build(
+                "a.lib",
+                &[],
+                vec![version("1.0.0", "*", &all()), version("2.0.0", "*", &all())],
+            ),
+            build("acme.tool", &[], vec![version("1.0.0", "*", &all())]),
+        ],
+    );
+    case.local.insert(
+        "a.lib".into(),
+        LocalCandidate {
+            path: "plugins/a.lib".into(),
+            version: v("2.0.0"),
+            dependencies: Default::default(),
+        },
+    );
+    case.constraints.insert(
+        "a.lib".into(),
+        vec![(plugin("acme.tool", "1.0.0"), req("^1"))],
+    );
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins["a.lib"].version, v("1.0.0"));
+    assert!(lock.local.is_empty());
+}

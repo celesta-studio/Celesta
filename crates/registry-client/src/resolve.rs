@@ -1,6 +1,7 @@
 //! Resolution: turns a project's plugin requirements and the registry's
 //! indexes into the lock.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use celesta_plugin_host::{LocalPlugin, LockedArtifact, LockedPlugin, Lockfile, Requirer};
@@ -438,10 +439,12 @@ impl<'s> Search<'s> {
         if self.steps > self.bound {
             return Err(Stop::Abort(ResolveError::TooComplex));
         }
+        // Worked out at most once per step, for every id that needs it.
+        let reachable = OnceCell::new();
         for (id, candidate) in chosen.iter() {
             let requirements = self.required(chosen, id);
             if meets(&requirements, candidate.version()) {
-                let settled = self.settled(chosen, id);
+                let settled = self.settled(chosen, id, &reachable);
                 if meets(&settled, candidate.version()) {
                     continue;
                 }
@@ -469,7 +472,7 @@ impl<'s> Search<'s> {
         };
         let mut requirements = self.required(chosen, &id);
         // A constraint whose requirer can no longer take part holds now.
-        requirements.extend(self.settled(chosen, &id));
+        requirements.extend(self.settled(chosen, &id, &reachable));
         // A project folder's plugin goes first, and the registry is read
         // only when that branch fails, so a folder that works needs no
         // index.
@@ -500,18 +503,22 @@ impl<'s> Search<'s> {
 
     /// Whether `chosen`, which gives every id required a version, is a
     /// resolution: it gives no id to the registry whose project folder's
-    /// plugin meets every requirement on it, and each chosen version meets
-    /// the constraints on its id whose requirer is not chosen.
+    /// plugin meets every requirement and constraint on it, and each
+    /// chosen version meets the constraints on its id whose requirer is
+    /// not chosen.
     fn complete(&mut self, chosen: &BTreeMap<String, Candidate>) -> Result<(), Stop> {
+        let reachable = OnceCell::new();
         let passed_over: Vec<String> = chosen
             .iter()
             .filter(|(id, candidate)| {
                 matches!(candidate.choice, Choice::Registry(_))
-                    && self
-                        .input
-                        .local
-                        .get(*id)
-                        .is_some_and(|local| meets(&self.required(chosen, id), &local.version))
+                    && self.input.local.get(*id).is_some_and(|local| {
+                        // A folder plugin a constraint refuses is not
+                        // passed over: the search dropped it at its step.
+                        let mut requirements = self.required(chosen, id);
+                        requirements.extend(self.settled(chosen, id, &reachable));
+                        meets(&requirements, &local.version)
+                    })
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -535,16 +542,18 @@ impl<'s> Search<'s> {
     /// The constraints on `id` whose requirer can no longer take part in
     /// this branch ([`Self::reachable`]), so they hold whatever is chosen
     /// next: they prune at once instead of on the complete resolution.
+    /// `reachable` holds [`Self::reachable`] for `chosen` once worked out.
     fn settled(
         &self,
         chosen: &BTreeMap<String, Candidate>,
         id: &str,
+        reachable: &OnceCell<Option<BTreeSet<String>>>,
     ) -> Vec<(Requirer, VersionReq)> {
         let constraints = self.constraints(chosen, id);
         if constraints.is_empty() {
             return constraints;
         }
-        let Some(reachable) = self.reachable(chosen) else {
+        let Some(reachable) = reachable.get_or_init(|| self.reachable(chosen)) else {
             return Vec::new();
         };
         constraints
@@ -557,11 +566,13 @@ impl<'s> Search<'s> {
     }
 
     /// The ids that may still be chosen in this branch beside those
-    /// chosen: those required and not chosen yet, and those any version
-    /// of them may need, through the indexes held, the project folders'
-    /// plugins, and the previous lock, transitively. `None` when one of
-    /// them has an index not fetched yet, which may need anything; no
-    /// index is fetched for this.
+    /// chosen: those required and not chosen yet, and those their
+    /// versions this branch can still choose may need, through the
+    /// indexes held, the project folders' plugins, and the previous lock,
+    /// transitively. A version is followed only when it meets what
+    /// `chosen` requires of its id, which only grows along the branch.
+    /// `None` when one of them has an index not fetched yet, which may
+    /// need anything; no index is fetched for this.
     fn reachable(&self, chosen: &BTreeMap<String, Candidate>) -> Option<BTreeSet<String>> {
         let input = self.input;
         let mut reached: BTreeSet<String> = input
@@ -573,17 +584,26 @@ impl<'s> Search<'s> {
             .collect();
         let mut queue: Vec<String> = reached.iter().cloned().collect();
         while let Some(id) = queue.pop() {
+            let requirements = self.required(chosen, &id);
             let mut needs: Vec<&String> = Vec::new();
-            if let Some(local) = input.local.get(&id) {
+            if let Some(local) = input.local.get(&id)
+                && meets(&requirements, &local.version)
+            {
                 needs.extend(local.dependencies.keys());
             }
-            if let Some(locked) = input.previous.and_then(|p| p.plugins.get(&id)) {
+            if let Some(locked) = input.previous.and_then(|p| p.plugins.get(&id))
+                && meets(&requirements, &locked.version)
+            {
                 needs.extend(locked.dependencies.keys());
             }
             match input.indexes.get(&id) {
-                Some(index) => {
-                    needs.extend(index.versions.iter().flat_map(|v| v.dependencies.keys()));
-                }
+                Some(index) => needs.extend(
+                    index
+                        .versions
+                        .iter()
+                        .filter(|entry| meets(&requirements, &entry.version))
+                        .flat_map(|entry| entry.dependencies.keys()),
+                ),
                 None if input.absent.contains(&id) => {}
                 None => return None,
             }

@@ -55,7 +55,8 @@ the ruling is what is described.
    including ones that arrive later; otherwise the registry's candidates
    follow (fetched lazily: `IndexNeeded`, looped on by
    `resolve_fetching`). A folder takes its id whenever its version meets
-   every requirement on the id in the final resolution. This is checked
+   every requirement on the id in the final resolution and the installed
+   global plugins' constraints on it (item 7). This is checked
    per resolution, not per id: a complete resolution that gives such an
    id to the registry's copy (the folder's own dependencies failed) is
    refused at the leaf (`Search::complete`) and the search backtracks, so
@@ -65,8 +66,9 @@ the ruling is what is described.
    so, `folder_error` searches again with the folder as those ids' only
    candidate, only for the error, which names the failing dependency
    (`no version of core meets every requirement: voicevox 0.12.5 asks
-   for ^2`). The registry fallback
-   is only for a folder version that fails a requirement on its own id. A folder plugin that nothing requires is not
+   for ^2`). The registry fallback is only for a folder version that
+   fails a requirement or a constraint on its own id. A folder plugin that
+   nothing requires is not
    locked, and its dependencies are not resolved: an author lists a plugin
    under development in `plugins.dependencies`. Kept entries: a locked
    version stays unless `update` names it or it no longer meets every
@@ -160,9 +162,13 @@ the ruling is what is described.
    `acme.tool` 2.0) no longer holds back an id chosen before it. The
    requirer can still be chosen when it is required, or when an id
    required and not chosen yet reaches it through the `dependencies` of
-   any version in the indexes held, a project folder's plugin, or the
-   previous lock (`Search::reachable`); an id whose index is not fetched
-   yet counts as reaching anything, and no index is fetched for this.
+   a version the branch can still choose, in the indexes held, a project
+   folder's plugin, or the previous lock (`Search::reachable`). A version
+   counts only when it meets what the ids chosen require of its id, which
+   only grows along a branch, so a version the branch rules out does not
+   keep a constraint waiting. An id whose index is not fetched yet counts
+   as reaching anything, and no index is fetched for this; it is worked
+   out once per step.
    Once the requirer cannot be chosen (`Search::settled`), the constraint
    holds whatever comes next and prunes at once: the constrained id's
    versions that break it are dropped at its step, and a version already
@@ -256,7 +262,8 @@ the ruling is what is described.
 | `29ec8fb3` Tell a constraint's conflict in the order the search meets it | `resolve.rs`: `Search::refused` records into `first` or `clash` (round 2, M-1). |
 | `1981f29d` List the review fixes in the plugin dependencies handoff | This table's review-fix rows. |
 | `16417ecc` Let a named update move a plugin in a cycle with it | `resolve.rs`: `early_ids` leaves a named id's cycle partners unranked (round 3). |
-| This change: Apply a constraint once its requirer cannot be chosen | `resolve.rs`: `Search::settled` and `Search::reachable` prune by a constraint whose requirer no remaining id can reach (round 4). |
+| `86b750bf` Apply a constraint once its requirer cannot be chosen | `resolve.rs`: `Search::settled` and `Search::reachable` prune by a constraint whose requirer no remaining id can reach (round 4). |
+| This change: Follow only the versions a branch can still choose | `resolve.rs`: `Search::reachable` skips versions the branch rules out and runs once per step; `Search::complete` passes over no folder plugin a constraint refuses (round 5). |
 
 ## Checks
 
