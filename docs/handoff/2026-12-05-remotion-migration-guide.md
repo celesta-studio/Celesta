@@ -1,0 +1,40 @@
+# Remotion-to-Celesta migration guide
+
+## Specification
+
+Give readers coming from Remotion a runnable first scene and explain both the
+frame APIs they can keep and the browser rendering features they must replace.
+Publish equivalent English and Japanese docs chapters and leave interpretation
+of Remotion's license terms to the reader's team.
+
+## Implementation
+
+- Added `/en/docs/remotion-migration/` and `/ja/docs/remotion-migration/`
+  using Makit's numeric-prefix navigation. Both chapters include
+  `packages/website/examples/remotion-migration.tsx`.
+- Mappings are based on `packages/react/src`, the helpers in
+  `packages/layout/src/layout.ts`, and the CLI in `crates/exporter/src/cli.rs`.
+  Relative asset paths follow the React entry file. The HTML/CSS table lists
+  replacements, not browser compatibility.
+- The first-video links point to `/en/docs/first-video/` and
+  `/ja/docs/first-video/` after [#958](https://github.com/celesta-studio/Celesta/pull/958)
+  merged. The content test checks that `first-video` comes before
+  `remotion-migration` in both locales. The Zenn draft is supplied separately
+  and is not published.
+
+## Checks
+
+- `pnpm --dir packages/website check`: no issues; Makit emitted SEO,
+  navigation and link warnings (the new chapters have the same missing-OGP
+  warning as the other docs).
+- `pnpm --dir packages/website test`: 9 files, 57 tests passed.
+- `pnpm --dir packages/react run codegen --locked` and
+  `pnpm --dir packages/website build`: 66 pages across two locales.
+- `pnpm run build:runtime` and `pnpm --dir packages/website check:examples`:
+  the included example type-checks.
+- The Node runtime inspector evaluated frames 14, 15, 30, 45 and 149. The
+  title was absent at 14, then had opacity 0, 0.5, 1 and 1, respectively.
+  This evaluates the scene model; it does not test desktop MP4 export.
+- Rendered both built pages in Chrome and checked the localized sidebar,
+  TSX and shell examples, and both tables visually. Captured full-page
+  Japanese and English screenshots.
