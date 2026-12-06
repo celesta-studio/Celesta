@@ -14,8 +14,8 @@
 //! them in folders on their own. Publishing refuses archives that contain those
 //! names, so skipping them cannot hide registry content.
 //!
-//! Empty directories and file modes are not hashed. The registry service
-//! implements the same algorithm byte for byte.
+//! Empty directories and file modes are not hashed. Every implementation of
+//! the format follows the same algorithm byte for byte.
 
 use std::fs;
 use std::path::{Path, PathBuf};

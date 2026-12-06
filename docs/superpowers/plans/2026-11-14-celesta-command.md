@@ -24,7 +24,7 @@
 - Tests: Rust only (`cargo test`). Tests never touch the real user folders: each sets `HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, and `APPDATA` to temp dirs on the child process, or calls the functions with explicit paths.
 - Editing `celesta-plugin-host`'s `[dependencies]` also requires updating `plugins/Cargo.lock` (CI builds the plugins workspace with `--locked`). No task here should need that; if one does, run `cargo update -w --manifest-path plugins/Cargo.toml` and commit the lock.
 - For plugin builds set `PKG_CONFIG_PATH="$(brew --prefix ffmpeg@8)/lib/pkgconfig"`. The root workspace tests need no FFmpeg.
-- mika-f/Celesta is public: never name or describe the registry service's repository.
+- mika-f/Celesta is public: describe the registry only as a client sees it (its public URL, the files and API it serves, what publishing refuses), never how it is built, stored, or deployed.
 
 ## Review Focus
 
