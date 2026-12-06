@@ -169,7 +169,8 @@ fn targets(root: &Path, create: bool) -> Vec<Target> {
 
 /// A folder in a target named like a skill.
 enum Existing {
-    /// No valid marker, or not a real folder: never Celesta's to touch.
+    /// No valid marker, a marker naming another folder (a user's copy of a
+    /// skill folder), or not a real folder: never Celesta's to touch.
     Foreign,
     /// A copy Celesta wrote; `modified` when its files no longer hash to
     /// the marker's hash.
@@ -402,6 +403,7 @@ fn write_copy(target: &Path, skill: &PluginSkill, replace: bool) -> io::Result<b
             plugin: skill.plugin.clone(),
             version: skill.version.clone(),
             hash,
+            name: name.clone(),
         }
         .write(&temp)
     });
@@ -673,6 +675,7 @@ mod tests {
                 plugin: "acme.charts".into(),
                 version: Version::new(1, 0, 0),
                 hash: skill_hash(&s.dir).unwrap(),
+                name: "chart-help".into(),
             }
         );
         assert_eq!(skill_hash(&copy).unwrap(), marker.hash);
@@ -1016,7 +1019,17 @@ mod tests {
             "not json".to_string(),
             "{}".to_string(),
             format!(
-                r#"{{"plugin":"Bad Id","version":"1.0.0","hash":"{}"}}"#,
+                r#"{{"plugin":"Bad Id","version":"1.0.0","hash":"{}","name":"chart-help"}}"#,
+                skill_hash(&v1.dir).unwrap()
+            ),
+            // A marker without `name` (or naming another folder) is not
+            // Celesta's, however well it matches otherwise.
+            format!(
+                r#"{{"plugin":"acme.charts","version":"1.0.0","hash":"{}"}}"#,
+                skill_hash(&v1.dir).unwrap()
+            ),
+            format!(
+                r#"{{"plugin":"acme.charts","version":"1.0.0","hash":"{}","name":"other"}}"#,
                 skill_hash(&v1.dir).unwrap()
             ),
         ];
@@ -1039,6 +1052,56 @@ mod tests {
             // Start the next round from a folder Celesta owns again.
             fs::remove_dir_all(f.path(".claude/skills/chart-help")).unwrap();
         }
+    }
+
+    /// Copies the folder `from` to `to` in the project, marker included, as
+    /// `cp -r` would.
+    fn fork(f: &Fixture, from: &str, to: &str) {
+        let (from, to) = (f.path(from), f.path(to));
+        fs::create_dir_all(&to).unwrap();
+        for entry in fs::read_dir(&from).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_user_s_copy_of_a_skill_folder_is_not_celesta_s() {
+        let f = Fixture::new();
+        f.mkdir(".claude");
+        let s = f.skill("acme.charts", "1.0.0", "chart-help", "body");
+        let other = f.skill("acme.charts", "1.0.0", "my-charts", "other");
+        sync_skills(&f.root, &wanted(&[&s]), AUTO).unwrap();
+
+        // Unedited and unwanted: left alone, without a word.
+        fork(&f, ".claude/skills/chart-help", ".claude/skills/my-charts");
+        let copy = f.read(".claude/skills/my-charts/SKILL.md");
+        let report = sync_skills(&f.root, &wanted(&[&s]), AUTO).unwrap();
+        assert_eq!(report, SyncReport::default());
+        // Unedited and wanted by name: not written by Celesta.
+        let report = sync_skills(&f.root, &wanted(&[&s, &other]), AUTO).unwrap();
+        assert!(report.changes.is_empty(), "{report:?}");
+        assert_eq!(
+            report.warnings,
+            [".claude/skills/my-charts exists and was not written by Celesta; skipped"]
+        );
+        assert_eq!(f.read(".claude/skills/my-charts/SKILL.md"), copy);
+
+        // Edited: not even --force touches it, wanted or not.
+        f.write(".claude/skills/my-charts/SKILL.md", "my edits");
+        for skills in [wanted(&[&s]), ProjectSkills::default()] {
+            let report = sync_skills(&f.root, &skills, FORCE).unwrap();
+            assert!(
+                report
+                    .changes
+                    .iter()
+                    .all(|c| !c.to_string().contains("my-charts")),
+                "{report:?}"
+            );
+        }
+        assert_eq!(f.read(".claude/skills/my-charts/SKILL.md"), "my edits");
+        let statuses = list_skills(&f.root, &wanted(&[&other]));
+        assert_eq!(statuses[0].state, SkillState::Skipped);
     }
 
     #[test]

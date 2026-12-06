@@ -16,10 +16,12 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
   (a `>-` or `|` block is an error; this keeps the parser small). `name` is
   lowercase ASCII letters, digits, and `-`, at most 64 characters, and equals
   the folder's name. First-party names are `celesta-<id>`.
-- Copies carry `.celesta-skill.json`: `{"plugin", "version", "hash"}`. The
-  hash covers the copied files, with path separators and `\r\n` normalized so
-  a Windows checkout with `core.autocrlf` still reads as unmodified. The
-  marker is excluded.
+- Copies carry `.celesta-skill.json`: `{"plugin", "version", "hash", "name"}`.
+  The hash covers the copied files, with path separators and `\r\n`
+  normalized so a Windows checkout with `core.autocrlf` still reads as
+  unmodified. The marker is excluded. `name` is the folder the copy was
+  written to: a marker whose `name` is missing or differs from its folder's
+  name (a user's `cp -r` of a copy) does not make the folder Celesta's.
 - Targets, in this order: `.claude/skills`, `.agents/skills`, under
   `celesta_plugin_host::project_root`. Automatic sync writes into a target
   only when `.claude/` or `.agents/` exists; `celesta skills sync` creates
@@ -101,8 +103,13 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
 - An automatic sync with no target (neither `.claude/` nor `.agents/`) returns
   an empty report and drops the `ProjectSkills` warnings: there is nothing for
   an agent to read, so there is nothing to warn about.
-- A folder is not Celesta's when its marker does not parse or names no plugin;
-  it is skipped, never deleted.
+- A folder is not Celesta's when its marker does not parse, names no valid
+  plugin, or names a skill other than the folder (`name` missing or
+  different); it is skipped, never deleted. The `name` check keeps a user's
+  fork of a copy (`cp -r .claude/skills/celesta-voicevox .claude/skills/my-voice`)
+  from being deleted as an unwanted copy, or overwritten by `--force`.
+  Markers had not been released, so there is no migration for markers
+  without `name`.
 - Case-variant rule: a folder whose lowercased name equals a skill's name is
   treated as not Celesta's, so a case-insensitive file system cannot make a
   sync replace a user's `Chart-Help` with `chart-help`. This also applies on
