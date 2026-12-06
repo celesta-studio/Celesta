@@ -83,7 +83,11 @@ impl Source {
     fn toasts_problems(self) -> bool {
         !matches!(
             self,
-            Self::Preview | Self::MediaDecoders | Self::RegistryNotices | Self::Advisories
+            Self::Preview
+                | Self::MediaDecoders
+                | Self::RegistryNotices
+                | Self::Advisories
+                | Self::AgentSkills
         )
     }
 
@@ -1004,7 +1008,7 @@ mod tests {
         assert!(!Source::Advisories.toasts_problems());
         assert_eq!(Source::AgentSkills.label(), "Agent skills");
         assert_eq!(Source::AgentSkills.severity(), Severity::Warning);
-        assert!(Source::AgentSkills.toasts_problems());
+        assert!(!Source::AgentSkills.toasts_problems());
     }
 
     #[derive(Debug)]
