@@ -19,7 +19,7 @@ use windows::Win32::Media::MediaFoundation::{
     eAVEncH264VProfile_High, eAVEncH264VProfile_Main, eAVEncH265VProfile_Main_420_8,
     eAVEncH265VProfile_Main_420_10,
 };
-use windows_core::GUID;
+use windows::core::GUID;
 
 /// The two halves of a packed `UINT64` attribute (frame size, rate, aspect
 /// ratio): `high` in the upper 32 bits.

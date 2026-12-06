@@ -25,7 +25,7 @@ use windows::Win32::Media::MediaFoundation::{
     IMFAttributes, MF_MT_USER_DATA, MFAudioFormat_AAC, MFAudioFormat_PCM,
     MFT_CATEGORY_AUDIO_ENCODER,
 };
-use windows_core::Interface;
+use windows::core::Interface;
 
 /// The frames of silence fed before the mix.
 pub(crate) const AAC_LEAD_IN: u64 = 1024;

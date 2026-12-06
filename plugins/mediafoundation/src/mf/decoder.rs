@@ -67,7 +67,7 @@ use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0, PropVariantClear,
 };
 use windows::Win32::System::Variant::{VT_I8, VT_UI8};
-use windows_core::{GUID, HSTRING, Interface};
+use windows::core::{GUID, HSTRING, Interface};
 
 /// How far past the last request a sequential session's next may be while
 /// its reader is walked forward to it; past it, the reader seeks.

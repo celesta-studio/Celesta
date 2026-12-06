@@ -35,7 +35,7 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_REGISTER_TYPE_INFO, MFTEnumEx,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows_core::{GUID, Interface, PWSTR};
+use windows::core::{GUID, Interface, PWSTR};
 
 /// How long a transform may give no event before it has stopped answering
 /// (P5's stall rule).
@@ -62,12 +62,12 @@ pub(crate) const SOFTWARE_FLAGS: MFT_ENUM_FLAG =
     MFT_ENUM_FLAG(MFT_ENUM_FLAG_SYNCMFT.0 | MFT_ENUM_FLAG_SORTANDFILTER.0);
 
 /// The error for a Media Foundation call `call` that failed with `error`.
-pub(crate) fn failed(call: &str, error: &windows_core::Error) -> MediaError {
+pub(crate) fn failed(call: &str, error: &windows::core::Error) -> MediaError {
     MediaError::Codec(format!("{call} failed: 0x{:08X}", error.code().0 as u32))
 }
 
 /// `result`, its error as [`failed`] for `call`.
-pub(crate) fn check<T>(call: &str, result: windows_core::Result<T>) -> Result<T, MediaError> {
+pub(crate) fn check<T>(call: &str, result: windows::core::Result<T>) -> Result<T, MediaError> {
     result.map_err(|error| failed(call, &error))
 }
 

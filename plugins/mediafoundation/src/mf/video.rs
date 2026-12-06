@@ -49,7 +49,7 @@ use windows::Win32::Media::MediaFoundation::{
     eAVEncCommonRateControlMode_Quality, eAVEncCommonRateControlMode_UnconstrainedVBR,
 };
 use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_UI4};
-use windows_core::{GUID, Interface};
+use windows::core::{GUID, Interface};
 
 /// The average bitrate the output type carries in quality mode, which the
 /// transforms require.

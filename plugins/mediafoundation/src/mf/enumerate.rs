@@ -6,7 +6,7 @@ use windows::Win32::Media::MediaFoundation::{
     MFAudioFormat_AAC, MFAudioFormat_PCM, MFT_CATEGORY_AUDIO_ENCODER, MFT_CATEGORY_VIDEO_ENCODER,
     MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12,
 };
-use windows_core::GUID;
+use windows::core::GUID;
 
 /// Which encoders `MFTEnumEx` lists, hardware flags included. Media
 /// Foundation must have started.
