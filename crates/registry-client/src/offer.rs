@@ -1,12 +1,12 @@
 //! The version the app offers to install: the newest one `resolve` would
 //! accept, so an offer never disagrees with the install that follows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use celesta_registry_format::{AdvisoryList, Index, Target, VersionEntry};
 use semver::{Comparator, Op, Prerelease, Version, VersionReq};
 
-use crate::resolve::{ResolveInput, Update, resolve};
+use crate::resolve::{ResolveError, ResolveInput, Update, resolve};
 
 /// What the offer is for, which decides the targets a build must cover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +75,8 @@ pub fn offered_requirement(version: &Version) -> VersionReq {
 }
 
 /// The newest version of the plugin that `resolve` accepts for the scope.
+/// The plugins a version needs are not judged here, as their indexes are
+/// not fetched: installing it resolves them.
 pub fn offered_version(input: &OfferInput) -> Result<Version, NoOffer> {
     let mut index = input.index.clone();
     let targets = match input.scope {
@@ -131,9 +133,17 @@ pub fn offered_version(input: &OfferInput) -> Result<Version, NoOffer> {
             registry: "",
             previous: None,
             update: &Update::All,
+            local: &BTreeMap::new(),
+            absent: &BTreeSet::new(),
+            prefer: &BTreeMap::new(),
+            constraints: &BTreeMap::new(),
         });
-        if resolved.is_ok() {
-            return Ok(candidate.version.clone());
+        match resolved {
+            // The version itself can be locked, and only the indexes of
+            // the plugins it needs are missing: those are resolved, and
+            // their indexes fetched, when it is installed.
+            Ok(_) | Err(ResolveError::IndexNeeded(_)) => return Ok(candidate.version.clone()),
+            Err(_) => {}
         }
     }
 
@@ -161,6 +171,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use celesta_plugin_host::CELESTA_VERSION;
+
     use crate::testing::{TestRegistry, at};
 
     const ALPHA: &str = ">=0.10.0-alpha.3, <0.11.0";
@@ -327,6 +339,33 @@ mod tests {
         assert_eq!(
             offer(&index, "0.10.0", false, OfferScope::Pin, &project, None),
             Ok(version("1.0.0"))
+        );
+    }
+
+    #[test]
+    fn a_version_that_needs_other_plugins_is_offered() {
+        let registry = TestRegistry::new();
+        registry.publish("sharevox", "0.12.0", &["any"]);
+        registry.edit("sharevox", "0.12.0", |entry| {
+            entry["dependencies"] = json!({ "voicevox": "^0.12.0" });
+        });
+        let index = index_of(&registry, "sharevox");
+
+        // What it needs is resolved when it is installed.
+        assert_eq!(
+            global(&index, CELESTA_VERSION, false),
+            Ok(version("0.12.0"))
+        );
+        assert_eq!(
+            offer(
+                &index,
+                CELESTA_VERSION,
+                false,
+                OfferScope::Project,
+                &[host()],
+                None
+            ),
+            Ok(version("0.12.0"))
         );
     }
 

@@ -298,6 +298,7 @@ pub(crate) mod tests {
         write(&plugin.join("js/index.js"), "export const x = 1;");
         let entry = PluginEntry {
             manifest: celesta_plugin_host::Manifest {
+                dependencies: Default::default(),
                 id: "example".into(),
                 name: None,
                 version: "0.1.0".into(),

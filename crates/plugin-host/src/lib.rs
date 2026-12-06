@@ -28,7 +28,8 @@ pub use advisories::{
     load_cached_advisories,
 };
 pub use approval::{
-    Allowed, PendingPlugin, fingerprint, from_the_internet, zone_is_internet, zone_text,
+    Allowed, DependencyState, PendingPlugin, UnmetDependency, fingerprint, from_the_internet,
+    zone_is_internet, zone_text,
 };
 pub use child::{DeadlineFrom, HELLO_TIMEOUT, PluginChild, RequestError};
 pub use console::without_console_window;
@@ -39,7 +40,8 @@ pub use locations::{
     search_paths, unsafe_reason, user_plugin_dir,
 };
 pub use lock::{
-    LOCK_FILE, LOCK_FORMAT, LocalPlugin, LockError, LockedArtifact, LockedPlugin, Lockfile,
+    LOCK_FILE, LOCK_FORMAT, LOCK_FORMAT_DEPENDENCIES, LocalPlugin, LockError, LockedArtifact,
+    LockedPlugin, Lockfile, Requirer,
 };
 pub use lock_check::{LockProblem, check_lock};
 pub use manifest::{

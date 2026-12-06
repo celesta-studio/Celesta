@@ -21,11 +21,18 @@ not change) and is skipped, so a failed run can be re-run. Any other answer
 but 2xx fails the run once every plugin was tried; the registry's answer is
 printed and written to the job summary. --dry-run checks the archives and
 the bundle and sends nothing.
+
+Plugins are sent in dependency order: each after the plugins among them its
+manifest's `dependencies` names, and otherwise by id, since the registry
+refuses a version whose dependency has no matching published version. A
+dependency outside <archives> must already be published. Dependencies that
+lead in a circle fail the run before anything is sent.
 """
 
 import argparse
 import base64
 import hashlib
+import heapq
 import json
 import os
 from pathlib import Path
@@ -77,6 +84,30 @@ def read_plugin(folder):
     if parsed.get("id") != folder.name:
         raise PublishFailure(f"{folder}'s archives are for {parsed.get('id')!r}, not {folder.name!r}")
     return manifest, parsed["id"], parsed["version"], archives
+
+
+def publish_order(plugins):
+    """`plugins`, as (manifest, id, version, archives), each after the ones
+    among them its manifest's `dependencies` names, and otherwise by id.
+    Fails when their dependencies lead in a circle."""
+    by_id = {plugin[1]: plugin for plugin in plugins}
+    waiting = {plugin_id: set(json.loads(manifest).get("dependencies") or {}) & by_id.keys()
+               for manifest, plugin_id, *_ in plugins}
+    ready = [plugin_id for plugin_id, dependencies in waiting.items() if not dependencies]
+    heapq.heapify(ready)
+    order = []
+    while ready:
+        plugin_id = heapq.heappop(ready)
+        order.append(by_id[plugin_id])
+        del waiting[plugin_id]
+        for other, dependencies in waiting.items():
+            if plugin_id in dependencies:
+                dependencies.discard(plugin_id)
+                if not dependencies:
+                    heapq.heappush(ready, other)
+    if waiting:
+        raise PublishFailure(f"the dependencies of {', '.join(sorted(waiting))} lead in a circle; nothing was sent")
+    return order
 
 
 def bundle_subjects(bundle):
@@ -213,6 +244,7 @@ def main():
             if digest not in subjects:
                 raise PublishFailure(f"the attestation bundle does not name {path} (sha256 {digest})")
         plugins.append((manifest, plugin_id, version, archives))
+    plugins = publish_order(plugins)
 
     rows, failed = [], False
     for manifest, plugin_id, version, archives in plugins:

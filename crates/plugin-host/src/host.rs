@@ -794,6 +794,7 @@ mod failure_tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         PluginEntry {
             manifest: Manifest {
+                dependencies: Default::default(),
                 id: "p".into(),
                 name: None,
                 version: "1".into(),
@@ -1027,6 +1028,7 @@ mod out_of_step {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         PluginEntry {
             manifest: Manifest {
+                dependencies: Default::default(),
                 id: ID.into(),
                 name: None,
                 version: "1".into(),

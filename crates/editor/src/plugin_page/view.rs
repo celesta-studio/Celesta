@@ -9,8 +9,8 @@
 //! [`RegistryState`], so the Plugins tab shows the same install.
 
 use super::model::{
-    Details, Footer, FooterButton, ListRow, PageCommand, details, footer, list_footer, list_rows,
-    progress_label,
+    Dependency, Details, Footer, FooterButton, ListRow, PageCommand, details, footer, list_footer,
+    list_rows, progress_label,
 };
 use crate::actions::{RunPluginCommand, SelectNextPlugin, SelectPreviousPlugin};
 use crate::panel_header::PanelHeader;
@@ -626,6 +626,7 @@ impl PluginPage {
 
     /// The fields, then the versions table under its band.
     fn render_details(&self, details: Details, cx: &mut Context<Self>) -> impl IntoElement {
+        let dependencies = self.dependency_links(details.dependencies, cx);
         let theme = cx.theme();
         let (muted, mono, border) = (
             theme.muted_foreground,
@@ -652,6 +653,7 @@ impl PluginPage {
                 "Source",
                 text(details.source.into_iter().collect(), "Not recorded", true),
             ),
+            ("Dependencies", dependencies),
             ("Here", text(details.here, "Not on this computer", false)),
             ("Advisories", text(details.advisories, "None", false)),
         ];
@@ -725,6 +727,34 @@ impl PluginPage {
                     .child("Versions"),
             )
             .children(versions)
+    }
+
+    /// What the latest version needs, each a link to that plugin's page;
+    /// `None` when it needs nothing.
+    fn dependency_links(
+        &self,
+        dependencies: Vec<Dependency>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if dependencies.is_empty() {
+            return div().child("None").into_any_element();
+        }
+        v_flex()
+            .min_w_0()
+            .items_start()
+            .font_family(cx.theme().mono_font_family.clone())
+            .children(dependencies.into_iter().map(|dependency| {
+                let id: SharedString = dependency.id.into();
+                let selector = format!("plugin-page-dependency-{id}");
+                Button::new((ElementId::from("plugin-page-dependency"), id.clone()))
+                    .link()
+                    .label(dependency.label)
+                    .debug_selector(move || selector.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select(id.to_string(), cx);
+                    }))
+            }))
+            .into_any_element()
     }
 
     /// The footer: the primary and secondary buttons with the download's
@@ -1054,6 +1084,26 @@ mod tests {
         assert_eq!(
             footer.reason.as_deref(),
             Some("Add plugins to a project with celesta.config.json")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_dependency_opens_that_plugins_page(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.served.edit("acme.charts", "1.0.0", |entry| {
+            entry["dependencies"] = json!({ "acme.codec": "^1.0.0" });
+        });
+        let cx = &mut fixture.window(cx);
+        fixture.open(cx, Some("acme.charts"));
+        let details = fixture
+            .page
+            .read_with(cx, |page, cx| page.details(cx))
+            .unwrap();
+        assert_eq!(details.dependencies[0].label, "acme.codec ^1.0.0");
+        fixture.click(cx, "plugin-page-dependency-acme.codec");
+        assert_eq!(
+            fixture.page.read_with(cx, |page, _| page.selected.clone()),
+            Some("acme.codec".to_owned())
         );
     }
 

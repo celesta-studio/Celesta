@@ -399,6 +399,7 @@ mod tests {
                 .iter()
                 .map(|(id, at)| {
                     let locked = LockedPlugin {
+                        dependencies: Default::default(),
                         celesta: semver::VersionReq::STAR,
                         registry: "https://registry.test".into(),
                         targets: BTreeMap::new(),
@@ -477,6 +478,7 @@ mod tests {
     fn running(id: &str, source: PluginSource, directory: &Path) -> PluginEntry {
         PluginEntry {
             manifest: Manifest {
+                dependencies: Default::default(),
                 id: id.into(),
                 name: None,
                 version: "1.0.0".into(),
@@ -501,6 +503,8 @@ mod tests {
             project: Some(PathBuf::from("/prism")),
             lock: Some(lock(&[("voicevox", "0.9.0")])),
             registry_plugins: vec![RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: "ffmpeg-x264".to_owned(),
                 version: version("0.10.0-alpha.2"),
                 tree_hash: Hash([0; 32]),
@@ -605,6 +609,8 @@ mod tests {
         let folder = PathBuf::from("/home/me/plugins/vrm");
         let found = FoundPlugins {
             registry_plugins: vec![RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: "vrm".to_owned(),
                 version: version("0.2.3"),
                 tree_hash: Hash([0; 32]),
@@ -735,6 +741,8 @@ mod tests {
         );
         let global = FoundPlugins {
             registry_plugins: vec![RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: "vrm".to_owned(),
                 version: version("0.2.1"),
                 tree_hash: Hash([0; 32]),

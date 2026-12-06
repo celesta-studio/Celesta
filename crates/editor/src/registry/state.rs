@@ -11,11 +11,12 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use celesta_plugin_host::{Lockfile, UserSettings};
+use celesta_plugin_host::{Lockfile, Requirer, UserSettings};
 use celesta_registry_client::{
     ClientError, OfferInput, OfferScope, Progress, Registry, ResolveError, Rewrite, TransportError,
     add_dependency, install_global, install_locked, offered_requirement, offered_version,
-    prereleases_by_default, remove_dependency, update_dependencies,
+    prereleases_by_default, remove_dependency, uninstall_global, update_dependencies,
+    update_global,
 };
 use celesta_registry_format::{Index, SearchList};
 use gpui_kit::{Context, EventEmitter, Task};
@@ -487,7 +488,7 @@ impl RegistryState {
                     });
                     match offered {
                         Ok(offered) if installed.is_none_or(|installed| offered > installed) => {
-                            install_global(
+                            update_global(
                                 &env,
                                 client.settings_path(),
                                 &plugin,
@@ -526,8 +527,9 @@ impl RegistryState {
         )
     }
 
-    /// Drops the user's `registryPlugins` entry for `id`; the store keeps
-    /// its files until `celesta plugin gc`.
+    /// Drops the user's `registryPlugins` entry for `id`, and those
+    /// installed only for it; refused while another global plugin needs it.
+    /// The store keeps their files until `celesta plugin gc`.
     pub(crate) fn uninstall(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         let plugin = id.to_owned();
         self.start(
@@ -538,18 +540,10 @@ impl RegistryState {
                 failure: format!("Couldn’t uninstall {id}"),
                 asks_rewrites: None,
                 run: Box::new(move |client, _| {
-                    let path = client.settings_path();
-                    let mut settings = UserSettings::load(path)?;
-                    let before = settings.registry_plugins.len();
-                    settings
-                        .registry_plugins
-                        .retain(|installed| installed.id != plugin);
-                    let changed = settings.registry_plugins.len() != before;
-                    if changed {
-                        settings.save(path)?;
-                    }
+                    let outcome =
+                        uninstall_global(client.store(), client.settings_path(), &plugin)?;
                     Ok(Done {
-                        changed,
+                        changed: !outcome.removed.is_empty(),
                         no_newer: Vec::new(),
                     })
                 }),
@@ -858,14 +852,18 @@ fn failure_title(ids: &[String], failure: String, error: &anyhow::Error) -> Stri
 }
 
 /// Whether `error` is a requirement in `celesta.config.json` that no
-/// version meets.
+/// version meets, alone or with what plugins need: rewriting the config's
+/// may lift it. A conflict between plugins' requirements alone is not.
 fn requirement_unmet(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        matches!(
-            cause.downcast_ref::<ResolveError>(),
-            Some(ResolveError::NoVersion { .. })
-        )
-    })
+    error
+        .chain()
+        .any(|cause| match cause.downcast_ref::<ResolveError>() {
+            Some(ResolveError::NoVersion { .. }) => true,
+            Some(ResolveError::Conflict { requirements, .. }) => requirements
+                .iter()
+                .any(|(requirer, _)| matches!(requirer, Requirer::Project)),
+            _ => false,
+        })
 }
 
 /// Whether `error` comes from the registry or an archive not being
@@ -1213,6 +1211,36 @@ mod tests {
         assert!(!fixture.read(cx, |state| state.project_busy(&root)));
     }
 
+    #[test]
+    fn a_conflict_with_the_projects_requirement_is_unmet_but_not_one_between_plugins() {
+        let conflict = |requirers: Vec<Requirer>| {
+            let error = ResolveError::Conflict {
+                id: "voicevox".into(),
+                requirements: requirers
+                    .into_iter()
+                    .zip(["^0.11.0", "^0.12.0"])
+                    .map(|(requirer, requirement)| {
+                        (requirer, VersionReq::parse(requirement).unwrap())
+                    })
+                    .collect(),
+                reason: String::new(),
+            };
+            anyhow::Error::new(error).context("Couldn’t update sharevox")
+        };
+        let plugin = |id: &str| Requirer::Plugin {
+            id: id.into(),
+            version: Version::new(0, 3, 0),
+        };
+        assert!(requirement_unmet(&conflict(vec![
+            Requirer::Project,
+            plugin("sharevox"),
+        ])));
+        assert!(!requirement_unmet(&conflict(vec![
+            plugin("sharevox"),
+            plugin("zundamon"),
+        ])));
+    }
+
     #[gpui_kit::test]
     fn the_question_can_offer_pre_releases_for_a_fix(cx: &mut TestAppContext) {
         let fixture = Fixture::new(cx);
@@ -1358,6 +1386,63 @@ mod tests {
             .collect();
         ids.sort_unstable();
         assert_eq!(ids, ["acme.charts", "acme.codec"]);
+    }
+
+    #[gpui_kit::test]
+    fn uninstalling_a_needed_plugin_fails_with_the_reason(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(cx);
+        for id in ["acme.codec", "acme.charts"] {
+            fixture.state.update(cx, |state, cx| {
+                state.install_global(id, version("1.0.0"), cx)
+            });
+            cx.run_until_parked();
+        }
+        // The installed manifest says what it needs.
+        let manifest = fixture
+            .user
+            .join("store/acme.charts/1.0.0/celesta-plugin.json");
+        let mut written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        written["dependencies"] = json!({ "acme.codec": "1" });
+        std::fs::write(&manifest, serde_json::to_vec(&written).unwrap()).unwrap();
+        fixture.events.borrow_mut().clear();
+
+        fixture
+            .state
+            .update(cx, |state, cx| state.uninstall("acme.codec", cx));
+        cx.run_until_parked();
+
+        let events = fixture.events();
+        let [
+            RegistryEvent::Failed {
+                id: Some(id),
+                title,
+                detail,
+            },
+        ] = events.as_slice()
+        else {
+            panic!("{events:?}");
+        };
+        assert_eq!(id, "acme.codec");
+        assert_eq!(title, "Couldn’t uninstall acme.codec");
+        assert!(
+            detail.contains("acme.codec is needed by acme.charts; uninstall acme.charts first"),
+            "{detail}"
+        );
+        let settings = UserSettings::load(&fixture.user.join("settings.json")).unwrap();
+        assert_eq!(settings.registry_plugins.len(), 2);
+
+        // Without what needs it, it goes.
+        fixture
+            .state
+            .update(cx, |state, cx| state.uninstall("acme.charts", cx));
+        cx.run_until_parked();
+        fixture
+            .state
+            .update(cx, |state, cx| state.uninstall("acme.codec", cx));
+        cx.run_until_parked();
+        let settings = UserSettings::load(&fixture.user.join("settings.json")).unwrap();
+        assert!(settings.registry_plugins.is_empty());
     }
 
     #[gpui_kit::test]

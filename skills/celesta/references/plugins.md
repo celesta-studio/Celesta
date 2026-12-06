@@ -91,7 +91,12 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
   whose version meets the requirement is locked from its folder under the
   lock's `local` key (`{ "path": "plugins/flag", "version": "0.1.0" }`,
   no hashes), without the registry, and wins over a registry plugin of
-  the same id. Nothing is downloaded for it: the folder must be built on
+  the same id whenever its version meets every requirement on the id
+  (the project's and those of plugins that need it). Only a version that
+  fails one of them gives way to the registry's; a folder plugin within
+  them whose own dependencies cannot be met makes locking fail (`no
+  version of core meets every requirement: voicevox 0.12.5 asks for ^2`)
+  rather than lock the registry's copy. Nothing is downloaded for it: the folder must be built on
   each computer. It is still a project plugin, so it waits for the user's
   approval in the app; `Celesta-export` and MCP find it in its folder
   without `--plugin-dir` and run it once allowed (the app's Plugins tab,
@@ -102,6 +107,44 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
   not exist yet (unbuilt) holds nothing and does not stop the registry's
   dependencies from installing; a plugin the lock already takes from it
   stays locked from it, not from the registry.
+- A plugin can need other plugins: its manifest's `dependencies` maps
+  plugin ids to Cargo requirements (`{ "voicevox": "^0.12.0" }` for a
+  `sharevox` that imports `@celesta-plugin/voicevox`). `add sharevox`
+  writes only `sharevox` into `celesta.config.json` and locks and
+  downloads what it needs, transitively (`locked voicevox 0.12.3 (needed
+  by sharevox)`); never add the needed plugins to the config yourself.
+  One version per id must meet every requirement, the project's and each
+  locked plugin's. `install` locks them the same way; `update sharevox`
+  moves `voicevox` only when the new `sharevox` needs it to (the named
+  plugin takes the newest version that the plugins needing it allow,
+  moving what it needs even when the project lists that); `update
+  voicevox` keeps `sharevox` and stays within its requirement; `list` and
+  `list --json` mark them (`(needed by sharevox)`, `neededBy`); `info`
+  prints `dependencies:` (text only: `info` has no `--json`). `remove
+  sharevox` also drops what only it needed; removing a plugin another
+  locked plugin needs keeps it locked (`voicevox stays locked: sharevox
+  needs it`). Lock entries record their `dependencies`, and such a lock is
+  `"format": 2`, which a Celesta older than plugin dependencies refuses
+  (`… does not read; update Celesta`): the user updates Celesta, you never
+  rewrite the lock. A project-folder plugin takes an id only when its
+  version meets every requirement on it, else the registry's version is
+  locked; one in `plugins.paths` that the config does not list is not
+  locked and brings no dependencies, so to develop a plugin that needs
+  another in a project, list it in `plugins.dependencies`.
+- `install --global sharevox` (and the app's install for every project)
+  installs what it needs too, recorded in `settings.json`'s
+  `registryPlugins` with `for: ["sharevox"]` (`installed voicevox 0.12.3
+  for sharevox`; `--json` lists it first, `installed` or `kept`, with
+  `neededBy`). An installed version that fits is kept. It fails with
+  `no version of <id> meets every requirement: …` rather than move a
+  plugin another global plugin needs. Uninstalling (the app's Plugins tab;
+  the command has no uninstall) a plugin another global plugin needs is
+  refused (`voicevox is needed by sharevox; uninstall sharevox first`);
+  uninstalling `sharevox` also uninstalls what was installed only for it,
+  even when that needs `sharevox` back; only a plugin that stays blocks it.
+  In the app, such rows say `Needed by sharevox` (This project, no Remove
+  when the config does not list it) or `Installed for sharevox` (Global),
+  and the plugin page lists a version's Dependencies.
 - The `celesta` command manages them: `Celesta-cli` beside
   `Celesta-export` in the packages (`Celesta-cli.exe` on Windows),
   `celesta` in the Linux image, `cargo run -p celesta-cli --` in a source
@@ -117,7 +160,8 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
 - Use them only for what the user asked: `add` when they want a registry
   plugin in the project (it writes the config, the lock, and downloads;
   on failure both files stay as they were), `update` when they want newer
-  versions. Never edit `celesta.lock`, and do not delete it to get past an
+  versions (`update <id>` takes an id the config lists or one the lock
+  holds only because a locked plugin needs it). Never edit `celesta.lock`, and do not delete it to get past an
   error. `add` refuses a media plugin: install it with
   `install --global <id>`, or `add <id> --pin` to lock it to one project.
   A requirement (Cargo semantics) matches a pre-release only when it names
@@ -469,6 +513,15 @@ import { Vrm } from '@celesta-plugin/vrm';
 | `the project's locked plugins are not installed: <id> <version> (<reason>); …; run \`celesta plugin install\`` (`plugins_unsatisfied`) | The locked version is not downloaded here (`it is not installed`), its files changed (`its installed files differ from the lock`), it is under a security advisory (`it is blocked by advisory <advisory>`), its folder cannot be read (the read error), or it does not load with this Celesta (`it does not load with Celesta <version>`). Run `celesta plugin install`; for a blocked version, `celesta plugin update <id>` with the user's agreement; for the last, `celesta plugin update`. |
 | `the project's locked plugins are not installed: <id> <version> (there is no plugin in <folder>); …` or `(<folder> holds version <other>; …)` (`plugins_unsatisfied`) | The lock takes the plugin from a project folder (`local`), and that folder is not built or holds another version. Build the plugin into the folder (the project's own build script, if it has one); for another version, run `celesta plugin install` to lock it, with the user's agreement. |
 | `<id> is not in the registry, and plugins/<id> holds version <v>, which <req> does not allow` or `…, and no plugin folder of the project (plugins.paths) holds it` | From `celesta plugin install`/`update`: neither the registry nor a project folder satisfies the dependency. Build the project's plugin, or fix the requirement or `plugins.paths`, as the user wants. |
+| `celesta.lock is out of date: <id> needs <dep> <req>, which it does not lock; run \`celesta plugin update <id>\`` (`lock_out_of_date`) | From `install --locked`/`--offline`: a locked plugin's build needs a plugin the lock does not pin within the requirement (a lock written before the plugin needed it). The lock is unchanged. With the user's agreement, run the named `update` and have them commit the lock; plain `celesta plugin install` locks again by itself. |
+| `no version of <id> meets every requirement: the project asks for <req>, <plugin> <version> asks for <req>[: <reason>]` (`dependency_conflict`) | From `add`/`install`/`update`/`install --global`: no single version fits every requirement on the id (the project's and the needing plugins'; for `--global`, other global plugins'). A trailing reason (`: yanked`) says why the one that would fit was refused. Do not edit the lock or add the needed plugin to get past it: tell the user which requirements clash; changing a requirement or removing a plugin is their call. |
+| `<plugin> depends on <id>, which is a media plugin; a plugin cannot depend on one` (`media_dependency`) | The plugin's published dependencies are broken. Nothing in the project fixes it; tell the user (and the plugin's publisher). |
+| `<id> is a media plugin; media plugins cannot have dependencies` (`media_dependency`) | From `add`/`install`/`update`: a media plugin in a project folder that the project lists declares `dependencies`. Tell the user; its manifest (or `plugin.json`) must drop them and the plugin be rebuilt. |
+| `the plugins' requirements are too tangled to resolve within 10000 steps` (`resolution_too_complex`) | The search for versions that fit together gave up. Tell the user; narrowing the project's requirements (with their agreement) can help. |
+| `<id> is neither in the registry nor in a plugin folder of the project (needed by <plugin> <version>)` (`plugin_not_found`) | A plugin needs a plugin nobody has. Tell the user; building it into a project folder works if they have its source. |
+| `<id> is needed by <ids>; uninstall <first> first` (`plugin_needed`) | Uninstalling a global plugin that another global plugin needs, from the app. Uninstall the one that needs it first, if the user wants both gone. |
+| `<plugin folder> was skipped: it needs <id> <req>, and no plugin <id> can run` (or `…, and <id> <version> is the one that runs`, `…, and <id> waits for your approval; allow it in the app's Plugins tab; celesta-exporter also takes --allow-plugin <id>`) | Discovery stopped a plugin because one it needs is missing, turned off, itself skipped, at another version, or not allowed; a chain is skipped together. Fix the needed plugin (install a fitting version, have the user turn it on or allow it). For a locked plugin whose lock does not pin the needed plugin within the requirement (a lock written before it needed one, or another version locked) it ends `` ; run `celesta plugin update <id>` ``; a lock that pins it names no update (follow the needed plugin's own message, such as `it is not installed`). For any locked plugin the export fails with `plugins_unsatisfied` (`the project's locked plugins are not installed: <id> <version> (… was skipped: …)`): run `celesta plugin install`, or the named `update` with the user's agreement. |
+| `<folder>/celesta-plugin.json: a dependency was left out: <id>: runtime packages ship with Celesta; the manifest's celesta range covers them` (or `: a plugin cannot depend on itself`, `: the components Celesta has built in are not a plugin`, `: not a plugin id`, `: … is not a version requirement`) | A bad `dependencies` entry in the manifest is ignored and the rest kept. The plugin must be fixed: runtime packages (`@celesta.studio/*`, `react`) are never dependencies, only plugin ids are. |
 | `celesta.lock was resolved with Celesta <old>, and this is Celesta <new>; <ids> cannot load with it. Run \`celesta plugin update\` to resolve them again` (`plugins_unsatisfied`) | The lock comes from another Celesta minor version. With the user's agreement, run `celesta plugin update`, which rewrites the lock for this Celesta, and have them commit it. |
 | `<path>/celesta.config.json: plugins.dependencies entry "<id>": …`, `could not read <path>/celesta.config.json: …`, or `<path> is not a project settings file: …` (`plugins_unsatisfied`) | The project's `celesta.config.json` is not valid JSON, or a requirement or target in `plugins` is not valid. Fix what the message names. |
 | `the project's celesta.lock could not be read: …` (`plugins_unsatisfied`) | The lock is not valid JSON, or a newer Celesta wrote it (`… was written in lock format <n>, which this Celesta <version> does not read; update Celesta`). Do not edit or delete it: tell the user to restore it from version control, or to update Celesta when the message says so. |
@@ -523,6 +576,26 @@ publish (capital `AND`/`OR`/`WITH`, single spaces, current SPDX identifiers
 in the list's spelling) and its site and `celesta plugin info` show them.
 `plugin.json` takes the same keys and `build.mts` copies them (its
 `licenses` key is the license files to copy, a separate thing).
+
+A manifest may give `dependencies`, the plugins the module needs:
+`{ "voicevox": "^0.12.0" }`, plugin id to Cargo requirement (no `||`,
+hyphen ranges, or build metadata). Keys are plugin ids, never packages:
+`@celesta.studio/*` and `react` ship with Celesta and the `celesta` range
+covers them (`@…: runtime packages ship with Celesta; the manifest's
+celesta range covers them`); `builtin`, the plugin's own id, and media
+plugins are refused too. A media plugin cannot have `dependencies` at all
+(it runs as its own program and imports no module): `build.mts` refuses
+them, and `celesta plugin install` fails for a listed media plugin in a
+project folder whose manifest has them (`<id> is a media plugin; media
+plugins cannot have dependencies`, `media_dependency`). `build.mts`
+checks the key in `plugin.json`, copies it, keeps `@celesta-plugin/<id>`
+imports out of the bundle, and type-checks against each dependency's
+declarations from the plugin folder of that id beside the plugin's
+folder, else from `CELESTA_PLUGIN_PATH`.
+The registry serves each version's `dependencies` in `index/<id>.json` and
+refuses at publish a version whose dependency it has no matching published,
+non-media version of, so dependencies are published first. `"workspace"`
+is only for Celesta's own first-party plugins that follow its version.
 
 A component that draws a layer for the plugin's program renders
 `<PluginLayer plugin="<id>" assets={{ name: src }} data={json} />` from

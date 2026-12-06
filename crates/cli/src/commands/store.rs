@@ -50,7 +50,13 @@ fn list_plugins(
                 let tree_hash = lock
                     .artifact(id, &session.host)
                     .map(|artifact| &artifact.tree_hash);
-                lines.entry(Scope::Project, id, &locked.version, tree_hash)
+                lines.entry(
+                    Scope::Project,
+                    id,
+                    &locked.version,
+                    tree_hash,
+                    lock.needed_by(id),
+                )
             })
         })
         .collect();
@@ -63,6 +69,7 @@ fn list_plugins(
                 &plugin.id,
                 &plugin.version,
                 Some(&plugin.tree_hash),
+                plugin.needed_for.clone(),
             )
         })
         .collect();
@@ -109,6 +116,9 @@ struct ListEntry<'a> {
     advisory: Option<&'a Advisory>,
     yanked: bool,
     deprecated: bool,
+    /// The plugins that need this one; left out when none does.
+    #[serde(rename = "neededBy", skip_serializing_if = "Vec::is_empty")]
+    needed_by: Vec<String>,
 }
 
 impl ListEntry<'_> {
@@ -126,6 +136,9 @@ impl ListEntry<'_> {
         }
         if self.deprecated {
             line.push_str(" deprecated");
+        }
+        if !self.needed_by.is_empty() {
+            line.push_str(&format!(" (needed by {})", self.needed_by.join(", ")));
         }
         line
     }
@@ -152,6 +165,7 @@ impl<'a> Lines<'a> {
         id: &'b str,
         version: &'b Version,
         tree_hash: Option<&Hash>,
+        needed_by: Vec<String>,
     ) -> ListEntry<'b> {
         let advisory = self.advisories.and_then(|list| list.blocking(id, version));
         let session = self.session;
@@ -176,6 +190,7 @@ impl<'a> Lines<'a> {
             advisory,
             yanked: false,
             deprecated: false,
+            needed_by,
         };
         if let Some(index) = self.session.registry.cached_index(id)
             && let Some(entry) = index
@@ -202,6 +217,17 @@ pub(crate) fn install_global_plugin(session: &Session, spec: &str, output: Outpu
     };
     let requirement = requirement.unwrap_or(VersionReq::STAR);
     advisories::refresh(session);
+    // What was installed before, to tell a dependency this run installed
+    // or moved from one it kept.
+    let before: std::collections::BTreeMap<String, Version> =
+        match UserSettings::load(&session.settings_path) {
+            Ok(settings) => settings
+                .registry_plugins
+                .into_iter()
+                .map(|plugin| (plugin.id, plugin.version))
+                .collect(),
+            Err(error) => return output.fail(Error::new("settings", error)),
+        };
     match install_global(
         &session.environment(),
         &session.settings_path,
@@ -211,12 +237,36 @@ pub(crate) fn install_global_plugin(session: &Session, spec: &str, output: Outpu
         Ok(outcome) => {
             report::resolve_warnings(&outcome.warnings);
             let installed = outcome.plugin;
+            let changed = |plugin: &celesta_plugin_host::RegistryPlugin| {
+                before.get(&plugin.id) != Some(&plugin.version)
+            };
             if output.json {
+                let dependencies = outcome.dependencies.iter().map(|plugin| {
+                    let status = if changed(plugin) { "installed" } else { "kept" };
+                    let mut entry = json!({ "scope": Scope::Global, "id": plugin.id, "version": plugin.version, "status": status });
+                    if !plugin.needed_for.is_empty() {
+                        entry["neededBy"] = json!(plugin.needed_for);
+                    }
+                    entry
+                });
+                let asked = json!({ "scope": Scope::Global, "id": installed.id, "version": installed.version, "status": "installed" });
                 return output.write(
-                    [json!({ "scope": Scope::Global, "id": installed.id, "version": installed.version, "status": "installed" })],
+                    dependencies.chain([asked]).collect::<Vec<_>>(),
                     serde_json::Value::Null,
                     None,
                 );
+            }
+            for plugin in outcome.dependencies.iter().filter(|plugin| changed(plugin)) {
+                if plugin.needed_for.is_empty() {
+                    println!("installed {} {}", plugin.id, plugin.version);
+                } else {
+                    println!(
+                        "installed {} {} for {}",
+                        plugin.id,
+                        plugin.version,
+                        plugin.needed_for.join(", ")
+                    );
+                }
             }
             println!(
                 "installed {} {} for every project",

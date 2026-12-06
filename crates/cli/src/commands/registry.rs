@@ -100,7 +100,8 @@ fn show_info(
     Ok(())
 }
 
-/// The header, roles, the highest version's license, and one line per
+/// The header, roles, the highest version's license and dependencies
+/// (`dependencies:`, then `  {id} {requirement}` for each), and one line per
 /// version of `index`, newest first:
 /// `{version}  celesta {range}  {targets}  {state}`.
 fn info_lines(index: &Index, advisories: Option<&AdvisoryList>) -> Vec<String> {
@@ -117,6 +118,12 @@ fn info_lines(index: &Index, advisories: Option<&AdvisoryList>) -> Vec<String> {
     versions.sort_by(|a, b| b.version.cmp(&a.version));
     if let Some(highest) = versions.first() {
         lines.extend(license_lines(highest));
+        if !highest.dependencies.is_empty() {
+            lines.push("dependencies:".to_owned());
+            for (id, requirement) in &highest.dependencies {
+                lines.push(format!("  {id} {requirement}"));
+            }
+        }
     }
     for entry in versions {
         let targets: Vec<&str> = entry.targets.keys().map(|target| target.as_str()).collect();
@@ -507,6 +514,7 @@ mod tests {
                     source: None,
                     license: None,
                     license_refs: BTreeMap::new(),
+                    dependencies: BTreeMap::new(),
                     targets: BTreeMap::new(),
                 })
                 .collect(),

@@ -184,7 +184,17 @@ pub(crate) struct Details {
     pub here: Vec<String>,
     /// The advisories that name this plugin, one line each.
     pub advisories: Vec<String>,
+    /// The plugins the latest version needs, by id.
+    pub dependencies: Vec<Dependency>,
     pub versions: Vec<VersionRow>,
+}
+
+/// A plugin a version needs, which opens that plugin's page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Dependency {
+    pub id: String,
+    /// `voicevox ^0.12.0`.
+    pub label: String,
 }
 
 /// One row of the versions table.
@@ -261,6 +271,14 @@ pub(crate) fn details(
                     line.push_str(&format!(" · fixed in {fixed}"));
                 }
                 line
+            })
+            .collect(),
+        dependencies: latest
+            .iter()
+            .flat_map(|entry| &entry.dependencies)
+            .map(|(id, requirement)| Dependency {
+                id: id.clone(),
+                label: format!("{id} {requirement}"),
             })
             .collect(),
         versions: versions
@@ -702,6 +720,7 @@ mod tests {
             source: None,
             license: None,
             license_refs: BTreeMap::new(),
+            dependencies: BTreeMap::new(),
             targets: BTreeMap::from([(host(), artifact(size))]),
         }
     }
@@ -722,6 +741,7 @@ mod tests {
 
     fn locked(v: &str, targets: &[Target]) -> LockedPlugin {
         LockedPlugin {
+            dependencies: Default::default(),
             celesta: VersionReq::STAR,
             registry: "https://registry.celesta.studio".into(),
             targets: targets
@@ -762,6 +782,8 @@ mod tests {
 
     fn installed(id: &str, v: &str) -> RegistryPlugin {
         RegistryPlugin {
+            needed_for: Default::default(),
+            other: Default::default(),
             id: id.into(),
             version: version(v),
             tree_hash: Hash([3; 32]),
@@ -771,6 +793,7 @@ mod tests {
     fn bundled(id: &str, v: &str) -> PluginEntry {
         PluginEntry {
             manifest: Manifest {
+                dependencies: Default::default(),
                 id: id.into(),
                 name: None,
                 version: v.into(),
@@ -1477,6 +1500,37 @@ mod tests {
                 "Locked 1.0.0 · not used",
             ]
         );
+    }
+
+    #[test]
+    fn the_plugin_page_lists_a_versions_dependencies() {
+        let mut latest = entry("0.3.0", 10);
+        latest.dependencies = BTreeMap::from([
+            ("voicevox".to_owned(), VersionReq::parse("^0.12.0").unwrap()),
+            ("acme.words".to_owned(), VersionReq::parse("1.2").unwrap()),
+        ]);
+        let mut older = entry("0.2.0", 10);
+        older.dependencies =
+            BTreeMap::from([("voicevox".to_owned(), VersionReq::parse("^0.11.0").unwrap())]);
+        let sharevox = index("sharevox", false, vec![older, latest]);
+        let needs = details(&sharevox, &FoundPlugins::default(), None, &host(), false);
+        assert_eq!(
+            needs.dependencies,
+            [
+                Dependency {
+                    id: "acme.words".into(),
+                    label: "acme.words ^1.2".into(),
+                },
+                Dependency {
+                    id: "voicevox".into(),
+                    label: "voicevox ^0.12.0".into(),
+                },
+            ]
+        );
+
+        let voicevox = index("voicevox", false, vec![entry("0.12.1", 10)]);
+        let needs_nothing = details(&voicevox, &FoundPlugins::default(), None, &host(), false);
+        assert!(needs_nothing.dependencies.is_empty());
     }
 
     #[test]

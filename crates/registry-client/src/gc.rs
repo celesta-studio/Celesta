@@ -234,6 +234,7 @@ mod tests {
                     (
                         (*id).to_owned(),
                         LockedPlugin {
+                            dependencies: Default::default(),
                             celesta: "*".parse().unwrap(),
                             registry: "https://registry.example".to_owned(),
                             targets: BTreeMap::new(),
@@ -278,6 +279,8 @@ mod tests {
         let current = project_locking(&[("c", "0.1.0")]);
         let settings = UserSettings {
             registry_plugins: vec![RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: "b".to_owned(),
                 version: v("2.0.0"),
                 tree_hash: Hash([0; 32]),

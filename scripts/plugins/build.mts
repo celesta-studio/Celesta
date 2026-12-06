@@ -14,6 +14,18 @@
 // Cargo.toml's version): the one whose crates the plugin's process is built
 // with and whose runtime its module is checked against.
 //
+// A plugin's plugin.json may list the plugins whose modules its module
+// imports (`@celesta-plugin/<id>`) as `dependencies`, which the manifest
+// carries. Those imports stay imports, and the module is checked against each
+// dependency's declarations: those of the plugin folder named after it beside
+// the plugin's folder (plugins/voicevox for plugins/sharevox), emitted first,
+// or else those of the plugin directory with its id in a folder on
+// CELESTA_PLUGIN_PATH (an installed copy). A dependency found in neither
+// fails the run before anything is built. `"workspace"` for a dependency,
+// which only the first-party plugins that follow Celesta's version
+// (FOLLOWS_CELESTA in version.mts) give for one another, becomes the
+// manifest's `celesta` range.
+//
 //   node scripts/plugins/build.mts <plugin directory>...
 //                                  [--out <dir>] [--target <triple>] [--skip-js] [--distribution]
 //
@@ -37,9 +49,9 @@
 // lists.
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncOptions } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -47,10 +59,10 @@ import { cargoMetadata } from './cargo.mts';
 import { ffmpegEnvironment, isFfmpegPackage } from './ffmpeg.mts';
 import { pluginModulePackages } from './inputs.mts';
 import { licenseFiles } from './licenses.mts';
-import { buildsOn, celestaRange, checkPluginSource, pluginManifest, pluginVersion } from './manifest.mts';
+import { buildsOn, celestaRange, checkDependencies, checkPluginSource, pluginManifest, pluginVersion } from './manifest.mts';
 import type { Built, PluginManifest, PluginSource } from './manifest.mts';
 import { rustPlatform } from './platform.mts';
-import { workspaceVersion } from './version.mts';
+import { followerIds, workspaceVersion } from './version.mts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
@@ -68,6 +80,11 @@ FFmpeg build environment:
   Standard: PKG_CONFIG_PATH (Unix); VCPKG_ROOT and VCPKGRS_TRIPLET (Windows).
   x264: FFMPEG_X264_PKG_CONFIG_PATH (Unix); FFMPEG_X264_VCPKG_ROOT and
         FFMPEG_X264_VCPKGRS_TRIPLET (Windows). Unset overrides use the standard variables.
+
+Dependencies:
+  A module that imports another plugin's (@celesta-plugin/<id>) is checked against
+  the plugin folder <id> beside the plugin's folder, or else the plugin directory
+  whose manifest has that id in a folder on CELESTA_PLUGIN_PATH.
 
 Examples (Unix):
   PKG_CONFIG_PATH=/opt/ffmpeg-standard/lib/pkgconfig node scripts/plugins/build.mts plugins/ffmpeg
@@ -142,6 +159,82 @@ function readJson(path: string): any {
 // The Celesta the plugins are built against, and the range its manifests give.
 const celestaVersion = orFail(() => workspaceVersion(readFileSync(join(root, 'Cargo.toml'), 'utf8')));
 const range = orFail(() => celestaRange(celestaVersion));
+// The plugins that may give "workspace" for a dependency on one another.
+const followers = orFail(() => followerIds(root));
+
+/** A dependency whose declarations a module is checked against. */
+interface Dependency {
+  id: string;
+  /** Its module's entry, for a plugin folder whose declarations are emitted first. */
+  entry?: string;
+  /** Its declarations, for a plugin directory already built. */
+  types?: string;
+}
+
+/**
+ * The plugin folder `<folder>/<id>`, or else the plugin directory with that
+ * id in a folder on CELESTA_PLUGIN_PATH, with the ids it depends on in turn.
+ *
+ * @param from The plugin.json or manifest that names it, for errors.
+ */
+function findDependency(id: string, folder: string, from: string): Dependency & { dependencies: string[] } {
+  const found = (manifest: { roles?: string[]; dependencies?: object }, dependency: Dependency) => {
+    if (manifest.roles?.includes('media')) {
+      throw new Error(`${from}: the dependency ${id} is a media plugin, which no plugin can depend on`);
+    }
+    return { ...dependency, dependencies: Object.keys(manifest.dependencies ?? {}) };
+  };
+  const beside = join(folder, id);
+  const sourcePath = join(beside, 'plugin.json');
+  if (existsSync(sourcePath)) {
+    const source: PluginSource = readJson(sourcePath);
+    if (source.id === id) {
+      checkPluginSource(source, sourcePath);
+      checkDependencies(source, sourcePath, followers);
+      return found(source, { id, entry: source.module === undefined ? undefined : join(beside, source.module) });
+    }
+  }
+  const pluginPath = process.env.CELESTA_PLUGIN_PATH ?? '';
+  const folders = pluginPath.split(delimiter).filter((entry) => entry !== '');
+  for (const entry of folders) {
+    const directories = existsSync(entry) ? readdirSync(entry, { withFileTypes: true }) : [];
+    for (const directory of directories.filter((each) => each.isDirectory())) {
+      const manifestPath = join(resolve(entry), directory.name, 'celesta-plugin.json');
+      if (!existsSync(manifestPath)) continue;
+      const manifest: Partial<PluginManifest> = readJson(manifestPath);
+      if (manifest.id !== id) continue;
+      const types = manifest.types === undefined ? undefined : join(dirname(manifestPath), manifest.types);
+      return found(manifest, { id, types });
+    }
+  }
+  throw new Error(
+    `${from}: the dependency ${id} is neither a plugin folder at ${beside} ` +
+      `nor a plugin directory in a folder on CELESTA_PLUGIN_PATH (${folders.length > 0 ? folders.join(delimiter) : 'not set'})`,
+  );
+}
+
+/**
+ * The dependencies of `plugin` (in the folder `source`), and theirs in
+ * turn, each after those it depends on, so their declarations are emitted in
+ * that order.
+ */
+function dependencyDeclarations(source: string, plugin: PluginSource, sourcePath: string): Dependency[] {
+  const order: Dependency[] = [];
+  const visiting = new Set([plugin.id]);
+  const done = new Set<string>();
+  const visit = (id: string, from: string) => {
+    if (done.has(id)) return;
+    if (visiting.has(id)) throw new Error(`${from}: the dependency ${id} depends, in the end, on the plugin that depends on it`);
+    visiting.add(id);
+    const { dependencies, ...dependency } = findDependency(id, dirname(source), from);
+    for (const next of dependencies) visit(next, `${from} (through ${id})`);
+    visiting.delete(id);
+    done.add(id);
+    order.push(dependency);
+  };
+  for (const id of Object.keys(plugin.dependencies ?? {})) visit(id, sourcePath);
+  return order;
+}
 
 // Every plugin.json, checked before anything is built, and with --skip-js the
 // module an earlier run built for the same range.
@@ -150,6 +243,7 @@ const plugins = positionals.flatMap((directory) => {
   const sourcePath = join(source, 'plugin.json');
   const plugin: PluginSource = readJson(sourcePath);
   orFail(() => checkPluginSource(plugin, sourcePath));
+  orFail(() => checkDependencies(plugin, sourcePath, followers));
   const { os } = orFail(() => rustPlatform({ target: values.target, cwd: source }));
   if (!buildsOn(plugin, os)) {
     console.log(`${plugin.id}: skipped, it is built for ${plugin.os?.join(', ')} only`);
@@ -172,7 +266,9 @@ const plugins = positionals.flatMap((directory) => {
       );
     }
   }
-  return [{ source, sourcePath, plugin, licenses, out, manifestPath, previous }];
+  const buildsModule = !values['skip-js'] && plugin.module !== undefined;
+  const dependencies = buildsModule ? orFail(() => dependencyDeclarations(source, plugin, sourcePath)) : [];
+  return [{ source, sourcePath, plugin, licenses, out, manifestPath, previous, dependencies }];
 });
 
 const runtime = join(root, 'packages', 'cli');
@@ -223,45 +319,80 @@ function buildExecutable(source: string, out: string, cargoPackage: string, targ
 }
 
 /**
- * The module as one ES module, and its declarations, under js/.
- *
- * @param source The plugin's folder.
- * @param out The plugin directory.
- * @param module The module's entry, relative to `source`.
+ * Emits the declarations of the module `entry` into `outDir`, checked against
+ * the runtime's: with a tsconfig (at `config`) extending the project
+ * TypeScript support, which maps `react` and `@celesta.studio/*`. `paths`
+ * maps more imports (`@celesta-plugin/<id>`) to declarations; given any, the
+ * support's own mappings are repeated with them, since a tsconfig's `paths`
+ * replaces those of the one it extends.
  */
-async function buildModule(source: string, out: string, module: string): Promise<void> {
-  const entry = join(source, module);
-  // Declarations, checked against the runtime's: a tsconfig extending the
-  // project TypeScript support, which maps `react` and `@celesta.studio/*`.
-  const types = join(out, '.types');
-  rmSync(types, { recursive: true, force: true });
-  mkdirSync(types, { recursive: true });
+function emitDeclarations(entry: string, outDir: string, config: string, paths: Record<string, string[]>): void {
+  const base = join(projectTypes, 'tsconfig.json');
+  let mapped = {};
+  if (Object.keys(paths).length > 0) {
+    // The support's mappings are relative to its folder, which has no baseUrl.
+    const own: Record<string, string[]> = readJson(base).compilerOptions?.paths ?? {};
+    const absolute = Object.entries(own).map(([name, targets]) => [name, targets.map((target) => resolve(projectTypes, target))]);
+    mapped = { paths: { ...Object.fromEntries(absolute), ...paths } };
+  }
+  mkdirSync(dirname(config), { recursive: true });
   writeFileSync(
-    join(types, 'tsconfig.json'),
+    config,
     JSON.stringify({
-      extends: join(projectTypes, 'tsconfig.json'),
+      extends: base,
       compilerOptions: {
         noEmit: false,
         declaration: true,
         emitDeclarationOnly: true,
         rootDir: dirname(entry),
-        outDir: join(types, 'out'),
+        outDir,
+        ...mapped,
       },
       files: [entry],
     }),
   );
-  run(process.execPath, [fromRuntime.resolve('typescript/bin/tsc'), '-p', join(types, 'tsconfig.json')]);
+  run(process.execPath, [fromRuntime.resolve('typescript/bin/tsc'), '-p', config]);
+  if (!existsSync(join(outDir, 'index.d.ts'))) fail(`${entry} gave no index.d.ts; name the module's entry index.ts`);
+}
+
+/**
+ * The module as one ES module, and its declarations, under js/.
+ *
+ * @param source The plugin's folder.
+ * @param out The plugin directory.
+ * @param module The module's entry, relative to `source`.
+ * @param dependencies What its imports of other plugins' modules are checked against, each after those it depends on.
+ */
+async function buildModule(source: string, out: string, module: string, dependencies: Dependency[]): Promise<void> {
+  const entry = join(source, module);
+  // Each dependency's declarations: emitted from its plugin folder under
+  // .dependencies/<id>, or those of its plugin directory.
+  const emitted = join(out, '.dependencies');
+  rmSync(emitted, { recursive: true, force: true });
+  const paths: Record<string, string[]> = {};
+  for (const { id, entry: dependencyEntry, types } of dependencies) {
+    let declarations = types;
+    if (dependencyEntry !== undefined) {
+      emitDeclarations(dependencyEntry, join(emitted, id), join(emitted, `${id}.tsconfig.json`), paths);
+      declarations = join(emitted, id, 'index.d.ts');
+    }
+    if (declarations !== undefined) paths[`@celesta-plugin/${id}`] = [declarations];
+  }
+  const types = join(out, '.types');
+  rmSync(types, { recursive: true, force: true });
+  emitDeclarations(entry, join(types, 'out'), join(types, 'tsconfig.json'), paths);
   // Every declaration file, in the layout of the module's sources: a module
   // of several files has an index.d.ts that re-exports from the others.
   rmSync(join(out, 'js'), { recursive: true, force: true });
   cpSync(join(types, 'out'), join(out, 'js'), { recursive: true });
-  if (!existsSync(join(out, 'js', 'index.d.ts'))) fail(`${entry} gave no index.d.ts; name the module's entry index.ts`);
   rmSync(types, { recursive: true, force: true });
+  rmSync(emitted, { recursive: true, force: true });
 
-  // `react`, `@celesta.studio/*`, and Node's modules stay imports: the CLI points
-  // them at its own runtime when it bundles the module into an entry. The
-  // packages first-party plugins are made from (`@celesta.studio/voicevox`) are
-  // bundled instead: they are plugins, and the runtime serves them only for
+  // `react`, `@celesta.studio/*`, other plugins' modules (`@celesta-plugin/*`),
+  // and Node's modules stay imports: the CLI points them at its own runtime,
+  // and at the dependencies' modules, when it bundles the module into an entry.
+  // The packages first-party plugins are made from (`@celesta.studio/voicevox`)
+  // are bundled instead: they are plugins, and the runtime serves them only for
   // entries written before they moved, with a warning.
   await fromRuntime('esbuild').build({
     entryPoints: [entry],
@@ -273,7 +404,7 @@ async function buildModule(source: string, out: string, module: string): Promise
       {
         name: 'runtime-imports',
         setup(build: { onResolve: (options: { filter: RegExp }, callback: (args: { path: string }) => unknown) => void }) {
-          build.onResolve({ filter: /^(react(\/.*)?|@celesta\.studio\/.+)$/ }, ({ path }) =>
+          build.onResolve({ filter: /^(react(\/.*)?|@celesta\.studio\/.+|@celesta-plugin\/.+)$/ }, ({ path }) =>
             pluginPackages.has(path.split('/').slice(0, 2).join('/')) ? undefined : { path, external: true },
           );
         },
@@ -283,7 +414,7 @@ async function buildModule(source: string, out: string, module: string): Promise
   });
 }
 
-for (const { source, sourcePath, plugin, licenses, out, manifestPath, previous } of plugins) {
+for (const { source, sourcePath, plugin, licenses, out, manifestPath, previous, dependencies } of plugins) {
   mkdirSync(out, { recursive: true });
   // The other platforms' executables an earlier run copied here, while they
   // are, and only when it built them against a Celesta with the same range.
@@ -306,7 +437,7 @@ for (const { source, sourcePath, plugin, licenses, out, manifestPath, previous }
     const executable = buildExecutable(source, out, cargoPackage, targetDirectory);
     built = { celestaVersion, cargoVersion, executable: { ...kept, ...executable } };
   }
-  if (!values['skip-js'] && plugin.module !== undefined) await buildModule(source, out, plugin.module);
+  if (!values['skip-js'] && plugin.module !== undefined) await buildModule(source, out, plugin.module, dependencies);
 
   rmSync(join(out, 'licenses'), { recursive: true, force: true });
   if (licenses.length > 0) {
@@ -314,7 +445,7 @@ for (const { source, sourcePath, plugin, licenses, out, manifestPath, previous }
     for (const { from, name } of licenses) copyFileSync(from, join(out, 'licenses', name));
   }
 
-  const manifest = orFail(() => pluginManifest(plugin, built, sourcePath));
+  const manifest = orFail(() => pluginManifest(plugin, built, sourcePath, followers));
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   const executables = manifest.executable ? ` (executables: ${Object.keys(manifest.executable).join(', ')})` : '';
   console.log(`${plugin.id}: ${out}${executables}`);

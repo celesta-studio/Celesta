@@ -116,6 +116,26 @@ can show `license` as it is or split it on spaces and parentheses:
   only in case; each `name` is 1 to 200 characters without control or format characters, and
   each `url`, when given, starts with `https://`.
 
+`dependencies` is an object from the registry id of a plugin the version needs to a Cargo
+version requirement on it, in the same syntax as `celesta` above; absent when there are none
+(the registry leaves it out rather than writing `{}`). The schema and the parsers check
+shape: each key is a registry id (`is_registry_id`) and each value parses as a
+`VersionReq` (`InvalidDependency` otherwise, carrying the key, or `key: requirement`).
+A version's `dependencies` in the index equal those of its published manifest
+(`celesta-plugin.json`): discovery reads the manifest, while resolution records the index's in
+`celesta.lock`, which the lock check reads, so the two must agree.
+
+The registry checks more when a version is published, and accepts it only if:
+
+- every key is a registry id other than the plugin's own;
+- every requirement is in the grammar above;
+- every id is registered, is not a media plugin, and has a published, not withdrawn version
+  the requirement matches.
+
+It does not check the dependency graph. A cycle is allowed: the client resolves one like any
+other graph. A plugin whose dependencies cannot all be installed together is found by the
+client that resolves them.
+
 ### `search.json`
 
 `generated` (timestamp) and `plugins`: entries with `id`, `publisher`, `kind`,

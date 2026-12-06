@@ -71,6 +71,10 @@ pub(crate) struct TabRow {
     /// The copy that comes with Celesta, which its second line says
     /// whatever its state.
     pub bundled: bool,
+    /// The plugins it is here for, as a line of its own: `Needed by
+    /// sharevox` for a locked one, `Installed for sharevox` for one
+    /// installed for every project as their dependency.
+    pub needed_by: Option<String>,
 }
 
 impl TabRow {
@@ -350,7 +354,18 @@ impl<'a> Reading<'a> {
             menu.push(MenuCommand::ShowFolder);
         }
         menu.push(MenuCommand::ShowInFindPlugins);
-        menu.push(MenuCommand::RemoveFromProject);
+        // One locked only for the plugins that need it is not in the
+        // config to remove.
+        if self.found.dependencies.contains_key(id) {
+            menu.push(MenuCommand::RemoveFromProject);
+        }
+        let needed_by = self
+            .found
+            .lock
+            .as_ref()
+            .map(|lock| lock.needed_by(id))
+            .filter(|ids| !ids.is_empty())
+            .map(|ids| format!("Needed by {}", ids.join(", ")));
         TabRow {
             id: id.to_owned(),
             version,
@@ -361,6 +376,7 @@ impl<'a> Reading<'a> {
             directory: entry.map(|entry| entry.directory.clone()),
             project_folder: false,
             bundled: false,
+            needed_by,
         }
     }
 
@@ -428,7 +444,16 @@ impl<'a> Reading<'a> {
             menu.push(MenuCommand::ShowFolder);
         }
         menu.push(MenuCommand::ShowInFindPlugins);
+        // Uninstall stays on a dependency: it is refused, saying what
+        // needs it, while that is installed.
         menu.push(MenuCommand::Uninstall);
+        let needed_by = self
+            .found
+            .registry_plugins
+            .iter()
+            .find(|installed| installed.id == id)
+            .filter(|installed| !installed.needed_for.is_empty())
+            .map(|installed| format!("Installed for {}", installed.needed_for.join(", ")));
         TabRow {
             id: id.to_owned(),
             version: shown,
@@ -439,6 +464,7 @@ impl<'a> Reading<'a> {
             directory: entry.map(|entry| entry.directory.clone()),
             project_folder: false,
             bundled: false,
+            needed_by,
         }
     }
 
@@ -463,6 +489,7 @@ impl<'a> Reading<'a> {
                 directory: Some(entry.directory.clone()),
                 project_folder: false,
                 bundled: true,
+                needed_by: None,
             }
         };
         let mut rows: Vec<TabRow> = self
@@ -541,6 +568,7 @@ impl<'a> Reading<'a> {
                     directory: Some(entry.directory.clone()),
                     project_folder: entry.source == PluginSource::Project,
                     bundled: false,
+                    needed_by: None,
                 },
             )
         };
@@ -827,6 +855,7 @@ fn blocked_row(blocked: &BlockedPlugin, kind: &'static str) -> TabRow {
         directory: Some(blocked.directory.clone()),
         project_folder: false,
         bundled: blocked.bundled,
+        needed_by: None,
     }
 }
 
@@ -888,6 +917,7 @@ mod tests {
         let (os, _) = celesta_plugin_host::platform();
         PluginEntry {
             manifest: Manifest {
+                dependencies: Default::default(),
                 id: id.into(),
                 name: None,
                 version: version.into(),
@@ -913,6 +943,7 @@ mod tests {
     /// A locked version with builds for `targets`.
     fn locked(at: &str, targets: &[Target]) -> LockedPlugin {
         LockedPlugin {
+            dependencies: Default::default(),
             celesta: VersionReq::STAR,
             registry: "https://registry.celesta.studio".into(),
             targets: targets
@@ -943,11 +974,18 @@ mod tests {
         }
     }
 
-    /// A trusted project whose lock is `lock`.
+    /// A trusted project whose lock is `lock`, its `celesta.config.json`
+    /// declaring each locked plugin.
     fn project(lock: Lockfile) -> FoundPlugins {
+        let dependencies = lock
+            .plugins
+            .keys()
+            .map(|id| (id.clone(), VersionReq::STAR))
+            .collect();
         FoundPlugins {
             project: Some(PathBuf::from("/projects/demo")),
             lock: Some(lock),
+            dependencies,
             ..FoundPlugins::default()
         }
     }
@@ -1061,6 +1099,91 @@ mod tests {
     }
 
     #[test]
+    fn a_transitive_entry_says_what_needs_it_and_offers_no_remove() {
+        let mut sharevox = locked("0.3.0", &[Target::host()]);
+        sharevox.dependencies =
+            BTreeMap::from([("voicevox".to_owned(), VersionReq::parse("^0.12.0").unwrap())]);
+        let mut found = project(lockfile(vec![
+            ("sharevox", sharevox),
+            ("voicevox", locked("0.12.1", &[Target::host()])),
+        ]));
+        // The config lists sharevox alone; voicevox is locked for it.
+        found.dependencies.remove("voicevox");
+        found.installed = running(vec![
+            entry(
+                "sharevox",
+                "0.3.0",
+                PluginSource::Locked,
+                PluginRole::Content,
+            ),
+            entry(
+                "voicevox",
+                "0.12.1",
+                PluginSource::Locked,
+                PluginRole::Content,
+            ),
+        ]);
+        let rows = tab_model(&found, None).project.unwrap().rows;
+        let [sharevox, voicevox] = rows.as_slice() else {
+            panic!("{rows:?}");
+        };
+        assert_eq!(sharevox.needed_by, None);
+        assert_eq!(voicevox.needed_by.as_deref(), Some("Needed by sharevox"));
+        assert!(sharevox.menu.contains(&MenuCommand::RemoveFromProject));
+        assert_eq!(
+            voicevox.menu,
+            [
+                MenuCommand::TurnOff,
+                MenuCommand::ShowFolder,
+                MenuCommand::ShowInFindPlugins,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_global_dependency_says_what_it_was_installed_for() {
+        let installed = |id: &str, needed_for: &[&str]| RegistryPlugin {
+            needed_for: needed_for.iter().map(|id| (*id).to_owned()).collect(),
+            other: Default::default(),
+            id: id.into(),
+            version: version("1.0.0"),
+            tree_hash: Hash([3; 32]),
+        };
+        let found = FoundPlugins {
+            installed: running(vec![
+                entry(
+                    "sharevox",
+                    "1.0.0",
+                    PluginSource::Registry,
+                    PluginRole::Content,
+                ),
+                entry(
+                    "voicevox",
+                    "1.0.0",
+                    PluginSource::Registry,
+                    PluginRole::Content,
+                ),
+            ]),
+            registry_plugins: vec![
+                installed("sharevox", &[]),
+                installed("voicevox", &["sharevox", "zundamon"]),
+            ],
+            ..FoundPlugins::default()
+        };
+        let global = tab_model(&found, None).global;
+        let [sharevox, voicevox] = global.as_slice() else {
+            panic!("{global:?}");
+        };
+        assert_eq!(sharevox.needed_by, None);
+        assert_eq!(
+            voicevox.needed_by.as_deref(),
+            Some("Installed for sharevox, zundamon")
+        );
+        // Uninstall stays: it says what needs the plugin instead.
+        assert_eq!(voicevox.menu.last(), Some(&MenuCommand::Uninstall));
+    }
+
+    #[test]
     fn no_project_section_without_a_saved_project() {
         let found = FoundPlugins {
             installed: running(vec![entry(
@@ -1128,6 +1251,8 @@ mod tests {
         let found = FoundPlugins {
             installed: running(vec![registry_copy, ffmpeg.clone()]),
             registry_plugins: vec![RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: "avfoundation".into(),
                 version: version("0.10.0-alpha.3"),
                 tree_hash: Hash([3; 32]),
@@ -1352,6 +1477,8 @@ mod tests {
                 from_the_internet: false,
             }],
             registry_plugins: vec![RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: "ffmpeg".into(),
                 version: version("1.0.0"),
                 tree_hash: Hash([3; 32]),
@@ -1382,6 +1509,8 @@ mod tests {
     fn a_registry_copy_without_a_build_here_offers_nothing() {
         let found = FoundPlugins {
             registry_plugins: vec![RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: "acme.codec".into(),
                 version: version("1.0.0"),
                 tree_hash: Hash([3; 32]),

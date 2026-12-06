@@ -3,8 +3,9 @@
 // dependency graphs, never from a hand-kept list: its folder, the local Cargo
 // packages its lockfile reaches from its Cargo package, the workspace packages
 // pnpm lists for its js/ package with the repository paths turbo.json gives
-// their tasks, and the license files its plugin.json lists. Anything the
-// graphs cannot place is an error, so CI fails rather than skipping a plugin.
+// their tasks, the license files its plugin.json lists, and the inputs of the
+// plugins it depends on (plugin.json's `dependencies`). Anything the graphs
+// cannot place is an error, so CI fails rather than skipping a plugin.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -28,6 +29,8 @@ export const SHARED_INPUTS: string[] = [
   'scripts/check-ffmpeg-features.ps1',
   'scripts/plugins',
   'scripts/report-skipped-tests.mts',
+  // The build checks plugin.json's dependencies with its id and requirement rules.
+  'crates/registry-format/schema/v1/index.schema.json',
   '.cargo/config.toml',
   'Cargo.toml',
   'Cargo.lock',
@@ -52,12 +55,17 @@ export interface PluginInputs {
   cargoPackage: string | null;
   /** The name in the package.json of the package its module belongs to (js/package.json, or a workspace package). */
   jsPackage: string | null;
-  /** Sorted, without duplicates; a folder covers every path under it. */
+  /** The ids of the plugins its plugin.json depends on, sorted. */
+  dependencies: string[];
+  /**
+   * Sorted, without duplicates; a folder covers every path under it. Those of
+   * the plugins it depends on, directly or not, are among them.
+   */
   inputs: string[];
 }
 
 /** An affected plugin, and the first changed path that affects it. */
-export type Affected = Omit<PluginInputs, 'inputs'> & { because: string };
+export type Affected = Omit<PluginInputs, 'inputs' | 'dependencies'> & { because: string };
 
 /** `path` relative to `root`, with `/` separators, as `git diff` names paths. */
 export function repositoryPath(root: string, path: string): string {
@@ -90,7 +98,8 @@ function holdsNoPlugin(name: string): boolean {
  * target, and the dot folders must have one, so a plugin whose plugin.json is
  * missing fails rather than goes untested, and a symbolic link there (to a
  * plugin folder elsewhere, or anything else) is refused rather than passed
- * over with the files. `cargo metadata` runs once per Cargo workspace.
+ * over with the files. Each plugin it depends on must be one of them too.
+ * `cargo metadata` runs once per Cargo workspace.
  */
 export function repositoryPlugins(root: string): PluginInputs[] {
   // Cargo and pnpm give real paths.
@@ -102,7 +111,7 @@ export function repositoryPlugins(root: string): PluginInputs[] {
     return turbo;
   };
   const pluginsFolder = join(real, 'plugins');
-  return readdirSync(pluginsFolder, { withFileTypes: true })
+  const plugins = readdirSync(pluginsFolder, { withFileTypes: true })
     .filter((entry) => {
       if (holdsNoPlugin(entry.name)) return false;
       // `isDirectory()` is false for a link to a folder, which would otherwise
@@ -126,6 +135,33 @@ export function repositoryPlugins(root: string): PluginInputs[] {
       return pluginInputs(real, source, workspaces, turboConfig);
     })
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return withDependencyInputs(plugins);
+}
+
+/**
+ * `plugins` with the inputs of the plugins each depends on, directly or not,
+ * added to its own, so a change to one tests those that depend on it.
+ */
+function withDependencyInputs(plugins: PluginInputs[]): PluginInputs[] {
+  const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]));
+  return plugins.map((plugin) => {
+    const inputs = new Set(plugin.inputs);
+    const seen = new Set([plugin.id]);
+    const visit = (dependent: PluginInputs) => {
+      for (const id of dependent.dependencies) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const dependency = byId.get(id);
+        if (dependency === undefined) {
+          throw new Error(`${dependent.directory}/plugin.json: dependencies has ${id}, which is no plugin under plugins/`);
+        }
+        for (const input of dependency.inputs) inputs.add(input);
+        visit(dependency);
+      }
+    };
+    visit(plugin);
+    return { ...plugin, inputs: [...inputs].sort() };
+  });
 }
 
 /**
@@ -224,6 +260,7 @@ function pluginInputs(
     workspace,
     cargoPackage: plugin.cargoPackage ?? null,
     jsPackage,
+    dependencies: Object.keys(plugin.dependencies ?? {}).sort(),
     inputs: [...new Set(inputs)].sort(),
   };
 }

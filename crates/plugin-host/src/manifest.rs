@@ -1,6 +1,7 @@
 //! Plugin directories: a `celesta-plugin.json` and what it names.
 
 use crate::advisories::blocking_advisory;
+use crate::approval::DependencyState;
 use crate::locations::{PluginSource, SearchPath, search_paths, unsafe_reason};
 use crate::lock::Lockfile;
 use crate::lock_check::{LockProblem, check_lock};
@@ -127,6 +128,13 @@ pub struct Manifest {
     /// ([`DiscoveryError::BadComponent`]).
     #[serde(default, deserialize_with = "deserialize_media")]
     pub media: Option<MediaManifest>,
+    /// The plugins this one needs, by id, with the versions it works with.
+    /// Read leniently: an entry that is no plugin id, names `builtin`, or
+    /// has no version requirement is left out, and discovery reports it
+    /// ([`DiscoveryError::BadDependency`]); discovery also leaves out the
+    /// plugin's own id.
+    #[serde(default, deserialize_with = "deserialize_dependencies")]
+    pub dependencies: BTreeMap<String, semver::VersionReq>,
 }
 
 /// What a plugin's process does, as its manifest and its `hello` say.
@@ -501,6 +509,98 @@ pub enum DiscoveryError {
     /// is left out, and the plugin's other components are kept.
     #[error("{path}: a media component was skipped: {reason}")]
     BadComponent { path: PathBuf, reason: String },
+    /// A dependency the plugin's manifest declares that cannot be used: it
+    /// is left out, and the plugin's other dependencies are kept.
+    #[error("{path}: a dependency was left out: {reason}")]
+    BadDependency { path: PathBuf, reason: String },
+    /// A plugin kept from running because a plugin it depends on cannot run
+    /// within its requirement (see [`crate::UnmetDependency`]).
+    #[error(
+        "{path} was skipped: it needs {dependency} {requirement}, and {}{}",
+        match found {
+            DependencyState::Missing => format!("no plugin {dependency} can run"),
+            DependencyState::Version(version) => format!("{dependency} {version} is the one that runs"),
+            DependencyState::Waiting => format!(
+                "{dependency} waits for your approval; allow it in the app's Plugins tab; celesta-exporter also takes --allow-plugin {dependency}"
+            ),
+        },
+        if *update && *found != DependencyState::Waiting {
+            format!("; run `celesta plugin update {id}`")
+        } else {
+            String::new()
+        }
+    )]
+    UnmetDependency {
+        path: PathBuf,
+        id: String,
+        dependency: String,
+        requirement: semver::VersionReq,
+        found: DependencyState,
+        /// The plugin is the copy the project's lock names.
+        locked: bool,
+        /// The plugin is the copy the project's lock names, and the lock
+        /// does not pin the dependency within the requirement, so
+        /// `celesta plugin update <id>` would lock one.
+        update: bool,
+    },
+}
+
+/// Reads a manifest's `dependencies` leniently: the usable entries, and why
+/// each other entry (other than `own_id`'s) was left out.
+fn parse_dependencies(
+    value: serde_json::Value,
+    own_id: Option<&str>,
+) -> (BTreeMap<String, semver::VersionReq>, Vec<String>) {
+    let mut dependencies = BTreeMap::new();
+    let mut problems = Vec::new();
+    let serde_json::Value::Object(entries) = value else {
+        if !value.is_null() {
+            problems.push("`dependencies` is not an object".to_owned());
+        }
+        return (dependencies, problems);
+    };
+    for (id, requirement) in entries {
+        if own_id == Some(id.as_str()) {
+            problems.push(format!("{id}: a plugin cannot depend on itself"));
+        } else if id.starts_with('@') {
+            problems.push(format!(
+                "{id}: runtime packages ship with Celesta; the manifest's celesta range covers them"
+            ));
+        } else if id == RESERVED_PLUGIN_ID {
+            problems.push(format!(
+                "{id}: the components Celesta has built in are not a plugin"
+            ));
+        } else if !is_valid_id(&id) {
+            problems.push(format!("{id}: not a plugin id"));
+        } else if let Some(requirement) = requirement
+            .as_str()
+            .and_then(|text| text.parse::<semver::VersionReq>().ok())
+        {
+            dependencies.insert(id, requirement);
+        } else {
+            problems.push(format!("{id}: {requirement} is not a version requirement"));
+        }
+    }
+    (dependencies, problems)
+}
+
+fn deserialize_dependencies<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, semver::VersionReq>, D::Error> {
+    Ok(parse_dependencies(serde_json::Value::deserialize(deserializer)?, None).0)
+}
+
+/// Why each entry of the manifest `text`'s `dependencies` was left out,
+/// `own_id` being the plugin's own id.
+pub(crate) fn dependency_problems(text: &str, own_id: &str) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct Dependencies {
+        #[serde(default)]
+        dependencies: serde_json::Value,
+    }
+    serde_json::from_str::<Dependencies>(text)
+        .map(|manifest| parse_dependencies(manifest.dependencies, Some(own_id)).1)
+        .unwrap_or_default()
 }
 
 /// Whether `id` can name a plugin: lowercase ASCII letters, digits, `-`,
@@ -703,11 +803,12 @@ pub(crate) fn read_manifest(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(source) => return Err(DiscoveryError::Io { path, source }),
     };
-    let manifest: Manifest =
+    let mut manifest: Manifest =
         serde_json::from_str(&text).map_err(|source| DiscoveryError::Manifest {
             path: path.clone(),
             source,
         })?;
+    manifest.dependencies.remove(&manifest.id);
     if matches!(filter, ManifestFilter::NativeProgram) && manifest.platform_executable().is_none() {
         return Ok(None);
     }
@@ -766,6 +867,14 @@ pub(crate) fn read_manifest(
             path: path.clone(),
             reason,
         })
+        .chain(
+            dependency_problems(&text, &manifest.id)
+                .into_iter()
+                .map(|reason| DiscoveryError::BadDependency {
+                    path: path.clone(),
+                    reason,
+                }),
+        )
         .collect();
     Ok(Some((
         PluginEntry {
@@ -996,8 +1105,9 @@ pub(crate) fn discover_in_with(
 }
 
 /// Why discovery did not use version `version` of `id`, which a lock names,
-/// from `errors`: the advisory that stops it, else the error from reading
-/// its store folder `folder`, else that it was not used.
+/// from `errors`: the advisory that stops it, else the dependency it needs
+/// that cannot run, else the error from reading its store folder `folder`,
+/// else that it was not used.
 fn unused_reason(
     errors: &[DiscoveryError],
     id: &str,
@@ -1015,6 +1125,16 @@ fn unused_reason(
         }
         _ => None,
     });
+    let unmet = || {
+        errors.iter().find_map(|error| match error {
+            DiscoveryError::UnmetDependency {
+                id: unmet,
+                locked: true,
+                ..
+            } if unmet == id => Some(error.to_string()),
+            _ => None,
+        })
+    };
     let unreadable = || {
         let folder = folder?;
         errors.iter().find_map(|error| match error {
@@ -1029,6 +1149,7 @@ fn unused_reason(
         })
     };
     blocked
+        .or_else(unmet)
         .or_else(unreadable)
         .unwrap_or_else(|| "it was not used".to_owned())
 }
@@ -1167,6 +1288,8 @@ impl InstalledPlugins {
                 .into_iter()
                 .map(DiscoveryError::Unreadable),
         );
+        let lock = registry.project.as_ref().map(|project| &project.lock);
+        errors.extend(allowed.unmet.iter().map(|unmet| unmet.error(lock)));
         errors.extend(
             allowed
                 .pending
@@ -1482,6 +1605,7 @@ pub(crate) mod tests {
         let (os, arch) = platform();
         let entry = |keys: &[(String, &str)]| PluginEntry {
             manifest: Manifest {
+                dependencies: Default::default(),
                 id: "p".into(),
                 name: None,
                 version: "1".into(),
@@ -1618,6 +1742,58 @@ pub(crate) mod tests {
     pub(crate) fn write_manifest(directory: &Path, manifest: serde_json::Value) {
         std::fs::create_dir_all(directory).unwrap();
         std::fs::write(directory.join(MANIFEST), manifest.to_string()).unwrap();
+    }
+
+    #[test]
+    fn dependencies_are_read_and_bad_entries_left_out() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("self-id");
+        write_manifest(
+            &directory,
+            serde_json::json!({
+                "id": "self-id", "version": "1", "protocol": 1, "celesta": COMPATIBLE,
+                "module": "js/index.js",
+                "dependencies": {
+                    "voicevox": "^0.12",
+                    "@celesta.studio/character": "^0.11",
+                    "builtin": "1",
+                    "self-id": "1",
+                    "other": "^1 || ^2",
+                },
+            }),
+        );
+        let (found, errors) = discover(&[root.path().to_path_buf()]);
+        assert_eq!(found.len(), 1, "{errors:?}");
+        let dependencies: Vec<_> = found[0].manifest.dependencies.keys().collect();
+        assert_eq!(dependencies, ["voicevox"]);
+        assert_eq!(
+            found[0].manifest.dependencies["voicevox"],
+            "^0.12".parse().unwrap()
+        );
+        let reasons: Vec<_> = errors
+            .iter()
+            .map(|error| match error {
+                DiscoveryError::BadDependency { path, reason } => {
+                    assert_eq!(*path, directory.join(MANIFEST));
+                    reason.clone()
+                }
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(reasons.len(), 4, "{reasons:?}");
+        assert!(
+            reasons.iter().any(|reason| reason.contains(
+                "runtime packages ship with Celesta; the manifest's celesta range covers them"
+            ) && reason.starts_with("@celesta.studio/character")),
+            "{reasons:?}"
+        );
+        assert!(
+            errors[0]
+                .to_string()
+                .contains(": a dependency was left out: "),
+            "{}",
+            errors[0]
+        );
     }
 
     #[test]
@@ -2275,6 +2451,7 @@ pub(crate) mod tests {
         assert_eq!(range("0.0.3"), ">=0.0.3, <0.0.4");
         // This Celesta is in the range it suggests.
         let manifest = |celesta: Option<&str>| Manifest {
+            dependencies: Default::default(),
             id: "p".into(),
             name: None,
             version: "1".into(),
@@ -2296,6 +2473,7 @@ pub(crate) mod tests {
     fn celesta_ranges_match_as_cargo_does() {
         let works_with = |celesta: &str, version: &str| {
             Manifest {
+                dependencies: Default::default(),
                 id: "p".into(),
                 name: None,
                 version: "1".into(),
@@ -2534,6 +2712,7 @@ pub(crate) mod tests {
         lock.local.insert(
             LOCKED_ID.to_owned(),
             crate::LocalPlugin {
+                dependencies: Default::default(),
                 path: format!("plugins/{LOCKED_ID}"),
                 version: semver::Version::new(1, 0, 0),
                 other: serde_json::Map::new(),
@@ -2684,6 +2863,8 @@ pub(crate) mod tests {
         );
         UserSettings {
             registry_plugins: vec![crate::RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: LOCKED_ID.to_owned(),
                 version: semver::Version::new(0, 9, 0),
                 tree_hash,
@@ -2946,6 +3127,103 @@ pub(crate) mod tests {
             "{errors:?}"
         );
         assert!(says_turned_off(&errors), "{errors:?}");
+    }
+
+    /// The id [`LOCKED_ID`]'s copies in the dependency tests need: one no
+    /// real user folder has.
+    const DEPENDENCY_ID: &str = "lockchecktest.dependency";
+
+    /// Installs [`LOCKED_ID`] 1.0.0 in `folder`'s store, needing
+    /// [`DEPENDENCY_ID`] `^0.12.0`, and gives its tree hash.
+    fn install_dependent(folder: &Path) -> celesta_registry_format::Hash {
+        let mut manifest = crate::registry::tests::content(LOCKED_ID, "1.0.0");
+        manifest["dependencies"] = serde_json::json!({ DEPENDENCY_ID: "^0.12.0" });
+        crate::registry::tests::write(
+            &folder.join("store").join(LOCKED_ID).join("1.0.0"),
+            manifest,
+        )
+    }
+
+    /// Why [`LOCKED_ID`] 1.0.0 in `folder`'s store does not run while
+    /// [`DEPENDENCY_ID`] cannot, naming `celesta plugin update` when
+    /// `update`: the lock does not pin the dependency within the
+    /// requirement.
+    fn dependency_cannot_run(folder: &Path, update: bool) -> String {
+        let hint = if update {
+            format!("; run `celesta plugin update {LOCKED_ID}`")
+        } else {
+            String::new()
+        };
+        format!(
+            "{} was skipped: it needs {DEPENDENCY_ID} ^0.12.0, and no plugin {DEPENDENCY_ID} can run{hint}",
+            folder.join("store").join(LOCKED_ID).join("1.0.0").display()
+        )
+    }
+
+    #[test]
+    fn a_locked_plugin_whose_dependency_cannot_run_stops_the_project() {
+        let folder = tempfile::tempdir().unwrap();
+        let tree_hash = install_dependent(folder.path());
+        let mut registry = locked_project(folder.path(), tree_hash);
+        // The lock has the dependency, which is not installed: that says
+        // what to do, so the dependent names no update.
+        let lock = &mut registry.project.as_mut().unwrap().lock;
+        *lock = crate::registry::tests::lock(&[
+            (LOCKED_ID, "1.0.0", &[("any", tree_hash)]),
+            (
+                DEPENDENCY_ID,
+                "0.12.0",
+                &[("any", celesta_registry_format::Hash([1; 32]))],
+            ),
+        ]);
+        lock.plugins.get_mut(LOCKED_ID).unwrap().dependencies =
+            BTreeMap::from([(DEPENDENCY_ID.to_owned(), "^0.12.0".parse().unwrap())]);
+        let root = registry.project.as_ref().unwrap().root.clone();
+        registry.project.as_ref().unwrap().lock.save(&root).unwrap();
+        assert_eq!(
+            find_locked(registry, &[]).err(),
+            Some(LockProblem::Unsatisfied {
+                plugins: vec![
+                    (
+                        DEPENDENCY_ID.to_owned(),
+                        "0.12.0".to_owned(),
+                        "it is not installed".to_owned()
+                    ),
+                    (
+                        LOCKED_ID.to_owned(),
+                        "1.0.0".to_owned(),
+                        dependency_cannot_run(folder.path(), false)
+                    ),
+                ]
+            })
+        );
+    }
+
+    #[test]
+    fn a_format_1_lock_without_the_dependency_reports_the_update() {
+        let folder = tempfile::tempdir().unwrap();
+        let tree_hash = install_dependent(folder.path());
+        let registry = locked_project(folder.path(), tree_hash);
+        let project = registry.project.as_ref().unwrap();
+        // The lock trusts its entries: it names no dependency to check.
+        assert_eq!(
+            check_lock(
+                Some(&project.lock),
+                &project_dependencies(&project.root).unwrap(),
+                &celesta_version()
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            find_locked(registry, &[]).err(),
+            Some(LockProblem::Unsatisfied {
+                plugins: vec![(
+                    LOCKED_ID.to_owned(),
+                    "1.0.0".to_owned(),
+                    dependency_cannot_run(folder.path(), true)
+                )]
+            })
+        );
     }
 
     #[test]

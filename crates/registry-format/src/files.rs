@@ -320,6 +320,14 @@ pub struct VersionEntry {
     /// What each `LicenseRef-*` identifier in `license` names.
     #[serde(default, deserialize_with = "license::refs")]
     pub license_refs: BTreeMap<String, LicenseRef>,
+    /// The plugins this version needs, by registry id, and the versions of
+    /// each it works with. Left out of the file when there are none.
+    #[serde(
+        default,
+        deserialize_with = "dependencies::map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub dependencies: BTreeMap<String, VersionReq>,
     pub targets: BTreeMap<Target, Artifact>,
 }
 
@@ -378,6 +386,35 @@ mod license {
             }
         }
         Ok(refs)
+    }
+}
+
+/// The shape checks on `dependencies`. Whether each id is registered and has a
+/// version the requirement matches is the registry's check at publish.
+mod dependencies {
+    use std::collections::BTreeMap;
+
+    use semver::VersionReq;
+    use serde::de::{self, Deserialize, Deserializer};
+
+    use crate::error::FormatError;
+    use crate::ids::is_registry_id;
+
+    pub fn map<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, VersionReq>, D::Error> {
+        let raw = BTreeMap::<String, String>::deserialize(d)?;
+        let mut out = BTreeMap::new();
+        for (id, requirement) in raw {
+            if !is_registry_id(&id) {
+                return Err(de::Error::custom(FormatError::InvalidDependency(id)));
+            }
+            let parsed = VersionReq::parse(&requirement).map_err(|_| {
+                de::Error::custom(FormatError::InvalidDependency(format!(
+                    "{id}: {requirement}"
+                )))
+            })?;
+            out.insert(id, parsed);
+        }
+        Ok(out)
     }
 }
 
@@ -503,6 +540,7 @@ fn lift(e: serde_json::Error) -> FormatError {
         ("invalid advisory range: ", FormatError::InvalidRange),
         ("invalid plugin id: ", FormatError::InvalidId),
         ("invalid license: ", FormatError::InvalidLicense),
+        ("invalid dependency: ", FormatError::InvalidDependency),
     ] {
         if let Some(rest) = msg.strip_prefix(prefix) {
             let value = rest.split(" at line ").next().unwrap_or(rest);

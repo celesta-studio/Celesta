@@ -774,3 +774,122 @@ fn gc_refuses_unreadable_settings_and_names_the_record() {
     );
     assert!(home.store().join("acme.charts").join("1.0.0").is_dir());
 }
+
+fn publish_sharevox(registry: &celesta_registry_client::testing::TestRegistry) {
+    registry.publish("voicevox", "0.12.0", &["any"]);
+    registry.publish("sharevox", "1.0.0", &["any"]);
+    registry.edit("sharevox", "1.0.0", |entry| {
+        entry["dependencies"] = json!({ "voicevox": "^0.12.0" })
+    });
+}
+
+#[test]
+fn list_marks_transitive_entries() {
+    let home = Home::new();
+    let registry = registry();
+    publish_sharevox(&registry);
+    let project = home.project("{}\n");
+    assert_exit(&run(&home, &registry, &project, &["add", "sharevox"]), 0);
+
+    let output = run(&home, &registry, &project, &["list"]);
+    assert_exit(&output, 0);
+    assert_eq!(
+        lines(&output),
+        [
+            "This project",
+            "  sharevox 1.0.0  installed",
+            "  voicevox 0.12.0  installed (needed by sharevox)",
+            "Global",
+            "  none",
+        ]
+    );
+
+    let output = run(&home, &registry, &project, &["list", "--json"]);
+    assert_exit(&output, 0);
+    let report = json_stdout(&output);
+    assert!(report["plugins"][0].get("neededBy").is_none(), "{report}");
+    assert_eq!(report["plugins"][1]["neededBy"], json!(["sharevox"]));
+}
+
+#[test]
+fn info_prints_dependencies() {
+    let home = Home::new();
+    let registry = registry();
+    publish_sharevox(&registry);
+    registry.edit("sharevox", "1.0.0", |entry| entry["license"] = json!("MIT"));
+
+    let output = run(&home, &registry, home.path(), &["info", "sharevox"]);
+    assert_exit(&output, 0);
+    let lines = lines(&output);
+    assert_eq!(
+        lines[2..5],
+        ["license: MIT", "dependencies:", "  voicevox ^0.12.0"]
+    );
+
+    let output = run(&home, &registry, home.path(), &["info", "voicevox"]);
+    assert_exit(&output, 0);
+    assert!(!stdout(&output).contains("dependencies:"));
+}
+
+#[test]
+fn install_global_names_what_a_dependency_was_installed_for() {
+    let home = Home::new();
+    let registry = registry();
+    publish_sharevox(&registry);
+
+    let output = run(
+        &home,
+        &registry,
+        home.path(),
+        &["install", "--global", "sharevox"],
+    );
+    assert_exit(&output, 0);
+    assert_eq!(
+        lines(&output),
+        [
+            "installed voicevox 0.12.0 for sharevox",
+            "installed sharevox 1.0.0 for every project"
+        ]
+    );
+}
+
+#[test]
+fn install_global_says_nothing_of_a_kept_dependency() {
+    let home = Home::new();
+    let registry = registry();
+    publish_sharevox(&registry);
+    assert_exit(
+        &run(
+            &home,
+            &registry,
+            home.path(),
+            &["install", "--global", "voicevox"],
+        ),
+        0,
+    );
+
+    let output = run(
+        &home,
+        &registry,
+        home.path(),
+        &["install", "--global", "sharevox"],
+    );
+    assert_exit(&output, 0);
+    assert_eq!(
+        lines(&output),
+        ["installed sharevox 1.0.0 for every project"]
+    );
+
+    let output = run(
+        &home,
+        &registry,
+        home.path(),
+        &["install", "--json", "--global", "sharevox"],
+    );
+    assert_exit(&output, 0);
+    let report = json_stdout(&output);
+    assert_eq!(
+        report["plugins"][0],
+        json!({ "scope": "global", "id": "voicevox", "version": "0.12.0", "status": "kept" })
+    );
+}

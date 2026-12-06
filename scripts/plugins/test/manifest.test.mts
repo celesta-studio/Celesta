@@ -4,7 +4,15 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { buildsOn, celestaRange, checkLicense, checkPluginSource, pluginManifest, pluginVersion } from '../manifest.mts';
+import {
+  buildsOn,
+  celestaRange,
+  checkDependencies,
+  checkLicense,
+  checkPluginSource,
+  pluginManifest,
+  pluginVersion,
+} from '../manifest.mts';
 import type { PluginSource } from '../manifest.mts';
 
 const sourcePath = '/repo/plugins/vrm/plugin.json';
@@ -238,6 +246,7 @@ describe('checkPluginSource', () => {
           roles: ['content'],
           licenses: ['LICENSE'],
           components: [component],
+          dependencies: { voicevox: '0.12' },
         },
         sourcePath,
       ),
@@ -248,6 +257,90 @@ describe('checkPluginSource', () => {
     const source = { id: 'x', version: '0.1.0', module: 'js/index.ts', modules: 'js/index.ts', exe: 'x' };
     expect(() => checkPluginSource(source, sourcePath)).toThrow(
       `${sourcePath}: unknown keys modules, exe; plugin.json may have id, name, version, cargoPackage, module, roles, licenses, license, licenseRefs, components, media`,
+    );
+  });
+});
+
+describe('dependencies', () => {
+  const followers: ReadonlySet<string> = new Set(['voicevox', 'sharevox']);
+  const source = (dependencies: unknown, id = 'sharevox') =>
+    ({ id, version: '0.12.0-alpha.2', module: 'js/index.ts', dependencies }) as PluginSource;
+
+  it('copies them into the manifest', () => {
+    const manifest = pluginManifest(source({ voicevox: '0.12', 'publisher.tool': '>=1.2.0, <2' }), { celestaVersion }, sourcePath, followers);
+    expect(manifest.dependencies).toEqual({ voicevox: '0.12', 'publisher.tool': '>=1.2.0, <2' });
+  });
+
+  it('leaves out an empty object, and none', () => {
+    expect(pluginManifest(source({}), { celestaVersion }, sourcePath, followers)).not.toHaveProperty('dependencies');
+    expect(pluginManifest(source(undefined), { celestaVersion }, sourcePath, followers)).not.toHaveProperty('dependencies');
+  });
+
+  it('writes the celesta range for "workspace" between plugins that follow Celesta\'s version', () => {
+    const manifest = pluginManifest(source({ voicevox: 'workspace' }), { celestaVersion: '0.12.0-alpha.2' }, sourcePath, followers);
+    expect(manifest.dependencies).toEqual({ voicevox: '>=0.12.0-alpha.2, <0.13.0' });
+    expect(manifest.dependencies?.voicevox).toBe(manifest.celesta);
+  });
+
+  it.each(['0.2', '^0.2.1', '>=0.2.1, <0.4', '=1.2.3-alpha.1', '~1', '*', '0.2.*'])('accepts the requirement %j', (requirement) => {
+    expect(() => checkDependencies(source({ voicevox: requirement }), sourcePath, followers)).not.toThrow();
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    [
+      'a runtime package',
+      { '@celesta.studio/react': '0.12' },
+      "dependencies has @celesta.studio/react: runtime packages ship with Celesta; the manifest's celesta range covers them",
+    ],
+    [
+      'a key that is not an id',
+      { Voicevox: '0.12' },
+      'dependencies has "Voicevox", which is not a plugin id: lowercase ASCII letters, digits, -, and _, starting with a letter or digit, in one part or two joined by .',
+    ],
+    [
+      'an id with two dots, which the registry refuses',
+      { 'a.b.c': '0.12' },
+      'dependencies has "a.b.c", which is not a plugin id: lowercase ASCII letters, digits, -, and _, starting with a letter or digit, in one part or two joined by .',
+    ],
+    ['builtin', { builtin: '0.12' }, 'dependencies has builtin, the components Celesta has built in, which need no dependency'],
+    ['the plugin itself', { sharevox: '0.12' }, 'dependencies has sharevox, the plugin itself'],
+    ...['1 || 2', '1.0.0 - 2.0.0', '^1.0.0+build.5', '>=1 <2', 'latest', ''].map((requirement): [string, Record<string, unknown>, string] => [
+      `the requirement ${JSON.stringify(requirement)}`,
+      { voicevox: requirement },
+      `dependencies.voicevox is ${JSON.stringify(requirement)}, which is not a Cargo version requirement such as "0.2" or ">=0.2.1, <0.4" (no ||, hyphen ranges, or build metadata)`,
+    ]),
+    [
+      'a requirement that is not a string',
+      { voicevox: 12 },
+      'dependencies.voicevox is 12, which is not a Cargo version requirement such as "0.2" or ">=0.2.1, <0.4" (no ||, hyphen ranges, or build metadata)',
+    ],
+    [
+      '"workspace" for a plugin that does not follow Celesta\'s version',
+      { 'publisher.tool': 'workspace' },
+      'dependencies.publisher.tool is "workspace", which only a plugin that follows Celesta\'s version gives, for another such plugin',
+    ],
+  ])('refuses %s, naming the key', (_, dependencies, message) => {
+    expect(() => checkDependencies(source(dependencies), sourcePath, followers)).toThrow(`${sourcePath}: ${message}`);
+    expect(() => pluginManifest(source(dependencies), { celestaVersion }, sourcePath, followers)).toThrow(`${sourcePath}: ${message}`);
+  });
+
+  it('refuses "workspace" from a plugin that does not follow Celesta\'s version', () => {
+    expect(() => checkDependencies(source({ voicevox: 'workspace' }, 'third-party'), sourcePath, followers)).toThrow(
+      `${sourcePath}: dependencies.voicevox is "workspace", which only a plugin that follows Celesta's version gives, for another such plugin`,
+    );
+  });
+
+  it('refuses dependencies in a media plugin, which cannot import a module', () => {
+    const media = { ...source({ voicevox: '0.12' }, 'acme.codec'), roles: ['media'] };
+    expect(() => checkDependencies(media, sourcePath, followers)).toThrow(
+      `${sourcePath}: acme.codec is a media plugin; media plugins cannot have dependencies`,
+    );
+    expect(() => checkDependencies({ ...media, dependencies: {} }, sourcePath, followers)).not.toThrow();
+  });
+
+  it.each([['a list', ['voicevox']], ['a string', 'voicevox'], ['null', null]])('refuses dependencies that are %s', (_, dependencies) => {
+    expect(() => checkDependencies(source(dependencies), sourcePath, followers)).toThrow(
+      `${sourcePath}: dependencies must be an object of plugin ids to version requirements`,
     );
   });
 });

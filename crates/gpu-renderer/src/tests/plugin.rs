@@ -686,6 +686,7 @@ fn a_plugin_that_cannot_open_is_not_started_for_every_frame() {
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let entry = PluginEntry {
             manifest: Manifest {
+                dependencies: Default::default(),
                 id: "p".into(),
                 name: None,
                 version: "1".into(),

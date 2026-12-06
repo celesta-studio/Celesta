@@ -802,6 +802,7 @@ mod tests {
                         })
                         .collect();
                     let locked = LockedPlugin {
+                        dependencies: Default::default(),
                         celesta: semver::VersionReq::STAR,
                         registry: "https://registry.test".into(),
                         targets,

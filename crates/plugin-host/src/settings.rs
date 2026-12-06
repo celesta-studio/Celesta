@@ -79,12 +79,19 @@ impl PluginKey {
 /// A plugin the registry client installed for the user: which version, and
 /// the hash of the installed folder (see `celesta_registry_format::tree_hash`)
 /// it was verified as, so a changed folder is noticed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryPlugin {
     pub id: String,
     pub version: semver::Version,
     pub tree_hash: Hash,
+    /// The ids of the plugins that needed it installed, when it was
+    /// installed only as their dependency; absent when the user chose it.
+    #[serde(rename = "for", default, skip_serializing_if = "Vec::is_empty")]
+    pub needed_for: Vec<String>,
+    /// Keys a newer build wrote, kept as they were.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -640,6 +647,26 @@ mod tests {
     }
 
     #[test]
+    fn registry_plugins_keep_for_and_unknown_keys() {
+        let text = format!(
+            r#"{{"id":"voicevox","version":"0.12.1","treeHash":"sha256:{}","for":["sharevox"],"extra":1}}"#,
+            "07".repeat(32)
+        );
+        let plugin: RegistryPlugin = serde_json::from_str(&text).unwrap();
+        assert_eq!(plugin.needed_for, ["sharevox"]);
+        assert_eq!(plugin.other["extra"], 1);
+        let again: serde_json::Value = serde_json::to_value(&plugin).unwrap();
+        assert_eq!(again["for"], serde_json::json!(["sharevox"]));
+        assert_eq!(again["extra"], 1);
+        // Chosen by the user: no `for` key.
+        let chosen = RegistryPlugin {
+            needed_for: Vec::new(),
+            ..plugin
+        };
+        assert!(!serde_json::to_string(&chosen).unwrap().contains("\"for\""));
+    }
+
+    #[test]
     fn registry_plugins_round_trip_in_settings() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(SETTINGS_FILE);
@@ -653,6 +680,8 @@ mod tests {
         );
         let settings = UserSettings {
             registry_plugins: vec![RegistryPlugin {
+                needed_for: Default::default(),
+                other: Default::default(),
                 id: "acme/charts".to_owned(),
                 version: "1.2.3".parse().unwrap(),
                 tree_hash: Hash([7; 32]),

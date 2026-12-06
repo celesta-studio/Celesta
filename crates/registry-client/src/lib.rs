@@ -21,7 +21,7 @@ mod transport;
 
 pub use config::{ConfigError, ProjectConfig, restore_config, restore_file};
 pub use edit::{
-    EditError, Rewrite, add_dependency, check_pin, plan_update, remove_dependency,
+    EditError, RemoveOutcome, Rewrite, add_dependency, check_pin, plan_update, remove_dependency,
     update_dependencies,
 };
 pub use error::ClientError;
@@ -32,12 +32,16 @@ pub use offer::{
 };
 pub use project::{
     BundledPlugins, Environment, GlobalOutcome, InstallOutcome, LockOutcome, Progress,
-    ProjectError, holds_locked_build, install_global, install_locked, local_dependencies,
-    local_lock_is_current, lock_project,
+    ProjectError, UninstallOutcome, added_version, holds_locked_build, install_global,
+    install_locked, local_lock_is_current, lock_project, resolve_fetching, uninstall_global,
+    update_global,
 };
 pub use refresh::{AdvisoryRefresh, refresh_advisories_within};
 pub use registry::{OFFICIAL_REGISTRY, Registry, official_root_key};
-pub use resolve::{Resolution, ResolveError, ResolveInput, ResolveWarning, Update, resolve};
+pub use resolve::{
+    LocalCandidate, Resolution, ResolveError, ResolveInput, ResolveWarning, STEPS, Update, resolve,
+    resolve_with_bound,
+};
 pub use selection::{
     REGISTRY_VAR, ROOT_KEY_VAR, RegistryAccess, Remote, SelectionError, select_registry,
 };
