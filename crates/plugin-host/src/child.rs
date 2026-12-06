@@ -17,6 +17,7 @@
 //!   caller starts it again rather than reading each answer as the next
 //!   request's.
 
+use crate::approval::from_the_internet;
 use crate::console::without_console_window;
 use crate::kill::{PluginKillHandle, SharedChild, lock, register_everywhere};
 use crate::stderr::{StderrTail, pump};
@@ -28,7 +29,7 @@ use celesta_plugin::shared::SharedMemory;
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::io::{self, BufReader, BufWriter};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -101,6 +102,8 @@ pub struct PluginChild {
     /// Disconnects once the plugin's stderr has been read to its end.
     stderr_closed: Receiver<()>,
     name: String,
+    /// The program started, checked for macOS quarantine when it fails.
+    program: PathBuf,
     /// The requests sent and not yet answered, oldest first.
     pending: VecDeque<Pending>,
     /// When the last answer arrived (the process's start before any).
@@ -146,9 +149,12 @@ impl PluginChild {
         if let Some(shared) = shared {
             shared.prepare(&mut command);
         }
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("could not start {name}: {error}"))?;
+        let mut child = command.spawn().map_err(|error| {
+            format!(
+                "could not start {name}: {error}{}",
+                quarantine_note(executable)
+            )
+        })?;
         let shared_handle = shared.map(|shared| shared.handle_for(&child));
         let started = (|| -> io::Result<_> {
             let mut input = BufWriter::new(child.stdin.take().expect("piped"));
@@ -197,7 +203,10 @@ impl PluginChild {
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("could not start {name}: {error}"));
+                return Err(format!(
+                    "could not start {name}: {error}{}",
+                    quarantine_note(executable)
+                ));
             }
         };
         let child = Arc::new(Mutex::new(SharedChild {
@@ -213,6 +222,7 @@ impl PluginChild {
                 stderr,
                 stderr_closed,
                 name,
+                program: executable.to_path_buf(),
                 pending: VecDeque::new(),
                 last_answered: Instant::now(),
             },
@@ -430,11 +440,12 @@ impl PluginChild {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .text();
+        let note = quarantine_note(&self.program);
         if tail.is_empty() {
-            format!("{} is unavailable: {reason}", self.name)
+            format!("{} is unavailable: {reason}{note}", self.name)
         } else {
             format!(
-                "{} is unavailable: {reason}; it last printed:\n{tail}",
+                "{} is unavailable: {reason}{note}; it last printed:\n{tail}",
                 self.name
             )
         }
@@ -473,6 +484,18 @@ impl Drop for PluginChild {
             thread::sleep(Duration::from_millis(5));
         }
         self.stop();
+    }
+}
+
+/// What an error about `program` adds when the program came from the
+/// internet: on macOS, Gatekeeper stops a quarantined program that is not
+/// notarized, whatever the user allowed in Celesta. Empty otherwise.
+fn quarantine_note(program: &Path) -> &'static str {
+    if cfg!(target_os = "macos") && from_the_internet(program) {
+        "; macOS may have stopped it because it was downloaded from the internet and is not \
+         notarized (see \"Plugins downloaded on macOS\" in Celesta's plugins guide)"
+    } else {
+        ""
     }
 }
 
@@ -653,6 +676,55 @@ mod tests {
         };
         assert!(message.contains("its process exited"), "{message}");
         assert!(message.contains("boom: no libavcodec"), "{message}");
+        assert!(
+            !message.contains("downloaded from the internet"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_program_that_is_not_quarantined_gets_no_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let program = script(directory.path(), "exit 0");
+        assert_eq!(quarantine_note(&program), "");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_quarantined_program_gets_the_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let program = directory.path().join("program");
+        std::fs::write(&program, b"never run").unwrap();
+        crate::approval::set_quarantine(&program);
+        assert!(
+            quarantine_note(&program).contains("downloaded from the internet"),
+            "{}",
+            quarantine_note(&program)
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_quarantined_plugin_that_exits_says_so_once_before_what_it_printed() {
+        let directory = tempfile::tempdir().unwrap();
+        let program = script(directory.path(), "echo 'boom' >&2\nexit 3");
+        let mut child = start_retrying(&program, directory.path()).unwrap();
+        // Marked once it runs, so Gatekeeper never sees the mark here.
+        crate::approval::set_quarantine(&program);
+        let error = child
+            .request(hello(), "hello", Duration::from_secs(5))
+            .unwrap_err();
+        let RequestError::Unavailable(message) = error else {
+            panic!("{error:?}");
+        };
+        let note = message
+            .find("downloaded from the internet")
+            .expect(&message);
+        assert_eq!(message.matches("downloaded from the internet").count(), 1);
+        assert!(
+            note < message.find("it last printed").expect(&message),
+            "{message}"
+        );
     }
 
     #[test]
