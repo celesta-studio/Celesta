@@ -758,6 +758,13 @@ impl EditorView {
         // A text edited meanwhile belongs to the file going away.
         self.inline_text_selection_cleared(false);
         next.inline_refocus = self.inline_refocus;
+        // The sync that warned is followed by this reopen of the same project.
+        let skills = crate::registry::carried_skills_problem(
+            &self.problems,
+            self.found_plugins.project.as_ref(),
+            next.found_plugins.project.as_ref(),
+        );
+        next.problems.set(Source::AgentSkills, skills);
         next.session = self.session.wrapping_add(1);
         next.focus_handle = self.focus_handle.take();
         next.master_volume_focus = self.master_volume_focus.take();

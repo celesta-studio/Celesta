@@ -21,6 +21,8 @@ mod media;
 mod project;
 mod registry;
 mod settings;
+mod skill_sync;
+mod skills;
 pub mod stderr;
 
 pub use advisories::{
@@ -57,11 +59,19 @@ pub use media::{
 };
 pub use project::{
     ListedPluginFolders, PROJECT_CONFIG, ProjectConfigError, ProjectDependencies, RELEASE_TARGETS,
-    has_project_config, listed_project_plugin_paths, mark_project_root, project_dependencies,
-    project_plugin_paths, project_root, project_root_of_dir,
+    agent_skills_enabled, has_project_config, listed_project_plugin_paths, mark_project_root,
+    project_dependencies, project_plugin_paths, project_root, project_root_of_dir,
 };
 pub use registry::{ProjectLock, RegistryContext, is_build, probe_registry_plugin};
 pub use settings::{
     Allowance, AllowedPlugin, RegistryPlugin, SETTINGS_FILE, SettingsError, UpdateSettings,
     UserSettings, create_private_dir_all, user_settings_dir, user_settings_path,
+};
+pub use skill_sync::{
+    SkillChange, SkillList, SkillState, SkillStatus, SyncMode, SyncOptions, SyncReport,
+    list_skills, sync_skills,
+};
+pub use skills::{
+    PluginSkill, ProjectSkills, SKILL_MARKER, SKILL_TARGETS, SkillError, SkillInfo, SkillMarker,
+    is_skill_name, project_skills, read_project_skills, read_skill, skill_hash,
 };

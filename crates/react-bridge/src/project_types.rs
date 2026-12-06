@@ -310,6 +310,7 @@ pub(crate) mod tests {
                 components: Vec::new(),
                 roles: vec![celesta_plugin_host::PluginRole::Content],
                 media: None,
+                skills: Vec::new(),
             },
             directory: plugin,
             source: celesta_plugin_host::PluginSource::Explicit,

@@ -8,6 +8,7 @@ use crate::report;
 pub mod init;
 pub mod project;
 pub mod registry;
+pub mod skills;
 pub mod store;
 
 /// Why a command failed, said as `celesta: error: …`.

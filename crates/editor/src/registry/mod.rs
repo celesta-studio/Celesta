@@ -13,11 +13,11 @@ pub(crate) use notices::blocked_problem;
 pub(crate) use state::{Fetch, InFlight, RegistryEvent, RegistryState, Work};
 
 use crate::actions::ReloadPlugins;
-use crate::problems::Source;
+use crate::problems::{Problem, Problems, Source};
 use crate::view::EditorView;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Window};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 impl EditorView {
@@ -109,6 +109,17 @@ impl EditorView {
                     .report(Source::Registry, title.clone(), detail.clone());
                 cx.notify();
             }
+            RegistryEvent::SkillWarnings { project, warnings } => {
+                // Another project is open: its skills are its own.
+                if Some(project) == self.found_plugins.project.as_ref() {
+                    if warnings.is_empty() {
+                        self.problems.clear(Source::AgentSkills);
+                    } else {
+                        self.problems.fail(Source::AgentSkills, warnings.join("\n"));
+                    }
+                    cx.notify();
+                }
+            }
             RegistryEvent::FailedElsewhere {
                 project,
                 title,
@@ -143,6 +154,23 @@ impl EditorView {
     }
 }
 
+/// The agent skills problem a reopened view keeps: the one shown for the
+/// project that was open, when the same project reopens (registry work
+/// reloads it right after the sync that warned). Another project starts
+/// without it, as it starts with none of the old project's problems.
+pub(crate) fn carried_skills_problem(
+    problems: &Problems,
+    open: Option<&PathBuf>,
+    reopened: Option<&PathBuf>,
+) -> Option<Problem> {
+    if open.is_none() || open != reopened {
+        return None;
+    }
+    problems
+        .active(Source::AgentSkills)
+        .map(|active| active.problem.clone())
+}
+
 /// The Problems entry for a job that failed for `project` once another
 /// project was open: its title, and the project's folder before the reason.
 fn elsewhere_note(project: &Path, title: &str, detail: &str) -> (String, String) {
@@ -163,8 +191,24 @@ fn plugins_reload_due(
 
 #[cfg(test)]
 mod tests {
-    use super::{elsewhere_note, plugins_reload_due};
-    use std::path::Path;
+    use super::{carried_skills_problem, elsewhere_note, plugins_reload_due};
+    use crate::problems::{Problems, Source};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_skills_warning_stays_only_for_the_same_project() {
+        let mut problems = Problems::default();
+        let a = PathBuf::from("/projects/a");
+        let b = PathBuf::from("/projects/b");
+        assert_eq!(carried_skills_problem(&problems, Some(&a), Some(&a)), None);
+        problems.fail(Source::AgentSkills, "p-help was skipped");
+        let kept = carried_skills_problem(&problems, Some(&a), Some(&a)).unwrap();
+        assert_eq!(kept.title, "Agent skills were not all synced");
+        assert_eq!(kept.detail, "p-help was skipped");
+        assert_eq!(carried_skills_problem(&problems, Some(&a), Some(&b)), None);
+        assert_eq!(carried_skills_problem(&problems, Some(&a), None), None);
+        assert_eq!(carried_skills_problem(&problems, None, None), None);
+    }
 
     #[test]
     fn a_failure_elsewhere_names_its_project() {

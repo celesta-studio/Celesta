@@ -1,7 +1,7 @@
 // Builds plugins into plugin directories Celesta loads: for each, its manifest
 // (celesta-plugin.json), its process when it has one, the component module
 // entries import as `@celesta-plugin/<id>` and that module's declarations
-// (js/index.d.ts and the files it imports from) when it has one, and the license files it lists, under licenses/. Each
+// (js/index.d.ts and the files it imports from) when it has one, and the license files it lists, under licenses/, and the Agent Skill folders it lists, under skills/. Each
 // plugin's plugin.json says what it has, its version and roles included. A
 // plugin with a process gives the same version in its Cargo package, and one
 // whose versions differ is refused before that plugin is built. Every
@@ -46,12 +46,14 @@
 // may pass --skip-js. Both hold only while the earlier run wrote the same
 // `celesta` range: a run for another range drops the other executables, and
 // refuses --skip-js. Each run replaces licenses/ with the files plugin.json
-// lists.
+// lists, and skills/ with the skill folders it lists, so an <out> whose
+// skills/ overlaps one of those folders (--out plugins for plugins/voicevox)
+// fails the run before anything is built.
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncOptions } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -62,6 +64,7 @@ import { licenseFiles } from './licenses.mts';
 import { buildsOn, celestaRange, checkDependencies, checkPluginSource, pluginManifest, pluginVersion } from './manifest.mts';
 import type { Built, PluginManifest, PluginSource } from './manifest.mts';
 import { rustPlatform } from './platform.mts';
+import { isOsJunkName, SKILL_MARKER, skillFolders } from './skills.mts';
 import { followerIds, workspaceVersion } from './version.mts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -236,6 +239,19 @@ function dependencyDeclarations(source: string, plugin: PluginSource, sourcePath
   return order;
 }
 
+/** `path` with symbolic links resolved: those of its nearest existing ancestor when it does not exist. */
+function realPath(path: string): string {
+  if (existsSync(path)) return realpathSync(path);
+  const parent = dirname(path);
+  return parent === path ? path : join(realPath(parent), basename(path));
+}
+
+/** Whether `path` is `folder` or inside it. */
+function isWithin(path: string, folder: string): boolean {
+  const inside = relative(folder, path);
+  return inside === '' || (inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside));
+}
+
 // Every plugin.json, checked before anything is built, and with --skip-js the
 // module an earlier run built for the same range.
 const plugins = positionals.flatMap((directory) => {
@@ -251,7 +267,16 @@ const plugins = positionals.flatMap((directory) => {
   }
   orFail(() => pluginVersion({ version: plugin.version }, undefined, sourcePath));
   const licenses = orFail(() => licenseFiles(source, plugin, sourcePath));
+  const skills = orFail(() => skillFolders(source, plugin, sourcePath));
   const out = join(values.out === undefined ? join(dirname(source), 'dist') : resolve(values.out), plugin.id);
+  // Each run replaces <out>/skills, so it must not hold, or be held by, a skill it copies from.
+  const outSkills = realPath(join(out, 'skills'));
+  for (const { from } of skills) {
+    const skill = realPath(from);
+    if (isWithin(skill, outSkills) || isWithin(outSkills, skill)) {
+      fail(`${sourcePath}: the output ${join(out, 'skills')} overlaps the skill ${from}; pass another --out`);
+    }
+  }
   const manifestPath = join(out, 'celesta-plugin.json');
   const previous: Partial<PluginManifest> = existsSync(manifestPath) ? readJson(manifestPath) : {};
   if (values['skip-js'] && plugin.module !== undefined) {
@@ -268,7 +293,7 @@ const plugins = positionals.flatMap((directory) => {
   }
   const buildsModule = !values['skip-js'] && plugin.module !== undefined;
   const dependencies = buildsModule ? orFail(() => dependencyDeclarations(source, plugin, sourcePath)) : [];
-  return [{ source, sourcePath, plugin, licenses, out, manifestPath, previous, dependencies }];
+  return [{ source, sourcePath, plugin, licenses, skills, out, manifestPath, previous, dependencies }];
 });
 
 const runtime = join(root, 'packages', 'cli');
@@ -414,7 +439,7 @@ async function buildModule(source: string, out: string, module: string, dependen
   });
 }
 
-for (const { source, sourcePath, plugin, licenses, out, manifestPath, previous, dependencies } of plugins) {
+for (const { source, sourcePath, plugin, licenses, skills, out, manifestPath, previous, dependencies } of plugins) {
   mkdirSync(out, { recursive: true });
   // The other platforms' executables an earlier run copied here, while they
   // are, and only when it built them against a Celesta with the same range.
@@ -444,6 +469,17 @@ for (const { source, sourcePath, plugin, licenses, out, manifestPath, previous, 
     mkdirSync(join(out, 'licenses'));
     for (const { from, name } of licenses) copyFileSync(from, join(out, 'licenses', name));
   }
+
+  // Each skill's folder, but for the OS junk files Celesta's hash ignores and
+  // a marker file, which only Celesta writes.
+  rmSync(join(out, 'skills'), { recursive: true, force: true });
+  for (const { from, name } of skills) {
+    cpSync(from, join(out, 'skills', name), {
+      recursive: true,
+      filter: (path) => !isOsJunkName(basename(path)) && path !== join(from, SKILL_MARKER),
+    });
+  }
+  built = { ...built, skills: skills.map(({ name }) => name) };
 
   const manifest = orFail(() => pluginManifest(plugin, built, sourcePath, followers));
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);

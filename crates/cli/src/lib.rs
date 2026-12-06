@@ -10,9 +10,9 @@ pub mod session;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use args::{Cli, Command, PluginArgs, PluginCommand};
+use args::{Cli, Command, PluginArgs, PluginCommand, SkillsArgs, SkillsCommand};
 use celesta_plugin_host::project_root_of_dir;
-use commands::{init, project, registry, store};
+use commands::{init, project, registry, skills, store};
 use json::{Error, Output, Scope};
 use session::{Session, SessionError};
 
@@ -29,7 +29,20 @@ pub fn run(cli: Cli) -> ExitCode {
         } => init::initialize(&directory, template.as_deref()),
         Command::Templates => init::list(),
         Command::Plugin(args) => run_plugin(args),
+        Command::Skills(args) => run_skills(args),
     }
+}
+
+fn run_skills(args: SkillsArgs) -> ExitCode {
+    let output = Output {
+        json: false,
+        command: "",
+        scope: None,
+    };
+    in_project(args.project, output, |root| match args.command {
+        SkillsCommand::Sync { force, dry_run } => skills::sync(root, force, dry_run),
+        SkillsCommand::List => skills::list(root),
+    })
 }
 
 fn run_plugin(args: PluginArgs) -> ExitCode {

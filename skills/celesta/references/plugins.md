@@ -223,6 +223,29 @@ speech channel (`@celesta-plugin/beep-voice`). They are new and may change.
   Warnings stay on stderr; exit codes are
   0 for success, 1 for failure, and 2 for usage errors.
 
+## Agent skills
+
+A plugin can ship Agent Skills; the first-party plugins ship `celesta-<id>`
+(`celesta-voicevox`, `celesta-code`, …). `celesta skills sync` copies the
+skills of the plugins in `celesta.lock` into `.claude/skills/` and
+`.agents/skills/` (each copy carries a `.celesta-skill.json` marker with
+the plugin, version, hash, and skill name), and
+`celesta plugin add`, `remove`, `install`, and `update` run it on their own
+into the agent folders the project already has; `"agentSkills": false` in
+`celesta.config.json` turns that off. `celesta skills list` shows each
+skill's state; `--force` replaces or removes a copy the user edited. A
+folder with a skill's name that carries no marker is the user's: leave it.
+So is a copy under another name (`my-voice` copied from `celesta-voicevox`):
+its marker's `name` does not match the folder, so sync never touches it.
+An agent folder that is a symbolic link out of the project (`.claude` to
+`~/.claude`) is skipped with a warning, so sync never writes or deletes
+there.
+The MCP `read_docs` tool takes `project` (a project folder or a file in it)
+and then also lists a topic per skill of the project's locked plugins
+(`<name>`, `<name>/<file>`, `plugin:<name>` when the name is a core topic).
+When a plugin's skill is in the project, read it for that plugin; the
+sections below stay for projects that have none.
+
 ## Media plugins
 
 - Celesta links no codec: video and audio files are probed, decoded,
@@ -615,6 +638,15 @@ With `src` (`image` or `video`) it is added like an Image (`src`, `x`, `y`,
 `aspect` (width / height, 1/16384 to 16384) for the drawn box. It is
 added like an Image, `width` only, so the component's own default aspect
 must equal `aspect`.
+
+A plugin may ship Agent Skills: `plugin.json`'s `"skills": ["skills/<name>",
+…]` lists folders (relative to `plugin.json`) that each hold a `SKILL.md`
+with front matter giving `name` and `description`, each a single-line
+value (no `>-` or `|` blocks). `name` is lowercase ASCII letters, digits,
+and `-`, at most 64 characters, and equals the folder's name (first-party
+plugins use `celesta-<id>`). `build.mts` validates the folders, rejects
+symbolic links and paths that leave the plugin, copies them to
+`<out>/skills/<name>/`, and writes the list into `celesta-plugin.json`.
 
 A plugin's program answers each frame with either 2D meshes or a 3D scene
 (skinned, morphing geometry with materials and a camera; Celesta draws it

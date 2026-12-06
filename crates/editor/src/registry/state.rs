@@ -11,7 +11,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use celesta_plugin_host::{Lockfile, Requirer, UserSettings};
+use celesta_plugin_host::{
+    Lockfile, Requirer, SyncMode, SyncOptions, UserSettings, read_project_skills, sync_skills,
+};
 use celesta_registry_client::{
     ClientError, OfferInput, OfferScope, Progress, Registry, ResolveError, Rewrite, TransportError,
     add_dependency, install_global, install_locked, offered_requirement, offered_version,
@@ -103,6 +105,14 @@ pub(crate) enum RegistryEvent {
         title: String,
         detail: String,
     },
+    /// The agent skills of the project at `project` were synced after a
+    /// job and could not do all of it (`warnings`), or, empty, did all of
+    /// it after an earlier sync that could not, so that warning is cleared.
+    /// A sync with nothing to say is not announced.
+    SkillWarnings {
+        project: PathBuf,
+        warnings: Vec<String>,
+    },
 }
 
 pub(crate) struct RegistryState {
@@ -127,6 +137,9 @@ pub(crate) struct RegistryState {
     /// A job is changing the user's settings (`registryPlugins`), which is
     /// read, changed, and saved whole: one such job at a time.
     settings_busy: bool,
+    /// The projects whose last agent skill sync gave warnings, which the
+    /// next clean sync clears.
+    skill_warned: BTreeSet<PathBuf>,
     /// `search.json` is being fetched.
     searching: bool,
     /// The last advisory refresh ended without a verified list to use:
@@ -192,6 +205,7 @@ impl RegistryState {
             project: None,
             busy_projects: BTreeSet::new(),
             settings_busy: false,
+            skill_warned: BTreeSet::new(),
             searching: false,
             advisories_missing: false,
             timers: None,
@@ -671,6 +685,7 @@ impl RegistryState {
 
         let client = self.client.clone();
         let sampled = Arc::new(Mutex::new(Sampled::new()));
+        let project_root = project.clone();
         cx.spawn(async move |this, cx| {
             let task = cx.background_executor().spawn({
                 let sampled = sampled.clone();
@@ -681,7 +696,9 @@ impl RegistryState {
                             .unwrap_or_else(PoisonError::into_inner)
                             .insert(progress.id.to_owned(), (progress.done, progress.total));
                     };
-                    run(&client, &report)
+                    let done = run(&client, &report)?;
+                    let skills = project_root.as_deref().map(sync_agent_skills);
+                    Ok((done, skills))
                 }
             });
             // The ids a download reported that were not marked in flight.
@@ -724,6 +741,21 @@ impl RegistryState {
                 }
                 // The files on disk are consistent either way; another
                 // project open now hears only of this one's failure.
+                let (result, skills) = match result {
+                    Ok((done, skills)) => (Ok(done), skills),
+                    Err(error) => (Err(error), None),
+                };
+                if let (Some(root), Some(warnings)) = (&project, skills)
+                    && (!warnings.is_empty() || state.skill_warned.remove(root))
+                {
+                    if !warnings.is_empty() {
+                        state.skill_warned.insert(root.clone());
+                    }
+                    cx.emit(RegistryEvent::SkillWarnings {
+                        project: root.clone(),
+                        warnings,
+                    });
+                }
                 match (&project, result) {
                     (Some(root), Err(error)) if project != state.project => {
                         cx.emit(RegistryEvent::FailedElsewhere {
@@ -802,6 +834,25 @@ impl RegistryState {
                 });
             }
         }
+    }
+}
+
+/// Copies the skills the plugins locked for the project at `root` bring into
+/// its agent folders, as the command line does after a plugin change.
+/// Returns what it could not do: nothing is synced when the lock cannot be
+/// read.
+fn sync_agent_skills(root: &Path) -> Vec<String> {
+    let options = SyncOptions {
+        mode: SyncMode::Automatic,
+        force: false,
+        dry_run: false,
+    };
+    let synced = read_project_skills(root)
+        .map_err(|error| error.to_string())
+        .and_then(|skills| sync_skills(root, &skills, options).map_err(|error| error.to_string()));
+    match synced {
+        Ok(report) => report.warnings,
+        Err(message) => vec![format!("could not sync agent skills: {message}")],
     }
 }
 
@@ -1156,6 +1207,123 @@ mod tests {
         assert_eq!(
             lock.plugins.keys().collect::<Vec<_>>(),
             ["acme.charts", "acme.codec"]
+        );
+    }
+
+    /// A project at `name` with `.claude/` and a locked local plugin
+    /// `local.p` whose manifest lists the skill `p-help`.
+    fn skill_project(fixture: &Fixture, name: &str) -> PathBuf {
+        use celesta_plugin_host::{LocalPlugin, Lockfile};
+        use celesta_registry_format::Target;
+        let root = fixture.project(name);
+        std::fs::create_dir_all(root.join(".claude")).unwrap();
+        let plugin = root.join("plugins/p");
+        std::fs::create_dir_all(plugin.join("skills/p-help")).unwrap();
+        std::fs::write(
+            plugin.join("celesta-plugin.json"),
+            json!({ "id": "local.p", "version": "1.0.0", "protocol": 1, "skills": ["skills/p-help"] })
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            plugin.join("skills/p-help/SKILL.md"),
+            "---\nname: p-help\ndescription: Helps.\n---\nBody\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(PROJECT_CONFIG),
+            r#"{ "plugins": { "paths": ["plugins"], "dependencies": { "local.p": "^1.0.0" } } }"#,
+        )
+        .unwrap();
+        Lockfile {
+            celesta: "0.9.0".parse().unwrap(),
+            local: [(
+                "local.p".to_owned(),
+                LocalPlugin {
+                    path: "plugins/p".to_owned(),
+                    version: "1.0.0".parse().unwrap(),
+                    dependencies: BTreeMap::new(),
+                    other: Default::default(),
+                },
+            )]
+            .into(),
+            plugins: BTreeMap::new(),
+            targets: vec![Target::ANY],
+            other: Default::default(),
+        }
+        .save(&root)
+        .unwrap();
+        root
+    }
+
+    #[gpui_kit::test]
+    fn a_project_job_syncs_agent_skills(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(cx);
+        let root = skill_project(&fixture, "skilled");
+        fixture.open(cx, Some(&root));
+        assert!(
+            fixture
+                .state
+                .update(cx, |state, cx| state.download_locked(root.clone(), cx))
+        );
+        cx.run_until_parked();
+        assert!(
+            root.join(".claude/skills/p-help/SKILL.md").is_file(),
+            "{:?}",
+            fixture.events()
+        );
+        assert!(
+            !fixture
+                .events()
+                .iter()
+                .any(|event| matches!(event, RegistryEvent::SkillWarnings { .. })),
+            "{:?}",
+            fixture.events()
+        );
+    }
+
+    #[gpui_kit::test]
+    fn skill_warnings_are_emitted(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(cx);
+        let root = skill_project(&fixture, "clash");
+        // A folder of the same name that Celesta did not put there.
+        let theirs = root.join(".claude/skills/p-help");
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join("SKILL.md"), "mine").unwrap();
+        fixture.open(cx, Some(&root));
+        fixture
+            .state
+            .update(cx, |state, cx| state.download_locked(root.clone(), cx));
+        cx.run_until_parked();
+        assert_eq!(
+            std::fs::read_to_string(theirs.join("SKILL.md")).unwrap(),
+            "mine"
+        );
+        let warned: Vec<_> = fixture
+            .events()
+            .into_iter()
+            .filter_map(|event| match event {
+                RegistryEvent::SkillWarnings { project, warnings } => Some((project, warnings)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert_eq!(warned[0].0, root);
+        assert!(!warned[0].1.is_empty());
+
+        // Once the folder is gone, the next sync is clean and says so.
+        std::fs::remove_dir_all(&theirs).unwrap();
+        fixture
+            .state
+            .update(cx, |state, cx| state.download_locked(root.clone(), cx));
+        cx.run_until_parked();
+        assert!(
+            fixture.events().contains(&RegistryEvent::SkillWarnings {
+                project: root,
+                warnings: Vec::new(),
+            }),
+            "{:?}",
+            fixture.events()
         );
     }
 

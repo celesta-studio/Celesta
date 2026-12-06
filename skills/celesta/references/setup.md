@@ -81,6 +81,15 @@ claude mcp add celesta -- /Applications/Celesta.app/Contents/MacOS/Celesta-mcp
 | `celesta templates` | `list_templates` |
 | reading these references | `read_docs` (`topic`: `setup`, `animation`, …) |
 
+`read_docs` also takes `project` (a project folder or a file in it; the
+server's working directory by default) and then lists the Agent Skills of the
+project's locked plugins as topics. The same skills reach the project's
+`.claude/skills/` and `.agents/skills/` with `celesta skills sync`
+(`--dry-run` first; `celesta skills list` shows their state), which the
+`celesta plugin` commands also run after a change when those folders exist;
+`npx skills add` installs only the core skill
+([plugins.md](plugins.md#agent-skills)).
+
 Tool arguments are camelCase versions of the options (`propsFile`,
 `debugGuides`, `quality`, `start`/`end` for `--from`/`--to`); a `source` ending in
 `.json` is a JSON project, anything else a React entry. Failed calls return

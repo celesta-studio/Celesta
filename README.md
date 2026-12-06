@@ -102,6 +102,10 @@ it with Claude Code on macOS:
 claude mcp add celesta -- /Applications/Celesta.app/Contents/MacOS/Celesta-mcp
 ```
 
+Plugins can ship their own Agent Skills too: `celesta skills sync` (also run
+by `celesta plugin add` and `install` in a project that has a `.claude/` or
+`.agents/` folder) copies those of the project's plugins next to it.
+
 On Windows, register `Celesta-mcp.exe` from the install folder. From source,
 build it with `cargo build -p celesta-mcp --release`. See the
 [skill setup guide](skills/celesta/references/setup.md) for runtime setup and

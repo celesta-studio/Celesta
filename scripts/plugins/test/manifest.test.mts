@@ -256,7 +256,25 @@ describe('checkPluginSource', () => {
   it('refuses a key plugin.json may not have, listing the keys it may', () => {
     const source = { id: 'x', version: '0.1.0', module: 'js/index.ts', modules: 'js/index.ts', exe: 'x' };
     expect(() => checkPluginSource(source, sourcePath)).toThrow(
-      `${sourcePath}: unknown keys modules, exe; plugin.json may have id, name, version, cargoPackage, module, roles, licenses, license, licenseRefs, components, media`,
+      `${sourcePath}: unknown keys modules, exe; plugin.json may have id, name, version, cargoPackage, module, roles, licenses, skills, license, licenseRefs, components, media`,
+    );
+  });
+});
+
+describe('skills', () => {
+  const source = { id: 'x', version: '0.1.0', module: 'js/index.ts' };
+
+  it('lists the built skill folders in the manifest only when there are some', () => {
+    const celestaVersion = '0.9.0';
+    const declared = pluginManifest({ ...source, skills: ['a/one', 'b/two'] }, { celestaVersion, skills: ['one', 'two'] }, sourcePath);
+    expect(declared.skills).toEqual(['skills/one', 'skills/two']);
+    expect(pluginManifest(source, { celestaVersion, skills: [] }, sourcePath)).not.toHaveProperty('skills');
+    expect(pluginManifest(source, { celestaVersion }, sourcePath)).not.toHaveProperty('skills');
+  });
+
+  it.each([['skills/x'], [[7]], [['']], [{}]])('refuses skills %j that is not a list of paths', (skills) => {
+    expect(() => checkPluginSource({ ...source, skills } as unknown as PluginSource, sourcePath)).toThrow(
+      `${sourcePath}: skills must be a list of folders`,
     );
   });
 });

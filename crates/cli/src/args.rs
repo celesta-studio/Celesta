@@ -32,6 +32,34 @@ pub enum Command {
     Templates,
     /// Add, install, and inspect registry plugins.
     Plugin(PluginArgs),
+    /// Copy the Agent Skills of this project's plugins into its agent folders.
+    Skills(SkillsArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SkillsArgs {
+    /// The project folder, or a folder inside it; the current folder by
+    /// default.
+    #[arg(long, global = true)]
+    pub project: Option<PathBuf>,
+    #[command(subcommand)]
+    pub command: SkillsCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillsCommand {
+    /// Copy the skills of the locked plugins into .claude/skills and
+    /// .agents/skills, and delete the copies no plugin brings any more.
+    Sync {
+        /// Replace or delete copies that were changed after Celesta wrote them.
+        #[arg(long)]
+        force: bool,
+        /// Say what would change without changing it.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show whether each plugin skill is in each agent folder.
+    List,
 }
 
 #[derive(Debug, Args)]
