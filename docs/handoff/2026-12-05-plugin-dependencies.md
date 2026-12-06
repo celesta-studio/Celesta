@@ -119,7 +119,14 @@ the ruling is what is described.
    fits is preferred (`prefer`). The installed manifests of the other global
    plugins constrain any id that gets chosen (`constraints`), so an install
    that would move a dependency another global plugin needs fails with
-   `Conflict` naming that plugin. Installing a plugin by name empties its
+   `Conflict` naming that plugin. A constraint holds only when the
+   resolution does not choose its requirer, which is known only once the
+   resolution is complete: constraints do not prune the search, and each
+   complete resolution is checked against them (`Search::complete`), so an
+   installed plugin that the new one replaces through another id
+   (`acme.app` → `acme.wrapper` → `acme.tool` 2.0) no longer holds back
+   an id chosen before it. The first resolution a constraint refused is
+   the error when the search has no other. Installing a plugin by name empties its
    `for`; `update_global` (the editor's Update) keeps it. `uninstall_global`
    refuses while another global plugin's installed manifest needs the id
    (`ProjectError::NeededBy`: `voicevox is needed by sharevox; uninstall

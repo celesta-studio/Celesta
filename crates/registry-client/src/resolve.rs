@@ -55,8 +55,9 @@ pub struct ResolveInput<'a> {
     /// Requirements that hold on an id once something else requires it,
     /// by id, such as those of plugins installed beside the ones resolved.
     /// They never require an id by themselves. One whose requirer is an id
-    /// resolution chooses, or will choose in the same branch, gives way to
-    /// the chosen version's own.
+    /// the resolution chooses gives way to the chosen version's own. They
+    /// are checked on each complete resolution, as whether their requirer
+    /// is chosen is known only then; they do not prune the search.
     pub constraints: &'a BTreeMap<String, Vec<(Requirer, VersionReq)>>,
 }
 
@@ -235,7 +236,10 @@ pub fn resolve_with_bound(input: &ResolveInput, steps: usize) -> Result<Resoluti
             } else {
                 folder_error(input, &targets, &early, steps, search.passed_over.clone())
             };
-            let why = folder.or(search.first).or(search.clash);
+            let why = folder
+                .or(search.first)
+                .or(search.clash)
+                .or(search.constrained);
             return Err(why.expect("every dead end records why"));
         }
     }
@@ -287,7 +291,7 @@ fn folder_error(
             Ok(()) => return None,
             Err(Stop::Abort(error)) => return Some(error),
             Err(Stop::Dead) => {
-                if let Some(why) = search.first.or(search.clash) {
+                if let Some(why) = search.first.or(search.clash).or(search.constrained) {
                     return Some(why);
                 }
                 if search.passed_over.is_subset(&folder_only) {
@@ -386,6 +390,9 @@ struct Search<'s> {
     /// The ids a complete resolution gave to the registry although their
     /// project folder's plugin met every requirement on them.
     passed_over: BTreeSet<String>,
+    /// The first complete resolution a constraint refused, told when
+    /// nothing else says why no branch works.
+    constrained: Option<ResolveError>,
 }
 
 impl<'s> Search<'s> {
@@ -406,6 +413,7 @@ impl<'s> Search<'s> {
             clash: None,
             folder_only,
             passed_over: BTreeSet::new(),
+            constrained: None,
         }
     }
 
@@ -460,7 +468,8 @@ impl<'s> Search<'s> {
 
     /// Whether `chosen`, which gives every id required a version, is a
     /// resolution: it gives no id to the registry whose project folder's
-    /// plugin meets every requirement on it.
+    /// plugin meets every requirement on it, and each chosen version meets
+    /// the constraints on its id whose requirer is not chosen.
     fn complete(&mut self, chosen: &BTreeMap<String, Candidate>) -> Result<(), Stop> {
         let passed_over: Vec<String> = chosen
             .iter()
@@ -474,11 +483,61 @@ impl<'s> Search<'s> {
             })
             .map(|(id, _)| id.clone())
             .collect();
-        if passed_over.is_empty() {
-            return Ok(());
+        if !passed_over.is_empty() {
+            self.passed_over.extend(passed_over);
+            return Err(Stop::Dead);
         }
-        self.passed_over.extend(passed_over);
-        Err(Stop::Dead)
+        for (id, candidate) in chosen {
+            let constraints = self.constraints(chosen, id);
+            if meets(&constraints, candidate.version()) {
+                continue;
+            }
+            if self.constrained.is_none() {
+                let mut requirements = self.required(chosen, id);
+                requirements.extend(constraints);
+                self.constrained = Some(self.refused(id, &requirements));
+            }
+            return Err(Stop::Dead);
+        }
+        Ok(())
+    }
+
+    /// The constraints on `id` whose requirer `chosen` does not choose.
+    fn constraints(
+        &self,
+        chosen: &BTreeMap<String, Candidate>,
+        id: &str,
+    ) -> Vec<(Requirer, VersionReq)> {
+        self.input
+            .constraints
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter(|(requirer, _)| match requirer {
+                Requirer::Plugin { id, .. } => !chosen.contains_key(id),
+                Requirer::Project => true,
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Why the version of `id` chosen does not meet `requirements`: a
+    /// conflict, with why the version that meets them all was refused
+    /// when no candidate does.
+    fn refused(&self, id: &str, requirements: &Requirements) -> ResolveError {
+        let candidate = self.folder(id, requirements).is_some()
+            || self.input.indexes.get(id).is_some_and(|index| {
+                !choose(self.input, id, requirements, index, self.targets, &[]).is_empty()
+            });
+        if candidate {
+            ResolveError::Conflict {
+                id: id.to_owned(),
+                requirements: requirements.to_vec(),
+                reason: String::new(),
+            }
+        } else {
+            self.unmet(id, requirements)
+        }
     }
 
     /// Whether choosing `candidate` for `id` leads to a solution; at a dead
@@ -501,8 +560,7 @@ impl<'s> Search<'s> {
     }
 
     /// The project's requirement on `id`, then each chosen version's, in
-    /// id order, then the constraints on it from ids that take no part in
-    /// this branch ([`Self::takes_part`]).
+    /// id order. The constraints are not among them ([`Self::complete`]).
     fn required(
         &self,
         chosen: &BTreeMap<String, Candidate>,
@@ -521,34 +579,7 @@ impl<'s> Search<'s> {
             };
             Some((requirer, requirement.clone()))
         });
-        let constraints = self
-            .input
-            .constraints
-            .get(id)
-            .into_iter()
-            .flatten()
-            .filter(|(requirer, _)| match requirer {
-                Requirer::Plugin { id, .. } => !self.takes_part(chosen, id),
-                Requirer::Project => true,
-            })
-            .cloned();
-        project
-            .into_iter()
-            .chain(plugins)
-            .chain(constraints)
-            .collect()
-    }
-
-    /// Whether `id` is chosen in this branch or will be: it has a version,
-    /// or the project or a chosen version requires it. Its own
-    /// requirements then come from the version chosen, whatever order the
-    /// ids are chosen in.
-    fn takes_part(&self, chosen: &BTreeMap<String, Candidate>, id: &str) -> bool {
-        chosen.contains_key(id)
-            || self.input.dependencies.contains_key(id)
-            || chosen
-                .values()
-                .any(|candidate| candidate.dependencies().contains_key(id))
+        project.into_iter().chain(plugins).collect()
     }
 
     /// The id something requires that has no version yet: the earliest

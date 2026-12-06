@@ -1615,3 +1615,52 @@ fn a_folder_plugin_whose_dependency_fails_leaves_the_registry_to_other_branches(
     assert_eq!(lock.plugins["acme.lib"].version, v("2.0.0"));
     assert!(lock.local.is_empty());
 }
+
+#[test]
+fn a_constraint_gives_way_to_a_requirer_reached_later_through_another_id() {
+    // Installed `acme.tool` 1.0.0 needed `acme.lib` ^1. `acme.app` needs
+    // `acme.lib` ^2 and `acme.wrapper`, which needs `acme.tool` ^2; `acme.lib`
+    // is chosen before anything reaches `acme.tool`.
+    let mut case = Case::new(
+        &[("acme.app", "*")],
+        vec![
+            build(
+                "acme.app",
+                &[],
+                vec![needs(
+                    version("1.0.0", "*", &all()),
+                    &[("acme.lib", "^2"), ("acme.wrapper", "*")],
+                )],
+            ),
+            build(
+                "acme.wrapper",
+                &[],
+                vec![needs(version("1.0.0", "*", &all()), &[("acme.tool", "^2")])],
+            ),
+            build(
+                "acme.tool",
+                &[],
+                vec![
+                    needs(version("1.0.0", "*", &all()), &[("acme.lib", "^1")]),
+                    needs(version("2.0.0", "*", &all()), &[("acme.lib", "^2")]),
+                ],
+            ),
+            build(
+                "acme.lib",
+                &[],
+                vec![version("1.0.0", "*", &all()), version("2.0.0", "*", &all())],
+            ),
+        ],
+    );
+    case.prefer.insert("acme.tool".into(), v("1.0.0"));
+    case.prefer.insert("acme.lib".into(), v("1.0.0"));
+    case.constraints.insert(
+        "acme.lib".into(),
+        vec![(plugin("acme.tool", "1.0.0"), req("^1"))],
+    );
+    let lock = case.run().unwrap().lock;
+    assert_eq!(lock.plugins["acme.app"].version, v("1.0.0"));
+    assert_eq!(lock.plugins["acme.wrapper"].version, v("1.0.0"));
+    assert_eq!(lock.plugins["acme.tool"].version, v("2.0.0"));
+    assert_eq!(lock.plugins["acme.lib"].version, v("2.0.0"));
+}

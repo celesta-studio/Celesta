@@ -639,8 +639,8 @@ fn record_error(env: &Environment, root: &Path) -> Option<String> {
 /// version must have a build for the host or `any`, a media plugin's too.
 /// A global plugin already installed at a version that meets every
 /// requirement is kept, and the other global plugins' installed manifests
-/// constrain what is chosen: a version one of them cannot use is a
-/// [`ResolveError::Conflict`].
+/// constrain what is chosen, unless the resolution replaces them: a
+/// version one of them cannot use is a [`ResolveError::Conflict`].
 ///
 /// `id`'s entry is replaced and its `for` emptied, as the user asked for
 /// it by name. An entry of a dependency with an empty `for` (one the user

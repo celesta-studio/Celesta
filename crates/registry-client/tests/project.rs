@@ -1471,6 +1471,54 @@ mod global {
     }
 
     #[test]
+    fn a_global_install_replaces_what_holds_back_an_installed_plugin() {
+        // Installed `acme.tool` 1.0.0 needs `acme.lib` ^1. `acme.app` needs
+        // `acme.lib` ^2 and `acme.wrapper`, which needs `acme.tool` ^2, and
+        // `acme.tool` 2.0.0 works with `acme.lib` ^2.
+        let registry = TestRegistry::new();
+        registry.publish("acme.lib", "1.0.0", &RELEASE);
+        publish_needing(&registry, "acme.tool", "1.0.0", json!({ "acme.lib": "^1" }));
+        let machine = Machine::new(&registry);
+        let settings = machine.home.path().join("settings.json");
+        install_global(&machine.env(), &settings, "acme.tool", &any_version()).unwrap();
+        declare(&machine, "acme.tool", "1.0.0", json!({ "acme.lib": "^1" }));
+        registry.publish("acme.lib", "2.0.0", &RELEASE);
+        publish_needing(&registry, "acme.tool", "2.0.0", json!({ "acme.lib": "^2" }));
+        publish_needing(
+            &registry,
+            "acme.wrapper",
+            "1.0.0",
+            json!({ "acme.tool": "^2" }),
+        );
+        publish_needing(
+            &registry,
+            "acme.app",
+            "1.0.0",
+            json!({ "acme.lib": "^2", "acme.wrapper": "*" }),
+        );
+
+        let outcome =
+            install_global(&machine.env(), &settings, "acme.app", &any_version()).unwrap();
+
+        assert_eq!(outcome.plugin.version, v("1.0.0"));
+        let installed: Vec<_> = outcome
+            .dependencies
+            .iter()
+            .map(|plugin| (plugin.id.as_str(), plugin.version.to_string()))
+            .collect();
+        assert_eq!(
+            installed,
+            [
+                ("acme.lib", "2.0.0".to_owned()),
+                ("acme.tool", "2.0.0".to_owned()),
+                ("acme.wrapper", "1.0.0".to_owned()),
+            ]
+        );
+        assert!(machine.installed("acme.tool", "2.0.0").is_some());
+        assert!(machine.installed("acme.lib", "2.0.0").is_some());
+    }
+
+    #[test]
     fn uninstalling_what_is_not_installed_changes_nothing() {
         let registry = TestRegistry::new();
         let machine = Machine::offline(&registry);
