@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Output;
 
 use celesta_registry_client::testing::TestRegistry;
-use common::{Home, assert_exit, registry, run, stderr, stdout};
+use common::{Home, assert_exit, json_stdout, registry, run, stderr, stdout};
 use serde_json::json;
 
 const SKILL: &str = "---\nname: acme-charts\ndescription: Draw charts.\n---\nBody\n";
@@ -85,6 +85,38 @@ fn remove_deletes_the_copy() {
         stdout(&output).contains("removed acme-charts from .claude/skills"),
         "{}",
         stdout(&output)
+    );
+}
+
+#[test]
+fn install_json_sends_skill_changes_to_stderr() {
+    let home = Home::new();
+    let registry = registry();
+    publish_skill(&registry, "1.2.3");
+    let project = home.project("{}\n");
+    assert_exit(&run(&home, &registry, &project, &["add", "acme.charts"]), 0);
+    fs::create_dir_all(project.join(".claude")).unwrap();
+
+    // Another user, whose store is empty, installs the lock.
+    let other = Home::new();
+    let output = run(&other, &registry, &project, &["install", "--json"]);
+    assert_exit(&output, 0);
+    let report = json_stdout(&output);
+    assert_eq!(report["status"], "ok", "{report}");
+    assert!(
+        !stdout(&output).contains("added acme-charts"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(
+        stderr(&output).contains("added acme-charts (acme.charts 1.2.3) to .claude/skills"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        project
+            .join(".claude/skills/acme-charts/SKILL.md")
+            .is_file()
     );
 }
 
