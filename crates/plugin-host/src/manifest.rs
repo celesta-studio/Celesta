@@ -135,6 +135,12 @@ pub struct Manifest {
     /// plugin's own id.
     #[serde(default, deserialize_with = "deserialize_dependencies")]
     pub dependencies: BTreeMap<String, semver::VersionReq>,
+    /// Folders of Agent Skills the plugin ships, relative to the plugin
+    /// directory. Discovery keeps the plugin when one cannot be used and
+    /// reports it ([`DiscoveryError::BadSkill`]); [`Manifest::skill_dirs`]
+    /// leaves such a path out.
+    #[serde(default)]
+    pub skills: Vec<String>,
 }
 
 /// What a plugin's process does, as its manifest and its `hello` say.
@@ -185,6 +191,16 @@ impl Manifest {
     /// Its `name`, else its `id` (see [`display_name`]).
     pub fn display_name(&self) -> &str {
         display_name(self.name.as_deref(), &self.id)
+    }
+
+    /// The folders of its `skills` under `folder`, the plugin's directory,
+    /// without any path that leaves it ([`is_contained_path`]).
+    pub fn skill_dirs(&self, folder: &Path) -> Vec<PathBuf> {
+        self.skills
+            .iter()
+            .filter(|path| is_contained_path(path))
+            .map(|path| manifest_path(folder, path))
+            .collect()
     }
 
     /// Its `celesta` range, or why it has none Celesta can read.
@@ -398,6 +414,12 @@ impl PluginEntry {
     pub fn has_role(&self, role: PluginRole) -> bool {
         self.manifest.roles.contains(&role)
     }
+
+    /// The folders of the Agent Skills it ships (see
+    /// [`Manifest::skill_dirs`]).
+    pub fn skill_dirs(&self) -> Vec<PathBuf> {
+        self.manifest.skill_dirs(&self.directory)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -542,6 +564,15 @@ pub enum DiscoveryError {
         /// does not pin the dependency within the requirement, so
         /// `celesta plugin update <id>` would lock one.
         update: bool,
+    },
+    /// A skill folder the plugin's manifest lists that cannot be used: the
+    /// plugin is kept, and its other skills with it.
+    #[error("plugin {id}: skill {path} {reason}")]
+    BadSkill {
+        id: String,
+        /// The path as the manifest lists it.
+        path: String,
+        reason: String,
     },
 }
 
@@ -781,13 +812,44 @@ fn unsafe_plugin(directory: &Path, source: PluginSource) -> Option<String> {
     None
 }
 
+/// The skills `manifest` lists that cannot be used from `directory`: a path
+/// that leaves the folder, by its text or through a link, or one that is not
+/// a folder. They never keep the plugin from being found.
+fn skill_problems(manifest: &Manifest, directory: &Path) -> Vec<DiscoveryError> {
+    let root = std::fs::canonicalize(directory).ok();
+    manifest
+        .skills
+        .iter()
+        .filter_map(|path| {
+            let folder = manifest_path(directory, path);
+            let leaves = !is_contained_path(path)
+                || root.as_ref().is_some_and(|root| {
+                    std::fs::canonicalize(&folder).is_ok_and(|found| !found.starts_with(root))
+                });
+            let reason = if leaves {
+                "leaves the plugin folder"
+            } else if !folder.is_dir() {
+                "is not a folder"
+            } else {
+                return None;
+            };
+            Some(DiscoveryError::BadSkill {
+                id: manifest.id.clone(),
+                path: path.clone(),
+                reason: reason.into(),
+            })
+        })
+        .collect()
+}
+
 pub(crate) enum ManifestFilter {
     Any,
     NativeProgram,
 }
 
 /// The plugin in `directory`, if it has a matching manifest, with the components of
-/// it that were skipped ([`DiscoveryError::BadComponent`]).
+/// it that were skipped ([`DiscoveryError::BadComponent`]) and the skills it
+/// lists that cannot be used ([`DiscoveryError::BadSkill`]).
 #[expect(
     clippy::result_large_err,
     reason = "a discovery error is reported once and never moved in a hot path"
@@ -861,7 +923,7 @@ pub(crate) fn read_manifest(
             reason: "its folder's path contains the path-list separator or a quote".into(),
         });
     }
-    let skipped = media_problems(&text)
+    let mut skipped: Vec<DiscoveryError> = media_problems(&text)
         .into_iter()
         .map(|reason| DiscoveryError::BadComponent {
             path: path.clone(),
@@ -876,6 +938,7 @@ pub(crate) fn read_manifest(
                 }),
         )
         .collect();
+    skipped.extend(skill_problems(&manifest, directory));
     Ok(Some((
         PluginEntry {
             manifest,
@@ -1208,7 +1271,9 @@ impl RuntimePlugins {
 fn report(errors: Vec<DiscoveryError>) {
     for error in errors {
         match error {
-            DiscoveryError::UnknownAllowance { .. } => eprintln!("celesta: {error}"),
+            DiscoveryError::UnknownAllowance { .. } | DiscoveryError::BadSkill { .. } => {
+                eprintln!("celesta: {error}");
+            }
             _ => eprintln!("celesta: skipped a plugin: {error}"),
         }
     }
@@ -1620,6 +1685,7 @@ pub(crate) mod tests {
                 components: Vec::new(),
                 roles: content_roles(),
                 media: None,
+                skills: Vec::new(),
             },
             directory: PathBuf::from("plugin"),
             source: PluginSource::Explicit,
@@ -1631,6 +1697,77 @@ pub(crate) mod tests {
         assert_eq!(both.executable(), Some(PathBuf::from("plugin/this")));
         let other = entry(&[(format!("{os}-not-{arch}"), "other")]);
         assert_eq!(other.executable(), None);
+    }
+
+    #[test]
+    fn manifest_reads_skills() {
+        let manifest: Manifest = serde_json::from_value(serde_json::json!({
+            "id": "p", "version": "1", "protocol": 1,
+            "skills": ["skills/a", "skills/b"],
+        }))
+        .unwrap();
+        assert_eq!(manifest.skills, ["skills/a", "skills/b"]);
+        let without: Manifest = serde_json::from_value(serde_json::json!({
+            "id": "p", "version": "1", "protocol": 1,
+        }))
+        .unwrap();
+        assert!(without.skills.is_empty());
+    }
+
+    #[test]
+    fn skill_dirs_keep_only_contained_paths() {
+        let manifest: Manifest = serde_json::from_value(serde_json::json!({
+            "id": "p", "version": "1", "protocol": 1,
+            "skills": ["skills/a", "../b", "/abs"],
+        }))
+        .unwrap();
+        let folder = PathBuf::from("plugin");
+        assert_eq!(
+            manifest.skill_dirs(&folder),
+            [manifest_path(&folder, "skills/a")]
+        );
+        let entry = PluginEntry {
+            manifest,
+            directory: folder.clone(),
+            source: PluginSource::Explicit,
+            replaces: None,
+        };
+        assert_eq!(entry.skill_dirs(), [folder.join("skills").join("a")]);
+    }
+
+    #[test]
+    fn discovery_reports_a_missing_skill_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let plugin = root.path().join("p");
+        write_plugin(&plugin, "p", "1.0.0");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(plugin.join(MANIFEST)).unwrap()).unwrap();
+        manifest["skills"] = serde_json::json!(["skills/gone", "../outside"]);
+        std::fs::write(plugin.join(MANIFEST), manifest.to_string()).unwrap();
+
+        let (found, errors) = discover(std::slice::from_ref(&plugin));
+        assert_eq!(found.len(), 1, "{errors:?}");
+        let problems: Vec<_> = errors
+            .iter()
+            .filter_map(|error| match error {
+                DiscoveryError::BadSkill { id, path, reason } => {
+                    Some((id.as_str(), path.as_str(), reason.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            problems,
+            [
+                ("p", "skills/gone", "is not a folder"),
+                ("p", "../outside", "leaves the plugin folder"),
+            ]
+        );
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(
+            errors[0].to_string(),
+            "plugin p: skill skills/gone is not a folder"
+        );
     }
 
     #[test]
@@ -2463,6 +2600,7 @@ pub(crate) mod tests {
             components: Vec::new(),
             roles: content_roles(),
             media: None,
+            skills: Vec::new(),
         };
         let suggested = celesta_range_for(&celesta_version());
         assert!(manifest(Some(&suggested)).works_with(&celesta_version()));
@@ -2485,6 +2623,7 @@ pub(crate) mod tests {
                 components: Vec::new(),
                 roles: content_roles(),
                 media: None,
+                skills: Vec::new(),
             }
             .works_with(&semver::Version::parse(version).unwrap())
         };

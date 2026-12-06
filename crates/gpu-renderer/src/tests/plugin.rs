@@ -702,6 +702,7 @@ fn a_plugin_that_cannot_open_is_not_started_for_every_frame() {
                 components: Vec::new(),
                 roles: vec![PluginRole::Content],
                 media: None,
+                skills: Vec::new(),
             },
             directory: dir.path().to_owned(),
             source: PluginSource::Explicit,
