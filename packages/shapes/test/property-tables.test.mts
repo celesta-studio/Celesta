@@ -14,6 +14,29 @@ test('importing the package registers every shape', () => {
   }
 });
 
+test('Line and Arrow expose local endpoints, stroke, and arrowhead controls', () => {
+  const tables = listPrimitiveProperties();
+  const endpoint = (key: string) => ({ key, field: { type: 'number', unit: 'px', required: true } });
+  for (const name of ['Line', 'Arrow']) {
+    const table = tables[name];
+    assert.ok(table);
+    assert.equal(table.size, undefined);
+    assert.deepEqual(table.groups.map(({ name }) => name),
+      name === 'Line' ? ['Transform', 'Geometry', 'Appearance'] : ['Transform', 'Geometry', 'Arrowhead', 'Appearance']);
+    assert.deepEqual(table.groups[0].fields.map(({ key }) => key), ['x', 'y', 'rotation', 'scale']);
+    assert.deepEqual(table.groups[1].fields, ['x1', 'y1', 'x2', 'y2'].map(endpoint));
+    assert.deepEqual(table.groups[table.groups.length - 1].fields, [
+      { key: 'stroke', field: { type: 'color', defaultValue: '#FFFFFF' } },
+      { key: 'strokeWidth', field: { type: 'number', defaultValue: 2, min: 0.1, unit: 'px' } },
+    ]);
+  }
+  assert.deepEqual(tables.Arrow?.groups[2].fields, [
+    { key: 'headLength', field: { type: 'number', min: 0.1, unit: 'px' } },
+    { key: 'headWidth', field: { type: 'number', min: 0.1, unit: 'px' } },
+    { key: 'heads', field: { type: 'select', options: ['end', 'start', 'both'], defaultValue: 'end' } },
+  ]);
+});
+
 test('shape tables name their box and keep their order', () => {
   const tables = listPrimitiveProperties();
   assert.deepEqual(tables.Circle?.size, { radius: 'radius' });

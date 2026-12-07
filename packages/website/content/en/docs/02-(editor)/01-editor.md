@@ -181,7 +181,9 @@ Under **Advanced Transform**, **Origin X/Y** move the pivot relative to the anch
 
 For an animated GIF, APNG, or WebP in an `<Image>`, **Start from** sets the offset in seconds, **Playback rate** sets the speed (1 is normal), and **Loop** is on by default. Turn **Loop** off to hold the last frame. These rows do not affect still images or images inside `<Static>`.
 
-Other elements, such as `<Path>`, `<Line>`, `<Arrow>`, and `<Mask>`, show only X, Y, Rotation, and Scale (or Scale X and Scale Y) under **Transform**.
+For `<Line>` and `<Arrow>`, **Transform** has X, Y, Rotation, and Scale (or Scale X and Scale Y). **Geometry** edits the two endpoints (X1/Y1 and X2/Y2) in pixels relative to the shape's own origin. **Appearance** edits the stroke color and width. An `<Arrow>` also has **Arrowhead** controls for head length, width, and placement (start, end, or both). The default head length and width are four times the stroke width. Dash patterns are still set in source.
+
+Other elements, such as `<Path>` and `<Mask>`, show only X, Y, Rotation, and Scale (or Scale X and Scale Y) under **Transform**.
 
 Click a section's header to collapse it, and again to expand it; with the header focused (Tab), Space or Enter does the same. Sections collapse the same way in the **Inspector** and **React Preview** tabs. A collapsed section stays collapsed while you select other layers, until you quit Celesta.
 

@@ -23,7 +23,7 @@ const cli = fileURLToPath(new URL('../bin/celesta-react-render.js', import.meta.
 
 const time = { value: 0, timescale: 30 };
 
-function run(requests: Request[], flags = ['--source-locations']) {
+function run(requests: Request[], flags = ['--source-locations'], shapes = '') {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'celesta-layer-source-')));
   const entry = join(dir, 'entry.tsx');
   const title = join(dir, 'title.tsx');
@@ -38,11 +38,13 @@ function run(requests: Request[], flags = ['--source-locations']) {
   writeFileSync(entry, `
     import { Composition, Rect, Static, Text } from '@celesta.studio/react';
     import { Title } from './title';
+    ${shapes ? "import { Arrow, Line } from '@celesta.studio/shapes';" : ''}
     export default function Film() {
       return <Composition width={64} height={64} fps={30} durationInFrames={3}>
         <Title />
         <Static><Rect id="static-rect" width={4} height={4} fill="#00ff00" /></Static>
         <Text id="label">hello</Text>
+        ${shapes}
       </Composition>;
     }
   `);
@@ -70,6 +72,31 @@ test('finds the JSX of a layer in another file', () => {
   const outer = chain.find((entryItem) => entryItem.name === 'Title');
   assert.ok(outer, JSON.stringify(chain));
   assert.equal(outer.file, entry);
+});
+
+test('Line and Arrow path layers report their authored shapes and props', () => {
+  const shapes = [
+    '<Line id="line" x1={-4} y1={2} x2={18} y2={5} strokeWidth={2} />',
+    '<Arrow id="arrow" x1={1} y1={5} x2={60} y2={20} headLength={9} heads="both" dash={[3, 2]} />',
+  ].join('\n        ');
+  const { responses, entry, result } = run([
+    { time, preview: true },
+    { layerSource: 'line', time, preview: true },
+    { layerSource: 'arrow', time, preview: true },
+  ], undefined, shapes);
+  assert.equal(result.status, 0, result.stderr);
+  const [frame, { layerSource: line }, { layerSource: arrow }] = responses as [FrameMessage, LayerSourceMessage, LayerSourceMessage];
+  for (const [id, name, report, props] of [
+    ['line', 'Line', line, { id: 'line', x1: -4, y1: 2, x2: 18, y2: 5, strokeWidth: 2 }],
+    ['arrow', 'Arrow', arrow, { id: 'arrow', x1: 1, y1: 5, x2: 60, y2: 20, headLength: 9, heads: 'both' }],
+  ] as const) {
+    assert.equal(frame.scene.layers.find((layer) => layer.id === id)?.content.type, 'path');
+    assert.ok(report.chain, JSON.stringify(report));
+    const [source] = report.chain;
+    assert.deepEqual({ name: source.name, file: source.file, kind: source.kind, layerId: source.layerId },
+      { name, file: entry, kind: 'primitive', layerId: id });
+    assert.deepEqual((report as LayerSourceReport).props, props);
+  }
 });
 
 test('finds layers inside <Static>', () => {

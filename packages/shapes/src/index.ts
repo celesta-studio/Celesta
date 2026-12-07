@@ -10,6 +10,7 @@ import {
   propertyTable,
   registerPrimitiveProperties,
   required,
+  select,
   themedShapePaint,
 } from '@celesta.studio/react/internal';
 import type { CommonProps, LineCap, LineJoin, Paint, PathCommand } from '@celesta.studio/react';
@@ -1192,6 +1193,30 @@ for (const shape of [Path, Line, Polyline, Ellipse, Circle, Arrow, Triangle, Pol
 const size = (defaultValue?: number) => num(defaultValue, { min: 0, unit: 'px' });
 const count = () => num(undefined, { min: 3, integer: true });
 const strokeWidth = () => num(2, { min: 0.1, unit: 'px' });
+const pathTransform = {
+  x: num(0, { unit: 'px' }), y: num(0, { unit: 'px' }), rotation: num(0, { unit: '°' }), scale: num(1, { step: 0.01 }),
+};
+const endpoints = {
+  x1: required(num(undefined, { unit: 'px' })), y1: required(num(undefined, { unit: 'px' })),
+  x2: required(num(undefined, { unit: 'px' })), y2: required(num(undefined, { unit: 'px' })),
+};
+const lineAppearance = { stroke: color('#FFFFFF'), strokeWidth: strokeWidth() };
+
+registerPrimitiveProperties('Line', propertyTable<LineProps>({
+  groups: { Transform: pathTransform, Geometry: endpoints, Appearance: lineAppearance },
+}));
+registerPrimitiveProperties('Arrow', propertyTable<ArrowProps>({
+  groups: {
+    Transform: pathTransform,
+    Geometry: endpoints,
+    Arrowhead: {
+      headLength: num(undefined, { min: 0.1, unit: 'px' }),
+      headWidth: num(undefined, { min: 0.1, unit: 'px' }),
+      heads: select(['end', 'start', 'both'], 'end'),
+    },
+    Appearance: lineAppearance,
+  },
+}));
 registerPrimitiveProperties('Ellipse', propertyTable<EllipseProps>({
   size: { width: 'width', height: 'height' },
   groups: {
