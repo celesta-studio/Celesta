@@ -25,13 +25,17 @@ import { Vrm } from '@celesta-plugin/vrm';
 
 - **`expressions`**: `Record<string, number>` (`0`–`1` weights for VRM 1.0 presets like `happy`, `angry`, `sad`, `relaxed`, `surprised`, `blink`, `aa`, or custom blendshapes). Overrides automatic `blink` and `mouth`/`lipSync` on matching keys.
 - **`mouth` / `lipSync`**: `mouth` accepts `'a' | 'i' | 'u' | 'e' | 'o' | 'closed'` or `Partial<Record<'aa' | 'ih' | 'ou' | 'ee' | 'oh', number>>`. When `mouth` is omitted, `lipSync` (`LipSyncTrack`) drives all five vowels smoothed over `mouthSmoothing` frames (default `2`; `0` snaps). Setting either overrides any vowel weights inside `.vrma` motions.
-- **`blink`**: `BlinkTiming` (`{ interval?, duration?, seed? }`, default `{}`) or `false` to disable blinking.
+- **`blink`**: `BlinkTiming` (`{ interval?, duration?, seed? }`, default `{}`). Set `false` to disable automatic blinks without overriding a clip's blinks.
 - **`lookAt`**: `'camera'`, `[x, y, z]` target in avatar meters, or `{ yaw, pitch }` in degrees (`yaw > 0` turns toward avatar's right, `pitch > 0` looks up).
 - **`lights`**: `{ directional?: [{ direction: [x, y, z], color?: '#ffffff', intensity?: 1 }], ambient?: '#000000' }` (at most 4 directional lights; values must fit finite `f32`).
 
 ## VRMA motions and procedural humanoid bone tracks
 
-Keep `motions` and `tracks` arrays/objects **constant across frames** (spring-bone simulation caches state per static motion/track definition; computing them per frame forces re-simulation from `t = 0` on every frame!).
+Keep `motion`, `motions`, and `tracks` **constant across frames** (spring-bone simulation caches state per static motion/track definition; computing them per frame forces re-simulation from `t = 0` on every frame!).
+
+```tsx
+<Vrm src="./avatar.vrm" motion="./wave.vrma" />
+```
 
 ```tsx
 <Vrm
@@ -53,6 +57,7 @@ Keep `motions` and `tracks` arrays/objects **constant across frames** (spring-bo
 />
 ```
 
+- **`motion`:** One `.vrma` asset. Plays once from local frame 0 and holds the last pose. Equivalent to `motions={[{ src: './wave.vrma' }]}`; providing both props throws.
 - **`motions` (`VrmMotion[]`):** `{ src: './clip.vrma', from?: 0, loop?: false, fadeIn?: 0 }` (`VRMC_vrm_animation` 1.0, `from` and `fadeIn` in sequence frames). Retargets bone rotations and scales hip translation by avatar hip height.
 - **`tracks` (`Partial<Record<VrmHumanBone, VrmTrack>>`):** Additive keyframed bone rotations (`pitch`, `yaw`, `roll` in degrees) and `hips`-only translations (`x`, `y`, `z` in meters). Valid `VrmHumanBone` names: `hips`, `spine`, `chest`, `upperChest`, `neck`, `head`, `leftEye`, `rightEye`, `jaw`, `{left,right}{Shoulder,UpperArm,LowerArm,Hand,UpperLeg,LowerLeg,Foot,Toes}`, and finger bones `{left,right}{ThumbMetacarpal,ThumbProximal,ThumbDistal,{Index,Middle,Ring,Little}{Proximal,Intermediate,Distal}}` (note: `leftEye`/`rightEye` tracks throw if the avatar uses bone-driven `lookAt`).
 
