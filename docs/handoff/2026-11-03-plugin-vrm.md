@@ -95,7 +95,10 @@ Files ported from UniVRM carry its MIT notice and name their source.
 - Model space is the default scene's root (`scene`, else scene 0). Nodes
   outside it stay in the tree but are not drawn. A node's `matrix` is
   decomposed into translation, rotation, and scale. Two parents, a cycle,
-  or a transform past `f32` refuse the model.
+  a transform past `f32`, or a rotation whose squared length overflows
+  `f32` (components past about 1.8e19, which would normalize to
+  `(0, 0, 0, 0)` and draw the node and its children as a point) refuse
+  the model.
 - `VRMC_node_constraint` and `VRMC_springBone` are read as
   `2026-11-03-plugin-vrm-motion.md` says.
 

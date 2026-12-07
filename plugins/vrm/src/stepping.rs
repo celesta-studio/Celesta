@@ -50,7 +50,7 @@
 use crate::model::{FrameError, VrmModel};
 use crate::provider::PerformanceData;
 use crate::springs::SpringState;
-use crate::tracks::{TrackData, check_tracks};
+use crate::tracks::{TrackCursors, TrackData, check_tracks};
 use celesta_plugin::{Notice, NoticeLevel};
 use glam::Vec3;
 use sha2::{Digest, Sha256};
@@ -100,10 +100,14 @@ const MOTION_CHANNEL_COST: u64 = 16;
 /// 32 units covers within 2×.
 const TRACK_AXIS_COST: u64 = 32;
 
-/// How many track keyframes a step pays one unit for. Measured as above:
-/// a thousand keyframes added under half a µs a step, which a unit per 8
-/// keyframes covers within 2×, since reading a track walks its keyframes.
-const KEYFRAMES_PER_UNIT: u64 = 8;
+/// How many track keyframes a step pays one unit for. A request's steps
+/// read a track through a cursor (see `tracks`), so its keyframes are
+/// walked once over the request, not once a step. Measured as above on
+/// the synthetic avatar with a 2-joint spring, a cold frame at 599 s:
+/// 18,000 `head.yaw` keyframes added 3.6 µs a step before the cursor and
+/// about 55 ns after (28 ns more than one keyframe), which a unit per 1,024
+/// keyframes (18 units) covers within 2×.
+const KEYFRAMES_PER_UNIT: u64 = 1024;
 
 /// The most bytes of spring states the plugin's process keeps, over every
 /// model and performance. A ceiling against hostile files, not a size for
@@ -403,12 +407,14 @@ impl Stepper {
         // Checked once here, so the steps only read them.
         check_tracks(&data.tracks, model.look_at())?;
         let motions = model.motions(data)?;
+        // The steps' times rise, so the tracks are read through cursors.
+        let mut tracks = TrackCursors::new(&data.tracks);
         let id = (self.model, performance_key(data)?);
         let springs = model.springs();
         let tree = model.tree();
-        let pose_at = |step: u64| {
+        let mut pose_at = |step: u64| {
             model
-                .step_pose(step as f64 / SPRING_HZ, data, &motions)
+                .step_pose(step as f64 / SPRING_HZ, data, &motions, &mut tracks)
                 .map_err(|error| FrameError(format!("spring bones' step {step}: {}", error.0)))
         };
 
@@ -1129,7 +1135,7 @@ mod tests {
         assert_eq!(model.step_cost(), 300 + 25 + 2);
         assert!(reach_warnings(&model).is_empty());
         // 16 units for each of the clip's channels and the motion; B's
-        // one-keyframe axis 32 and a unit for up to 8 keyframes.
+        // one-keyframe axis 32 and a unit for up to 1,024 keyframes.
         let cost_a = model.step_cost() + data_cost(&model, &a());
         assert_eq!(
             cost_a,
@@ -1147,8 +1153,8 @@ mod tests {
                 ] } },
             } }))
         };
-        assert_eq!(data_cost(&model, &keyframes(8)), 2 * 32 + 1 + 1);
-        assert_eq!(data_cost(&model, &keyframes(9)), 2 * 32 + 2 + 1);
+        assert_eq!(data_cost(&model, &keyframes(1024)), 2 * 32 + 1 + 1);
+        assert_eq!(data_cost(&model, &keyframes(1025)), 2 * 32 + 2 + 1);
 
         // A frame may take steps 0..=120 of A.
         let limit = 121 * cost_a;

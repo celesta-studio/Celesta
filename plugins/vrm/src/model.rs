@@ -91,7 +91,7 @@ use crate::pbr::Pbr;
 use crate::provider::{LookAtData, LookAtKeyword, PerformanceData};
 use crate::springs::{SPRING_BONE_LIMIT, Springs};
 use crate::stepping::{self, SharedSpringCache, Stepper};
-use crate::tracks::{TrackData, apply_checked_tracks, apply_tracks};
+use crate::tracks::{TrackCursors, TrackData, apply_tracks};
 use crate::vrma::{Clip, ClipPose, Retarget};
 use celesta_plugin::{
     AlphaMode, Camera, DrawInfo, DrawState, Geometry, Material, MaterialKind, MaterialOverrides,
@@ -746,7 +746,10 @@ impl VrmModel {
             return Ok((pose, BTreeMap::new()));
         }
         let rest = self.retarget.hips_rest();
-        let (mut clip, source) = motion.unwrap_or_else(|| (ClipPose::default(), rest));
+        let (mut clip, source) = match motion {
+            Some((clip, source)) => (clip, Some(source)),
+            None => (ClipPose::default(), None),
+        };
         // The hips in the avatar's space (at rest when no motion moves
         // them), so the tracks move them in its metres.
         clip.hips = Some(
@@ -760,7 +763,7 @@ impl VrmModel {
                 "the hips' position (the motions' with the hips tracks) is not finite: {hips}"
             )));
         }
-        self.retarget.apply(&clip, rest, &mut pose);
+        self.retarget.apply(&clip, None, &mut pose);
         Ok((pose, clip.expressions))
     }
 
@@ -776,17 +779,20 @@ impl VrmModel {
 
     /// The pose a spring step at `time` sees: the base pose with its
     /// constraints, without the frame's own lookAt and expressions (see
-    /// `stepping`), its clips' expressions not even read. `data`'s tracks
-    /// are checked (`tracks::check_tracks`), and `motions` are its own
-    /// ([`Self::motions`]).
+    /// `stepping`), its clips' expressions not even read. `motions` are
+    /// `data`'s ([`Self::motions`]), and `tracks` its tracks, checked
+    /// (`tracks::check_tracks`) and last read no later than `time`.
     pub(crate) fn step_pose(
         &self,
         time: f64,
         data: &PerformanceData,
         motions: &Motions,
+        tracks: &mut TrackCursors,
     ) -> Result<Pose, FrameError> {
         let (mut pose, _) =
-            self.base_pose_with(time, data, motions, Sampling::Motion, apply_checked_tracks)?;
+            self.base_pose_with(time, data, motions, Sampling::Motion, |_, time, pose| {
+                tracks.apply(time, pose)
+            })?;
         self.apply_constraints(&mut pose);
         Ok(pose)
     }
