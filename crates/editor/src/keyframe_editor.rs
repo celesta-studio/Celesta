@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use celesta_react_bridge::TimingWindow;
 use celesta_source_edit::{
     EditTarget, EditValue, ElementRef, KEYFRAME_EASINGS, Keyframe, KeyframeChange, KeyframeTrack,
     LockReason, ResolveContext, resolve,
@@ -33,6 +34,10 @@ struct TrackEdit {
     positive_size: bool,
     context: ResolveContext,
     track: KeyframeTrack,
+}
+
+fn keyframe_jump_clock(playhead: Option<f64>, windows: &[TimingWindow]) -> Option<f64> {
+    playhead.filter(|_| !windows.iter().any(|window| window.remapped))
 }
 
 impl TrackEdit {
@@ -206,6 +211,9 @@ impl EditorView {
         if let Some(message) = add_blocked {
             header = header.sub_line(note(message));
         }
+        let jump_clock = current
+            .then(|| keyframe_jump_clock(track.playhead, &resolved.report.windows))
+            .flatten();
         let mut previous = None;
         let rows = track
             .keys()
@@ -213,9 +221,7 @@ impl EditorView {
             .map(|(index, frame)| {
                 let cut = usize::from(previous.replace(frame.frame) == Some(frame.frame));
                 let key_id = format!("{id}-{}-{cut}", frame.frame);
-                let timeline = track
-                    .playhead
-                    .filter(|_| current)
+                let timeline = jump_clock
                     .map(|at| keyframe_timeline_frame(frame.frame, resolved.timeline_frame, at));
                 let frame_text = format!("Frame {}", frame.frame);
                 let edit = Button::new(format!("keyframe-edit-{key_id}"))
@@ -414,6 +420,27 @@ impl EditorView {
 mod tests {
     use super::*;
     use celesta_source_edit::element_at;
+
+    #[test]
+    fn keyframe_jumps_require_an_unremapped_clock() {
+        let window = TimingWindow {
+            kind: "Sequence".to_owned(),
+            from: 20.0,
+            to: 60.0,
+            source: None,
+            remapped: false,
+        };
+        assert_eq!(
+            keyframe_jump_clock(Some(8.0), std::slice::from_ref(&window)),
+            Some(8.0)
+        );
+        let freeze = TimingWindow {
+            kind: "FreezeFrame".to_owned(),
+            remapped: true,
+            ..window
+        };
+        assert_eq!(keyframe_jump_clock(Some(8.0), &[freeze]), None);
+    }
 
     #[test]
     fn an_inspector_keyframe_edit_writes_only_to_the_current_track() {
