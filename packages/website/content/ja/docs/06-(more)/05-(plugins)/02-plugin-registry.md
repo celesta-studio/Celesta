@@ -202,3 +202,36 @@ removed 2 unfinished downloads
 ```
 
 覚えているプロジェクトのロックを読めないとき、`gc` は何も削除せず、そのロックを示します。そのロックを直すか削除するか、エラーに示される一覧（ダウンロード用のフォルダの `.projects.json`）からそのプロジェクトを外してください。
+
+# エージェントスキル
+
+プラグインは [Agent Skills](https://agentskills.io) を同梱できます。`SKILL.md` を置いたフォルダで、Claude Code や Codex などのコーディングエージェントに、そのプラグインの使い方を教えます。Celesta は、プロジェクトの `celesta.lock` にあるプラグインのスキルをプロジェクトのエージェント用フォルダにコピーするので、エージェントはプロジェクトのそばでスキルを見つけられます。たとえば `@celesta-plugin/voicevox` には `celesta-voicevox` スキルが付いています。ほかのプラグインが必要とするためにロックに入ったプラグイン（[ほかのプラグインを必要とするプラグイン](/ja/docs/plugin-dependencies/)）のスキルも、同じようにコピーします。
+
+```sh
+celesta skills sync          # ロックしたプラグインのスキルをプロジェクトにコピーする
+celesta skills sync --dry-run
+celesta skills list
+```
+
+コピー先は、`celesta.config.json` があるフォルダの `.claude/skills/<name>/` と `.agents/skills/<name>/` です。`celesta plugin add`、`remove`、`install`（`--global` を除く）、`update` は、成功したあとに自動で同期します。プラグインタブの **Add to this project**、**Download**、**Update to**、**Update Plugins**、**Remove from this project** も同じです。ただし書き込むのは、プロジェクトにすでにあるフォルダだけです。`.claude/` も `.agents/` もないプロジェクトには何も書きません。`celesta skills sync` は、どちらもなければ `.claude/skills/` を作ります。プロジェクトで自動同期をやめるには、`celesta.config.json` に `"agentSkills": false` を書きます。`celesta skills sync` は、実行を頼んだときには動きます。
+
+```text
+added celesta-voicevox (voicevox 0.11.0) to .claude/skills
+updated celesta-voicevox (voicevox 0.12.0) in .claude/skills
+removed celesta-voicevox from .claude/skills
+```
+
+コピーしたフォルダには `.celesta-skill.json` が入り、プラグイン、バージョン、コピーしたファイルのハッシュ、スキルの名前を記録します。このファイルがあるフォルダが Celesta のものとして扱われるので、スキルと一緒にコミットしてください。同期のルールは次のとおりです。
+
+- スキルと同じ名前で、マーカーのないフォルダは Celesta のものではありません。警告を出してスキップするので、自分のスキルや、`npx skills add` で入れた `celesta` スキルはそのまま残ります。
+- マーカーが別のスキルの名前を記録しているフォルダも Celesta のものではありません。自分用に `.claude/skills/celesta-voicevox` を `.claude/skills/my-voice` にコピーしても、同期は `--force` を付けても `my-voice` に触れません。
+- 書き換えたコピー（ハッシュが合わなくなったもの）は、プラグインの新しいバージョンが出ても、プラグインを外しても、警告を出してスキップします。`celesta skills sync --force` で置き換えるか削除します。
+- 書き換えていないコピーは、プラグインのバージョンやファイルが変わると置き換え、プラグインがロックから外れると削除します。
+- `~/.claude` へのシンボリックリンクになっている `.claude` のように、プロジェクトの外を指すエージェントフォルダは、警告（`.claude/skills leads outside the project; skipped`）を出してスキップします。同期はそこに書き込むことも、そこから削除することもなく、`celesta skills list` にも表示しません。
+- 2 つのプラグインが同じ名前のスキルを持つときは、レジストリのプラグインがプロジェクト自身のプラグイン（`plugins.paths` のもの）より優先され、同じ種類どうしでは ID の並びで先のものが使われます。もう一方は警告を出してスキップします。
+- このコンピューターにダウンロードされていないプラグイン、セキュリティアドバイザリで止められたプラグイン、フォルダが見つからないプラグイン、フォルダに別の ID のプラグインが入っているプラグインは、プロジェクトにあるコピーをそのまま残し、同期がそのことを知らせます。プラグインタブでプラグインをオフにしても、スキルは削除されません。
+- ロックを読めないと `celesta skills sync` は失敗します。プラグインのコマンドのあとでは、失敗はすべて `could not sync agent skills: …` という警告になり、コマンドの終了ステータスは変わりません。アプリでは、警告を Problems タブの「Agent skills」に表示します。
+
+`celesta skills list` は、ロックしたプラグインの各スキルについて、フォルダごとの状態（`current`、`outdated`、`modified`、`not synced`、`skipped`）を表示します。`.claude/` も `.agents/` もないプロジェクトでは、`celesta skills sync` のコピー先になる `.claude/skills` について、各スキルを `not synced` と表示します。メディアプラグインのように全プロジェクト向けにインストールしたプラグインはプロジェクトに属さないので、スキルを持ちません。
+
+MCP サーバの `read_docs` ツールも、これらのスキルを返します。`project` にプロジェクトのフォルダかその中のファイルを渡すと（省略するとサーバの作業ディレクトリ）、Celesta に付属のトピックのあとに、プロジェクトがロックしたプラグインのスキルごとのトピックが並びます。トピック名はスキルの名前（`celesta-voicevox`）で、スキルのほかの Markdown ファイルは `celesta-voicevox/references/lip-sync.md` のように指定します。Celesta に付属のトピックと同じ名前のスキルは `plugin:<name>` と表示されます。内容はプロジェクトのコピーではなくプラグイン自身のフォルダから読むので、`.claude/` も `.agents/` もないプロジェクトのエージェントでも読めます。

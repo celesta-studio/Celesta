@@ -805,6 +805,7 @@ mod tests {
                 components: Vec::new(),
                 roles: vec![PluginRole::Media],
                 media: None,
+                skills: Vec::new(),
             },
             directory: PathBuf::from("Bundled").join(id),
             source: PluginSource::Bundled,

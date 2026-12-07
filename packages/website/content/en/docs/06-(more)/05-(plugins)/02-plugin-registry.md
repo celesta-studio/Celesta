@@ -202,3 +202,36 @@ removed 2 unfinished downloads
 ```
 
 When a remembered project's lock cannot be read, `gc` removes nothing and names it. Fix or delete that lock, or remove the project from the list the error names (`.projects.json` in the download folder).
+
+# Agent skills
+
+A plugin can ship [Agent Skills](https://agentskills.io): folders with a `SKILL.md` that teach a coding agent such as Claude Code or Codex how to use the plugin. Celesta copies the skills of the plugins in a project's `celesta.lock` into the project's agent folders, so the agent finds them next to the project. `@celesta-plugin/voicevox`, for example, comes with the `celesta-voicevox` skill. A plugin the lock holds because another plugin needs it (see [Plugins that need other plugins](/en/docs/plugin-dependencies/)) brings its skills too.
+
+```sh
+celesta skills sync          # copy the skills of the locked plugins into the project
+celesta skills sync --dry-run
+celesta skills list
+```
+
+The copies go to `.claude/skills/<name>/` and `.agents/skills/<name>/`, under the folder that holds `celesta.config.json`. `celesta plugin add`, `remove`, `install` (not `--global`), and `update` sync on their own after they succeed, and so do **Add to this project**, **Download**, **Update to**, **Update Plugins**, and **Remove from this project** in the Plugins tab, but only into a folder the project already has: a project with neither `.claude/` nor `.agents/` is left alone. `celesta skills sync` creates `.claude/skills/` when neither exists. To turn the automatic sync off for a project, set `"agentSkills": false` in `celesta.config.json`; `celesta skills sync` still runs when you ask for it.
+
+```text
+added celesta-voicevox (voicevox 0.11.0) to .claude/skills
+updated celesta-voicevox (voicevox 0.12.0) in .claude/skills
+removed celesta-voicevox from .claude/skills
+```
+
+Each copy holds a `.celesta-skill.json` that records the plugin, its version, a hash of the copied files, and the skill's name. That file is what marks a folder as Celesta's, so commit it with the skill. Sync follows these rules:
+
+- A folder with the skill's name and no marker is not Celesta's. It is skipped with a warning, so your own skills, and the `celesta` skill from `npx skills add`, stay as they are.
+- A folder whose marker names another skill is not Celesta's either. If you copy `.claude/skills/celesta-voicevox` to `.claude/skills/my-voice` to make your own version, sync leaves `my-voice` alone, even with `--force`.
+- A copy you edited, which no longer matches its hash, is skipped with a warning, whether the plugin has a newer version or was removed. `celesta skills sync --force` replaces or removes it.
+- A copy of an unmodified skill is replaced when the plugin's version or files change, and deleted when the plugin leaves the lock.
+- An agent folder that leads outside the project, such as a `.claude` that is a symbolic link to your own `~/.claude`, is skipped with a warning (`.claude/skills leads outside the project; skipped`). Sync never writes into it or deletes from it, and `celesta skills list` leaves it out.
+- Two plugins that bring a skill of the same name: plugins from the registry come before the project's own plugins (those in `plugins.paths`), and within each group the plugin whose id sorts first wins. The other is skipped with a warning.
+- A plugin that is not downloaded on this computer, one a security advisory stops, one in a folder that is missing, or one whose folder now holds a plugin with another id keeps the copies the project has, and sync says so. Turning a plugin off in the Plugins tab does not remove its skills.
+- A lock that cannot be read fails `celesta skills sync`. After a plugin command, any failure is a warning, `could not sync agent skills: …`, and the command keeps its exit status. The app lists the warnings in the Problems tab under "Agent skills".
+
+`celesta skills list` shows each skill of each locked plugin and its state in each folder: `current`, `outdated`, `modified`, `not synced`, or `skipped`. In a project with neither `.claude/` nor `.agents/`, it lists each skill as `not synced` in `.claude/skills`, where `celesta skills sync` would copy it. Plugins you installed for every project, such as the media plugins, have no project and bring no skills.
+
+The MCP server's `read_docs` tool also serves these skills. Give it `project`, a project folder or a file in it (the server's working directory when left out), and it lists a topic for each skill of the project's locked plugins after the topics that come with Celesta. A topic is the skill's name, `celesta-voicevox`; the other Markdown files of the skill are `celesta-voicevox/references/lip-sync.md` and so on. A skill whose name is also a topic that comes with Celesta is listed as `plugin:<name>`. The text comes from the plugin's own folder, not from the copy in the project, so an agent that has no `.claude/` or `.agents/` folder can still read it.

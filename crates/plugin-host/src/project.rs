@@ -18,9 +18,15 @@ pub const PROJECT_CONFIG: &str = "celesta.config.json";
 pub const RELEASE_TARGETS: [&str; 3] = ["macos-aarch64", "windows-x86_64", "linux-x86_64"];
 
 #[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ProjectConfig {
     #[serde(default)]
     plugins: ProjectPlugins,
+    /// Read as written: only a literal `false` turns off the automatic copy
+    /// of plugin skills, and a mistyped value must not make the file
+    /// unreadable for the settings that matter to other callers.
+    #[serde(default)]
+    agent_skills: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -163,6 +169,19 @@ fn read_config(path: &Path) -> Result<Option<ProjectConfig>, ProjectConfigError>
             path: path.to_path_buf(),
             source,
         })
+}
+
+/// Whether plugin skills are copied into the project automatically: false
+/// only when `celesta.config.json` has `"agentSkills": false`. A missing or
+/// unreadable file counts as true.
+pub fn agent_skills_enabled(root: &Path) -> bool {
+    !matches!(
+        read_config(&root.join(PROJECT_CONFIG)),
+        Ok(Some(ProjectConfig {
+            agent_skills: Some(serde_json::Value::Bool(false)),
+            ..
+        }))
+    )
 }
 
 /// The registry plugins `root`'s `celesta.config.json` depends on

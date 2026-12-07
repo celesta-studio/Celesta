@@ -15,7 +15,7 @@ use celesta_registry_client::{
 use semver::{Version, VersionReq};
 use serde_json::json;
 
-use super::{Failure, finish};
+use super::{Failure, finish, skills};
 use crate::args::parse_spec;
 use crate::json::{Error, Output, Scope};
 use crate::session::Session;
@@ -42,7 +42,18 @@ pub fn add(session: &Session, root: &Path, spec: &str, pin: bool) -> ExitCode {
     // As the user wrote it, which `parse_spec` accepted.
     let written = requirement.map(|_| &spec[id.len() + 1..]);
     advisories::refresh(session);
-    finish(add_dependency(session, root, &id, written, pin))
+    finish_and_sync(root, add_dependency(session, root, &id, written, pin))
+}
+
+/// [`finish`], then syncs the project's agent skills when `result` is a
+/// success.
+fn finish_and_sync(root: &Path, result: Result<(), Failure>) -> ExitCode {
+    let succeeded = result.is_ok();
+    let exit = finish(result);
+    if succeeded {
+        skills::sync_after_change(root);
+    }
+    exit
 }
 
 fn add_dependency(
@@ -103,7 +114,7 @@ fn edit_failure(error: EditError) -> Failure {
 /// Removes `id` from the project's dependencies and from `celesta.lock`,
 /// without the registry.
 pub fn remove(root: &Path, id: &str) -> ExitCode {
-    finish(remove_dependency(root, id))
+    finish_and_sync(root, remove_dependency(root, id))
 }
 
 fn remove_dependency(root: &Path, id: &str) -> Result<(), Failure> {
@@ -151,7 +162,12 @@ pub(crate) fn install(
         advisories::refresh(session);
     }
     match install_project(session, root, locked, offline, output) {
-        Ok(exit) => exit,
+        Ok(exit) => {
+            if exit == ExitCode::SUCCESS {
+                skills::sync_after_change_to(root, output.json);
+            }
+            exit
+        }
         Err(error) => output.fail(Error::project(error, Scope::Project)),
     }
 }
@@ -335,7 +351,7 @@ pub fn update(session: &Session, root: &Path, id: Option<&str>) -> ExitCode {
         },
     };
     advisories::refresh(session);
-    finish(update_project(session, root, &update))
+    finish_and_sync(root, update_project(session, root, &update))
 }
 
 /// Whether the project needs `id`: it lists it, or the lock reaches it

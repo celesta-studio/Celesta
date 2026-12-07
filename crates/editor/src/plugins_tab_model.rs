@@ -929,6 +929,7 @@ mod tests {
                 components: Vec::new(),
                 roles: vec![role],
                 media: None,
+                skills: Vec::new(),
             },
             directory: PathBuf::from(format!("{source:?}")).join(id),
             source,

@@ -21,6 +21,8 @@ export interface PluginSource {
   roles?: string[];
   /** Files, relative to the plugin's folder, copied by name into licenses/. */
   licenses?: string[];
+  /** Agent Skill folders, relative to the plugin's folder, each holding a SKILL.md; copied into skills/. */
+  skills?: string[];
   /**
    * The license the plugin is distributed under, as an SPDX license
    * expression such as `(MIT OR Apache-2.0) AND LGPL-2.1-or-later`. The
@@ -64,6 +66,8 @@ export interface Built {
   cargoVersion?: string;
   /** Each platform's process, as `<os>-<arch>` to a path. */
   executable?: Record<string, string>;
+  /** The names of the skills copied into skills/. */
+  skills?: string[];
 }
 
 /** celesta-plugin.json. */
@@ -78,6 +82,8 @@ export interface PluginManifest {
   roles?: string[];
   license?: string;
   licenseRefs?: Record<string, LicenseRef>;
+  /** The skill folders, `skills/<name>`, each holding a SKILL.md. */
+  skills?: string[];
   executable?: Record<string, string>;
   module?: 'js/index.js';
   types?: 'js/index.d.ts';
@@ -96,6 +102,7 @@ const PLUGIN_SOURCE_KEYS = [
   'module',
   'roles',
   'licenses',
+  'skills',
   'license',
   'licenseRefs',
   'components',
@@ -158,6 +165,10 @@ export function checkPluginSource(source: PluginSource, sourcePath: string): voi
     !(Array.isArray(components) && components.every((entry) => typeof entry === 'object' && entry !== null && !Array.isArray(entry)))
   ) {
     throw new Error(`${sourcePath}: components must be a list of objects`);
+  }
+  const skills: unknown = source.skills;
+  if (skills !== undefined && !(Array.isArray(skills) && skills.every((entry) => typeof entry === 'string' && entry !== ''))) {
+    throw new Error(`${sourcePath}: skills must be a list of folders`);
   }
   const os: unknown = source.os;
   if (os !== undefined && !(Array.isArray(os) && os.length > 0 && os.every((name) => typeof name === 'string' && name !== ''))) {
@@ -378,7 +389,7 @@ export function buildsOn(source: PluginSource, os: string): boolean {
  */
 export function pluginManifest(
   source: PluginSource,
-  { celestaVersion, cargoVersion, executable }: Built,
+  { celestaVersion, cargoVersion, executable, skills }: Built,
   sourcePath: string,
   followers: ReadonlySet<string> = new Set(),
 ): PluginManifest {
@@ -398,6 +409,7 @@ export function pluginManifest(
     ...(source.license !== undefined ? { license: source.license } : {}),
     ...(source.licenseRefs !== undefined && Object.keys(source.licenseRefs).length > 0 ? { licenseRefs: source.licenseRefs } : {}),
     ...(source.roles ? { roles: source.roles } : {}),
+    ...(skills !== undefined && skills.length > 0 ? { skills: skills.map((name) => `skills/${name}`) } : {}),
     ...(executable ? { executable } : {}),
     ...(source.module !== undefined ? { module: 'js/index.js', types: 'js/index.d.ts' } : {}),
     ...(source.components ? { components: source.components } : {}),

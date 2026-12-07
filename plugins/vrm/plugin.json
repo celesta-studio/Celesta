@@ -5,6 +5,7 @@
   "module": "js/src/index.ts",
   "cargoPackage": "celesta-plugin-vrm",
   "licenses": ["../../LICENSE-MIT", "../../LICENSE-APACHE"],
+  "skills": ["skills/celesta-vrm"],
   "components": [
     {
       "name": "Vrm",

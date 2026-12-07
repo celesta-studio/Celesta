@@ -252,9 +252,43 @@ impl TestRegistry {
     /// Publishes `version` of `id` with a build for each of `targets`, with
     /// `roles` as the plugin's kind.
     pub fn publish_with_roles(&self, id: &str, version: &str, targets: &[&str], roles: &[&str]) {
+        self.publish_built(id, version, targets, roles, &json!({}), &[]);
+    }
+
+    /// Publishes like [`publish`](Self::publish), with `manifest` merged
+    /// over the manifest of each build and `extra` added to its files.
+    pub fn publish_with_files(
+        &self,
+        id: &str,
+        version: &str,
+        targets: &[&str],
+        manifest: Value,
+        extra: &[(String, Vec<u8>)],
+    ) {
+        self.publish_built(id, version, targets, &["content"], &manifest, extra);
+    }
+
+    fn publish_built(
+        &self,
+        id: &str,
+        version: &str,
+        targets: &[&str],
+        roles: &[&str],
+        manifest: &Value,
+        extra: &[(String, Vec<u8>)],
+    ) {
         let mut builds = serde_json::Map::new();
         for target in targets {
-            let files = plugin_files(id, version, target);
+            let mut files = plugin_files(id, version, target);
+            if let Some(patch) = manifest.as_object().filter(|patch| !patch.is_empty()) {
+                let slot = &mut files[0].1;
+                let mut merged: Value = serde_json::from_slice(slot).unwrap();
+                for (key, value) in patch {
+                    merged[key] = value.clone();
+                }
+                *slot = serde_json::to_vec_pretty(&merged).unwrap();
+            }
+            files.extend(extra.iter().cloned());
             let bytes = archive(&files);
             let path = format!("/archives/{id}/{version}/{target}.zip");
             self.write(&path, &bytes);

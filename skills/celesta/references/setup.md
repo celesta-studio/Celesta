@@ -53,6 +53,7 @@ claude mcp add celesta -- /Applications/Celesta.app/Contents/MacOS/Celesta-mcp
 - Tool arguments use camelCase (`propsFile`, `debugGuides`, `start`/`end` for `--from`/`--to`). A `source` ending in `.json` is treated as a `.celesta.json` project; anything else is a React entry.
 - **MCP `inspect` limits:** Evaluates at most **1,000 frames** per call and times out after `timeout` seconds (default `180`, including `prepare()`). To inspect every frame of a video longer than 1,000 frames, run `node <skill>/scripts/inspect.mjs film.tsx --every 1 --timeout 600` in a shell.
 - `inspect.mjs --psd-layers <file.psd>` has no MCP equivalent; run it in a shell.
+- `read_docs` also takes `project` (a project folder or a file in it; the server's working directory by default) and then lists the Agent Skills of the project's locked plugins as topics. `npx skills add` installs only the core skill; `celesta skills sync` copies the plugins' skills into the project ([plugins.md](plugins.md#agent-skills-from-plugins)).
 
 ## Create a React project
 
