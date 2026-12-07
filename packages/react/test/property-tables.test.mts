@@ -22,7 +22,9 @@ test('every Celesta primitive registers a table', () => {
 
 test('tables keep their declared order', () => {
   const tables = listPrimitiveProperties();
-  assert.deepEqual(tables.Rect?.groups.map((group) => group.name), ['Transform', 'Size', 'Appearance']);
+  assert.deepEqual(tables.Rect?.groups.map((group) => group.name), [
+    'Transform', 'Size', 'Appearance', 'Effects', 'Advanced Transform',
+  ]);
   assert.deepEqual(keysOf('Rect', 'Size'), ['width', 'height', 'cornerRadius']);
   assert.deepEqual(keysOf('Text', 'Text'), ['children', 'fontFamily', 'fontSize', 'fontWeight', 'color']);
 });
@@ -37,7 +39,9 @@ test('size names the props that hold the box', () => {
 test('the Video table sizes by width and height', () => {
   const tables = listPrimitiveProperties();
   assert.deepEqual(tables.Video?.size, { width: 'width', height: 'height' });
-  assert.deepEqual(tables.Video?.groups.map((group) => group.name), ['Transform', 'Source', 'Size', 'Audio']);
+  assert.deepEqual(tables.Video?.groups.map((group) => group.name), [
+    'Transform', 'Source', 'Size', 'Audio', 'Effects', 'Advanced Transform',
+  ]);
   const field = (key: string) => tables.Video?.groups.find((entry) => entry.name === 'Size')?.fields
     .find((row) => row.key === key)?.field;
   // A size must be positive (`Video width must be finite and positive`); no `fit`.
@@ -53,6 +57,40 @@ test('fields carry their defaults and bounds', () => {
   assert.deepEqual(field('Rect', 'Transform', 'opacity'), { type: 'number', defaultValue: 1, min: 0, max: 1 });
   assert.deepEqual(field('Rect', 'Transform', 'x'), { type: 'number', defaultValue: 0, unit: 'px' });
   assert.deepEqual(field('Image', 'Size', 'fit'), { type: 'select', options: ['contain', 'cover'] });
+});
+
+test('visual primitives expose the effects and advanced transform controls', () => {
+  const tables = listPrimitiveProperties();
+  const length = { type: 'number', defaultValue: 0, unit: 'px' };
+  const angle = { type: 'number', defaultValue: 0, unit: '°' };
+  for (const name of ['Group', 'Image', 'Text', 'Rect', 'Video']) {
+    const fields = (group: string) => Object.fromEntries(
+      tables[name]?.groups.find((entry) => entry.name === group)?.fields
+        .map(({ key, field }) => [key, field]) ?? [],
+    );
+    assert.deepEqual(fields('Effects'), {
+      blur: { ...length, min: 0, max: 64 },
+      blendMode: {
+        type: 'select',
+        defaultValue: 'normal',
+        options: [
+          'normal', 'multiply', 'screen', 'overlay', 'add', 'difference',
+          'darken', 'lighten', 'colorDodge', 'colorBurn', 'hardLight', 'softLight', 'exclusion',
+          'hue', 'saturation', 'color', 'luminosity',
+        ],
+      },
+    }, name);
+    assert.deepEqual(fields('Advanced Transform'), {
+      originX: length,
+      originY: length,
+      skewX: angle,
+      skewY: angle,
+      rotationX: angle,
+      rotationY: angle,
+      perspective: { ...length, min: 0 },
+      backfaceVisibility: { type: 'select', options: ['visible', 'hidden'], defaultValue: 'visible' },
+    }, name);
+  }
 });
 
 test('num keeps a unit and omits it when unset', () => {

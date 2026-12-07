@@ -159,21 +159,25 @@ Celesta が値を書き込むのは、ファイルに直接書かれた要素、
 
 ## プロパティを編集する
 
-**Properties** タブのヘッダーの下には、選択した要素の prop がセクションに分かれて、要素が宣言している順に 1 行ずつ並びます。どの Celesta の要素も、最初のセクションは **Transform** です。X、Y、Rotation、Scale（ソースに `scaleX` か `scaleY` が書かれているときは、代わりに Scale X と Scale Y）、Anchor X、Anchor Y、Opacity が並びます。それより後のセクションは要素によって変わります。
+**Properties** タブのヘッダーの下には、選択した要素の prop がセクションに分かれて、要素が宣言している順に 1 行ずつ並びます。下の表にある要素では、最初の **Transform** セクションに X、Y、Rotation、Scale（ソースに `scaleX` か `scaleY` が書かれているときは、代わりに Scale X と Scale Y）、Anchor X、Anchor Y、Opacity が並びます。要素固有のセクションの後には、共通の **Effects** と **Advanced Transform** が続きます。
 
-| 要素 | Transform の後のセクション |
+| 要素 | 要素固有のセクション |
 | --- | --- |
 | `<Rect>` | **Size**（Width、Height、Corner radius）、**Appearance**（Fill、Stroke、Stroke width） |
 | `<Text>` | **Text**（Text、Font family、Font size、Font weight、Color）、**Layout**（Max width） |
 | `<Image>` | **Source**（Source）、**Size**（Width、Height、Fit） |
 | `<Video>` | **Source**（Source、Start from、Playback rate、Loop）、**Size**（Width、Height）、**Audio**（Volume、Muted） |
-| `<Group>` | なし（**Transform** だけ） |
+| `<Group>` | なし |
 | `<Ellipse>`、`<Heart>` | **Size**（Width、Height）、**Appearance**（Fill、Stroke、Stroke width） |
 | `<Circle>` | **Size**（Radius）、`<Ellipse>` と同じ **Appearance** |
 | `<Triangle>` | **Size**（Width、Height、Apex、Corner radius）、`<Ellipse>` と同じ **Appearance** |
 | `<Polygon>` | **Size**（Radius、Sides、Corner radius）、`<Ellipse>` と同じ **Appearance** |
 | `<Star>` | **Size**（Radius、Points、Inner ratio、Corner radius）、`<Ellipse>` と同じ **Appearance** |
 | `<Pie>` | **Size**（Radius、Start angle、End angle、Corner radius）、`<Ellipse>` と同じ **Appearance** |
+
+**Effects** では、**Blur** を 0～64 ピクセルの範囲で設定し、**Blend mode** を選べます。既定値の **normal** では、下にあるレイヤーの上に通常どおり描画します。グループで別のモードを選ぶと、子要素を先に合成し、その結果を背景とブレンドします。
+
+**Advanced Transform** では、**Origin X/Y** でアンカーから変形の中心までの位置をピクセル単位でずらせます。変形していないレイヤーの位置は変わりません。**Skew X/Y** はせん断、**Rotation X/Y** は 3D の傾きで、いずれも度単位です。**Perspective** は視点までの距離をピクセル単位で指定します（0 は遠近効果なし）。**Backface visibility** は、裏面が手前を向いたときにレイヤーを描画するかどうかを指定します。
 
 `<Path>`、`<Line>`、`<Arrow>`、`<Mask>` のようなそのほかの要素では、**Transform** に X、Y、Rotation、Scale（または Scale X と Scale Y）だけが並びます。
 

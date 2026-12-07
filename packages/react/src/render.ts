@@ -10,6 +10,7 @@ import * as React from 'react';
 import { isHexColor } from '@celesta.studio/math';
 
 import type { AudioDuck } from './components';
+import { BACKFACE_VISIBILITIES, BLEND_MODES, MAX_EFFECT_RADIUS } from './layer-properties';
 import { isRemoteUrl } from './entry-dir';
 import { CompositionRuntimeContext, CompositionSelectionContext, RerenderRequestContext, RootRuntimeContext, resolveFontFallback, resolveTextLanguage } from './hooks';
 import { type InheritedText, TextMetricsFontsContext, withInheritedText } from './text-measure';
@@ -995,8 +996,8 @@ function extractEffects(props: Record<string, unknown>, context: WalkContext): L
   // custom shaders, so there are no sources to list.
   if (props.rawEffects !== undefined) return props.rawEffects as Layer['effects'];
   const radius = (value: unknown, name: string): number => {
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 64) {
-      throw new Error(`${name} must be a finite number between 0 and 64`);
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > MAX_EFFECT_RADIUS) {
+      throw new Error(`${name} must be a finite number between 0 and ${MAX_EFFECT_RADIUS}`);
     }
     return value;
   };
@@ -1036,12 +1037,6 @@ function extractEffects(props: Record<string, unknown>, context: WalkContext): L
   };
 }
 
-const BLEND_MODES: readonly BlendMode[] = [
-  'normal', 'multiply', 'screen', 'overlay', 'add', 'difference',
-  'darken', 'lighten', 'colorDodge', 'colorBurn', 'hardLight', 'softLight', 'exclusion',
-  'hue', 'saturation', 'color', 'luminosity',
-];
-
 function extractBlendMode(value: unknown): BlendMode {
   if (value === undefined) {
     return 'normal';
@@ -1051,8 +1046,6 @@ function extractBlendMode(value: unknown): BlendMode {
   }
   return value as BlendMode;
 }
-
-const BACKFACE_VISIBILITIES: readonly BackfaceVisibility[] = ['visible', 'hidden'];
 
 function extractBackfaceVisibility(value: unknown): BackfaceVisibility {
   if (value === undefined) {

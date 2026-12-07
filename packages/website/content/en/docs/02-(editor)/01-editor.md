@@ -159,21 +159,25 @@ A `<Path>`, `<Line>`, `<Arrow>`, and other elements without anchor props have no
 
 ## Edit properties
 
-Below the header, the **Properties** tab lists the selected element's props in sections, one row per prop, in the order the element declares them. Every Celesta element starts with **Transform**: X, Y, Rotation, Scale (Scale X and Scale Y instead when your source writes either), Anchor X, Anchor Y, and Opacity. The sections after it depend on the element:
+Below the header, the **Properties** tab lists the selected element's props in sections, one row per prop, in the order the element declares them. The elements in the table below start with **Transform**: X, Y, Rotation, Scale (Scale X and Scale Y instead when your source writes either), Anchor X, Anchor Y, and Opacity. Each also has **Effects** and **Advanced Transform**, after its element-specific sections:
 
-| Element | Sections after Transform |
+| Element | Element-specific sections |
 | --- | --- |
 | `<Rect>` | **Size** (Width, Height, Corner radius), **Appearance** (Fill, Stroke, Stroke width) |
 | `<Text>` | **Text** (Text, Font family, Font size, Font weight, Color), **Layout** (Max width) |
 | `<Image>` | **Source** (Source), **Size** (Width, Height, Fit) |
 | `<Video>` | **Source** (Source, Start from, Playback rate, Loop), **Size** (Width, Height), **Audio** (Volume, Muted) |
-| `<Group>` | — (**Transform** only) |
+| `<Group>` | — |
 | `<Ellipse>`, `<Heart>` | **Size** (Width, Height), **Appearance** (Fill, Stroke, Stroke width) |
 | `<Circle>` | **Size** (Radius), **Appearance** as for `<Ellipse>` |
 | `<Triangle>` | **Size** (Width, Height, Apex, Corner radius), **Appearance** as for `<Ellipse>` |
 | `<Polygon>` | **Size** (Radius, Sides, Corner radius), **Appearance** as for `<Ellipse>` |
 | `<Star>` | **Size** (Radius, Points, Inner ratio, Corner radius), **Appearance** as for `<Ellipse>` |
 | `<Pie>` | **Size** (Radius, Start angle, End angle, Corner radius), **Appearance** as for `<Ellipse>` |
+
+Under **Effects**, set **Blur** from 0 to 64 pixels or choose a **Blend mode**. The default, **normal**, draws the layer over the layers beneath it. On a group, a different mode blends the combined result of its children with the backdrop.
+
+Under **Advanced Transform**, **Origin X/Y** move the pivot relative to the anchor in pixels, without moving the untransformed layer. **Skew X/Y** shear it, and **Rotation X/Y** tilt it, in degrees. **Perspective** sets the viewing distance in pixels (0 means no perspective); **Backface visibility** controls whether the layer is drawn when its back faces the viewer.
 
 Other elements, such as `<Path>`, `<Line>`, `<Arrow>`, and `<Mask>`, show only X, Y, Rotation, and Scale (or Scale X and Scale Y) under **Transform**.
 

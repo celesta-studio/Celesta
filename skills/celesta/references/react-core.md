@@ -87,6 +87,12 @@ Accepted by visual layers (`Rect`, `Text`, `Group`, `Image`, `Video`, shapes, co
 - **Filter pipeline order:** `shader` → `chromaKey` → `pixelate` → `wave` → `zoomBlur` → `chromaticAberration` → color filters (`brightness` through `vignette`) → `halftone` → `noise` → `scanlines` → `shadow` / `glow` → `blur`. To reorder built-in filters, pass their functions from `@celesta.studio/shader` in the `shader` array.
 - React visual props take numbers/objects computed from `useCurrentFrame()`, never JSON keyframe objects.
 
+In the desktop editor, select a layer in interactive mode. The **Properties**
+tab exposes `blur` and `blendMode` under **Effects**, and the pivot offset,
+skew, 3D rotation, perspective, and backface visibility under **Advanced
+Transform** for core primitives with property tables and closed shapes.
+These rows write to TSX when the values are editable in source.
+
 ## Composition
 
 ```tsx
