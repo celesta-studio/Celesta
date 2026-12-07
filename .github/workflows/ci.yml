@@ -127,26 +127,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      # GPUI's keyboard, font, and audio libraries, and Mesa's software Vulkan
-      # driver (lavapipe) so the GPU renderer tests run without a GPU.
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libasound2-dev libxkbcommon-x11-dev libfontconfig-dev mesa-vulkan-drivers
+      # The checkout's HEAD is the pull request's merge commit onto this
+      # base, so the diff between the two is the pull request's change.
+      - name: Fetch the pull request's base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
 
-      # rust-cache hashes every installed toolchain; exclude the runner's moving stable.
-      - name: Isolate Rust toolchain
-        run: echo "RUSTUP_HOME=$RUNNER_TEMP/celesta-rustup" >> "$GITHUB_ENV"
-
-      - uses: dtolnay/rust-toolchain@v1
-        with:
-          # Update deliberately so compiler releases do not unexpectedly invalidate caches.
-          toolchain: 1.99.1
-          components: clippy
-
-      # Node.js and pnpm as mise.lock pins them. Like rust-cache, only main
-      # saves the cache that pull requests restore.
+      # Node.js and pnpm as mise.lock pins them, for the next step's script
+      # and the tests. Like rust-cache, only main saves the cache that pull
+      # requests restore.
       # No pnpm store cache: an install without one takes under 20 seconds,
       # less than restoring and saving the store, and a pull request that
       # changes the lockfile would save its own store on every OS.
@@ -155,17 +146,57 @@ jobs:
           version: 2026.11.9
           cache_save: ${{ github.ref == 'refs/heads/main' }}
 
+      # A pull request that changes documentation only, the website included
+      # (scripts/changes.mts), runs the website's tests on Linux alone. Every
+      # later step is gated on that rather than the job: the three checks
+      # are required, and a job-level if on a matrix job reports one
+      # unexpanded check name, so they would never report. Off pull requests
+      # BASE_SHA is empty, and everything runs.
+      - id: scope
+        name: Check for a documentation-only change
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then
+            node scripts/changes.mts --base "$BASE_SHA" --github-output
+          else
+            node scripts/changes.mts --github-output
+          fi
+
+      # GPUI's keyboard, font, and audio libraries, and Mesa's software Vulkan
+      # driver (lavapipe) so the GPU renderer tests run without a GPU.
+      - name: Install Linux dependencies
+        if: steps.scope.outputs.docs-only != 'true' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libxkbcommon-x11-dev libfontconfig-dev mesa-vulkan-drivers
+
+      # rust-cache hashes every installed toolchain; exclude the runner's moving stable.
+      - name: Isolate Rust toolchain
+        if: steps.scope.outputs.docs-only != 'true'
+        run: echo "RUSTUP_HOME=$RUNNER_TEMP/celesta-rustup" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@v1
+        if: steps.scope.outputs.docs-only != 'true'
+        with:
+          # Update deliberately so compiler releases do not unexpectedly invalidate caches.
+          toolchain: 1.99.1
+          components: clippy
+
       - name: Install JS packages
+        if: steps.scope.outputs.docs-only != 'true' || runner.os == 'Linux'
         run: pnpm install --frozen-lockfile
 
       # Pull requests restore main's cache; saving their own copies only
       # crowds main's entries out of the repository's cache quota.
       - uses: Swatinem/rust-cache@v2.9.3
+        if: steps.scope.outputs.docs-only != 'true'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # After rust-cache, which restores ~/.cargo/bin, where it installs.
       - uses: taiki-e/install-action@v2.90.5
+        if: steps.scope.outputs.docs-only != 'true'
         with:
           tool: nextest@0.9.146
 
@@ -175,6 +206,7 @@ jobs:
       # build:runtime runs codegen as well; running it first adds --locked and
       # its timings, and leaves the second run only the tests to repeat.
       - name: Build Celesta packages
+        if: steps.scope.outputs.docs-only != 'true'
         run: |
           pnpm --dir packages/react run codegen --locked --timings
           pnpm run build:runtime
@@ -183,6 +215,7 @@ jobs:
       # timeout and spawn processes, which time out on a runner whose cores
       # Cargo keeps busy.
       - name: Test Celesta packages
+        if: steps.scope.outputs.docs-only != 'true'
         run: |
           pnpm run test:runtime
           pnpm --dir templates test
@@ -193,12 +226,18 @@ jobs:
           # request on every system.
           pnpm --dir scripts/plugins test
 
+      # The website's tests, its only check, need no build. The step above
+      # runs them with everything else.
+      - name: Test the website
+        if: steps.scope.outputs.docs-only == 'true' && runner.os == 'Linux'
+        run: pnpm --dir packages/website test
+
       # The macOS packaging script's own checks, beside the scripts' tests,
       # and those of the registry publish client plugin-release.yml runs.
       # They mock no Apple tool and no network, so they run anywhere; Linux
       # runs them once.
       - name: Test the macOS packaging checks
-        if: runner.os == 'Linux'
+        if: steps.scope.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: python3 -B -m unittest scripts/test_package_macos.py scripts/test_package_media_plugins.py scripts/test_publish_plugins.py
 
       # ffmpeg-windows.yml's licence check, which runs only before a publish,
@@ -206,7 +245,7 @@ jobs:
       # PowerShell and Pester 5; setup-ffmpeg runs the check on the pinned
       # packages on Windows.
       - name: Test the FFmpeg licence check
-        if: runner.os == 'Linux'
+        if: steps.scope.outputs.docs-only != 'true' && runner.os == 'Linux'
         shell: pwsh
         run: Invoke-Pester -Path scripts/check-ffmpeg-features.Tests.ps1 -CI
 
@@ -214,6 +253,7 @@ jobs:
       # use the cores it leaves idle while it links.
       - id: typecheck
         name: Typecheck templates and examples
+        if: steps.scope.outputs.docs-only != 'true'
         background: true
         run: |
           pnpm --dir templates typecheck
@@ -224,6 +264,7 @@ jobs:
           pnpm --dir packages/exporter run build
 
       - name: Build
+        if: steps.scope.outputs.docs-only != 'true'
         # Compile normal binaries and test targets together so Cargo can schedule
         # them in parallel; the Test step reuses the compiled test targets.
         # The Test step's features, or it would build the crates the feature
@@ -231,7 +272,9 @@ jobs:
         run: cargo build --workspace --all-targets --features runtime-tests --locked --timings
 
       # A failed type check fails the job here, before the Rust tests start.
-      - wait: typecheck
+      # The type check is the only background step; `wait` does not take
+      # `if`, and a documentation-only change starts none to wait for.
+      - wait-all:
 
       # nextest runs every test in its own process, all binaries at once. The
       # GPU tests take turns within one process (see GPU_LOCK in
@@ -245,6 +288,7 @@ jobs:
       # passing tests' output, where the next steps find self-skipped tests
       # and check that the runtime group ran.
       - name: Test
+        if: steps.scope.outputs.docs-only != 'true'
         env:
           CELESTA_REQUIRE_GPU: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: cargo nextest run --workspace --features runtime-tests --locked --no-fail-fast --profile ci
@@ -255,6 +299,7 @@ jobs:
       # suite named <crate>::runtime in the report; fail if one is missing.
       # A crate that adds a runtime target adds its suite here.
       - name: Check that the runtime group ran
+        if: steps.scope.outputs.docs-only != 'true'
         run: |
           for suite in celesta-react-bridge::runtime celesta-exporter::runtime celesta-mcp::runtime; do
             if ! grep -q "<testsuite name=\"$suite\"" target/nextest/ci/junit.xml; then
@@ -271,7 +316,7 @@ jobs:
       # check metadata for the dependencies to target/, which main's
       # rust-cache saves for pull requests to restore.
       - name: Clippy
-        if: runner.os == 'Linux'
+        if: steps.scope.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: |
           cargo clippy --workspace --all-targets --features runtime-tests --locked -- -D warnings
           cargo clippy -p celesta-composition -p celesta-project --all-targets --features codegen --locked -- -D warnings
@@ -280,11 +325,11 @@ jobs:
       # "skipped: ...", so list those as warnings and in the job summary
       # rather than leave them hidden among the passes.
       - name: Report skipped tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.docs-only != 'true' }}
         run: node scripts/report-skipped-tests.mts target/nextest/ci/junit.xml
 
       - name: Upload Cargo build timings
-        if: always()
+        if: ${{ always() && steps.scope.outputs.docs-only != 'true' }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: cargo-timings-${{ runner.os }}-${{ runner.arch }}
