@@ -161,6 +161,27 @@ fn deleting_a_standalone_keyframe_removes_its_line_but_keeps_comments() {
 }
 
 #[test]
+fn deleting_a_keyframe_preserves_a_comment_before_its_comma() {
+    let source = KEYFRAME_SOURCE.replace(
+        "{ frame: 0, value: 0 },",
+        "{ frame: 0, value: 0 } /* note */,",
+    );
+    let animation = track(&source, vec![2.0], 0.0);
+    let deleted = apply(
+        &source,
+        &animation
+            .edits(&source, KeyframeChange::Delete { index: 0 })
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        deleted,
+        KEYFRAME_SOURCE.replace("{ frame: 0, value: 0 },", " /* note */")
+    );
+    assert!(parses(&deleted));
+}
+
+#[test]
 fn named_easing_identifies_the_clock_inside_a_sequence() {
     let source = KEYFRAME_SOURCE.replace("Easings.linear", "'ease-in'");
     // Both candidates fall inside the eased segment, but only local frame 5

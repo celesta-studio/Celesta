@@ -505,17 +505,14 @@ fn keyframe_lines(text: &str, object: Span, comma: Option<u32>) -> Option<Span> 
     let before = text.get(..object.start as usize)?;
     let after = text.get(object.end as usize..)?;
     let indent = before.rsplit('\n').next()?;
-    let newline = object.end + u32::try_from(after.find('\n')?).ok()?;
-    let end = comma.map_or(object.end, |comma| comma + 1);
-    if !indent.trim().is_empty()
-        || end > newline
-        || !text.get(end as usize..newline as usize)?.trim().is_empty()
-    {
+    let newline = after.find('\n')?;
+    let separator = if comma.is_some() { "," } else { "" };
+    if !indent.trim().is_empty() || after[..newline].trim() != separator {
         return None;
     }
     Some(Span {
         start: object.start - u32::try_from(indent.len()).ok()?,
-        end: newline + 1,
+        end: object.end + u32::try_from(newline + 1).ok()?,
     })
 }
 
