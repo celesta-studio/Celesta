@@ -1099,6 +1099,11 @@ export const Audio = React.forwardRef<AssetReference, AudioProps>(function Audio
 for (const primitive of [Group, Image, Text, Rect, Video, Mask]) markPrimitive(primitive);
 
 // What the editor's Properties tab edits on each, by section.
+const mediaTiming = {
+  startFrom: num(0, { min: 0, unit: 's' }),
+  playbackRate: num(1, { min: 0, step: 0.01 }),
+};
+
 registerPrimitiveProperties('Group', propertyTable<GroupProps>({
   groups: {
     Transform: {
@@ -1115,7 +1120,7 @@ registerPrimitiveProperties('Image', propertyTable<ImageProps>({
       x: num(0, { unit: 'px' }), y: num(0, { unit: 'px' }), rotation: num(0, { unit: '°' }), scale: num(1, { step: 0.01 }),
       anchorX: num(0, { step: 0.01 }), anchorY: num(0, { step: 0.01 }), opacity: num(1, { min: 0, max: 1 }),
     },
-    Source: { src: required(path()) },
+    Source: { src: required(path()), ...mediaTiming, loop: bool(true) },
     // A size must be positive (`Image width must be finite and positive`).
     Size: { width: num(undefined, { min: 1, unit: 'px' }), height: num(undefined, { min: 1, unit: 'px' }), fit: select(['contain', 'cover']) },
     ...layerPropertyGroups,
@@ -1168,8 +1173,7 @@ registerPrimitiveProperties('Video', propertyTable<VideoProps>({
     // No time before the file's start; no negative speed or volume.
     Source: {
       src: required(path()),
-      startFrom: num(0, { min: 0, unit: 's' }),
-      playbackRate: num(1, { min: 0, step: 0.01 }),
+      ...mediaTiming,
       loop: bool(false),
     },
     // A size must be positive (`Video width must be finite and positive`).

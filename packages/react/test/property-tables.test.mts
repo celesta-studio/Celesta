@@ -36,6 +36,18 @@ test('size names the props that hold the box', () => {
   assert.equal(tables.Group?.size, undefined);
 });
 
+test('Image Source exposes animated image timing with looping on by default', () => {
+  const tables = listPrimitiveProperties();
+  const source = (name: string) => tables[name]?.groups.find(({ name }) => name === 'Source')?.fields;
+  assert.deepEqual(source('Image'), [
+    { key: 'src', field: { type: 'path', required: true } },
+    { key: 'startFrom', field: { type: 'number', defaultValue: 0, min: 0, unit: 's' } },
+    { key: 'playbackRate', field: { type: 'number', defaultValue: 1, min: 0, step: 0.01 } },
+    { key: 'loop', field: { type: 'boolean', defaultValue: true } },
+  ]);
+  assert.deepEqual(source('Video')?.find(({ key }) => key === 'loop')?.field, { type: 'boolean', defaultValue: false });
+});
+
 test('the Video table sizes by width and height', () => {
   const tables = listPrimitiveProperties();
   assert.deepEqual(tables.Video?.size, { width: 'width', height: 'height' });
