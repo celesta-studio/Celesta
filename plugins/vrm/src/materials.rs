@@ -186,7 +186,10 @@ fn cache_refusal(cache: &Path, reason: &str) -> LoadError {
 /// could put their own image where Celesta reads the model's, or read the
 /// textures of the avatars this user opens. The plugin makes it private;
 /// one of `user`'s made otherwise (a folder `CELESTA_VRM_TEXTURE_CACHE`
-/// names, say) is made private here, as the plugin owns what is in it.
+/// names, say) is made private here. If others could write to it, the
+/// images and temporary files in it are removed too (see
+/// [`texture_cache::forget`]): making the folder private does not take
+/// back a file another user put there, linked there, or holds open.
 fn check_cache(cache: &Path, #[cfg(unix)] user: u32) -> Result<(), LoadError> {
     let metadata = fs::symlink_metadata(cache).map_err(|error| cache_error(cache, error))?;
     if metadata.file_type().is_symlink() {
@@ -213,6 +216,18 @@ fn check_cache(cache: &Path, #[cfg(unix)] user: u32) -> Result<(), LoadError> {
                     ),
                 )
             })?;
+            if metadata.mode() & 0o022 != 0 {
+                texture_cache::forget(cache).map_err(|error| {
+                    cache_refusal(
+                        cache,
+                        &format!(
+                            "could be written by other users (mode {:o}) and what they may have \
+                             put there cannot be removed: {error}",
+                            metadata.mode() & 0o777
+                        ),
+                    )
+                })?;
+            }
         }
     }
     Ok(())
@@ -2357,6 +2372,51 @@ mod tests {
             let made = std::fs::metadata(&cache).unwrap().permissions().mode();
             assert_eq!(made & 0o777, 0o700, "{mode:o}: {made:o}");
             assert_eq!(files(&cache), 2);
+        }
+    }
+
+    /// What another user may have put in a cache they could write to is
+    /// removed when it is made private, so none of it is answered as the
+    /// model's image; files the plugin does not name stay.
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_others_could_write_to_is_emptied_of_images() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = TempDir::new().unwrap();
+        let document = document(&SyntheticVrm::avatar(), |_| {});
+        // The images the avatar's cache holds, as the plugin names them.
+        let clean = root.path().join("clean");
+        materials(&document, &clean).unwrap();
+        let names: Vec<_> = std::fs::read_dir(&clean)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name != texture_cache::LOCK_NAME)
+            .collect();
+        assert!(!names.is_empty());
+        for (mode, emptied) in [(0o777, true), (0o720, true), (0o702, true), (0o755, false)] {
+            let cache = root.path().join(format!("{mode:o}"));
+            std::fs::create_dir(&cache).unwrap();
+            // Each planted file is linked from outside the cache too, as
+            // another user's would be: its link count says whether the
+            // cache still names it.
+            let mut planted = Vec::new();
+            for (index, name) in names.iter().enumerate() {
+                let path = cache.join(name);
+                std::fs::copy(clean.join(name), &path).unwrap();
+                let outside = root.path().join(format!("{mode:o}-{index}"));
+                std::fs::hard_link(&path, &outside).unwrap();
+                planted.push(outside);
+            }
+            let own = cache.join("notes.txt");
+            std::fs::write(&own, b"mine").unwrap();
+            std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(mode)).unwrap();
+            materials(&document, &cache).unwrap();
+            for outside in &planted {
+                let links = std::fs::metadata(outside).unwrap().nlink();
+                assert_eq!(links == 1, emptied, "{mode:o}: {}", outside.display());
+            }
+            assert_eq!(files(&cache), names.len() + 1);
+            assert!(own.is_file());
         }
     }
 

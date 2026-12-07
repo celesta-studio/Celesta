@@ -155,6 +155,22 @@ fn kind_of(name: &str) -> Option<Kind> {
     (digits(process) && digits(number)).then_some(Kind::Temporary)
 }
 
+/// Removes every file and link in `cache` with a name the plugin writes,
+/// for a cache other users could write to until now: what they put there,
+/// or link to a file of theirs, or still hold open, would otherwise be
+/// found and answered as the model's image. Fails on the first it cannot
+/// remove, so none of them is used.
+pub(crate) fn forget(cache: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(cache)? {
+        let entry = entry?;
+        if entry.file_name().to_str().and_then(kind_of).is_none() || entry.file_type()?.is_dir() {
+            continue;
+        }
+        fs::remove_file(entry.path())?;
+    }
+    Ok(())
+}
+
 /// [`sweep`] with the lock held.
 fn sweep_locked(cache: &Path, policy: &Policy, now: SystemTime) -> Swept {
     let Ok(entries) = fs::read_dir(cache) else {
