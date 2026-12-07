@@ -27,6 +27,7 @@ Celesta writes a video with three media components: a muxer, which writes the fi
 | | `alpha` | `true` or `false` (`true`) |
 | `ffmpeg/aac`, `ffmpeg/opus` | `bitrate` | 32000–512000 bits per second (192000) |
 | `ffmpeg/pcm` | `format` | `s16le`, `s24le`, or `f32le` (`s24le`) |
+| `ffmpeg/libmp3lame` | `bitrate` | 32000–320000 bits per second (192000); below 32 kHz, LAME takes at most 160000 |
 
 Muxers keep their defaults: MP4 and MOV are written with `faststart`, which puts the index first so a browser can start playing before the download ends.
 

@@ -27,7 +27,7 @@ MP4 を選ばなかった理由と使えるようにする方法が **Preset** �
 タイトルバーの **Export**、または **File → Export…**（`⌘ Shift E`、`Ctrl Shift E`）で書き出しページを開きます。ページは左側の **Assets** パネルと入れ替わり、ビューア、右のドック、タイムラインはそのまま残るため、コンポジションを確認しながら設定できます。ページを閉じるには、もう一度 **Export** を押すか、パネルの閉じるボタン（×）を押すか、Escape キーを押します。選択した内容は保持されます。上から順に次の項目があります。
 
 - **Preset**：Celesta の既定の設定を使う **None** に続いて、プロジェクトのプリセットが **This project**、自分のプリセットが **My presets** の下に並びます（[書き出しプリセット](/ja/docs/export-settings/#書き出しプリセット)を参照）。
-- **Container**：ファイルを書くマルチプレクサーです。H.264 の動画なら **MP4 · FFmpeg**、透過動画なら **QuickTime · FFmpeg** か **WebM · FFmpeg**（[透過動画](/ja/docs/export-formats/#透過動画)を参照）、アニメーション GIF なら **GIF · Built-in**（[アニメーション GIF](/ja/docs/export-formats/#アニメーション-gif)を参照）、音声だけなら **M4A · FFmpeg** か **WAV · FFmpeg**（[音声のみ](/ja/docs/export-formats/#音声のみ)を参照）を選びます。
+- **Container**：ファイルを書くマルチプレクサーです。H.264 の動画なら **MP4 · FFmpeg**、透過動画なら **QuickTime · FFmpeg** か **WebM · FFmpeg**（[透過動画](/ja/docs/export-formats/#透過動画)を参照）、アニメーション GIF なら **GIF · Built-in**（[アニメーション GIF](/ja/docs/export-formats/#アニメーション-gif)を参照）、音声だけなら **M4A · FFmpeg**、**WAV · FFmpeg**、**MP3 · FFmpeg** のいずれか（[音声のみ](/ja/docs/export-formats/#音声のみ)を参照）を選びます。
 - **Range**：**Whole composition**（全体）か、タイムラインで In と Out（`I` と `O`）を使って指定した開始・終了です。**Clear** で全体に戻せます。
 - **Video** セクション：映像エンコーダーとその設定です。エンコーダーの分け方どおりにまとまって並びます。ほかの選択のときだけ効く設定は、その選択をするまで隠れています。使うことの少ない設定は **Advanced** の中にあり、最初は閉じています。
 - **Audio** セクション：音声エンコーダーとその設定です。音声のない動画にするには **None** を選びます。最後に **Loudness** があり、**Off**、**Streaming (-14 LUFS)**、**Broadcast (-23 LUFS)** のいずれかで、サウンドトラックをラウドネスの目標値に合わせます（[配信・放送向けのラウドネス](/ja/docs/export-checks/#配信放送向けのラウドネス)を参照）。選んだ値はアプリを終了するまで保たれます。音声エンコーダーが **None** のときや、コンテナが音声を受け付けないときは、書き出しに音声が入らないので、**Loudness** は無効になり、音声を書き出さない旨の注記が表示されます。M4A のように音声だけを書くコンテナでは **None** は選べず、**Video** セクションには映像を書き出さない旨だけが表示されます。
@@ -88,7 +88,7 @@ PowerShell を使います。`C:\path\to\Celesta` を Celesta のインストー
 :::
 ::::
 
-出力の拡張子で書き出すファイルの種類が決まります。`.mp4` は H.264 映像と AAC 音声、`.mov` と `.webm` は透過動画（[透過動画](/ja/docs/export-formats/#透過動画)を参照）、`.gif` はアニメーション GIF（[アニメーション GIF](/ja/docs/export-formats/#アニメーション-gif)を参照）、`.m4a` と `.wav` は音声のみ（[音声のみ](/ja/docs/export-formats/#音声のみ)を参照）、`.png`、`.jpg`、`.webp` は静止画（[静止画とコンタクトシート](/ja/docs/export-formats/#静止画とコンタクトシート)を参照）です。既存の出力ファイルを置き換えるには `--overwrite` を追加します。`--from` と `--to` で時間範囲を指定できます。
+出力の拡張子で書き出すファイルの種類が決まります。`.mp4` は H.264 映像と AAC 音声、`.mov` と `.webm` は透過動画（[透過動画](/ja/docs/export-formats/#透過動画)を参照）、`.gif` はアニメーション GIF（[アニメーション GIF](/ja/docs/export-formats/#アニメーション-gif)を参照）、`.m4a`、`.wav`、`.mp3` は音声のみ（[音声のみ](/ja/docs/export-formats/#音声のみ)を参照）、`.png`、`.jpg`、`.webp` は静止画（[静止画とコンタクトシート](/ja/docs/export-formats/#静止画とコンタクトシート)を参照）です。既存の出力ファイルを置き換えるには `--overwrite` を追加します。`--from` と `--to` で時間範囲を指定できます。
 
 ::::tabs[書き出しを行う OS]{default="macOS"}
 :::tab[macOS]
@@ -107,7 +107,7 @@ PowerShell を使います。`C:\path\to\Celesta` を Celesta のインストー
 :::
 ::::
 
-スクリプトや AI エージェント向けには `--json` を追加します。進捗は表示されず、完了時に JSON を 1 行だけ出力します。状態、生成ファイル、警告、読み込み後のサイズ・fps・フレーム数、失敗時のエラーコードとメッセージが含まれます。生成ファイルのうち動画には `"muxer"`（`"ffmpeg/mp4"` など）、`"video"` と `"audio"`（エンコーダーの `"component"` と書き出したコーデック文字列の `"codec"`、たとえば `"avc1.64001F"`。音声のない動画では `"audio"` が、音声だけの `.m4a` と `.wav` では `"video"` が `null`）、`"alpha"`（`true` または `false`）、マルチプレクサーが書いたすべてのファイルの `"files"` が付きます。音声のある動画には `"loudness"`（`"integratedLufs"`、`"truePeakDbtp"`、`--loudness` を付けたときは掛けたゲインの `"gainDb"`）も付きます。コンポーネントに関するエラーコードは、`unsupported_output`（出力の拡張子を書けるマルチプレクサーがない）、`component_unavailable`（コンポーネントがインストールされていないか、ここでは使えない。理由付き）、`incompatible_components`（マルチプレクサーがエンコーダーのコーデックを受け付けない）、`invalid_option`（エンコーダーにない設定や受け付けない値）、`unknown_preset`（その名前のプリセットがどのプリセットファイルにも組み込みにもない）、`invalid_presets`（プリセットファイルを読めないか、プリセットファイルではない）、`audio_required`（音声だけのファイルから音声を外そうとした）です。引数が拒否された場合は、状態とエラーのみです。
+スクリプトや AI エージェント向けには `--json` を追加します。進捗は表示されず、完了時に JSON を 1 行だけ出力します。状態、生成ファイル、警告、読み込み後のサイズ・fps・フレーム数、失敗時のエラーコードとメッセージが含まれます。生成ファイルのうち動画には `"muxer"`（`"ffmpeg/mp4"` など）、`"video"` と `"audio"`（エンコーダーの `"component"` と書き出したコーデック文字列の `"codec"`、たとえば `"avc1.64001F"`。音声のない動画では `"audio"` が、音声だけの `.m4a`、`.wav`、`.mp3` では `"video"` が `null`）、`"alpha"`（`true` または `false`）、マルチプレクサーが書いたすべてのファイルの `"files"` が付きます。音声のある動画には `"loudness"`（`"integratedLufs"`、`"truePeakDbtp"`、`--loudness` を付けたときは掛けたゲインの `"gainDb"`）も付きます。コンポーネントに関するエラーコードは、`unsupported_output`（出力の拡張子を書けるマルチプレクサーがない）、`component_unavailable`（コンポーネントがインストールされていないか、ここでは使えない。理由付き）、`incompatible_components`（マルチプレクサーがエンコーダーのコーデックを受け付けない）、`invalid_option`（エンコーダーにない設定や受け付けない値）、`unknown_preset`（その名前のプリセットがどのプリセットファイルにも組み込みにもない）、`invalid_presets`（プリセットファイルを読めないか、プリセットファイルではない）、`audio_required`（音声だけのファイルから音声を外そうとした）です。引数が拒否された場合は、状態とエラーのみです。
 
 スクリプトが対応したい警告は `"codedWarnings"` にも入ります。各項目は安定したコード `"code"` と `"message"` を持ちます（該当がなければキーはありません）。`nondeterministic_render` は、コンポジションが描画中に `Math.random()` や、現在時刻を取得する `Date.now()` などの関数を呼び出したことを表します（[アニメーション](/ja/docs/animation/)を参照）。`rough_scenes` は、書き出した範囲にラフカットのシーン（`<Composition chapters>` で `status: 'rough'` のもの。[シーン・キュー・拍](/ja/docs/motion-toolkit/)を参照）があり、仮のカードのまま動画に入ったことを表します。代わりに書き出しを止めるには `--final` を付けます。このとき何も書き出さず、エラーコード `rough_scenes` で失敗します。MCP の `export_video` ツールと `@celesta.studio/exporter` も `final` を受け付け、`codedWarnings` を返します。
 

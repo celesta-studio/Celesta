@@ -53,20 +53,21 @@ Celesta-export --react badge.tsx badge.gif --video-option transparent=true
 
 ## Audio only
 
-A `.m4a` or `.wav` output holds the soundtrack alone: the composition's mix over the exported range, with no video. `.m4a` is AAC (`ffmpeg/m4a` with `ffmpeg/aac`), and `.wav` is 24-bit PCM (`ffmpeg/wav` with `ffmpeg/pcm`; `--audio-option format=s16le` or `format=f32le` for 16-bit integer or 32-bit float). No frame is rendered, so it needs no GPU and takes far less time than a video of the same length. In the app, choose **M4A · FFmpeg** or **WAV · FFmpeg** as the export page's **Container**.
+A `.m4a`, `.wav`, or `.mp3` output holds the soundtrack alone: the composition's mix over the exported range, with no video. `.m4a` is AAC (`ffmpeg/m4a` with `ffmpeg/aac`), `.wav` is 24-bit PCM (`ffmpeg/wav` with `ffmpeg/pcm`; `--audio-option format=s16le` or `format=f32le` for 16-bit integer or 32-bit float), and `.mp3` is MP3 encoded by LAME at a constant 192 kbit/s (`ffmpeg/mp3` with `ffmpeg/libmp3lame`; `--audio-option bitrate=320000` for another bitrate, at most 320 kbit/s). No frame is rendered, so it needs no GPU and takes far less time than a video of the same length. In the app, choose **M4A · FFmpeg**, **WAV · FFmpeg**, or **MP3 · FFmpeg** as the export page's **Container**.
 
 ```sh
 Celesta-export --react film.tsx soundtrack.m4a
 Celesta-export --react film.tsx soundtrack.wav --loudness streaming
 Celesta-export --react film.tsx narration.wav --from 10 --to 40 --subtitles narration.srt
+Celesta-export --react film.tsx soundtrack.mp3 --audio-option bitrate=320000
 ```
 
-- `--from` and `--to`, `--loudness`, `--true-peak`, `--peak-handling`, and `--subtitles` work as they do for a video. `--loop` starts an M4A's sound from the end of the soundtrack, as an MP4's; a WAV is written as without it.
+- `--from` and `--to`, `--loudness`, `--true-peak`, `--peak-handling`, and `--subtitles` work as they do for a video. `--loop` starts an M4A's sound from the end of the soundtrack, as an MP4's; a WAV or MP3 is written as without it.
+- An MP3 holds the sound sample for sample: its LAME tag tells a player the encoder's delay and padding to leave out, as players that read the tag, FFmpeg's among them, do; a player that does not plays a few hundredths of a second of silence at either end.
 - A composition with no sound is written as silence as long as the composition, with a warning.
 - `--audio-encoder none` is refused with the error code `audio_required`. A video encoder or `--video-option` is refused, since the file has no video. A preset's video settings are left out, and a preset that leaves the audio out has it kept, each with a warning.
 - `--frame`, `--frames`, `--every`, and `--contact-sheet` cannot write with an audio-only muxer.
 - In the `--json` result, the file's `"video"` is `null`.
-- MP3 is not written yet.
 
 ## Transparent video
 

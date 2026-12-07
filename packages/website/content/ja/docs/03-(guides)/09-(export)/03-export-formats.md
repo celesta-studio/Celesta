@@ -53,20 +53,21 @@ Celesta-export --react badge.tsx badge.gif --video-option transparent=true
 
 ## 音声のみ
 
-出力を `.m4a` か `.wav` にすると、サウンドトラックだけを書き出します。書き出す範囲のコンポジションのミックスで、映像は入りません。`.m4a` は AAC（`ffmpeg/m4a` と `ffmpeg/aac`）、`.wav` は 24 bit PCM（`ffmpeg/wav` と `ffmpeg/pcm`。16 bit 整数や 32 bit 浮動小数点にするには `--audio-option format=s16le` か `format=f32le`）です。フレームを描画しないので GPU は要らず、同じ長さの動画よりずっと短い時間で書き出せます。アプリでは書き出しページの **Container** で **M4A · FFmpeg** か **WAV · FFmpeg** を選びます。
+出力を `.m4a`、`.wav`、`.mp3` のいずれかにすると、サウンドトラックだけを書き出します。書き出す範囲のコンポジションのミックスで、映像は入りません。`.m4a` は AAC（`ffmpeg/m4a` と `ffmpeg/aac`）、`.wav` は 24 bit PCM（`ffmpeg/wav` と `ffmpeg/pcm`。16 bit 整数や 32 bit 浮動小数点にするには `--audio-option format=s16le` か `format=f32le`）、`.mp3` は LAME でエンコードした固定 192 kbit/s の MP3（`ffmpeg/mp3` と `ffmpeg/libmp3lame`。ビットレートを変えるには `--audio-option bitrate=320000` のように指定し、上限は 320 kbit/s）です。フレームを描画しないので GPU は要らず、同じ長さの動画よりずっと短い時間で書き出せます。アプリでは書き出しページの **Container** で **M4A · FFmpeg**、**WAV · FFmpeg**、**MP3 · FFmpeg** のいずれかを選びます。
 
 ```sh
 Celesta-export --react film.tsx soundtrack.m4a
 Celesta-export --react film.tsx soundtrack.wav --loudness streaming
 Celesta-export --react film.tsx narration.wav --from 10 --to 40 --subtitles narration.srt
+Celesta-export --react film.tsx soundtrack.mp3 --audio-option bitrate=320000
 ```
 
-- `--from` と `--to`、`--loudness`、`--true-peak`、`--peak-handling`、`--subtitles` は動画と同じように使えます。`--loop` を付けると、M4A の音声は MP4 と同じくサウンドトラックの末尾から始まります。WAV は付けないときと同じに書き出します。
+- `--from` と `--to`、`--loudness`、`--true-peak`、`--peak-handling`、`--subtitles` は動画と同じように使えます。`--loop` を付けると、M4A の音声は MP4 と同じくサウンドトラックの末尾から始まります。WAV と MP3 は付けないときと同じに書き出します。
+- MP3 の音声はサンプル単位で元のミックスと同じ長さです。エンコーダーの遅延と末尾の詰め物の長さを LAME タグに書くので、FFmpeg をはじめ、タグを読むプレーヤーはそれを除いて再生します。タグを読まないプレーヤーでは、前後に数十ミリ秒の無音が入ります。
 - 音のないコンポジションは、コンポジションと同じ長さの無音として書き出し、警告を出します。
 - `--audio-encoder none` はエラーコード `audio_required` で拒否されます。ファイルに映像がないので、映像エンコーダーや `--video-option` を指定しても拒否されます。プリセットの映像の設定は使われず、音声を外すプリセットでも音声は残ります。どちらも警告が出ます。
 - `--frame`、`--frames`、`--every`、`--contact-sheet` は、音声だけのマルチプレクサーでは書き出せません。
 - `--json` の結果では、そのファイルの `"video"` は `null` です。
-- MP3 はまだ書き出せません。
 
 ## 透過動画
 
