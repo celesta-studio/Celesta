@@ -33,7 +33,8 @@
 //!   texture transform as overrides.
 //! - **The lookAt** (see `look_at`) is read before the geometry. Each frame
 //!   it turns the eye bones, or writes the look expressions, for the gaze
-//!   `data.look_at` asks for, scaled by what other expressions leave of it.
+//!   from `data.look_at` or the clip, scaled by what other expressions
+//!   leave of it.
 //! - **Node constraints** (see `constraints`) are read before the geometry.
 //!   Each frame they turn their nodes from the base pose, before the lookAt.
 //! - **Motions** (see `motion`): the layer's clips (`motion0`, …) are opened
@@ -97,7 +98,7 @@ use celesta_plugin::{
     AlphaMode, Camera, DrawInfo, DrawState, Geometry, Material, MaterialKind, MaterialOverrides,
     Notice, NoticeLevel, SceneFrame, SceneModel, Skin, UnlitMaterial,
 };
-use glam::{Mat4, Vec3};
+use glam::{EulerRot, Mat4, Quat, Vec3};
 use gltf::mesh::Mode;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -659,10 +660,10 @@ impl VrmModel {
         data: &PerformanceData,
         camera_eye: Vec3,
     ) -> Result<(Pose, Applied), FrameError> {
-        let (mut pose, clip_expressions) = self.base_pose(time, data)?;
+        let (mut pose, clip) = self.base_pose(time, data)?;
         self.apply_constraints(&mut pose);
-        let (yaw, pitch) = self.gaze(data, &pose, camera_eye)?;
-        let inputs = self.expression_inputs(clip_expressions, data)?;
+        let (yaw, pitch) = self.gaze(data, clip.look_at, &pose, camera_eye)?;
+        let inputs = self.expression_inputs(clip.expressions, data)?;
         let mut applied = self.expressions.validate(&inputs);
         // UniVRM's validator scales the gaze by what other expressions
         // leave of it.
@@ -672,16 +673,22 @@ impl VrmModel {
         Ok((pose, applied))
     }
 
-    /// The gaze's yaw and pitch (degrees) that `data` asks for, with the
-    /// head at `pose` and the camera at `camera_eye`.
+    /// The gaze's yaw and pitch (degrees): the explicit target, the clip's
+    /// gaze, or straight ahead.
     fn gaze(
         &self,
         data: &PerformanceData,
+        clip: Option<Quat>,
         pose: &Pose,
         camera_eye: Vec3,
     ) -> Result<(f32, f32), FrameError> {
         let target = match &data.look_at {
-            None => return Ok((0.0, 0.0)),
+            None => {
+                return Ok(clip.map_or((0.0, 0.0), |rotation| {
+                    let (_, pitch, yaw) = rotation.to_euler(EulerRot::ZXYEx);
+                    (-yaw.to_degrees(), -pitch.to_degrees())
+                }));
+            }
             Some(LookAtData::Angles { yaw, pitch }) => {
                 for (name, value) in [("yaw", yaw), ("pitch", pitch)] {
                     if !value.is_finite() {
@@ -713,34 +720,32 @@ impl VrmModel {
         &self.look_at
     }
 
-    /// The pose before constraints and springs, and the expression weights
-    /// its clips set: `data.motions` at `time` with `data.tracks` on top,
-    /// retargeted onto the avatar as one pose; without either, the rest pose
-    /// exactly, with no weights.
+    /// The sampled clip pose with tracks on top, and its retarget onto the
+    /// avatar before constraints and springs.
     pub(crate) fn base_pose(
         &self,
         time: f64,
         data: &PerformanceData,
-    ) -> Result<(Pose, BTreeMap<ExpressionKey, f32>), FrameError> {
+    ) -> Result<(Pose, ClipPose), FrameError> {
         self.base_pose_with(time, data, Sampling::All, |tracks, time, pose| {
             apply_tracks(tracks, time, pose, self.look_at())
         })
     }
 
     /// [`Self::base_pose`], its clips read as `sampling` asks (with
-    /// [`Sampling::Motion`], no expression weights), and the tracks applied
-    /// by `tracks`, with or without validation.
+    /// [`Sampling::Motion`], no expression weights or gaze), and the
+    /// tracks applied by `tracks`, with or without validation.
     fn base_pose_with(
         &self,
         time: f64,
         data: &PerformanceData,
         sampling: Sampling,
         tracks: impl FnOnce(&BTreeMap<String, TrackData>, f64, &mut ClipPose) -> Result<(), FrameError>,
-    ) -> Result<(Pose, BTreeMap<ExpressionKey, f32>), FrameError> {
+    ) -> Result<(Pose, ClipPose), FrameError> {
         let mut pose = self.tree.rest_pose();
         let motion = motion_pose(&self.clips, &data.motions, time, sampling)?;
         if motion.is_none() && data.tracks.is_empty() {
-            return Ok((pose, BTreeMap::new()));
+            return Ok((pose, ClipPose::default()));
         }
         let rest = self.retarget.hips_rest();
         let (mut clip, source) = motion.unwrap_or_else(|| (ClipPose::default(), rest));
@@ -758,7 +763,7 @@ impl VrmModel {
             )));
         }
         self.retarget.apply(&clip, rest, &self.tree, &mut pose);
-        Ok((pose, clip.expressions))
+        Ok((pose, clip))
     }
 
     #[cfg(test)]
@@ -772,9 +777,8 @@ impl VrmModel {
     }
 
     /// The pose a spring step at `time` sees: the base pose with its
-    /// constraints, without the frame's own lookAt and expressions (see
-    /// `stepping`), its clips' expressions not even read. `data`'s tracks
-    /// are checked (`tracks::check_tracks`).
+    /// constraints, without gaze or expressions (see `stepping`).
+    /// `data`'s tracks are checked (`tracks::check_tracks`).
     pub(crate) fn step_pose(&self, time: f64, data: &PerformanceData) -> Result<Pose, FrameError> {
         let (mut pose, _) =
             self.base_pose_with(time, data, Sampling::Motion, apply_checked_tracks)?;
@@ -839,10 +843,8 @@ impl VrmModel {
         self.step_cost
     }
 
-    /// The channels the layer's clip `name` samples for a frame (none for a
-    /// clip the layer did not open, which no frame plays). A spring step
-    /// reads its bones and hips alone, so charging the expressions too
-    /// overcounts a step's work, never undercounts it.
+    /// The channels charged for sampling `name` in a spring step
+    /// (none for a clip the layer did not open).
     pub(crate) fn clip_channels(&self, name: &str) -> u64 {
         self.clips.get(name).map_or(0, Clip::channels)
     }

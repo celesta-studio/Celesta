@@ -12,10 +12,9 @@
 //! - **The clip** is `VRMC_vrm_animation` over the file's first glTF
 //!   animation: the `rotation` of each humanoid bone's node, the
 //!   `translation` of the hips' node, and, for each expression, the
-//!   `translation` x of its node (`VrmAnimationImporter`). Other channels,
-//!   the eye bones (UniVRM's importer leaves them out), the look
-//!   expressions (UniVRM's clip has no field for them), and the lookAt are
-//!   not read.
+//!   `translation` x of its node (`VrmAnimationImporter`). The lookAt
+//!   node's local rotation gives the gaze direction. Eye bone rotations,
+//!   look expression weights, and other channels are not read.
 //! - **Sampling.** Times clamp to a channel's first and last key. `STEP`
 //!   holds a key; `LINEAR` lerps translations and weights and slerps
 //!   rotations along the shorter arc, as glTF asks (UniVRM's Unity curves
@@ -36,7 +35,7 @@
 //! - **Hostile files.** A `.vrma` is read through the model's limits (the
 //!   file and its JSON); its key times must be finite and rise, its values
 //!   finite, its rotations of a non-zero, finite length; it keys at most
-//!   [`MAX_CHANNELS`] bones and expressions, and its channels hold at most
+//!   [`MAX_CHANNELS`] channels, and its channels hold at most
 //!   [`CLIP_BUDGET`] bytes of keys.
 
 use crate::document::{LoadError, VrmAsset, embedded_buffers, json_and_blob, validated_gltf};
@@ -54,7 +53,7 @@ use std::ops::{Add, Mul};
 use vrm_spec::vrmc_vrm_1_0::ExpressionPresetName;
 use vrm_spec::vrmc_vrm_animation_1_0::{VRMC_VRM_ANIMATION, VRMCVrmAnimationSchema};
 
-/// The most bones and expressions a clip may key: far past a humanoid's 55
+/// The most channels a clip may key: far past a humanoid's 55
 /// bones, its hips, and any face's expressions, so a file of a few JSON
 /// bytes per expression cannot make each frame walk millions of channels.
 pub(crate) const MAX_CHANNELS: usize = 1024;
@@ -88,6 +87,7 @@ pub struct Clip {
     hips_rest: Vec3,
     /// By key order.
     expressions: Vec<(ExpressionKey, Channel<f32>)>,
+    look_at: Option<Channel<Quat>>,
     /// The bytes of keys its channels hold, as [`CLIP_BUDGET`] counts them.
     key_bytes: u64,
 }
@@ -103,6 +103,8 @@ pub struct ClipPose {
     pub hips: Option<Vec3>,
     /// Each keyed expression's weight.
     pub expressions: BTreeMap<ExpressionKey, f32>,
+    /// The gaze direction as the clip's local lookAt rotation.
+    pub look_at: Option<Quat>,
 }
 
 /// A bone's rotation keys and its node's rest.
@@ -234,6 +236,7 @@ enum Target {
     Bone(usize),
     Hips,
     Expression(usize),
+    LookAt,
 }
 
 impl Clip {
@@ -280,6 +283,15 @@ impl Clip {
         for (index, (_, node)) in expressions.iter().enumerate() {
             targets[*node].push((Property::Translation, Target::Expression(index)));
         }
+        if let Some(node) = vrma.look_at.and_then(|look_at| look_at.node) {
+            let node = node.value();
+            let Some(target) = targets.get_mut(node) else {
+                return Err(invalid(format_args!(
+                    "{VRMC_VRM_ANIMATION} lookAt names node {node}, but the file has {count} nodes"
+                )));
+            };
+            target.push((Property::Rotation, Target::LookAt));
+        }
         let bone_at: BTreeMap<usize, HumanBone> =
             bones.iter().map(|(&bone, &node)| (node, bone)).collect();
 
@@ -289,6 +301,7 @@ impl Clip {
             hips: None,
             hips_rest,
             expressions: Vec::new(),
+            look_at: None,
             key_bytes: 0,
         };
         let mut expression_channels = BTreeMap::new();
@@ -300,11 +313,13 @@ impl Clip {
             for channel in animation.channels() {
                 let node = channel.target().node().index();
                 let property = channel.target().property();
-                let Some(&(_, target)) =
-                    targets[node].iter().find(|(wanted, _)| *wanted == property)
-                else {
+                let mut matches = targets[node]
+                    .iter()
+                    .filter(|(wanted, _)| *wanted == property)
+                    .peekable();
+                if matches.peek().is_none() {
                     continue;
-                };
+                }
                 let path = match property {
                     Property::Rotation => "rotation",
                     _ => "translation",
@@ -315,45 +330,49 @@ impl Clip {
                         animation.index()
                     )));
                 }
-                kept += 1;
-                if kept > MAX_CHANNELS {
-                    return Err(invalid(format_args!(
-                        "animation {} keys more than the {MAX_CHANNELS} bones and expressions a VRM animation may",
-                        animation.index()
-                    )));
-                }
-                let mut reader = Reader {
-                    accessors: &accessors,
-                    sampler: channel.sampler(),
-                    left: &mut left,
-                };
-                match target {
-                    Target::Bone(node) => {
-                        let rotation = reader.read(path, Dimensions::Vec4, |[x, y, z, w]| {
-                            Quat::from_xyzw(x, y, z, w)
-                        })?;
-                        let rotation = reader.rotations(rotation)?;
-                        let (local, world) = (tree.rest[node].rotation, rest_rotations[node]);
-                        clip.bones.push(BoneChannel {
-                            bone: bone_at[&node],
-                            before: world * local.inverse(),
-                            after: world.inverse(),
-                            rotation,
-                        });
+                for &(_, target) in matches {
+                    kept += 1;
+                    if kept > MAX_CHANNELS {
+                        return Err(invalid(format_args!(
+                            "animation {} keys more than the {MAX_CHANNELS} bones and expressions (including gaze) a VRM animation may",
+                            animation.index()
+                        )));
                     }
-                    Target::Hips => {
-                        let translation =
-                            reader.read(path, Dimensions::Vec3, |[x, y, z]| Vec3::new(x, y, z))?;
-                        let parent = tree.parents[node].map_or(Mat4::IDENTITY, |p| rest_worlds[p]);
-                        clip.hips = Some(HipsChannel {
-                            parent,
-                            translation,
-                        });
-                    }
-                    Target::Expression(index) => {
-                        let weight =
-                            reader.read(path, Dimensions::Vec3, |[x, _, _]: [f32; 3]| x)?;
-                        expression_channels.insert(index, weight);
+                    let mut reader = Reader {
+                        accessors: &accessors,
+                        sampler: channel.sampler(),
+                        left: &mut left,
+                    };
+                    match target {
+                        Target::Bone(node) => {
+                            let rotation = reader.rotations()?;
+                            let (local, world) = (tree.rest[node].rotation, rest_rotations[node]);
+                            clip.bones.push(BoneChannel {
+                                bone: bone_at[&node],
+                                before: world * local.inverse(),
+                                after: world.inverse(),
+                                rotation,
+                            });
+                        }
+                        Target::Hips => {
+                            let translation =
+                                reader
+                                    .read(path, Dimensions::Vec3, |[x, y, z]| Vec3::new(x, y, z))?;
+                            let parent =
+                                tree.parents[node].map_or(Mat4::IDENTITY, |p| rest_worlds[p]);
+                            clip.hips = Some(HipsChannel {
+                                parent,
+                                translation,
+                            });
+                        }
+                        Target::Expression(index) => {
+                            let weight =
+                                reader.read(path, Dimensions::Vec3, |[x, _, _]: [f32; 3]| x)?;
+                            expression_channels.insert(index, weight);
+                        }
+                        Target::LookAt => {
+                            clip.look_at = Some(reader.rotations()?);
+                        }
                     }
                 }
             }
@@ -381,6 +400,7 @@ impl Clip {
                     .iter()
                     .map(|(_, weight)| weight.last_time()),
             )
+            .chain(clip.look_at.iter().map(Channel::last_time))
             .fold(0.0, f64::max);
         clip.key_bytes = budget - left;
         Ok(clip)
@@ -396,10 +416,14 @@ impl Clip {
             .iter()
             .map(|(key, weight)| (key.clone(), weight.sample(seconds)))
             .collect();
+        pose.look_at = self
+            .look_at
+            .as_ref()
+            .map(|rotation| rotation.sample(seconds));
         pose
     }
 
-    /// [`Self::sample`] without the expressions: the bones and the hips
+    /// [`Self::sample`] without expressions and gaze: the bones and the hips
     /// alone, all a spring step reads.
     pub(crate) fn sample_motion(&self, seconds: f64) -> ClipPose {
         ClipPose {
@@ -416,11 +440,13 @@ impl Clip {
                     .transform_point3(hips.translation.sample(seconds))
             }),
             expressions: BTreeMap::new(),
+            look_at: None,
         }
     }
 
-    /// The channels a sample reads: its bones, its hips, and its
-    /// expressions.
+    /// The channels charged to spring steps: bones and hips, plus
+    /// expressions as a conservative overestimate. Gaze is only
+    /// sampled in the final pose and does not count towards spring work.
     pub(crate) fn channels(&self) -> u64 {
         (self.bones.len() + usize::from(self.hips.is_some()) + self.expressions.len()) as u64
     }
@@ -652,12 +678,15 @@ impl<'d> Reader<'_, 'd> {
         })
     }
 
-    /// `channel`'s rotation keys made unit length (glTF asks for unit
+    /// The rotation keys made unit length (glTF asks for unit
     /// quaternions; files round them); `CUBICSPLINE`'s tangents are left as
     /// they are. A key of length 0 is refused, and so is one whose squared
     /// length overflows `f32` (finite components past about 1e19), which
     /// would normalize to 0.
-    fn rotations(&self, mut channel: Channel<Quat>) -> Result<Channel<Quat>, LoadError> {
+    fn rotations(&mut self) -> Result<Channel<Quat>, LoadError> {
+        let mut channel = self.read("rotation", Dimensions::Vec4, |[x, y, z, w]| {
+            Quat::from_xyzw(x, y, z, w)
+        })?;
         let (start, step) = match channel.interpolation {
             Interpolation::CubicSpline => (1, 3),
             _ => (0, 1),
@@ -976,6 +1005,58 @@ mod tests {
         let quarter = cubic.sample(0.25).hips.unwrap();
         assert!(near(quarter, Vec3::new(0.0, 1.0, 0.078125)), "{quarter}");
         assert_eq!(cubic.sample(1.0), cubic.sample(5.0));
+    }
+
+    #[test]
+    fn look_at_rotation_uses_the_clip_sampler_and_extends_duration() {
+        let end = Quat::from_rotation_y(FRAC_PI_2);
+        for (interpolation, expected) in [
+            ("LINEAR", Quat::from_rotation_y(FRAC_PI_2 * 0.25)),
+            ("STEP", Quat::IDENTITY),
+            (
+                "CUBICSPLINE",
+                (Quat::IDENTITY * 0.84375 + end * 0.15625).normalize(),
+            ),
+        ] {
+            let clip = clip(&SyntheticVrma {
+                gaze: vec![(0.0, Quat::IDENTITY), (2.0, end)],
+                interpolation,
+                ..SyntheticVrma::clip()
+            });
+            assert_eq!(clip.duration, 2.0);
+            let at = |seconds| clip.sample(seconds).look_at.unwrap();
+            assert!(
+                same_rotation(at(0.5), expected),
+                "{interpolation}: {}",
+                at(0.5)
+            );
+            assert_eq!(at(5.0), at(2.0));
+            assert_eq!(clip.sample_motion(0.5).look_at, None);
+        }
+    }
+
+    #[test]
+    fn look_at_declaration_without_rotation_has_no_gaze() {
+        let bytes = SyntheticVrma::clip().glb_with(|root| {
+            root["extensions"]["VRMC_vrm_animation"]["lookAt"] =
+                json!({ "node": vrma_node::HAPPY });
+        });
+        assert_eq!(Clip::load(&bytes).unwrap().sample(1.0).look_at, None);
+    }
+
+    #[test]
+    fn invalid_look_at_keys_and_nodes_are_refused() {
+        let bytes = SyntheticVrma {
+            gaze: vec![(0.0, Quat::from_xyzw(0.0, 0.0, 0.0, 0.0))],
+            ..SyntheticVrma::clip()
+        }
+        .glb();
+        assert!(refusal(&bytes).contains("rotation that cannot be made unit length"));
+
+        let bytes = SyntheticVrma::clip().glb_with(|root| {
+            root["extensions"]["VRMC_vrm_animation"]["lookAt"] = json!({ "node": 42 });
+        });
+        assert!(refusal(&bytes).contains("lookAt names node 42"));
     }
 
     #[test]

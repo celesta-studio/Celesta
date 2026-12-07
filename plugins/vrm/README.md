@@ -69,7 +69,8 @@ as the exporter's `--plugin-dir`.
 (`VRMC_vrm_animation` 1.0) once from frame 0 of its sequence, then holds
 the last pose. Use `motions` instead for loops and timed transitions
 (`fadeIn`, linear unless `fadeInEasing` names a keyframe easing);
-giving both props throws. No clips are in the repository, and none may
+giving both props throws. A clip's gaze plays unless you set `lookAt`
+to direct the eyes yourself. No clips are in the repository, and none may
 be committed: keep them in `plugins/vrm/assets/` (ignored by Git) or next
 to your composition. Two
 sources:
@@ -87,8 +88,8 @@ sources:
 
 [`demo.tsx`](demo.tsx) shows Seed-san in full view, playing the three-second
 VRM clip once and holding its last pose for one second, with a nod and
-mouth shapes added separately. The clip moves only the right arm and
-the face expressions that Celesta reads. The demo needs two
+mouth shapes added separately. The clip moves the right arm, eyes,
+and facial expressions. The demo needs two
 files in `plugins/vrm/assets/`, which Git ignores:
 
 - `Seed-san.vrm` (VRM Public License 1.0), from

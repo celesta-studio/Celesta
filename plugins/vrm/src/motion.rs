@@ -17,10 +17,11 @@
 //!   keyframes' curves, so `w` overshoots 0..1 with the back and elastic
 //!   ones): each bone `slerp(q_prev, q_cur, w)`
 //!   (identity where one lacks the bone), the hips `lerp` (rest where one
-//!   lacks them), expressions `lerp` (0 where one lacks them).
+//!   lacks them), expressions `lerp` (0 where one lacks them), and gaze
+//!   `slerp` (straight ahead where one lacks it).
 //! - **Spring steps** (see `stepping`) read the bones and the hips alone:
 //!   their poses ([`Sampling::Motion`]) neither sample nor blend a clip's
-//!   expressions, which only the frame's own pose reads.
+//!   expressions or gaze, which only the frame's own pose reads.
 //! - **Hips.** Each motion's hips are its clip's travel over its clip's
 //!   hips height, so clips recorded on rigs of different sizes blend: the
 //!   pose's hips are in a rig whose hips rest at (0, 1, 0), which the
@@ -152,10 +153,10 @@ const UNIT_HIPS: Vec3 = Vec3::Y;
 /// What a pose reads of its clips.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sampling {
-    /// The bones, the hips, and the expressions: a frame's own pose.
+    /// The bones, the hips, the expressions, and the gaze: a frame's own pose.
     All,
     /// The bones and the hips alone: a spring step's, which reads no
-    /// expression, so a clip's expressions cost its steps nothing.
+    /// expression or gaze.
     Motion,
 }
 
@@ -249,7 +250,8 @@ fn local_pose(clip: &Clip, motion: &MotionData, time: f64, sampling: Sampling) -
 
 /// `w` of the way from `previous` to `current`: rotations slerped (identity
 /// where one lacks a bone), the hips lerped (rest where one lacks them),
-/// expressions lerped (0 where one lacks one).
+/// expressions lerped (0 where one lacks one), gaze slerped (straight
+/// ahead where one lacks it).
 fn blend(previous: &ClipPose, current: &ClipPose, w: f32) -> ClipPose {
     let mut rotations = BTreeMap::new();
     for bone in previous.rotations.keys().chain(current.rotations.keys()) {
@@ -275,6 +277,13 @@ fn blend(previous: &ClipPose, current: &ClipPose, w: f32) -> ClipPose {
         rotations,
         hips,
         expressions,
+        look_at: match (previous.look_at, current.look_at) {
+            (None, None) => None,
+            (from, to) => Some(
+                from.unwrap_or(Quat::IDENTITY)
+                    .slerp(to.unwrap_or(Quat::IDENTITY), w),
+            ),
+        },
     }
 }
 
@@ -386,6 +395,85 @@ mod tests {
         let held = data(json!({ "motions": [{ "clip": "motion0", "from": 0.0 }] }));
         assert_eq!(base(&model, 5.0, &held), base(&model, 1.0, &held));
         assert_ne!(base(&model, 1.25, &held), base(&model, 0.25, &held));
+    }
+
+    #[test]
+    fn clip_gaze_reaches_the_eyes_unless_look_at_is_set() {
+        let plain = SyntheticVrma::clip();
+        let gaze = SyntheticVrma {
+            // Extrinsic Z, then X, then Y, with roll that must not reach the eyes.
+            gaze: vec![
+                (0.0, Quat::IDENTITY),
+                (
+                    1.0,
+                    Quat::from_rotation_y(45_f32.to_radians())
+                        * Quat::from_rotation_x(-30_f32.to_radians())
+                        * Quat::from_rotation_z(20_f32.to_radians()),
+                ),
+            ],
+            ..plain.clone()
+        };
+        let (mut model, _files) = open(&[("motion0", &gaze), ("motion1", &plain)]);
+        let playing = data(json!({ "motions": [{ "clip": "motion0" }] }));
+        let without_gaze = data(json!({ "motions": [{ "clip": "motion1" }] }));
+        let explicit = |yaw, pitch| {
+            data(json!({
+                "motions": [{ "clip": "motion0" }],
+                "lookAt": { "yaw": yaw, "pitch": pitch },
+            }))
+        };
+        let eye_turns = |time, data: &PerformanceData| {
+            let (pose, _) = model.pose_and_weights(time, data, Vec3::Z).unwrap();
+            [node::LEFT_EYE, node::RIGHT_EYE].map(|eye| pose.local[eye].rotation * Vec3::Z)
+        };
+        for (gaze, expected) in eye_turns(1.0, &playing)
+            .into_iter()
+            .zip(eye_turns(1.0, &explicit(-45.0, 30.0)))
+        {
+            assert!(near(gaze, expected), "{gaze} vs {expected}");
+        }
+        let frame = model.render(1.0, &playing).unwrap();
+        let neutral = model.render(1.0, &without_gaze).unwrap();
+        assert_ne!(frame, neutral);
+        assert_eq!(model.render(1.0, &explicit(0.0, 0.0)).unwrap(), neutral);
+        assert_eq!(
+            model.render(0.0, &playing).unwrap(),
+            model.render(0.0, &without_gaze).unwrap()
+        );
+        assert_eq!(model.render(1.0, &playing).unwrap(), frame);
+    }
+
+    #[test]
+    fn clip_gaze_loops_holds_and_fades_with_the_motion() {
+        let plain = SyntheticVrma::clip();
+        let end = Quat::from_rotation_y(FRAC_PI_2);
+        let gaze = SyntheticVrma {
+            gaze: vec![(0.0, Quat::IDENTITY), (1.0, end)],
+            ..plain.clone()
+        };
+        let (model, _files) = open(&[("motion0", &gaze), ("motion1", &plain)]);
+        let fading = data(json!({
+            "motions": [
+                { "clip": "motion0", "from": 1.0 },
+                { "clip": "motion1", "from": 2.0, "fadeIn": 1.0 },
+            ],
+        }));
+        let rotation = |time, data| model.base_pose(time, data).unwrap().1.look_at;
+        assert_eq!(rotation(0.5, &fading), None);
+        assert_eq!(rotation(2.0, &fading), Some(end));
+        let half = rotation(2.5, &fading).unwrap();
+        assert!(angle(half, Quat::from_rotation_y(FRAC_PI_2 * 0.5)) < 1e-4);
+        assert_eq!(rotation(3.0, &fading), None);
+
+        let mut eased = fading.clone();
+        eased.motions[1].fade_in_easing = Some(Easing::EaseIn);
+        let half = rotation(2.5, &eased).unwrap();
+        assert!(angle(half, Quat::from_rotation_y(FRAC_PI_2 * 0.75)) < 1e-4);
+
+        let looped = data(json!({ "motions": [{ "clip": "motion0", "loop": true }] }));
+        assert_eq!(rotation(1.25, &looped), rotation(0.25, &looped));
+        let held = data(json!({ "motions": [{ "clip": "motion0" }] }));
+        assert_eq!(rotation(5.0, &held), Some(end));
     }
 
     #[test]

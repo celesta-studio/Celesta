@@ -41,7 +41,8 @@ import { Vrm } from '@celesta-plugin/vrm';
   `false` to disable automatic blinks without overriding a clip's blinks.
 - `lookAt`: `'camera'`, `[x, y, z]` in the avatar's space (metres, +Y up,
   facing +Z, its left at +X), or `{ yaw, pitch }` in degrees (yaw
-  positive to the avatar's right, pitch positive up).
+  positive to the avatar's right, pitch positive up). Overrides the
+  clip's gaze; omit to play it. Without either, the eyes look straight ahead.
 - `camera`: `'full'` (default), `'bust'`, `'face'`, or
   `{ position, target, fov?, near?, far? }`. Presets frame the avatar at
   rest on the layer's shape; `full` also fits a prop held out sideways,
@@ -124,6 +125,8 @@ import { Vrm } from '@celesta-plugin/vrm';
   `mouth` or `lipSync` sets every vowel over the clip's. A
   non-finite `from`, a negative or non-finite `fadeIn`, or a
   `fadeInEasing` that is not an easing name, throws.
+  The clip's gaze follows its playback and the same fade curve, using
+  straight ahead for a missing gaze track.
 - `tracks`: `{ bone: { pitch?, yaw?, roll?, x?, y?, z? } }`, each a list
   of `{ frame, value, easing? }` (a fractional frame is rounded to the
   nearest), on top of the motions in the bone's frame from rest: degrees,
@@ -148,8 +151,8 @@ import { Vrm } from '@celesta-plugin/vrm';
   nodes, or a few thousand spring–collider checks) reaches less, warns
   when it opens, and fails past its reach, naming the time.
 - Not read: `VRMC_springBone_limit` (warned; those joints swing past their
-  limits), a clip's `lookAt` animation, glTF animations after a clip's
-  first. Springs ignore `lookAt` and expressions. No foot IK: as in
+  limits), glTF animations after a clip's
+  first. Springs ignore gaze and expressions. No foot IK: as in
   UniVRM, a clip's rest hips offset or the avatar's leg proportions can
   leave the feet a few cm into or above the floor.
 - Clips: `test.vrma` from pixiv/three-vrm (MIT); VRoid Project's free VRMA
