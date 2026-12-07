@@ -18,6 +18,7 @@ import type {
   LayerVignette, LayerWave, LayerZoomBlur, ShaderEffect,
 } from './shader';
 import { createdAtOverride } from './jsx-dev-runtime';
+import { layerPropertyGroups } from './layer-properties';
 import {
   bool,
   color,
@@ -1104,6 +1105,7 @@ registerPrimitiveProperties('Group', propertyTable<GroupProps>({
       x: num(0, { unit: 'px' }), y: num(0, { unit: 'px' }), rotation: num(0, { unit: '°' }), scale: num(1, { step: 0.01 }),
       anchorX: num(0, { step: 0.01 }), anchorY: num(0, { step: 0.01 }), opacity: num(1, { min: 0, max: 1 }),
     },
+    ...layerPropertyGroups,
   },
 }));
 registerPrimitiveProperties('Image', propertyTable<ImageProps>({
@@ -1116,6 +1118,7 @@ registerPrimitiveProperties('Image', propertyTable<ImageProps>({
     Source: { src: required(path()) },
     // A size must be positive (`Image width must be finite and positive`).
     Size: { width: num(undefined, { min: 1, unit: 'px' }), height: num(undefined, { min: 1, unit: 'px' }), fit: select(['contain', 'cover']) },
+    ...layerPropertyGroups,
   },
 }));
 registerPrimitiveProperties('Text', propertyTable<TextProps>({
@@ -1135,6 +1138,7 @@ registerPrimitiveProperties('Text', propertyTable<TextProps>({
       color: color(),
     },
     Layout: { maxWidth: num(undefined, { min: 0, unit: 'px' }) },
+    ...layerPropertyGroups,
   },
 }));
 registerPrimitiveProperties('Rect', propertyTable<RectProps>({
@@ -1151,6 +1155,7 @@ registerPrimitiveProperties('Rect', propertyTable<RectProps>({
       cornerRadius: num(0, { min: 0, unit: 'px' }),
     },
     Appearance: { fill: color(), stroke: color(), strokeWidth: num(0, { min: 0, unit: 'px' }) },
+    ...layerPropertyGroups,
   },
 }));
 registerPrimitiveProperties('Video', propertyTable<VideoProps>({
@@ -1170,6 +1175,7 @@ registerPrimitiveProperties('Video', propertyTable<VideoProps>({
     // A size must be positive (`Video width must be finite and positive`).
     Size: { width: num(undefined, { min: 1, unit: 'px' }), height: num(undefined, { min: 1, unit: 'px' }) },
     Audio: { volume: num(1, { min: 0, step: 0.01 }), muted: bool(false) },
+    ...layerPropertyGroups,
   },
 }));
 for (const wrapper of [Composition, Sequence, FreezeFrame, Loop]) markTransparent(wrapper);

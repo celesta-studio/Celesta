@@ -68,6 +68,7 @@ export type {
 } from './media';
 
 export { listComponentSchemas, resolveComponent } from './registry';
+export { layerPropertyGroups } from './layer-properties';
 export {
   bool,
   color,

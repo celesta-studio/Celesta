@@ -4,6 +4,7 @@ import { Group, Rect } from '@celesta.studio/react';
 import {
   ThemeContext,
   color,
+  layerPropertyGroups,
   markPrimitive,
   num,
   propertyTable,
@@ -1200,6 +1201,7 @@ registerPrimitiveProperties('Ellipse', propertyTable<EllipseProps>({
     },
     Size: { width: required(size()), height: required(size()) },
     Appearance: { fill: color(), stroke: color(), strokeWidth: strokeWidth() },
+    ...layerPropertyGroups,
   },
 }));
 registerPrimitiveProperties('Circle', propertyTable<CircleProps>({
@@ -1211,6 +1213,7 @@ registerPrimitiveProperties('Circle', propertyTable<CircleProps>({
     },
     Size: { radius: required(size()) },
     Appearance: { fill: color(), stroke: color(), strokeWidth: strokeWidth() },
+    ...layerPropertyGroups,
   },
 }));
 registerPrimitiveProperties('Triangle', propertyTable<TriangleProps>({
@@ -1222,6 +1225,7 @@ registerPrimitiveProperties('Triangle', propertyTable<TriangleProps>({
     },
     Size: { width: required(size()), height: required(size()), apex: num(0.5, { min: 0, max: 1 }), cornerRadius: size(0) },
     Appearance: { fill: color(), stroke: color(), strokeWidth: strokeWidth() },
+    ...layerPropertyGroups,
   },
 }));
 registerPrimitiveProperties('Polygon', propertyTable<PolygonProps>({
@@ -1233,6 +1237,7 @@ registerPrimitiveProperties('Polygon', propertyTable<PolygonProps>({
     },
     Size: { radius: required(size()), sides: required(count()), cornerRadius: size(0) },
     Appearance: { fill: color(), stroke: color(), strokeWidth: strokeWidth() },
+    ...layerPropertyGroups,
   },
 }));
 registerPrimitiveProperties('Star', propertyTable<StarProps>({
@@ -1244,6 +1249,7 @@ registerPrimitiveProperties('Star', propertyTable<StarProps>({
     },
     Size: { radius: required(size()), points: required(count()), innerRatio: num(0.5, { min: 0, max: 1 }), cornerRadius: size(0) },
     Appearance: { fill: color(), stroke: color(), strokeWidth: strokeWidth() },
+    ...layerPropertyGroups,
   },
 }));
 registerPrimitiveProperties('Pie', propertyTable<PieProps>({
@@ -1255,6 +1261,7 @@ registerPrimitiveProperties('Pie', propertyTable<PieProps>({
     },
     Size: { radius: required(size()), startAngle: num(0, { unit: '°' }), endAngle: required(num(undefined, { unit: '°' })), cornerRadius: size(0) },
     Appearance: { fill: color(), stroke: color(), strokeWidth: strokeWidth() },
+    ...layerPropertyGroups,
   },
 }));
 registerPrimitiveProperties('Heart', propertyTable<HeartProps>({
@@ -1266,5 +1273,6 @@ registerPrimitiveProperties('Heart', propertyTable<HeartProps>({
     },
     Size: { width: required(size()), height: required(size()) },
     Appearance: { fill: color(), stroke: color(), strokeWidth: strokeWidth() },
+    ...layerPropertyGroups,
   },
 }));

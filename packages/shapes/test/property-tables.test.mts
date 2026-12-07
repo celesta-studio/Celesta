@@ -23,6 +23,18 @@ test('shape tables name their box and keep their order', () => {
   );
 });
 
+test('closed shapes expose the same effects and advanced transforms as Rect', () => {
+  const tables = listPrimitiveProperties();
+  const sections = (name: string) => tables[name]?.groups.filter(
+    ({ name }) => name === 'Effects' || name === 'Advanced Transform',
+  );
+  const rect = sections('Rect');
+  assert.deepEqual(rect?.map(({ name }) => name), ['Effects', 'Advanced Transform']);
+  for (const name of ['Ellipse', 'Circle', 'Triangle', 'Polygon', 'Star', 'Pie', 'Heart']) {
+    assert.deepEqual(sections(name), rect, name);
+  }
+});
+
 test('props the shapes require are declared required', () => {
   const tables = listPrimitiveProperties();
   const required = (name: string) =>
