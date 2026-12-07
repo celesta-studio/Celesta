@@ -180,7 +180,9 @@ Files ported from UniVRM carry its MIT notice and name their source.
   it, the images and temporary files in it are removed then too
   (`texture_cache::forget`): another user may have put one there, linked
   one of theirs there, or still hold one open for writing, and making
-  the folder private takes none of that back. A cache that is a link,
+  the folder private takes none of that back. And a cached file is used
+  only if it is the user's, writable by no one else, and has one name;
+  otherwise it is written again. A cache that is a link,
   not a directory, or another user's is refused, naming the variable
   that moves it. So is a relative one, before
   anything is made (`the texture cache {path} is not an absolute path`):

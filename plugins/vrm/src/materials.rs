@@ -1056,6 +1056,14 @@ fn cache_error(path: &Path, error: io::Error) -> LoadError {
 /// found. A file whose time cannot be set is not held, so it is written
 /// again, which makes it new; without `mark` (a cache that cannot be
 /// written, which no sweep can empty either) it is only read.
+///
+/// On Unix the file must also be the user's alone to change: theirs, no
+/// one else's to write, and named nowhere else. Another user's file (one
+/// put there, or linked there, while others could write to the cache), or
+/// one they could have opened to write, could change after it is read; it
+/// is written again instead, which replaces it. This holds whatever
+/// [`texture_cache::forget`] could or could not remove, and for a name
+/// that matches the plugin's only on a volume that ignores case.
 fn holds_bytes(path: &Path, bytes: &[u8], mark: bool) -> bool {
     let is_file = fs::symlink_metadata(path)
         .is_ok_and(|metadata| metadata.is_file() && metadata.len() == bytes.len() as u64);
@@ -1069,6 +1077,16 @@ fn holds_bytes(path: &Path, bytes: &[u8], mark: bool) -> bool {
     let Ok(file) = options.open(path) else {
         return false;
     };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let private = file.metadata().is_ok_and(|metadata| {
+            metadata.uid() == user() && metadata.mode() & 0o022 == 0 && metadata.nlink() == 1
+        });
+        if !private {
+            return false;
+        }
+    }
     if mark && file.set_modified(SystemTime::now()).is_err() {
         return false;
     }
@@ -1448,6 +1466,50 @@ mod tests {
         let materials = materials(&document, cache.path()).unwrap();
         assert_eq!(std::fs::read(path(&materials, 0)).unwrap(), vrm.images[0].1);
         assert_eq!(files(cache.path()), 2);
+    }
+
+    /// A file holding the right bytes is found only if it is the user's
+    /// alone to change; one others could open to write, or named elsewhere too (a
+    /// link another user made, or one that `forget` could not remove), is
+    /// written again, which replaces it.
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_file_others_could_change_is_replaced() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let vrm = SyntheticVrm::avatar();
+        let document = document(&vrm, |_| {});
+        let root = TempDir::new().unwrap();
+        let name = format!("{}.png", sha256(&vrm.images[0].1));
+        for (case, mode, linked, replaced) in [
+            ("private", 0o600, false, false),
+            ("readable", 0o644, false, false),
+            ("group-writable", 0o660, false, true),
+            ("writable", 0o606, false, true),
+            ("linked", 0o600, true, true),
+        ] {
+            let cache = root.path().join(case);
+            std::fs::create_dir(&cache).unwrap();
+            let file = cache.join(&name);
+            std::fs::write(&file, &vrm.images[0].1).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            let before = std::fs::metadata(&file).unwrap().ino();
+            let outside = root.path().join(format!("{case}-outside"));
+            if linked {
+                std::fs::hard_link(&file, &outside).unwrap();
+            }
+            materials(&document, &cache).unwrap();
+            let after = std::fs::metadata(&file).unwrap();
+            // A replacement is made while the old file is still there, so
+            // its inode differs; a linked file must be named only outside.
+            if linked {
+                assert_eq!(std::fs::metadata(&outside).unwrap().nlink(), 1, "{case}");
+            } else {
+                assert_eq!(after.ino() != before, replaced, "{case}");
+            }
+            let made = if replaced { 0o600 } else { mode };
+            assert_eq!(after.mode() & 0o777, made, "{case}");
+            assert_eq!(std::fs::read(&file).unwrap(), vrm.images[0].1, "{case}");
+        }
     }
 
     /// Sets `path`'s time to `ago` before now.
@@ -2396,24 +2458,25 @@ mod tests {
         for (mode, emptied) in [(0o777, true), (0o720, true), (0o702, true), (0o755, false)] {
             let cache = root.path().join(format!("{mode:o}"));
             std::fs::create_dir(&cache).unwrap();
-            // Each planted file is linked from outside the cache too, as
-            // another user's would be: its link count says whether the
-            // cache still names it.
+            // Each planted file looks the user's alone (theirs, 0600, one
+            // name) but is held open to write, as another user may have
+            // opened it while they could: only removing it takes it back.
             let mut planted = Vec::new();
-            for (index, name) in names.iter().enumerate() {
+            for name in &names {
                 let path = cache.join(name);
                 std::fs::copy(clean.join(name), &path).unwrap();
-                let outside = root.path().join(format!("{mode:o}-{index}"));
-                std::fs::hard_link(&path, &outside).unwrap();
-                planted.push(outside);
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+                let held = std::fs::File::options().write(true).open(&path).unwrap();
+                planted.push((path, held));
             }
             let own = cache.join("notes.txt");
             std::fs::write(&own, b"mine").unwrap();
             std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(mode)).unwrap();
             materials(&document, &cache).unwrap();
-            for outside in &planted {
-                let links = std::fs::metadata(outside).unwrap().nlink();
-                assert_eq!(links == 1, emptied, "{mode:o}: {}", outside.display());
+            for (path, held) in &planted {
+                let held = held.metadata().unwrap().ino();
+                let named = std::fs::metadata(path).unwrap().ino();
+                assert_eq!(named != held, emptied, "{mode:o}: {}", path.display());
             }
             assert_eq!(files(&cache), names.len() + 1);
             assert!(own.is_file());

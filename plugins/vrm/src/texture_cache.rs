@@ -159,7 +159,9 @@ fn kind_of(name: &str) -> Option<Kind> {
 /// for a cache other users could write to until now: what they put there,
 /// or link to a file of theirs, or still hold open, would otherwise be
 /// found and answered as the model's image. Fails on the first it cannot
-/// remove, so none of them is used.
+/// remove, so none of them is used. Only Unix lets other users write to a
+/// folder of the user's.
+#[cfg(unix)]
 pub(crate) fn forget(cache: &Path) -> io::Result<()> {
     for entry in fs::read_dir(cache)? {
         let entry = entry?;
