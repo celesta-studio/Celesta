@@ -97,8 +97,8 @@ The tasks that change output bits land separately (see the end).
 
 ## Output-changing tasks
 
-Separate, with the motion samples' expectations refreshed once: `f32`
-key interpolation without overflow, a huge rest rotation refused,
-unkeyed bones resting exactly with an explicit hips sentinel, and the
-tracks' `KeyframeCursor` with composition's `lerp` (which changes only
-the sign of zero at a held `-0.0` key).
+Separate, so frames move once (`2026-12-07-vrm-precision.md`): `f32` key
+interpolation without overflow, a huge rest rotation refused, unkeyed
+bones resting exactly with an explicit hips sentinel, and the tracks'
+`KeyframeCursor` with composition's `lerp` (which also changes the sign
+of zero at a held `-0.0` key).
