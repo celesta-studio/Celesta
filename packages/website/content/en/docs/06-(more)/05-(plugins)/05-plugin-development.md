@@ -58,6 +58,14 @@ Each `LicenseRef-` identifier in the expression needs an entry with a `name`; `u
 
 A plugin's id uses lowercase letters, digits, `-`, `_`, and `.`, and starts with a letter or digit; `builtin` is reserved for what Celesta has built in. Every file its manifest names is a relative path inside the plugin's folder, without `..` and without a link that leads out of it. Celesta skips a plugin that breaks these rules, has no `celesta` range or a range that leaves out the running Celesta, gives a `protocol` other than its role's, has both the content and media roles, or has a component that breaks the rules above, and says why.
 
+A plugin can bring Agent Skills for the agents that use it. In a repository plugin, list the folders in `plugin.json`:
+
+```json
+"skills": ["skills/acme-charts"]
+```
+
+Each folder, relative to `plugin.json`, holds a `SKILL.md` that starts with front matter giving `name` and `description`, each on one line (no `>-` or `|` blocks). The `name` is lowercase ASCII letters, digits, and `-`, at most 64 characters, and equals the folder's name; the first-party plugins use `celesta-<id>`. Other files in the folder, such as `references/*.md`, are copied with it. `scripts/plugins/build.mts` checks all of this, rejects a symbolic link or a listed folder that leaves the plugin, and writes the built folders to `skills/<name>/` with `"skills": ["skills/<name>", …]` in `celesta-plugin.json`. A hand-written manifest may list them the same way. Celesta skips a skill listed in a manifest whose folder is missing or leaves the plugin's folder, and says why, without skipping the plugin. A `skills` value that is not a list, such as `"skills": "skills/acme-charts"`, is reported the same way and gives the plugin no skills. A skill whose `SKILL.md` is a symbolic link is not synced or served by the MCP server, and the sync says why. See [Agent skills](/en/docs/plugin-registry/#agent-skills) for how they reach a project.
+
 The samples' READMEs walk through both parts. The repository's `docs/handoff/2026-11-01-plugin-system.md` describes the manifest and the protocol, the `docs/handoff/2026-11-02-plugin-*.md` notes describe what came later (such as `components`), `docs/handoff/2026-11-03-plugin-scene-content.md` describes 3D scenes and notices, `docs/handoff/2026-11-03-plugin-scene-materials.md` describes materials in WGSL, lights, render queues, and outlines, and `docs/handoff/2026-11-03-plugin-vrm.md` describes the VRM plugin and components that take a model file.
 
 ## Media plugin manifests

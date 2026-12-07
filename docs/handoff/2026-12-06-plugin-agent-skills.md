@@ -117,9 +117,12 @@ what is left. Only phase 1 of the design is done (see "Phase 2").
   the core skill's sections. The SHAREVOX and COEIROINK skills each carry
   their own `references/narration.md`, so a project that has only one of them
   does not need the `celesta-voicevox` skill.
-- Docs: the user guide (en and ja) "Agent skills" and the `skills` field under
-  "Write a plugin"; `skills/celesta/references/plugins.md` and `setup.md`;
-  `README.md`; `HANDOFF.md`.
+- Docs: the user guide (en and ja) "Agent skills" in
+  `06-(more)/05-(plugins)/02-plugin-registry.md` and the `skills` field in
+  `05-plugin-development.md` (main split the old `05-(more)/05-plugins.md`
+  into these pages while this branch was open);
+  `skills/celesta/references/plugins.md` ("Agent skills from plugins" and an
+  authoring bullet) and `setup.md`; `README.md`; `HANDOFF.md`.
 
 ## Decisions
 
@@ -225,15 +228,16 @@ A follow-up PR after the release that publishes the first-party plugins with
 their skills (registry versions up to 0.11.0 have none) removes the plugin
 sections from the core skill so each lives only in its plugin's skill:
 
-- `dialogue.md`: the VOICEVOX, AivisSpeech, SHAREVOX, and COEIROINK sections;
-  keep the engine-neutral parts with one line per engine pointing to its
-  skill.
-- `code.md` and `score.md` (whole), `react-core.md`'s "Lottie animations", and
-  `plugins.md`'s "The VRM plugin"; keep its registry and authoring sections.
-- `SKILL.md`'s "First-party plugins" table says each plugin's skill arrives
+- `speech-plugins.md`: the VOICEVOX, SHAREVOX, COEIROINK, and AivisSpeech
+  sections; keep the engine-neutral parts (choosing a pipeline,
+  `SpeechTiming`, voice folders, level matching) with one line per engine
+  pointing to its skill.
+- `code.md`, `score.md`, and `vrm.md` (whole), and the Lottie part of
+  `shapes.md`.
+- `SKILL.md`'s "First-party registry plugins" table says each plugin's skill arrives
   with `celesta plugin add` and `celesta skills sync`, and tells the agent
   what to do when a project imports `@celesta-plugin/<id>` and no
   `celesta-<id>` skill is present: read it with the MCP `docs` tool passing
   `project`, or run `celesta skills sync` once the user agrees.
-- `crates/mcp/src/docs.rs` drops the `code` and `score` topics; its test that
+- `crates/mcp/src/docs.rs` drops the `code`, `score`, and `vrm` topics; its test that
   every reference is a topic keeps passing.

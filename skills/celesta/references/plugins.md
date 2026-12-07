@@ -6,6 +6,7 @@ Plugins extend Celesta with JS component libraries (`@celesta-plugin/<id>`), out
 
 - [Using and discovering plugins](#using-and-discovering-plugins)
 - [Registry plugins and celesta plugin CLI](#registry-plugins-and-celesta-plugin-cli)
+- [Agent skills from plugins](#agent-skills-from-plugins)
 - [Media plugins (ffmpeg, ffmpeg-x264, avfoundation, mediafoundation)](#media-plugins-ffmpeg-ffmpeg-x264-avfoundation-mediafoundation)
 - [Plugin errors](#plugin-errors)
 - [Authoring a content plugin](#authoring-a-content-plugin)
@@ -44,6 +45,21 @@ celesta plugin gc [--dry-run]
 - **Local project plugins:** If `celesta.config.json` lists `"paths": ["./plugins"]` and a plugin there satisfies the version requirement in `dependencies`, `celesta plugin install` locks it under `local` without contacting the registry.
 - **Advisories:** Versions flagged in the signed advisory list are blocked everywhere; run `celesta plugin audit [--json]` to inspect status and `celesta plugin update <id>` (with user agreement) to upgrade.
 
+## Agent skills from plugins
+
+A plugin can ship Agent Skills; the first-party plugins ship `celesta-<id>` (`celesta-voicevox`, `celesta-code`, …). When a plugin's skill is in the project, read it for that plugin; the other references of this skill stay for projects that have none.
+
+```sh
+celesta skills sync [--dry-run] [--force]    # copy the skills of the plugins in celesta.lock into the project
+celesta skills list                          # each skill's state: current, outdated, modified, not synced, skipped
+```
+
+- Copies go to `.claude/skills/<name>/` and `.agents/skills/<name>/`, each with a `.celesta-skill.json` marker (plugin, version, hash, skill name). Plugins locked because another plugin needs them bring their skills too.
+- `celesta plugin add`, `remove`, `install`, and `update` sync on their own, but only into agent folders the project already has; `"agentSkills": false` in `celesta.config.json` turns that off. `celesta skills sync` creates `.claude/skills/` when neither folder exists.
+- **Never touched:** a folder with a skill's name and no marker, and a copy under another name (`my-voice` copied from `celesta-voicevox`, whose marker's `name` does not match). A copy the user edited is skipped with a warning; `--force` replaces or removes it, so run it only when the user agrees.
+- An agent folder that is a symbolic link out of the project (`.claude` to `~/.claude`) is skipped with a warning; sync never writes or deletes there.
+- The MCP `read_docs` tool takes `project` (a project folder or a file in it) and then also lists a topic per skill of the project's locked plugins: `<name>`, `<name>/<file>.md`, or `plugin:<name>` when the name is also a core topic.
+
 ## Media plugins (`ffmpeg`, `ffmpeg-x264`, `avfoundation`, `mediafoundation`)
 
 Celesta links no codecs directly; media I/O runs in protocol-2 media plugin subprocesses (`<plugin>/<component>`):
@@ -72,4 +88,5 @@ Celesta links no codecs directly; media I/O runs in protocol-2 media plugin subp
 
 - A plugin folder contains `celesta-plugin.json` (`id`, `version`, `celesta` Cargo version range, `protocol: 1` for content or `2` for media, optional `license`, `dependencies`, `components`, JS module entry, and per-OS executables).
 - JS components emit host layers via `<PluginLayer plugin="<id>" assets={{ model: src }} data={json} />` from `@celesta.studio/react` (never import `@celesta.studio/react/internal`).
+- A plugin ships Agent Skills by listing folders in `plugin.json` (`"skills": ["skills/<name>", …]`, relative to `plugin.json`). Each holds a `SKILL.md` whose front matter gives `name` and `description` on single lines (no `>-` or `|` blocks); `name` is lowercase ASCII letters, digits, and `-`, at most 64 characters, equal to the folder's name (first-party plugins use `celesta-<id>`). `build.mts` validates them, rejects symbolic links and paths that leave the plugin, copies them to `<out>/skills/<name>/`, and writes the list into `celesta-plugin.json`.
 - Native Rust content programs depend on `celesta-plugin`, implement `ContentProvider` (returning 2D meshes or 3D scenes with unlit or restricted custom WGSL materials), and build via `node scripts/plugins/build.mts <plugin-folder>`.
