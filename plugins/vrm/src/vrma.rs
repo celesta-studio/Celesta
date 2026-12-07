@@ -40,16 +40,17 @@
 
 use crate::document::{LoadError, VrmAsset, embedded_buffers, json_and_blob, validated_gltf};
 use crate::expressions::{ExpressionKey, Preset};
-use crate::geometry::{Accessors, At, floats};
+use crate::geometry::{Accessors, At, floats, rotation_components};
 use crate::humanoid::{HumanBone, Humanoid};
 use crate::nodes::{NodeTree, Pose};
 use glam::{Mat4, Quat, Vec3, Vec4};
-use gltf::accessor::Dimensions;
+use gltf::accessor::{Accessor, Dimensions};
 use gltf::animation::{Interpolation, Property};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Add, Mul};
+use std::rc::Rc;
 use vrm_spec::vrmc_vrm_1_0::ExpressionPresetName;
 use vrm_spec::vrmc_vrm_animation_1_0::{VRMC_VRM_ANIMATION, VRMCVrmAnimationSchema};
 
@@ -59,7 +60,7 @@ use vrm_spec::vrmc_vrm_animation_1_0::{VRMC_VRM_ANIMATION, VRMCVrmAnimationSchem
 pub(crate) const MAX_CHANNELS: usize = 1024;
 
 /// The most bytes of keys a clip's channels may hold, times and values as
-/// glTF stores them, a channel counted however many share its accessors:
+/// decoded as floats, a channel counted however many share its accessors:
 /// far past any motion (ten minutes at 60 fps on every bone is under
 /// 40 MiB).
 pub(crate) const CLIP_BUDGET: u64 = 256 << 20;
@@ -355,9 +356,7 @@ impl Clip {
                             });
                         }
                         Target::Hips => {
-                            let translation =
-                                reader
-                                    .read(path, Dimensions::Vec3, |[x, y, z]| Vec3::new(x, y, z))?;
+                            let translation = reader.translations(Vec3::from_array)?;
                             let parent =
                                 tree.parents[node].map_or(Mat4::IDENTITY, |p| rest_worlds[p]);
                             clip.hips = Some(HipsChannel {
@@ -366,8 +365,7 @@ impl Clip {
                             });
                         }
                         Target::Expression(index) => {
-                            let weight =
-                                reader.read(path, Dimensions::Vec3, |[x, _, _]: [f32; 3]| x)?;
+                            let weight = reader.translations(|[x, _, _]| x)?;
                             expression_channels.insert(index, weight);
                         }
                         Target::LookAt => {
@@ -613,12 +611,13 @@ impl<'d> Reader<'_, 'd> {
     fn read<const N: usize, T>(
         &mut self,
         what: &str,
-        dimensions: Dimensions,
+        decode: impl FnOnce(
+            &Accessors<'d>,
+            At<'_, 'd>,
+            &Accessor<'d>,
+        ) -> Result<Rc<Vec<[f32; N]>>, LoadError>,
         value: impl Fn([f32; N]) -> T,
-    ) -> Result<Channel<T>, LoadError>
-    where
-        [f32; N]: gltf::accessor::Item,
-    {
+    ) -> Result<Channel<T>, LoadError> {
         let at = self.at();
         let interpolation = self.sampler.interpolation();
         let (input, output) = (self.sampler.input(), self.sampler.output());
@@ -665,7 +664,7 @@ impl<'d> Reader<'_, 'd> {
                 pair[1], pair[0]
             )));
         }
-        let values = floats::<[f32; N]>(self.accessors, self.at(), &output, what, dimensions)?;
+        let values = decode(self.accessors, self.at(), &output)?;
         if values.iter().flatten().any(|v| !v.is_finite()) {
             return Err(invalid(format_args!(
                 "{at} has a {what} that is not finite"
@@ -678,15 +677,21 @@ impl<'d> Reader<'_, 'd> {
         })
     }
 
+    fn translations<T>(&mut self, value: impl Fn([f32; 3]) -> T) -> Result<Channel<T>, LoadError> {
+        self.read(
+            "translation",
+            |accessors, at, output| floats(accessors, at, output, "translation", Dimensions::Vec3),
+            value,
+        )
+    }
+
     /// The rotation keys made unit length (glTF asks for unit
     /// quaternions; files round them); `CUBICSPLINE`'s tangents are left as
     /// they are. A key of length 0 is refused, and so is one whose squared
     /// length overflows `f32` (finite components past about 1e19), which
     /// would normalize to 0.
     fn rotations(&mut self) -> Result<Channel<Quat>, LoadError> {
-        let mut channel = self.read("rotation", Dimensions::Vec4, |[x, y, z, w]| {
-            Quat::from_xyzw(x, y, z, w)
-        })?;
+        let mut channel = self.read("rotation", rotation_components, Quat::from_array)?;
         let (start, step) = match channel.interpolation {
             Interpolation::CubicSpline => (1, 3),
             _ => (0, 1),
@@ -1042,6 +1047,56 @@ mod tests {
                 json!({ "node": vrma_node::HAPPY });
         });
         assert_eq!(Clip::load(&bytes).unwrap().sample(1.0).look_at, None);
+    }
+
+    #[test]
+    fn gaze_and_bones_accept_normalized_integer_rotation_accessors() {
+        let bytes = SyntheticVrma {
+            gaze: vec![(0.0, Quat::IDENTITY), (1.0, Quat::IDENTITY)],
+            ..SyntheticVrma::clip()
+        }
+        .glb();
+        let (json, bin) = json_and_blob(&bytes).unwrap();
+        let root: Value = serde_json::from_slice(&json).unwrap();
+        let output = root["animations"][0]["samplers"][3]["output"]
+            .as_u64()
+            .unwrap() as usize;
+        let view = root["accessors"][output]["bufferView"].as_u64().unwrap() as usize;
+        let offset = root["bufferViews"][view]["byteOffset"].as_u64().unwrap() as usize;
+        let bin = bin.unwrap();
+        for (component, keys, yaw) in [
+            (5120, &[0, 0, 0, 127, 0, 128, 0, 0][..], -1.0),
+            (5121, &[0, 0, 0, 255, 0, 255, 0, 0], 1.0),
+            (
+                5122,
+                &[0, 0, 0, 0, 0, 0, 255, 127, 0, 0, 0, 128, 0, 0, 0, 0],
+                -1.0,
+            ),
+            (
+                5123,
+                &[0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0],
+                1.0,
+            ),
+        ] {
+            let mut root = root.clone();
+            root["accessors"][output]["componentType"] = json!(component);
+            root["accessors"][output]["normalized"] = json!(true);
+            root["animations"][0]["samplers"][0]["output"] = json!(output);
+            let mut bin = bin.clone();
+            bin[offset..offset + keys.len()].copy_from_slice(keys);
+            let clip = Clip::load(&crate::synthetic::glb(&root, bin.clone())).unwrap();
+            assert_eq!(clip.sample(0.0).look_at, Some(Quat::IDENTITY));
+            let end = clip.sample(1.0);
+            let expected = Quat::from_xyzw(0.0, yaw, 0.0, 0.0);
+            assert_eq!(end.look_at, Some(expected));
+            assert_eq!(end.rotations[&HumanBone::LeftUpperArm], expected);
+
+            root["accessors"][output]["normalized"] = json!(false);
+            assert!(
+                refusal(&crate::synthetic::glb(&root, bin))
+                    .contains("rotation values that are not normalized")
+            );
+        }
     }
 
     #[test]
