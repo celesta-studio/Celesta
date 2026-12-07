@@ -1,0 +1,132 @@
+This chapter covers writing a plugin of your own: the samples to start from, the manifest, and the dependencies a plugin declares. To install and use plugins, see [Content plugins](/en/docs/plugins/).
+
+## Samples
+
+The repository's `examples/plugins` has three plugins to start from:
+
+| Plugin | What it shows |
+| --- | --- |
+| `flag` | A layer drawn by a plugin program: an image waving like a flag, as textured meshes Celesta draws. |
+| `turntable` | A layer drawn in 3D by a plugin program: a checkered cube turning on a turntable, toon-shaded by the plugin's own WGSL material under a light and outlined, with a see-through pane and a cut-out leaf, as a scene Celesta draws with depth. |
+| `beep-voice` | A plugin with only components: a speech channel that voices `planDialogue()` lines in game-style beeps instead of a speech engine, with lip sync. |
+
+```sh
+pnpm install && pnpm run build:runtime       # once, at the repository root
+node scripts/plugins/build.mts examples/plugins/flag examples/plugins/turntable examples/plugins/beep-voice
+node scripts/plugins/build.mts plugins/ffmpeg plugins/ffmpeg-x264   # the media plugin, which writes the MP4
+cargo run -p celesta-exporter -- --react examples/plugins/flag/demo.tsx flag.mp4 --plugin-dir examples/plugins/dist --plugin-dir plugins/dist
+cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx turntable.mp4 --plugin-dir examples/plugins/dist --plugin-dir plugins/dist
+```
+
+The second `--plugin-dir` gives the exporter the media plugin, whose build needs the FFmpeg development libraries (see [Build from source](/en/docs/build-from-source/)).
+
+A plugin can live in a repository of its own. Its program depends on the `celesta-plugin` crate from crates.io (`celesta-plugin = "0.10"`), which links nothing of Celesta. Its module still needs a checkout of the Celesta repository to build, because the `@celesta.studio/*` packages are not on npm: build it with the checkout's `node scripts/plugins/build.mts <the plugin's folder>`. The samples' [`README.md`](https://github.com/celesta-studio/Celesta/blob/main/examples/plugins/README.md) says what the script expects of such a plugin.
+
+## Plugin parts and the manifest
+
+A plugin has up to two parts, in any language:
+
+- **Components** (`module` and `types` in the manifest): an ES module and its declarations. Celesta bundles the module into the entry, and its `react` and `@celesta.studio/*` imports use the app's own. A component draws a layer the program fills with `<PluginLayer>` from `@celesta.studio/react`: `plugin` is the plugin's id, `assets` the files the program reads by name, `data` the JSON it gets with the frame, and `time` the time it draws (the enclosing sequence's by default); the other props place the layer, as any layer's do. A speech channel needs nothing else: it runs in `prepare()` like `@celesta-plugin/voicevox` and returns lines with `audio` and `lipSync`.
+- **A program** (`executable`, one per platform): it reads requests on standard input and answers on standard output. For a layer it returns, for a given time, either 2D textured triangle meshes with their colors, masks, and blending, or a 3D scene. Meshes can blend with the canvas below in any of twenty color blends (the layer blend modes, plus add glow, linear burn, and linear light), each drawn over, atop, or out of what is below, or conjoint or disjoint with it; they can be gathered into groups (up to 8 deep) that are drawn on a canvas of their own and composited as one, with their own opacity, colors, mask, and blending; a texture can read as transparent past its edges instead of repeating its edge texels; and a mask is a list of meshes applied in order, each adding to the mask or cutting out of it, optionally only where its alpha is above a threshold. A plugin that uses these must declare a `celesta` range that starts at the Celesta release that brought them (the build script writes it from the Celesta it builds against): an older Celesta would draw its meshes wrong without an error. A scene is skinned, morphing triangle geometry with materials, seen through a camera it places. Celesta draws them; scenes get depth, anti-aliasing, and opaque, cut-out, and see-through materials. A material is either Celesta's unlit material or one the program brings, written in WGSL against Celesta's material interface, which can shade with the directional lights and ambient light the program sends and add an outline. Celesta checks that WGSL before compiling it: it may not bind resources of its own or declare entry points, workgroup variables (`var<workgroup>`, which are for compute shaders), pipeline-overridable constants (`override`), names WGSL already predeclares (such as `clamp` or `vec4f`), or names starting with `celesta` in any letter case. Each frame can also change a material's parameters, as a model's material animation does, and can set the layer's canvas size for that frame in place of the model's (each side from 1 to 16384 pixels), so a component can pass the resolution it wants in the layer's data. Each texture, for meshes or a scene, is 1 to 8192 pixels a side (the GPU's limit): Celesta reads an image file's size before decoding it and refuses a larger or empty texture as the layer's error. An image file is given by its absolute path: the program runs in its own folder, but Celesta opens the file from its own, so it refuses a relative path, naming the texture. Every number in a model's vertex data must be finite: positions, normals, texture coordinates, tangents, and joint weights, and the offsets of morph targets. Celesta refuses a model with a NaN or an infinity there when it opens it, and the message names the geometry (or mesh), the stream, and the vertex, such as `geometry 0's normals are not finite at vertex 12`. A frame must depend only on the model, the time, and the layer's data: Celesta may ask for the same frame again, such as when it renders it again or exports it. Celesta waits a limited time for each answer: 30 seconds for the program to start and for a frame, 2 minutes to open a model, and 5 seconds to close one. Celesta closes a model that no layer has drawn in 300 renders in a row (about five seconds of playback or export at 60 fps), and opens it again if a layer draws it later. A program that does not answer in time is stopped and reported, with the last lines it wrote to standard error, and is started again when it is next needed. Cancelling an export stops the programs it runs at once, even in the middle of a frame, and **File > Reload Plugins** (or opening another file) stops the ones the preview was running. When it opens a model, the program can also return notices, such as the model's terms of use, which Celesta shows as described under [Use its components](/en/docs/plugins/#use-its-components). Rust programs can use the `celesta-plugin` crate, whose `serve` keeps standard output for the answers on Windows, macOS, and Linux: whatever else the program, or a library it loads, prints there goes to standard error. The protocol itself is plain length-prefixed JSON.
+
+The paths in the manifest (`module`, `types`, and each `executable`) are relative to the plugin's folder and may not leave it. Write them with `/`; a `\` is read as a separator too, on every platform, so `js\index.js` names the same file on Windows, macOS, and Linux.
+
+To offer components in the desktop app's Add menu, list them in the manifest's `components`:
+
+```json
+"components": [
+  { "name": "Flag", "label": "Flag", "src": "image", "props": { "amplitude": 0.06 } }
+]
+```
+
+`name` is the component the module exports: a capital letter, then letters, digits, or `_`. `label` is what the menu says (the name when absent). With `src` (`"image"` or `"video"`), the component is added like an Image: the app asks for a file and writes `src`, `x`, `y`, and `width`. `"src": "model"` is for a file the plugin reads itself, such as a 3D model: list the file types it takes in `extensions` (lowercase letters and digits without the dot, each once, such as `["glb"]`), and give its layer's width over its height in `aspect` (from 1/16384 to 16384; required) so the app draws the box at that shape. The app then accepts only a file of those types and writes `src`, `x`, `y`, and `width` as for an Image. Since it writes no `height`, the component's own default aspect must equal `aspect`, or the layer will not match the box that was drawn. Without `src`, the component is drawn as a box and gets `x`, `y`, `width`, and `height`. `props` are written after those: names made of letters, digits, and `_`, with strings, numbers, and booleans as values, and none of the props the drawing writes. A manifest with `components` needs a `module`.
+
+Every manifest gives `celesta`, the Celesta versions the plugin works with, as a Cargo version range such as `">=0.10.0, <0.11.0"`. It covers what the program relies on beyond the protocol (`protocol` is the format of its messages alone: `1` for a content plugin, which stays `1` while features such as 3D scenes are added on top of it, and `2` for a [media plugin](/en/docs/media-plugins/)) and the `react` and `@celesta.studio/*` APIs the module uses, which come with Celesta at its version. A pre-release of Celesta, such as `0.10.0-beta.1`, is in a range only when a bound of the range names a pre-release of the same version, as in `">=0.10.0-beta.1, <0.11.0"`. The repository's `scripts/plugins/build.mts` writes the range for you, from the Celesta it builds against up to that Celesta's next minor release (before 1.0) or next major release.
+
+A manifest may give `license`, the license the plugin is distributed under, as an [SPDX license expression](https://spdx.github.io/spdx-spec/v3.0.1/annexes/spdx-license-expressions/): `"MIT"`, `"MIT OR Apache-2.0"` when the user may choose, `"(MIT OR Apache-2.0) AND LGPL-2.1-or-later"` when several apply together. It describes the plugin as you distribute it, with what it bundles, not its source alone. For a license outside the [SPDX license list](https://spdx.org/licenses/), such as a proprietary one, write an identifier of your own that starts with `LicenseRef-` and say what it names in `licenseRefs`:
+
+```json
+{
+  "license": "GPL-3.0-only OR LicenseRef-Acme-Commercial",
+  "licenseRefs": {
+    "LicenseRef-Acme-Commercial": { "name": "Acme Commercial License", "url": "https://acme.example/license" }
+  }
+}
+```
+
+Each `LicenseRef-` identifier in the expression needs an entry with a `name`; `url` is optional and starts with `https://`. Celesta itself does not read these fields. The registry checks them when a version is published and refuses one it cannot read: write `AND`, `OR`, and `WITH` in capitals with single spaces, spell identifiers as the SPDX list does, and use the current ones (`GPL-2.0-only` or `GPL-2.0-or-later`, not the deprecated `GPL-2.0`). The registry's site and `celesta plugin info` show the license; a version without one is shown as not declared. In a repository plugin, `plugin.json` takes the same two keys and `scripts/plugins/build.mts` copies them into the manifest (its `licenses` key is separate: the license files to copy into the plugin's `licenses/` folder).
+
+A plugin's id uses lowercase letters, digits, `-`, `_`, and `.`, and starts with a letter or digit; `builtin` is reserved for what Celesta has built in. Every file its manifest names is a relative path inside the plugin's folder, without `..` and without a link that leads out of it. Celesta skips a plugin that breaks these rules, has no `celesta` range or a range that leaves out the running Celesta, gives a `protocol` other than its role's, has both the content and media roles, or has a component that breaks the rules above, and says why.
+
+The samples' READMEs walk through both parts. The repository's `docs/handoff/2026-11-01-plugin-system.md` describes the manifest and the protocol, the `docs/handoff/2026-11-02-plugin-*.md` notes describe what came later (such as `components`), `docs/handoff/2026-11-03-plugin-scene-content.md` describes 3D scenes and notices, `docs/handoff/2026-11-03-plugin-scene-materials.md` describes materials in WGSL, lights, render queues, and outlines, and `docs/handoff/2026-11-03-plugin-vrm.md` describes the VRM plugin and components that take a model file.
+
+## Media plugin manifests
+
+A media plugin's manifest has `"roles": ["media"]` and `"protocol": 2`, and lists the components the plugin offers under `media`, each with an `id` and a `name` to show:
+
+- `decoders` read files. Each lists the file types it reads in `extensions` (without the dot).
+- `videoEncoders` and `audioEncoders` compress pictures and sound. Each lists the codecs it writes in `codecs`, as the part of a WebCodecs codec string before its first dot (`avc1` for H.264, `mp4a` for AAC), and a video encoder may list the pixel formats it takes in `inputFormats`.
+- `muxers` write files. Each lists the `extensions` it writes, the codecs it takes in `video` and `audio` (a muxer without `audio` writes no sound), the codecs it writes by default in `defaultVideo` and `defaultAudio`, and `"trimsLeadingAudio": true` when it can hide sound placed before the start, which `--loop` uses.
+- `priority` is optional: a whole number, `0` when absent. Among plugins from the same place (the ones you installed, or the ones that come with Celesta), a plugin with a higher `priority` has its decoders asked first and its muxers and encoders chosen as defaults first. The `ffmpeg` plugin that comes with Celesta has `"priority": 1`, so it goes before the other plugins that come with Celesta. A `priority` that is not a whole number is skipped with a reason, and the plugin is read as `0`.
+
+```json
+{
+  "id": "ffmpeg",
+  "name": "FFmpeg",
+  "version": "0.10.0",
+  "celesta": ">=0.10.0, <0.11.0",
+  "protocol": 2,
+  "roles": ["media"],
+  "executable": { "macos-aarch64": "bin/celesta-codec-ffmpeg" },
+  "media": {
+    "decoders": [
+      { "id": "ffmpeg", "name": "FFmpeg", "extensions": ["mp4", "mov", "webm", "mp3", "wav"] }
+    ],
+    "videoEncoders": [
+      { "id": "prores", "name": "ProRes", "codecs": ["ap4h"], "inputFormats": ["rgba16"] }
+    ],
+    "audioEncoders": [
+      { "id": "aac", "name": "AAC", "codecs": ["mp4a"] }
+    ],
+    "muxers": [
+      { "id": "mp4", "name": "MP4", "extensions": ["mp4"], "video": ["avc1"], "audio": ["mp4a"],
+        "defaultVideo": "avc1", "defaultAudio": "mp4a", "trimsLeadingAudio": true }
+    ]
+  }
+}
+```
+
+The plugin's own `name` is optional: the display name the editor's export page shows beside a component, the plugin's `id` when absent. A component's `id` follows the rules for a plugin's id (see [Write a plugin](/en/docs/plugin-development/)) and is not used by another component of the same kind in the same plugin; Celesta skips a component that breaks this, says why, and keeps the plugin's other components. Components are named `<plugin>/<component>`, such as `ffmpeg-x264/libx264`. When a plugin runs, Celesta asks it to describe its components: whether each works on this computer (an FFmpeg built without libvpx says so for `vp9`, with the reason) and its settings. A plugin is either a media plugin or a content plugin: a manifest with both roles is skipped. A plugin made for the older `"roles": ["codec"]` is ignored, and Celesta reads no media through it: install a release of it made for your Celesta, or, in a source build, build `plugins/ffmpeg` again.
+
+## Declare what your plugin needs
+
+A plugin lists the plugins it needs in its manifest's `dependencies`, from plugin id to a version requirement, with the meaning of `plugins.dependencies`. In a repository plugin, write it in `plugin.json`; `scripts/plugins/build.mts` checks it and copies it into `celesta-plugin.json`.
+
+- A key is a plugin id, not a package. A plugin does not depend on `react` or the `@celesta.studio/*` packages: they come with Celesta at its version, and the manifest's `celesta` range already covers them. A key such as `@celesta.studio/character` is refused with `@celesta.studio/character: runtime packages ship with Celesta; the manifest's celesta range covers them`.
+- `builtin`, the plugin's own id, and a media plugin cannot be dependencies either. A module cannot import a media plugin.
+- A media plugin cannot have dependencies: it runs as a program of its own and cannot import a plugin's module. `build.mts` refuses them, and `celesta plugin install` fails for a media plugin in a project folder whose manifest has them: `acme.codec is a media plugin; media plugins cannot have dependencies`.
+- A requirement is a Cargo version requirement such as `"0.2"` or `">=0.2.1, <0.4"`, without `||`, hyphen ranges, or build metadata.
+
+`build.mts` refuses such an entry. Celesta leaves out an entry it cannot use from a built manifest, says why (`plugins/sharevox/celesta-plugin.json: a dependency was left out: …`), and keeps the plugin's other dependencies.
+
+`build.mts` does not bundle another plugin's module into yours: `@celesta-plugin/voicevox` stays an import, which Celesta resolves to the installed `voicevox`. It type-checks your module against the declarations of each plugin it needs. It looks for them first in the plugin folder named after the id beside your plugin's folder (`plugins/voicevox` for `plugins/sharevox`), whose declarations it emits from source, and then in the plugin folders on `CELESTA_PLUGIN_PATH`, where you can point it at an installed copy. It stops when it finds neither, naming both places, and when the plugin it finds is a media plugin.
+
+The registry publishes each version's `dependencies` in its `index/<id>.json`. It accepts a version at publish only when each plugin it needs is one the registry has, other than the plugin itself and not a media plugin, with a published version the requirement matches, so publish the plugins your plugin needs first. It does not check that every plugin in a project fits together: that depends on the project, and Celesta checks it when it locks one.
+
+To develop a plugin that needs another inside a project, build it into one of the project's folders and list it in `plugins.dependencies`. Then `celesta plugin install` locks it from its folder (`local`) and locks what it needs with it. A plugin in `plugins.paths` that the config does not list brings no dependencies.
+
+## In Celesta's repository
+
+This part is for contributors to Celesta's own plugins. A first-party plugin that follows Celesta's version (`FOLLOWS_CELESTA` in `scripts/plugins/version.mts`) writes `"workspace"` for a dependency on another such plugin, and `build.mts` writes the same range it writes for `celesta`, such as `>=0.12.0-alpha.2, <0.13.0`, so their pre-releases match each other. `"workspace"` anywhere else is refused. `scripts/plugins/affected.mts` counts the inputs of the plugins a plugin needs as its own, so a change to `voicevox` tests `sharevox` too, and `scripts/publish-plugins.py` sends plugins after the ones they need, since the registry would refuse them otherwise.
+
+## Shared memory and other FFmpeg builds
+
+Video frames cross memory Celesta shares with the media plugin's process, which no other process or user can open, rather than the plugin's pipes, when the plugin supports it (the `ffmpeg` plugin does from Celesta 0.10): the frames a decoder sends Celesta, and the frames an export sends a video encoder. An export sends its video encoder up to three frames ahead, in shared memory or through the pipe, so Celesta renders the next frames while the plugin encodes the earlier ones; for very large frames, such as 8K, it sends fewer, so that the frames waiting stay within 256 MiB. A plugin or video encoder that does not support it and decoded frames larger than 4096×2560 go through the pipe. So do exported frames of more than about 33 megapixels (such as 8192×4320): the shared memory holds a frame in the largest format the encoder accepts (16-bit RGBA for the `ffmpeg` plugin's encoders) and stays within 256 MiB. When Celesta cannot set up the shared memory itself (the system refuses to create it or to hand it to the plugin's process), the frames go through the pipe, and Celesta prints `celesta: frames go through the pipe:` with the reason once on stderr. If a media plugin misbehaves with it, set the environment variable `CELESTA_CODEC_SHARED_MEMORY=0` where you start Celesta to keep every frame, decoded or exported, in the pipe.
+
+For an A/B comparison of the same export, set `CELESTA_DECODE_YUV=0` before starting Celesta to request only RGBA8 decoded frames, even when the GPU path would accept YUV. Unset or any other value keeps the usual pixel-format negotiation. This does not change encoding or the plugin's RGBA conversion.
+
+For GPU export, opaque `ffmpeg/vp9` can take YUV420P readback directly, without the plugin's RGB→YUV conversion, when the GPU supports it and is not a software renderer. VP9 with **Keep alpha** enabled (the default) and ProRes still take RGBA16. Set `CELESTA_EXPORT_YUV=0` before starting Celesta to disable YUV readback offers for every encoder: VP9 falls back to RGBA16, and x264 to RGBA8 (RGBA16 for 10-bit). Unset or any other value preserves normal negotiation. This switch does not affect decoding.
+
+The `ffmpeg` decoder can answer NV12 or I420. On macOS, `avfoundation`, and on Windows, `mediafoundation`, can answer NV12 for offered, even-sized, upright 8-bit 4:2:0 H.264 and HEVC Main SDR video with a supported BT.601/709 matrix, BT.601/709-compatible primaries and transfer (or untagged), and left chroma siting. Other sources and RGBA-only offers keep its existing RGBA conversion; alpha, rotated, HDR and 10-bit sources do not take this NV12 path. Media Foundation disables its video processor for NV12 and verifies the negotiated matrix/range; its other sources keep the existing RGB32 reader.
+
+To use your own build, use a separate prefix for each variant and the environment variables in [Build from source](/en/docs/build-from-source/). Build the desired plugin with `node scripts/plugins/build.mts plugins/ffmpeg-x264 --out <your user plugin folder>` (or `plugins/ffmpeg` for the standard build). The user folder is searched before bundled plugins, and the app asks before running them. Only `ffmpeg-x264` ships `LICENSE-GPL-2.0` and `GPL-SOURCE-OFFER.md`; `ffmpeg` ships `LICENSE-LGPL-2.1` and `FFMPEG-SOURCE.md`. Both builds retain `LICENSE-MIT` and `LICENSE-APACHE`. The repository root contains only Celesta's MIT/Apache license texts; FFmpeg GPL/LGPL texts live under the relevant plugin folders. In a package, they remain in each plugin's `licenses/` folder and describe the linked FFmpeg build. Update source and relinking materials to match any build you distribute.

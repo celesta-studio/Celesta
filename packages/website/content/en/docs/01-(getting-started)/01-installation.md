@@ -13,7 +13,7 @@ Of the FFmpeg builds, the app includes only **standard `ffmpeg`**, for media
 decoding, ProRes/MOV, and WebM (VP9 and Opus). macOS also bundles AVFoundation
 and Windows Media Foundation; their H.264 encoders provide MP4 when available.
 Linux H.264/MP4 needs the separate **ffmpeg-x264** download. See
-[Optional codec downloads](/en/docs/plugins/#optional-codec-downloads).
+[Optional codec downloads](/en/docs/media-plugins/#optional-codec-downloads).
 
 ## 1. Install the app
 
@@ -56,15 +56,11 @@ See [Create a project](/en/docs/create-project/) to start from the CLI, or
 :::
 ::::
 
-## 2. Create your project
+## 2. Open Celesta
 
-Choose **File → Create New Project…**, or the toolbar’s **Create New Project…** button, and select a folder such as `Documents/my-video`. The folder picker can create a new folder. Celesta initializes it and opens `film.tsx`. Keep projects separate from the installed app. See [Create a project](/en/docs/create-project/) for the CLI equivalent and generated files.
+Open Celesta from Applications or the Start menu. To make a video right away, continue with [Make your first video](/en/docs/first-video/): it creates a project from a template, changes one line, and exports an MP4, without writing code. To start from code instead, see [Your first React composition](/en/docs/react-compositions/).
 
-## 3. Edit your first scene
-
-Open `film.tsx` in your text editor, change the title or colors, and save. Celesta reloads the preview. Press `Space` to play. For animation, save the [React title example](/en/docs/react-compositions/) as `first-scene.tsx`, then choose **File → Open…** and select it.
-
-The app includes React examples such as `title.tsx`. See [where to find them](/en/docs/examples/).
+Keep your projects outside the installed app, such as in `Documents/my-video`. The app includes React examples such as `title.tsx`. See [where to find them](/en/docs/examples/).
 
 ## Updating Celesta
 

@@ -214,7 +214,7 @@ are BSD licensed, so the build stays LGPL). The one optional encoder,
 H.264 encoding on Linux outside the [Docker image](packaging/linux/README.md),
 which bundles both plugins. When installing the ZIP, copy the extracted plugin
 folder into the user plugin folder and allow it in Celesta; see the
-[plugin guide](https://celesta.natsuneko.cat/en/docs/plugins/#optional-codec-downloads).
+[plugin guide](https://celesta.natsuneko.cat/en/docs/media-plugins/#optional-codec-downloads).
 The standard package can read H.264 files and export ProRes/MOV and WebM
 without it.
 `ffmpeg-x264` alone links GPL FFmpeg with libx264 and provides H.264 encoding;
