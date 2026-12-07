@@ -21,6 +21,10 @@ Media primitives (`Image`, `Video`, `Audio`, `Font`, `Assets`, `frameKeyframes`)
 - **SVGs:** Rasterized sharply at display size × transform scale. `var(--x, fallback)` uses its fallback; embedded backgrounds stay unless removed from the SVG.
 - **Remote URLs:** `http(s)://` assets download once into the user cache (30 s connection/stall timeout; failed URLs back off for 30 s) and never revalidate unless the URL/query changes.
 
+In the desktop editor, select the image layer in interactive mode to edit
+**Start from**, **Playback rate**, and **Loop** under **Properties → Source**.
+These settings have no effect on still images.
+
 ## Video
 
 | Prop | Notes |
