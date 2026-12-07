@@ -47,22 +47,22 @@ pub enum LoadError {
 }
 
 /// The bones VRM 1.0 requires of every humanoid.
-const REQUIRED_BONES: [(HumanBoneName, &str); 15] = [
-    (HumanBoneName::Hips, "hips"),
-    (HumanBoneName::Spine, "spine"),
-    (HumanBoneName::Head, "head"),
-    (HumanBoneName::LeftUpperArm, "leftUpperArm"),
-    (HumanBoneName::LeftLowerArm, "leftLowerArm"),
-    (HumanBoneName::LeftHand, "leftHand"),
-    (HumanBoneName::RightUpperArm, "rightUpperArm"),
-    (HumanBoneName::RightLowerArm, "rightLowerArm"),
-    (HumanBoneName::RightHand, "rightHand"),
-    (HumanBoneName::LeftUpperLeg, "leftUpperLeg"),
-    (HumanBoneName::LeftLowerLeg, "leftLowerLeg"),
-    (HumanBoneName::LeftFoot, "leftFoot"),
-    (HumanBoneName::RightUpperLeg, "rightUpperLeg"),
-    (HumanBoneName::RightLowerLeg, "rightLowerLeg"),
-    (HumanBoneName::RightFoot, "rightFoot"),
+const REQUIRED_BONES: [HumanBone; 15] = [
+    HumanBone::Hips,
+    HumanBone::Spine,
+    HumanBone::Head,
+    HumanBone::LeftUpperArm,
+    HumanBone::LeftLowerArm,
+    HumanBone::LeftHand,
+    HumanBone::RightUpperArm,
+    HumanBone::RightLowerArm,
+    HumanBone::RightHand,
+    HumanBone::LeftUpperLeg,
+    HumanBone::LeftLowerLeg,
+    HumanBone::LeftFoot,
+    HumanBone::RightUpperLeg,
+    HumanBone::RightLowerLeg,
+    HumanBone::RightFoot,
 ];
 
 /// The largest JSON the plugin parses: a VRM's is a few MB. Parsed JSON
@@ -72,6 +72,13 @@ pub(crate) const JSON_LIMIT: usize = 64 << 20;
 
 /// The largest file the plugin reads, far past any avatar's.
 pub(crate) const FILE_LIMIT: u64 = 1 << 30;
+
+/// `value` in `f32`, if finite there: a JSON number past `f32`'s range
+/// narrows to infinity. Each reader refuses `None` in its own words.
+pub(crate) fn finite_f32(value: f64) -> Option<f32> {
+    let narrow = value as f32;
+    narrow.is_finite().then_some(narrow)
+}
 
 /// The file at `path`, refused past [`FILE_LIMIT`]: by its size before it
 /// is read, and while it is read for a file whose size says nothing (a
@@ -285,47 +292,44 @@ pub(crate) fn embedded_buffers(
 fn check_humanoid(vrm: &VRMCVrmSchema, nodes: usize) -> Result<(), LoadError> {
     let bones = &vrm.humanoid.human_bones.0;
     let node = |bone: &HumanBoneName| Some(bones.get(bone)?.as_ref()?.node?.value());
-    for (bone, name) in REQUIRED_BONES {
-        if node(&bone).is_none() {
+    for bone in REQUIRED_BONES {
+        if node(&bone.into()).is_none() {
             return Err(LoadError::Invalid(format!(
-                "the humanoid has no {name} bone, which VRM 1.0 requires"
+                "the humanoid has no {} bone, which VRM 1.0 requires",
+                bone.name()
             )));
         }
     }
 
-    // In name order, so the message does not depend on the map's order.
-    let mut named: Vec<(String, usize)> = bones
+    // In name order (`HumanBone`'s), so the message does not depend on the
+    // map's order.
+    let mut named: Vec<(HumanBone, usize)> = bones
         .keys()
-        .filter_map(|bone| Some((bone_name(bone), node(bone)?)))
+        .filter_map(|bone| Some((HumanBone::from(*bone), node(bone)?)))
         .collect();
     named.sort();
     for (bone, index) in &named {
         if *index >= nodes {
             return Err(LoadError::Invalid(format!(
-                "humanoid bone {bone} names node {index}, but the file has {nodes} nodes"
+                "humanoid bone {} names node {index}, but the file has {nodes} nodes",
+                bone.name()
             )));
         }
     }
-    named.sort_by(|(a, a_node), (b, b_node)| a_node.cmp(b_node).then(a.cmp(b)));
+    named.sort_by_key(|&(bone, node)| (node, bone));
     for pair in named.windows(2) {
         let [(first, index), (second, other)] = pair else {
             continue;
         };
         if index == other {
             return Err(LoadError::Invalid(format!(
-                "humanoid bone {second} names node {index}, which bone {first} names too"
+                "humanoid bone {} names node {index}, which bone {} names too",
+                second.name(),
+                first.name()
             )));
         }
     }
     Ok(())
-}
-
-/// A bone's name as VRM writes it (`leftUpperArm`).
-fn bone_name(bone: &HumanBoneName) -> String {
-    match serde_json::to_value(bone) {
-        Ok(Value::String(name)) => name,
-        _ => format!("{bone:?}"),
-    }
 }
 
 #[cfg(test)]

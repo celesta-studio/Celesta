@@ -17,9 +17,10 @@
 //! frame sends a draw's parameters again when the UV animation has moved
 //! or an expression binds one of its colours ([`MtoonOverrides`]).
 //!
-//! Celesta sees only bytes, so the plugin checks what it packs: every
-//! texture a slot names is one of the model's, and every number is finite
-//! (`invalid`).
+//! Celesta sees only bytes, so what the plugin packs must already be sound:
+//! every texture a slot names is one of the model's (a slot index comes
+//! from the materials' reader), and every number is finite (each is checked
+//! as it is read; see `materials`).
 
 use celesta_plugin::{
     CustomMaterial, EmptyTexel, OutlinePass, SceneShader, SceneTexture, ShaderTexture, TextureRef,
@@ -275,62 +276,6 @@ pub fn custom_material(mtoon: &Mtoon, shader: usize, textures: &[SceneTexture]) 
         outline: (mtoon.outline_width_mode != OutlineWidthMode::None).then(OutlinePass::default),
         requires_tangents: mtoon.normal_texture.is_some(),
     }
-}
-
-/// Every number of `mtoon`, its texture slots' scales and base color
-/// texture transform included.
-fn numbers(mtoon: &Mtoon) -> Vec<f32> {
-    let mut numbers = mtoon.base_color.to_vec();
-    numbers.extend(mtoon.emissive_factor);
-    numbers.extend(mtoon.shade_color_factor);
-    numbers.extend(mtoon.matcap_factor);
-    numbers.extend(mtoon.parametric_rim_color_factor);
-    numbers.extend(mtoon.outline_color_factor);
-    numbers.extend([
-        mtoon.shading_shift_factor,
-        mtoon.shading_toony_factor,
-        mtoon.gi_equalization_factor,
-        mtoon.rim_lighting_mix_factor,
-        mtoon.parametric_rim_fresnel_power_factor,
-        mtoon.parametric_rim_lift_factor,
-        mtoon.outline_width_factor,
-        mtoon.outline_lighting_mix_factor,
-        mtoon.uv_animation_scroll_x_speed_factor,
-        mtoon.uv_animation_scroll_y_speed_factor,
-        mtoon.uv_animation_rotation_speed_factor,
-    ]);
-    numbers.extend(mtoon.normal_texture.map(|slot| slot.scale));
-    numbers.extend(mtoon.shading_shift_texture.map(|slot| slot.scale));
-    if let Some(transform) = mtoon
-        .base_color_texture
-        .as_ref()
-        .and_then(|texture| texture.transform)
-    {
-        numbers.extend(transform.offset);
-        numbers.extend(transform.scale);
-        numbers.push(transform.rotation);
-    }
-    numbers
-}
-
-/// Why `mtoon` cannot be packed for a model of `textures` scene textures: a
-/// slot naming a texture past them, or a number that is not finite.
-/// Celesta sees only the packed bytes, so it cannot tell.
-pub(crate) fn invalid(mtoon: &Mtoon, textures: usize) -> Option<String> {
-    for (texture, slot) in slots(mtoon).into_iter().zip(&SLOTS) {
-        if let Some(texture) = texture
-            && texture >= textures
-        {
-            return Some(format!(
-                "{} uses texture {texture}, of {textures}",
-                slot.name
-            ));
-        }
-    }
-    if !numbers(mtoon).iter().all(|number| number.is_finite()) {
-        return Some("its MToon parameters are not finite".into());
-    }
-    None
 }
 
 /// The rows of `texture`'s transform, which scales, then rotates, then
@@ -669,83 +614,6 @@ mod tests {
             mtoon.matcap_texture = Some(TextureSlot { texture: 1 });
         });
         assert_eq!(scroll(&matcap, &mixed, time), [0.0, 0.0]);
-    }
-
-    #[test]
-    fn mtoon_slots_and_numbers_are_checked() {
-        assert_eq!(invalid(&Mtoon::default(), 0), None);
-
-        let slot = Some(TextureSlot { texture: 1 });
-        let scaled = Some(ScaledTextureSlot {
-            texture: 1,
-            scale: 1.0,
-        });
-        type Set = fn(&mut Mtoon, Option<TextureSlot>, Option<ScaledTextureSlot>);
-        let cases: [(&str, Set); 9] = [
-            ("baseColorTexture", |m, _, _| {
-                m.base_color_texture = Some(TextureRef {
-                    texture: 1,
-                    transform: None,
-                })
-            }),
-            ("shadeMultiplyTexture", |m, slot, _| {
-                m.shade_multiply_texture = slot
-            }),
-            ("shadingShiftTexture", |m, _, scaled| {
-                m.shading_shift_texture = scaled
-            }),
-            ("normalTexture", |m, _, scaled| m.normal_texture = scaled),
-            ("emissiveTexture", |m, slot, _| m.emissive_texture = slot),
-            ("matcapTexture", |m, slot, _| m.matcap_texture = slot),
-            ("rimMultiplyTexture", |m, slot, _| {
-                m.rim_multiply_texture = slot
-            }),
-            ("outlineWidthMultiplyTexture", |m, slot, _| {
-                m.outline_width_multiply_texture = slot
-            }),
-            ("uvAnimationMaskTexture", |m, slot, _| {
-                m.uv_animation_mask_texture = slot
-            }),
-        ];
-        for (name, set) in cases {
-            let mut mtoon = Mtoon::default();
-            set(&mut mtoon, slot, scaled);
-            assert_eq!(
-                invalid(&mtoon, 1),
-                Some(format!("{name} uses texture 1, of 1"))
-            );
-            assert_eq!(invalid(&mtoon, 2), None, "{name}");
-        }
-
-        let not_finite: [fn(&mut Mtoon); 5] = [
-            |m| m.shading_toony_factor = f32::NAN,
-            |m| m.base_color[3] = f32::INFINITY,
-            |m| m.uv_animation_rotation_speed_factor = f32::NEG_INFINITY,
-            |m| {
-                m.normal_texture = Some(ScaledTextureSlot {
-                    texture: 0,
-                    scale: f32::NAN,
-                })
-            },
-            |m| {
-                m.base_color_texture = Some(TextureRef {
-                    texture: 0,
-                    transform: Some(TextureTransform {
-                        offset: [0.0; 2],
-                        rotation: f32::NAN,
-                        scale: [1.0; 2],
-                    }),
-                })
-            },
-        ];
-        for set in not_finite {
-            let mut mtoon = Mtoon::default();
-            set(&mut mtoon);
-            assert_eq!(
-                invalid(&mtoon, 1).as_deref(),
-                Some("its MToon parameters are not finite")
-            );
-        }
     }
 
     #[test]

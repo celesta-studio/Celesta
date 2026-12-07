@@ -35,6 +35,18 @@ A frame depends only on the model, `time`, and `data`. Nothing in it
 depends on frames asked for before, so a frame scrubbed to, exported at
 30 fps, or exported at 60 fps is the same, bit for bit.
 
+That holds on one platform (one OS, CPU architecture, and build), not
+across platforms. The plugin calls the standard library's `acos`,
+`sin_cos`, `atan2`, and `hypot` (springs, the lookAt, and the
+constraints), which go to the platform's libm, and glam 0.34 picks a
+backend per architecture whose dot products add in different orders
+(SSE2 on x86_64, NEON on aarch64, scalar elsewhere). The springs integrate
+those last-bit differences over many steps, so a macOS arm64 render and a
+Linux x86_64 render of the same frame can differ on every spring vertex.
+Making them agree would mean glam's `libm` and `scalar-math` features and
+`libm`'s functions in place of std's, which changes the output once on
+every platform; it is not done (see #697).
+
 ## Clips and the retarget (`vrma.rs`)
 
 Ported from `VrmAnimationImporter.cs`, `InitialRotationPoseProvider.cs`,
@@ -48,9 +60,12 @@ Ported from `VrmAnimationImporter.cs`, `InitialRotationPoseProvider.cs`,
   animation`. Its `specVersion` must be there (the schema requires it)
   but is not checked, as UniVRM's importer does not check it
   (`VrmAnimationImporter.cs`): any version is read as 1.0, and only the
-  fields can refuse the file. Only `animations[0]` is read: the `rotation` of each humanoid
-  bone's node, the `translation` of the hips' node, and for each
-  expression the `translation` x of its node. Other channels, the eye
+  fields can refuse the file. Only `animations[0]` is read: the
+  `rotation` of each humanoid bone's node (`FLOAT`, or normalized `BYTE`,
+  `UNSIGNED_BYTE`, `SHORT`, or `UNSIGNED_SHORT`, widened as glTF 2.0's
+  section 3.11 does; UniVRM reads every rotation output as `float32`), the
+  `translation` of the hips' node, and for each expression the
+  `translation` x of its node (`FLOAT` only, as glTF asks). Other channels, the eye
   bones (UniVRM's importer leaves them out), the look expressions (UniVRM's
   clip has no field for them), and the lookAt are not read. A humanoid
   with bones but no hips is refused. `duration` is the last key time over

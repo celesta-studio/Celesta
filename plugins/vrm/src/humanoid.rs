@@ -18,6 +18,12 @@ macro_rules! human_bones {
             $($bone),*
         }
 
+        impl HumanBone {
+            /// Every bone, in its order.
+            #[cfg(test)]
+            const ALL: &[HumanBone] = &[$(HumanBone::$bone),*];
+        }
+
         impl From<HumanBoneName> for HumanBone {
             fn from(name: HumanBoneName) -> Self {
                 match name {
@@ -95,6 +101,14 @@ human_bones!(
 );
 
 impl HumanBone {
+    /// Its name as VRM writes it (`leftUpperArm`).
+    pub(crate) fn name(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(name)) => name,
+            _ => unreachable!("a unit variant serializes as its name"),
+        }
+    }
+
     /// The bone of a VRM name (`head`, `leftUpperArm`, …), if it is one.
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         use serde::de::IntoDeserializer;
@@ -147,6 +161,20 @@ mod tests {
     use super::*;
     use crate::document::Document;
     use crate::synthetic::{SyntheticVrm, node};
+
+    #[test]
+    fn bones_are_ordered_and_named_as_vrm_writes_them() {
+        // `check_humanoid` names bones in this order, so it must be the
+        // names' order.
+        let names: Vec<String> = HumanBone::ALL.iter().map(|bone| bone.name()).collect();
+        assert!(names.is_sorted(), "{names:?}");
+        assert!(HumanBone::ALL.is_sorted());
+        assert_eq!(names.len(), 55);
+        assert_eq!(HumanBone::LeftUpperArm.name(), "leftUpperArm");
+        for bone in HumanBone::ALL {
+            assert_eq!(HumanBone::from_name(&bone.name()), Some(*bone));
+        }
+    }
 
     #[test]
     fn humanoid_maps_bones_to_nodes() {
