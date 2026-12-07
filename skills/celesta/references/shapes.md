@@ -57,6 +57,10 @@ function MovingMarker({ t }: { t: number }) {
 - **`<Circle radius>`** (`2 * radius` box, rendered as a fast rounded `Rect`) and **`<Ellipse width height>`**: positioned like `<Rect>` with `anchorX`/`anchorY` (default `0`, top-left). Strokes sit **inside** the bounding box; `dash`/`dashOffset`/`cap` run clockwise from 3 o'clock.
 - **`<Arrow x1 y1 x2 y2>`**: tip lands on `(x2, y2)` as a single seamless filled outline (`stroke` color/paint, default white; `strokeWidth` default `2`; `headLength`/`headWidth` default `4 * strokeWidth`; `heads`: `'end' | 'start' | 'both'`; `dash`/`dashOffset` dash the shaft while heads stay solid). Short arrows scale heads proportionally so animating `(x2, y2)` from `(x1, y1)` grows cleanly.
 
+In the desktop editor, select a `Line` or `Arrow` in interactive mode. The
+**Properties** tab can write its endpoint coordinates, stroke color, and
+stroke width to TSX. For `Arrow` it also edits head length, width, and placement.
+
 ## Triangle, Polygon, Star, Pie, and Heart
 
 Box-anchored (`anchorX`/`anchorY` default `0`) closed `<Path>` shapes whose strokes are **centered on the outline**:

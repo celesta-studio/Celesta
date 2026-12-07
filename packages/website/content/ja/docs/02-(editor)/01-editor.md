@@ -181,7 +181,9 @@ Celesta が値を書き込むのは、ファイルに直接書かれた要素、
 
 `<Image>` でアニメーション GIF、APNG、WebP を使うときは、**Start from** で再生の開始位置を秒単位で、**Playback rate** で再生速度を指定できます（1 が等速）。**Loop** は既定でオンです。オフにすると最後のフレームで止まります。静止画や `<Static>` 内の画像には、これらの設定は影響しません。
 
-`<Path>`、`<Line>`、`<Arrow>`、`<Mask>` のようなそのほかの要素では、**Transform** に X、Y、Rotation、Scale（または Scale X と Scale Y）だけが並びます。
+`<Line>` と `<Arrow>` の **Transform** には、X、Y、Rotation、Scale（または Scale X と Scale Y）が並びます。**Geometry** では、図形自体の原点からのピクセル座標で 2 つの端点（X1/Y1、X2/Y2）を編集できます。**Appearance** では線の色と太さを編集できます。`<Arrow>` では **Arrowhead** で矢じりの長さ、幅、位置（始点、終点、両端）も設定できます。矢じりの長さと幅の既定値は線の太さの 4 倍です。破線のパターンは引き続きソースで設定します。
+
+`<Path>` や `<Mask>` のようなそのほかの要素では、**Transform** に X、Y、Rotation、Scale（または Scale X と Scale Y）だけが並びます。
 
 セクションの見出しをクリックするとセクションが折りたたまれ、もう一度クリックすると開きます。Tab で見出しにフォーカスを移して Space か Enter を押しても同じです。**Inspector** タブと **React Preview** タブのセクションも同じように折りたためます。折りたたんだセクションは、ほかのレイヤーを選んでも Celesta を終了するまで折りたたまれたままです。
 

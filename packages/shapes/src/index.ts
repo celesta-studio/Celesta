@@ -10,6 +10,7 @@ import {
   propertyTable,
   registerPrimitiveProperties,
   required,
+  select,
   themedShapePaint,
 } from '@celesta.studio/react/internal';
 import type { CommonProps, LineCap, LineJoin, Paint, PathCommand } from '@celesta.studio/react';
@@ -141,8 +142,11 @@ export interface PolylineProps extends StrokeProps {
   progressStart?: number;
 }
 
+const DEFAULT_STROKE_WIDTH = 2;
+const ARROW_HEAD_STROKE_FACTOR = 4;
+
 function strokeWidthOf(value: number | undefined, component: string): number {
-  const width = value ?? 2;
+  const width = value ?? DEFAULT_STROKE_WIDTH;
   if (!Number.isFinite(width) || width <= 0) {
     throw new Error(`<${component}> requires a positive \`strokeWidth\``);
   }
@@ -582,8 +586,8 @@ export function Arrow({
     }
   }
   const width = strokeWidthOf(strokeWidth, 'Arrow');
-  const length = headLength ?? width * 4;
-  const spread = headWidth ?? width * 4;
+  const length = headLength ?? width * ARROW_HEAD_STROKE_FACTOR;
+  const spread = headWidth ?? width * ARROW_HEAD_STROKE_FACTOR;
   for (const [name, value] of [['headLength', length], ['headWidth', spread]] as const) {
     if (!Number.isFinite(value) || value <= 0) {
       throw new Error(`<Arrow> requires a positive \`${name}\`, got ${String(value)}`);
@@ -1191,7 +1195,32 @@ for (const shape of [Path, Line, Polyline, Ellipse, Circle, Arrow, Triangle, Pol
 // 0.1).
 const size = (defaultValue?: number) => num(defaultValue, { min: 0, unit: 'px' });
 const count = () => num(undefined, { min: 3, integer: true });
-const strokeWidth = () => num(2, { min: 0.1, unit: 'px' });
+const strokeWidth = () => num(DEFAULT_STROKE_WIDTH, { min: 0.1, unit: 'px' });
+const pathTransform = {
+  x: num(0, { unit: 'px' }), y: num(0, { unit: 'px' }), rotation: num(0, { unit: '°' }), scale: num(1, { step: 0.01 }),
+};
+const endpoints = {
+  x1: required(num(undefined, { unit: 'px' })), y1: required(num(undefined, { unit: 'px' })),
+  x2: required(num(undefined, { unit: 'px' })), y2: required(num(undefined, { unit: 'px' })),
+};
+const lineAppearance = { stroke: color('#FFFFFF'), strokeWidth: strokeWidth() };
+const arrowheadSize = () => num(DEFAULT_STROKE_WIDTH * ARROW_HEAD_STROKE_FACTOR, { min: 0.1, unit: 'px' });
+
+registerPrimitiveProperties('Line', propertyTable<LineProps>({
+  groups: { Transform: pathTransform, Geometry: endpoints, Appearance: lineAppearance },
+}));
+registerPrimitiveProperties('Arrow', propertyTable<ArrowProps>({
+  groups: {
+    Transform: pathTransform,
+    Geometry: endpoints,
+    Arrowhead: {
+      headLength: arrowheadSize(),
+      headWidth: arrowheadSize(),
+      heads: select(['end', 'start', 'both'], 'end'),
+    },
+    Appearance: lineAppearance,
+  },
+}));
 registerPrimitiveProperties('Ellipse', propertyTable<EllipseProps>({
   size: { width: 'width', height: 'height' },
   groups: {
