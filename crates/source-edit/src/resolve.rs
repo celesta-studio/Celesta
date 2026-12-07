@@ -2,8 +2,8 @@ use std::cell::Cell;
 
 use oxc_ast::ast::{
     ArrowFunctionExpression, BindingIdentifier, Expression, Function, IdentifierReference,
-    JSXAttributeItem, JSXAttributeName, JSXAttributeValue, JSXElement, JSXOpeningElement, Program,
-    VariableDeclarator,
+    ImportDeclarationSpecifier, JSXAttributeItem, JSXAttributeName, JSXAttributeValue, JSXElement,
+    JSXOpeningElement, Program, Statement, VariableDeclarator,
 };
 use oxc_ast_visit::Visit;
 use oxc_span::GetSpan;
@@ -124,6 +124,8 @@ pub enum LockReason {
         frame: f64,
     },
     OutsideKeyframes,
+    /// A numeric `keyframes()` track, edited as keys rather than as a static prop.
+    Animated(crate::keyframes::KeyframeTrack),
     UnsupportedCall {
         callee: String,
     },
@@ -547,11 +549,14 @@ fn resolve_shape(
             form: *form,
         },
         Shape::Interpolate(call) => resolve_keyframe(call, gather, text, ctx, checked),
+        Shape::Keyframes(call) => call.resolve(gather, text, ctx, checked),
         Shape::Call(callee) => EditTarget::Locked(LockReason::UnsupportedCall {
             callee: callee.clone(),
         }),
         Shape::Ident(name) => resolve_identifier(name, gather, text, ctx, checked),
-        Shape::Member { span, .. } | Shape::Other(span) => gather.lock_expression(text, *span),
+        Shape::Member { span, .. } | Shape::Other(span) | Shape::KeyframeArray(span, _) => {
+            gather.lock_expression(text, *span)
+        }
     }
 }
 
@@ -588,7 +593,11 @@ pub(crate) fn resolve_identifier(
         return unresolved();
     };
     match shape {
-        Shape::Number(..) | Shape::String(..) | Shape::Bool(..) | Shape::Interpolate(_) => {
+        Shape::Number(..)
+        | Shape::String(..)
+        | Shape::Bool(..)
+        | Shape::Interpolate(_)
+        | Shape::Keyframes(_) => {
             let uses = gather.scopes.uses(name);
             if uses > 1 {
                 return EditTarget::Locked(LockReason::SharedBinding {
@@ -601,7 +610,9 @@ pub(crate) fn resolve_identifier(
         Shape::Call(callee) => EditTarget::Locked(LockReason::UnsupportedCall {
             callee: callee.clone(),
         }),
-        Shape::Ident(_) | Shape::Member { .. } | Shape::Other(_) => unresolved(),
+        Shape::Ident(_) | Shape::Member { .. } | Shape::Other(_) | Shape::KeyframeArray(..) => {
+            unresolved()
+        }
     }
 }
 
@@ -812,6 +823,7 @@ fn check_received(
 }
 
 pub(crate) struct Gather<'t> {
+    react_imports: Vec<String>,
     element_start: u32,
     /// Anchored at the expression with this span instead of an element's
     /// attribute: the expression is read as the attribute's value.
@@ -841,6 +853,7 @@ pub(crate) struct Gather<'t> {
 impl<'t> Gather<'t> {
     pub(crate) fn new(element_start: u32, path: PropPath<'t>) -> Self {
         Self {
+            react_imports: Vec::new(),
             element_start,
             value: None,
             path,
@@ -853,6 +866,11 @@ impl<'t> Gather<'t> {
             children: None,
             scopes: Scopes::new(element_start),
         }
+    }
+
+    pub(crate) fn react_import(&self, name: &str) -> bool {
+        self.react_imports.iter().any(|import| import == name)
+            && self.scopes.declared_once_in_file(name)
     }
 
     /// Visits `program` anchored at the expression at `value`, found when
@@ -897,13 +915,37 @@ impl<'t> Gather<'t> {
 
     /// Locks the prop as the expression at `span`, and keeps the span in
     /// [`Self::locked`].
-    fn lock_expression(&self, text: &str, span: Span) -> EditTarget {
+    pub(crate) fn lock_expression(&self, text: &str, span: Span) -> EditTarget {
         self.locked.set(Some(span));
         expression(text, span)
     }
 }
 
 impl<'a> Visit<'a> for Gather<'_> {
+    fn visit_program(&mut self, program: &Program<'a>) {
+        self.react_imports = program
+            .body
+            .iter()
+            .filter_map(|statement| {
+                let Statement::ImportDeclaration(import) = statement else {
+                    return None;
+                };
+                (import.source.value == crate::imports::PACKAGE && !import.import_kind.is_type())
+                    .then_some(import.specifiers.as_deref())
+                    .flatten()
+            })
+            .flatten()
+            .filter_map(|specifier| {
+                let ImportDeclarationSpecifier::ImportSpecifier(specifier) = specifier else {
+                    return None;
+                };
+                (!specifier.import_kind.is_type()
+                    && specifier.imported.name() == specifier.local.name)
+                    .then(|| specifier.local.name.to_string())
+            })
+            .collect();
+        oxc_ast_visit::walk::walk_program(self, program);
+    }
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.scopes.enter_function(it);
         oxc_ast_visit::walk::walk_function(self, it, flags);

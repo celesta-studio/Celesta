@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+celesta-composition.workspace = true
 line-index = "0.1.2"
 oxc_allocator = "0.157"
 oxc_ast = "0.157"
@@ -16,4 +17,5 @@ oxc_parser = "0.157"
 oxc_semantic = "0.157"
 oxc_span = "0.157"
 oxc_syntax = "0.157"
+serde.workspace = true
 thiserror.workspace = true

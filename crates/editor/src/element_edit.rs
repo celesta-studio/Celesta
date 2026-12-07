@@ -335,6 +335,7 @@ pub(crate) fn reason_text(reason: &LockReason) -> String {
             format_number(*next)
         ),
         LockReason::OutsideKeyframes => "Outside the keyframes".to_owned(),
+        LockReason::Animated(_) => "Animated with keyframes".to_owned(),
         LockReason::UnsupportedCall { callee } => format!("Computed by {callee}()"),
         LockReason::OverriddenByParent => "A layout component sets this value".to_owned(),
         LockReason::Spread => "May be set by a spread ({...props})".to_owned(),

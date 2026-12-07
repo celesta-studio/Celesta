@@ -953,7 +953,9 @@ pub(crate) fn remove_tooltip(scope: Option<Scope>, row: &ScopedRow) -> &'static 
 /// `Locked(CallSiteNotFound)`, no pass-through (and no `defaults` entry);
 /// "This scene" is locked as `NoCall` then.
 fn in_scope(scope: Scope, target: &EditTarget) -> bool {
-    editable(target) || scope == Scope::Shared && matches!(target, EditTarget::PassThrough { .. })
+    editable(target)
+        || matches!(target, EditTarget::Locked(LockReason::Animated(_)))
+        || scope == Scope::Shared && matches!(target, EditTarget::PassThrough { .. })
 }
 
 /// `scope`'s text-level lock: the first row's, when no editable row or

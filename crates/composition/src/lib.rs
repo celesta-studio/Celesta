@@ -25,7 +25,7 @@ mod model;
 mod projection;
 
 pub use animation::{
-    AnimationError, KeyframeCursor, evaluate_f64, integrate_f64, keyframe_segment,
+    AnimationError, KeyframeCursor, apply_easing, evaluate_f64, integrate_f64, keyframe_segment,
 };
 pub use blend::BlendMode;
 pub use color::Color;

@@ -1435,6 +1435,7 @@ dependencies = [
 name = "celesta-source-edit"
 version = "0.11.0"
 dependencies = [
+ "celesta-composition",
  "line-index",
  "oxc_allocator",
  "oxc_ast",
@@ -1443,6 +1444,7 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "oxc_syntax",
+ "serde",
  "thiserror 2.0.21",
 ]
 

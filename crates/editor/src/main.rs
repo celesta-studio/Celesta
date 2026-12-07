@@ -40,6 +40,7 @@ mod impact;
 mod inline_text;
 mod inline_text_view;
 mod inspector;
+mod keyframe_editor;
 mod layer_panel;
 mod layer_select;
 mod lifecycle;
