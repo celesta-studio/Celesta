@@ -31,8 +31,8 @@ test('Line and Arrow expose local endpoints, stroke, and arrowhead controls', ()
     ]);
   }
   assert.deepEqual(tables.Arrow?.groups[2].fields, [
-    { key: 'headLength', field: { type: 'number', min: 0.1, unit: 'px' } },
-    { key: 'headWidth', field: { type: 'number', min: 0.1, unit: 'px' } },
+    { key: 'headLength', field: { type: 'number', defaultValue: 8, min: 0.1, unit: 'px' } },
+    { key: 'headWidth', field: { type: 'number', defaultValue: 8, min: 0.1, unit: 'px' } },
     { key: 'heads', field: { type: 'select', options: ['end', 'start', 'both'], defaultValue: 'end' } },
   ]);
 });
