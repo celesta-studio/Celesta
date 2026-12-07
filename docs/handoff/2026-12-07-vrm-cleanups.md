@@ -51,6 +51,13 @@ The tasks that change output bits land separately (see the end).
   refused only when writable by others, and allowed when readable).
   Refusing it instead would refuse every folder made with a 022 umask,
   `tempfile`'s directories included. Cached images are created 0600.
+  When group or others could write to it (mode & 022), the files with
+  names the plugin writes are removed as well, before anything is read
+  from it: 0700 does not take back a file another user planted, hard
+  linked from a file of theirs, or holds open, and `write_cached` would
+  find one with the right bytes and answer it (Devin review on #980).
+  Failing to remove one refuses the cache. Checked by
+  `a_cache_others_could_write_to_is_emptied_of_images`.
 - **Normalized-integer VRMA rotations.** `geometry::rotations` reads
   `FLOAT` or normalized `BYTE`, `UNSIGNED_BYTE`, `SHORT`, and
   `UNSIGNED_SHORT` rotation outputs, widened as glTF 2.0's section 3.11

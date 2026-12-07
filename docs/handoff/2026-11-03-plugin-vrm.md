@@ -176,7 +176,11 @@ Files ported from UniVRM carry its MIT notice and name their source.
   the temporary directory. It is made private (0700 on Unix), and so are
   its images (0600); one of the user's that others can read or write
   (made by hand, or a folder the variable names) is made 0700 when it is
-  opened, since the plugin owns what is in it. A cache that is a link,
+  opened, since the plugin owns what is in it. If others could write to
+  it, the images and temporary files in it are removed then too
+  (`texture_cache::forget`): another user may have put one there, linked
+  one of theirs there, or still hold one open for writing, and making
+  the folder private takes none of that back. A cache that is a link,
   not a directory, or another user's is refused, naming the variable
   that moves it. So is a relative one, before
   anything is made (`the texture cache {path} is not an absolute path`):
