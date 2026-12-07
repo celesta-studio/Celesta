@@ -1,6 +1,9 @@
+use celesta_composition::{Easing, apply_easing};
 use oxc_ast::ast::{ArrayExpression, CallExpression, Expression, ObjectPropertyKind};
 use oxc_span::GetSpan;
 use oxc_syntax::operator::BinaryOperator;
+use serde::Deserialize as _;
+use serde::de::value::{Error, StrDeserializer};
 
 use crate::resolve::{Gather, Span, skip_trivia};
 use crate::scope::Binding;
@@ -306,12 +309,15 @@ fn sample(entries: &[Entry], frame: f64) -> Option<f64> {
     };
     if frame == from.frame || from.value == to.value {
         Some(from.value)
-    } else if to.easing == "linear" {
-        Some(
-            from.value + (to.value - from.value) * ((frame - from.frame) / (to.frame - from.frame)),
-        )
     } else {
-        None
+        let easing = Easing::deserialize(StrDeserializer::<Error>::new(&to.easing)).ok()?;
+        let progress = (frame - from.frame) / (to.frame - from.frame);
+        let eased = apply_easing(progress, easing);
+        Some(if eased == 0.0 {
+            from.value
+        } else {
+            from.value + (to.value - from.value) * eased
+        })
     }
 }
 

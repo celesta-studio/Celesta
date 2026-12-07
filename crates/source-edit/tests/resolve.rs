@@ -139,9 +139,19 @@ fn keyframe_changes_round_trip_in_source_order_without_rounding() {
 }
 
 #[test]
+fn named_easing_identifies_the_clock_inside_a_sequence() {
+    let source = KEYFRAME_SOURCE.replace("Easings.linear", "'ease-in'");
+    // Both candidates fall inside the eased segment, but only local frame 5
+    // yields 20 × 0.5². The other candidate yields 20 × 0.2².
+    let animation = track(&source, vec![4.0, 7.0], 5.0);
+    assert_eq!(animation.playhead, Some(5.0));
+    assert!(animation.edits(&source, KeyframeChange::Add).is_ok());
+}
+
+#[test]
 fn keyframe_track_does_not_guess_a_clock_or_write_shared_or_custom_code() {
     let source = KEYFRAME_SOURCE.replace("Easings.linear", "'ease-in'");
-    let animation = track(&source, vec![4.0, 7.0], 1.0);
+    let animation = track(&source, vec![0.0, 1.0], 0.0);
     assert_eq!(animation.playhead, None);
     assert_eq!(
         animation.edits(&source, KeyframeChange::Add),

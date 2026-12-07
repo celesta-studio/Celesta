@@ -160,7 +160,7 @@ pub fn integrate_f64(value: &Animatable<f64>, time: Time) -> Result<f64, Animati
 /// `packages/react/src/animation.ts`'s `Easings` object formula-for-formula
 /// so the same named curve looks identical whether it drives a project.json
 /// keyframe (here) or an `interpolate()` call in a React composition.
-fn apply_easing(progress: f64, easing: Easing) -> f64 {
+pub fn apply_easing(progress: f64, easing: Easing) -> f64 {
     let t = progress;
     match easing {
         Easing::Linear => t,
