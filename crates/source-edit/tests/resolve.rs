@@ -139,6 +139,28 @@ fn keyframe_changes_round_trip_in_source_order_without_rounding() {
 }
 
 #[test]
+fn deleting_a_standalone_keyframe_removes_its_line_but_keeps_comments() {
+    let animation = track(KEYFRAME_SOURCE, vec![2.0], 0.0);
+    let delete = |index| {
+        apply(
+            KEYFRAME_SOURCE,
+            &animation
+                .edits(KEYFRAME_SOURCE, KeyframeChange::Delete { index })
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let deleted = delete(0);
+    assert_eq!(
+        deleted,
+        KEYFRAME_SOURCE.replace("    { frame: 0, value: 0 },\n", "")
+    );
+    let deleted = delete(1);
+    assert!(deleted.contains("// keep this comment"));
+    assert!(parses(&deleted));
+}
+
+#[test]
 fn named_easing_identifies_the_clock_inside_a_sequence() {
     let source = KEYFRAME_SOURCE.replace("Easings.linear", "'ease-in'");
     // Both candidates fall inside the eased segment, but only local frame 5

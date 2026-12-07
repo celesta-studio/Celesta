@@ -385,7 +385,14 @@ impl KeyframeTrack {
                         .is_some_and(|byte| *byte == b',')
                         .then_some(at as u32)
                 };
-                let separator = comma(entry.object.end)
+                let following = comma(entry.object.end);
+                if let Some(line) = keyframe_lines(text, entry.object, following) {
+                    return Ok(vec![Edit::Remove {
+                        start: line.start,
+                        end: line.end,
+                    }]);
+                }
+                let separator = following
                     .or_else(|| {
                         index
                             .checked_sub(1)
@@ -492,6 +499,24 @@ impl KeyframeTrack {
 fn read_span(text: &str, start: u32, end: u32) -> Result<&str, KeyframeError> {
     text.get(start as usize..end as usize)
         .ok_or(KeyframeError::SourceChanged)
+}
+
+fn keyframe_lines(text: &str, object: Span, comma: Option<u32>) -> Option<Span> {
+    let before = text.get(..object.start as usize)?;
+    let after = text.get(object.end as usize..)?;
+    let indent = before.rsplit('\n').next()?;
+    let newline = object.end + u32::try_from(after.find('\n')?).ok()?;
+    let end = comma.map_or(object.end, |comma| comma + 1);
+    if !indent.trim().is_empty()
+        || end > newline
+        || !text.get(end as usize..newline as usize)?.trim().is_empty()
+    {
+        return None;
+    }
+    Some(Span {
+        start: object.start - u32::try_from(indent.len()).ok()?,
+        end: newline + 1,
+    })
 }
 
 fn splice(start: u32, end: u32, text: String) -> Edit {
