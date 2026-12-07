@@ -1,49 +1,43 @@
 ---
 name: celesta
-description: Write, edit, check, and export Celesta videos. Covers React compositions (.tsx/.jsx files that import @celesta.studio/react or another @celesta.studio/* package), .celesta.json project timelines, starting a project (celesta init), animation, shapes and diagrams, text and fonts (measuring, fitting, language, Japanese line breaking), syntax-highlighted code, images/video/audio, character dialogue with subtitles, lip sync, and blinking, SRT/WebVTT subtitle files in and out (image or PSD portraits, custom subtitle bands), project properties, registered components, seamless loops for Shorts and TikTok, PNG frame and contact-sheet checks, and MP4 and animated GIF export with the Celesta command-line exporter. Use whenever a file imports @celesta.studio/*, a *.celesta.json file is involved, or the user asks to make, change, preview, debug, or render a video with Celesta, even if they only say "the video" or "the scene".
+description: >-
+  Writes, edits, inspects, debugs, and exports Celesta videos—React
+  compositions (.tsx/.jsx importing @celesta.studio/* or @celesta-plugin/*) and
+  .celesta.json project timelines. Covers project setup (celesta init),
+  frame-deterministic animation, scenes and transitions, shapes and Lottie,
+  typography and CJK line breaking, media and audio ducking, character dialogue
+  and speech synthesis, subtitles, plugins, headless frame/quality verification,
+  and CLI/MCP video, audio-only, or GIF export. Use whenever a file imports
+  @celesta.studio/* or @celesta-plugin/*, a *.celesta.json file is involved, or
+  the user asks to create, edit, preview, verify, or render a video with
+  Celesta, even if they only say "the video" or "the scene".
+license: MIT OR Apache-2.0
+compatibility: >-
+  Requires Node.js >= 18 and the Celesta CLI/exporter or Celesta MCP server for
+  native text measurement, frame rendering, quality checks, and video export.
 ---
 
 # Celesta
 
-Celesta is a code-first video tool. A video is source code: a React
-composition (`.tsx`) built from Celesta's React packages, a
-`.celesta.json` project timeline, or both combined. The Celesta app
-previews and exports, and its React canvas tools can write supported JSX
-edits. You can also edit the source directly; the user watches the result
-in the app.
+Celesta is a code-first video engine. A video is authored as a React composition (`.tsx`), a `.celesta.json` timeline, or both combined (`<ProjectTimeline />`). Both evaluate into the same scene and audio graph for desktop preview and frame-exact export.
 
-In a paused standalone React preview, a user can drop one image (including
-SVG or animated images) or supported video from their file manager, with
-**Select layers** on or off and without selecting a layer. The preview
-shows the destination or why the drop is blocked. The topmost drawn layer
-at that position must lead to a writable `<Group>`; empty areas or groups
-are not targets, and the selection is not a fallback. The addition follows
-**Add**'s group-local placement, playhead timing, and shared-source rules.
-Outside files are copied to entry-relative `assets/`; Undo reverts the
-JSX and import, not the copy. Audio, multiple files, and JSON projects
-aren't drop targets.
+If migrating an existing Remotion codebase (`remotion`, `@remotion/*`, `registerRoot()`), load the `celesta-from-remotion` skill (or MCP `read_docs` topic `celesta-from-remotion`).
 
-## Pick the format
+## Choose the format
 
-Porting an existing Remotion project? Use the [Celesta from Remotion skill](../celesta-from-remotion/SKILL.md)
-for the migration workflow and API mappings, or read the `celesta-from-remotion`
-topic in Celesta MCP.
-
-| The user wants… | Write |
+| Goal | Format |
 | --- | --- |
-| Motion graphics, generated or data-driven scenes, reusable components, anything computed | React composition (`film.tsx`) |
-| An explicit, hand-placed timeline of clips (gameplay footage, voice lines, simple titles) | JSON project (`project.celesta.json`) |
-| A JSON timeline with React-made overlays or components | Both: a `.tsx` that renders `<ProjectTimeline />`, exported with `--project` |
-| One template rendered with different titles, colors, or data files | React with `defineProjectProperties`, exported with `--props-file` per variant ([project-data.md](references/project-data.md#pass-values-from-the-command-line)) |
+| Motion graphics, data-driven visuals, reusable components, procedural layouts | React composition (`film.tsx`) |
+| Explicit, fixed-time clip edits (gameplay cuts, simple overlays) | JSON project (`project.celesta.json`) |
+| Hand-placed JSON timeline with computed React overlays or custom components | Hybrid: `.tsx` rendering `<ProjectTimeline />` with `--project` |
+| One template rendered across multiple titles, palettes, or data files | React with `defineProjectProperties` + `props.json` / `--props-file` ([project-data.md](references/project-data.md)) |
 
-When the user already has a file, keep working in that format. Default to
-React for new work: it is more expressive and easier to verify. For a new
-React project, run `celesta init` first ([setup.md](references/setup.md#create-a-react-project)).
+Keep working in whatever format the project already uses. Default to React for new projects (`celesta init <folder>`).
 
 ## Minimal React composition
 
 ```tsx
-import { Composition, Rect, Text, interpolate, Easings, useCurrentFrame } from '@celesta.studio/react';
+import { Composition, Easings, Rect, Text, interpolate, useCurrentFrame } from '@celesta.studio/react';
 
 function Title() {
   const frame = useCurrentFrame();
@@ -54,8 +48,7 @@ function Title() {
   });
   return (
     <Text x={960} y={540} anchorX={0.5} anchorY={0.5} opacity={opacity}
-      style={{ fontFamily: 'sans-serif', fontSize: 96, align: 'center',
-        fill: { type: 'solid', color: '#ffffff' } }}>
+      fontFamily="Inter" fontSize={96} color="#ffffff" style={{ align: 'center' }}>
       Hello, Celesta.
     </Text>
   );
@@ -71,244 +64,101 @@ export default function Root() {
 }
 ```
 
-## Rules that are easy to get wrong
+## Non-negotiable runtime rules
 
-These come from the runtime and renderer. Breaking one either throws or
-produces a video that differs between preview and export.
+Violating these throws at evaluation time or causes preview/export mismatches:
 
-1. **One root.** The default export is a function component that returns
-   exactly one `<Composition>`. `width`, `height`, `fps`, and
-   `durationInFrames` must be positive integers, fixed when the entry loads
-   (never computed from the frame). For MP4 export, `width` and `height`
-   must also be **even**.
-2. **Only Celesta elements.** There is no DOM, CSS, or HTML. `<div>`,
-   `<span>`, `className`, and `style` on anything but text components do not
-   work (unknown elements throw `unsupported element <div>`). Use `Rect`,
-   `Text`, `Group`, `Path`, `Circle`/`Ellipse`/`Arrow`, `Image`, `Video`,
-   `Audio`, and the layout helpers.
-3. **`Text` children are strings or numbers only.** Build strings with
-   template literals: `` {`${name} · Lv.${level}`} `` rather than mixing
-   elements inside `Text`.
-4. **Colors are hex strings**, `#RRGGBB` or `#RRGGBBAA`, or the names of a
-   `<Theme>` around them. `Rect`/`Path` take `fill="#ff0000"`; text styles
-   take paint objects: `fill: { type: 'solid', color: '#ff0000' }`.
-5. **Every frame is a pure function of the frame number.** Derive motion from
-   `useCurrentFrame()` / `useCurrentTime()`. Never use `Math.random()`,
-   `Date.now()`, timers, `useEffect`, or state that accumulates across
-   renders: frames are rendered out of order when scrubbing and exporting. For
-   "random" values, use `random(seed)` and `noise(seed, t)` from
-   `@celesta.studio/math` (not `@celesta.studio/react`). Celesta enforces
-   this while a frame renders: `Math.random()` is reseeded from the frame's
-   time, and `Date.now()`, `performance.now()`, and `new Date()` read the
-   frame's time (frame 45 at 30 fps is `1500`), so a "random" value changes
-   every frame and the clock is never today's. Any such call warns
-   `nondeterministic_render` ([errors.md](references/errors.md#entry-and-components-react)).
-   Module scope and `prepare()` keep the real clock and `Math.random()`.
-6. **Async work goes in `prepare()`.** Rendering is synchronous. Fetching,
-   file reads, `preloadMedia()`, `loadAudioSpectrum()`, `measureText()`,
-   `fitText()`, `planDialogue()`, `loadLipSync()`, and `loadPsdPreset()` belong in
-   `export async function prepare()`, which runs once before the first
-   frame. Store results in module-level `let` variables and keep offline
-   fallbacks. To measure text during render, use `useTextMetrics()`.
-7. **Relative paths resolve from the entry file's folder**, for `src`,
-   `<Font>`, voices, PSDs, and `preloadMedia`. JSON project asset paths
-   resolve from the project file's folder. `http(s)://` URLs are normalized
-   as a browser would (spaces percent-encoded, `#fragment` dropped),
-   downloaded once, and cached forever; change the path or query (for
-   example add `?v=2`) to refresh.
-8. **Imports.** Celesta is split into packages, like Remotion; import each
-   API from the package that provides it (see [Packages](#packages)).
-   `react` and the packages listed under [Packages](#packages) always come
-   from the runtime bundled with Celesta; never `npm install` them. Relative imports
-   (including `import data from './data.json'`) are bundled. Any other npm
-   package must be installed in the project folder (`pnpm add <pkg>`),
-   except `@celesta-plugin/<id>`, which comes from an installed content
-   plugin ([plugins.md](references/plugins.md)).
-9. **Draw order is source order.** Later siblings draw on top. In JSON, later
-   tracks draw on top of earlier ones.
-10. **Anchors differ between formats.** In React, `x`/`y` place the
-    **top-left** corner unless you set `anchorX`/`anchorY` (use `0.5` to
-    center); `Path` has no anchor. In JSON, `transform.position` places the
-    item's **center** (anchor defaults to 0.5) and defaults to (0, 0), so an
-    item without a position sits centered on the top-left corner.
-11. **Time units differ.** React uses frames (`from`, `durationInFrames`) and
-    seconds (`startFrom`). JSON and keyframes use `{ "value": n, "timescale": d }`,
-    meaning `n / d` seconds. In React, build `<Audio>` volume keyframes from
-    frames with `frameKeyframes()` instead of converting by hand.
-12. **A React `<Video>` plays its sound.** Do not add an `<Audio>` with the
-    same `src` to hear it; the sound would play twice. Set `muted` for
-    picture only, and `volume` (a number or keyframes) to change its level.
-    Older compositions paired the two because a `<Video>` used to be silent.
+1. **Static root `<Composition>`.** The default export returns one `<Composition>` (or a fragment of `<Composition id="…">` roots with unique non-empty `id`s, selected via `--composition <id>`). `width`, `height`, `fps`, and `durationInFrames` must be positive integers fixed at load time—never derived from `useCurrentFrame()`. Video export requires **even** `width` and `height`.
+2. **No DOM, HTML, or CSS.** `<div>`, `<span>`, `className`, and CSS strings throw `unsupported element`. Build scenes with `Rect`, `Text`, `Group`, `Image`, `Video`, `Audio`, `@celesta.studio/shapes`, `@celesta.studio/layout`, and `@celesta.studio/components`.
+3. **`<Text>` children are strings, numbers, or `<Span>`.** Use template literals for values and `<Span>` for inline color/weight/font runs—no arbitrary elements inside `<Text>`.
+4. **Hex colors or `<Theme>` names only.** Use `#RRGGBB` or `#RRGGBBAA` (no `#RGB`, `rgb()`, or CSS color names). Shape `fill` and `<Text color>` accept hex strings or `<Theme>` color names; `TextStyle.fill` requires a `Paint` object (`{ type: 'solid', color: '#ffffff' }` or a gradient).
+5. **Pure frame functions.** Frames render out of order. Never read `Math.random()`, `Date.now()`, `performance.now()`, `new Date()`, timers, `useEffect`, or mutable cross-frame state during render (Celesta freezes clocks and reseeds `Math.random()` per frame, emitting a `nondeterministic_render` warning). Use `random(seed)` and `noise(seed, t)` from `@celesta.studio/math`.
+6. **Async work belongs in `prepare()`.** Network fetches, `fs` reads, `preloadMedia()`, `loadAudioSpectrum()`, `measureText()`, `fitText()`, `planDialogue()`, `prepareNarration()`, `loadLipSync()`, `loadPsdPreset()`, and `score.prepare()` run once in `export async function prepare()`. Store results in module-level variables with offline fallbacks. Use `useTextMetrics()` / `useFitText()` to measure text synchronously during render.
+7. **Entry-relative asset paths.** Relative paths resolve from the `.tsx` entry's folder (or `.celesta.json`'s folder). `http(s)://` URLs are cached permanently per URL; append a query (`?v=2`) to invalidate. Never write to `process.stdout` in an entry (stdout carries the runtime bridge protocol; `console.log` goes to stderr).
+8. **Never `npm install` bundled packages or plugins.** `react` and all `@celesta.studio/*` packages come from Celesta's bundled runtime; `@celesta-plugin/<id>` comes from installed plugins (`celesta plugin add <id>`). Only third-party npm libraries belong in `package.json`.
+9. **Anchors and time units differ between React and JSON.**
+   - React `x`/`y` place the **top-left** (`anchorX`/`anchorY` default to `0`; `Path` has no anchor). JSON `transform.position` places the **center** (`anchor` defaults to `0.5`) and defaults to `(0, 0)`.
+   - React sequences use frames (`from`, `durationInFrames`) while media trims (`startFrom`, `fadeIn`, `fadeOut`) use seconds. JSON uses rational seconds `{ "value": n, "timescale": d }`. Build React audio keyframes with `frameKeyframes()`.
+10. **`<Video>` plays its own audio.** Do not pair `<Video>` with a duplicate `<Audio>` of the same file. Pass `muted` for picture-only or `volume` to adjust gain.
 
 ## Workflow
 
-1. **Find the tools and read what exists.** If the Celesta MCP tools
-   (`inspect`, `render_frames`, …) are available, use them instead of the
-   shell commands below ([setup.md](references/setup.md#use-the-celesta-mcp-server)).
-   Otherwise locate the Celesta executables
-   ([setup.md](references/setup.md#find-the-celesta-tools)). Check the entry
-   file, any `.celesta.json`, the media folder, and open review comments
-   in `celesta-comments/` ([review.md](references/review.md)). Note the fps and
-   dimensions before computing frame numbers. For a new React project,
-   `celesta init <folder>` creates `film.tsx`, `package.json`, and the
-   TypeScript setup; for a slideshow, ranking, or dialogue video, add
-   `--template <name>` (see `celesta templates`) and edit its `props.json`
-   and data file instead.
-2. **Rough cut first, for a film of several scenes.** Before building any
-   scene, write the `defineScenes` list: each scene's `name`,
-   `durationInFrames`, a one-sentence `desc`, and `status: 'rough'`, passed
-   to `<Composition chapters>` and played by `<Scenes>`. Every scene then
-   plays as a placeholder card with its name and `desc`, so the structure
-   and timing can be checked (a contact sheet) and agreed with the user.
-   Then build the scenes one at a time: give each its `Scene` and drop its
-   `status`. Export warns while any scene is rough (`rough_scenes`), and
-   `--final` refuses to export them
-   ([animation.md](references/animation.md#rough-cut)).
-3. **Write or edit the source.** Keep media next to the entry and reference
-   it with `./relative/paths`. Prefer small named components and data arrays
-   over one big `Root`. Before writing a helper (`clamp`, an eased
-   `progress`, a `sin` hash, a timecode, a width from a character count, a
-   lookup of the current section), check
-   [helpers.md](references/helpers.md): Celesta already has it. For timing
-   math and layout, see [animation.md](references/animation.md#pick-a-helper) (scenes in a
-   row, staggered entrances, beats, cues, camera), and
-   [text.md](references/text.md) (measuring, fitting text into a box,
-   Japanese `lineBreak: 'phrase'`, `<Composition lang="ja-JP">` so CJK text
-   uses the right fallback fonts), and [subtitles.md](references/subtitles.md)
-   (captions from an SRT/WebVTT file, `--subtitles` on export). Draw diagrams with `Path`, `Circle`,
-   `Ellipse`, and `Arrow`, not with many thin `Rect`s. Effects and blend modes cost GPU passes
-   per layer: put one effect on a `Group` rather than on each of dozens of
-   layers ([performance.md](references/performance.md)).
-4. **Check it without the GUI** ([verify.md](references/verify.md)). You
-   cannot see the preview window.
-   - `node <this skill>/scripts/inspect.mjs film.tsx --frames 0,45,-1` loads
-     a React entry exactly like Celesta does, runs `prepare()`, evaluates
-     frames, and reports every layer, audio clip, and missing media file.
-     Entries that measure text (`useTextMetrics`, `TextBox`, `fitText`,
-     `@celesta-plugin/code`, …) are evaluated through the exporter, which it finds
-     in the usual install and build locations or takes from
-     `--native <Celesta-export>`; without one those frames report
-     `UNSUPPORTED inspection` and exit code 2
-     ([verify.md](references/verify.md#measured-text---native)).
-   - If the project has a `tsconfig.json` extending `./.celesta/tsconfig.json`,
-     type-check with `npx tsc --noEmit -p .` (or `pnpm typecheck`).
-   - Pass `--json` to every `Celesta-export` call: it prints one line of
-     JSON with the frame count, the exact files written, `warnings`, and an
-     error `code` ([export.md](references/export.md#json-results)).
-   - Look at real pixels: `Celesta-export --json --react film.tsx --frames 0,90 /tmp/celesta-check.png`,
-     then open the PNGs listed in `outputs`. Read `warnings` (fonts, missing glyphs).
-     JSON projects: `Celesta-export --json project.celesta.json --frame 0 /tmp/celesta-check.png`
-     also validates the whole file.
-   - See the whole video at once with a contact sheet:
-     `--every 150 --contact-sheet /tmp/celesta-sheet.png` (one tile every
-     5 s at 30 fps).
-   - Before the final export, run the quality check:
-     `Celesta-export --json --react film.tsx --check-quality` (MCP:
-     `check_quality`). It renders every frame and reports, by stable code,
-     `flashing`/`red_flashing` (more than 3 flashes a second, a seizure
-     risk), `low_contrast_text` (under 4.5:1, 3:1 when large),
-     `short_shot`/`short_scene` (under 1 s), and `blank_first_frame` (frame
-     0 is the thumbnail). Fix each one, or tell the user why it stays
-     ([verify.md](references/verify.md#check-flashing-contrast-and-pacing)).
-     `inspect.mjs` and every export already warn about the layer-level
-     ones.
-   - Export video only for audio or the final file. Use MOV/ProRes with the
-     standard plugin; MP4 needs an installed H.264 encoder (native on macOS/Windows
-     or the `ffmpeg-x264` download). Check `--list-components --check` first
-     ([export.md](references/export.md)). A `.gif` output is a built-in
-     animated GIF without sound, for short loops
-     ([export.md](references/export.md#animated-gif)).
-5. **Report back.** Tell the user which file to open (File → Open…) or
-   reload (JSON projects need File → Reload; React entries reload on save;
-   an overwritten image file shows from the next frame the preview draws),
-   what you verified, and what you could not verify (for example, audio you
-   did not listen to).
+1. **Locate tools and inspect context.** Prefer Celesta MCP tools (`inspect`, `render_frames`, `contact_sheet`, `check_quality`, `export_video`, `read_docs`) when connected; otherwise locate `celesta` (`Celesta-cli`) and `Celesta-export` ([setup.md](references/setup.md)). Check existing entries, `props.json`, media files, and open review threads in `celesta-comments/` ([review.md](references/review.md)). Scaffold new projects with `celesta init <folder>` (or `--template slideshow|ranking|dialogue`; list with `celesta templates`).
+2. **Rough cut multi-scene films first.** Declare scenes with `defineScenes` (`id`, `name`, `durationInFrames`, `desc`, `status: 'rough'`), pass `chapters={SCENES}` to `<Composition>`, and render `<Scenes scenes={SCENES} />` ([scenes.md](references/scenes.md)). Review timing via a contact sheet before building individual scenes, then implement each `Scene` and remove `status: 'rough'`.
+3. **Author idiomatic compositions.** Check [helpers.md](references/helpers.md) before hand-rolling clamps, progress curves, seeded hashes, timecodes, or UI cards. Set `<Composition lang="ja-JP">` and `lineBreak: 'phrase'` for Japanese typography ([text.md](references/text.md)). Apply expensive effects (`blur`, `glow`, `shadow`, `blendMode`) once on a parent `<Group>`, wrap unchanging subtrees in `<Static>`, and render particle fields with `<Instances>` ([performance.md](references/performance.md)).
+4. **Verify headlessly before claiming completion** ([verify.md](references/verify.md)):
+   - **Scene & asset check:** Run MCP `inspect` or `node <skill>/scripts/inspect.mjs film.tsx --frames 0,45,-1` (pass `--native <Celesta-export>` if text measurement isn't auto-detected).
+   - **Type-check:** Run `npx tsc --noEmit -p .` when `tsconfig.json` is present.
+   - **Visual pixel check:** Render PNG stills (`render_frames` or `Celesta-export --json --react film.tsx --frames 0,90 /tmp/check.png`) and contact sheets (`contact_sheet` or `--every 150 --contact-sheet /tmp/sheet.png`), then **inspect the rendered PNGs visually**. Never claim a video looks right from `inspect.mjs` alone.
+   - **Quality gate:** Run `check_quality` (`Celesta-export --json --react film.tsx --check-quality`) before final export to catch `flashing`, `red_flashing`, `low_contrast_text`, `short_scene`, `short_shot`, and `blank_first_frame`.
+   - **Final export:** Export only when audio or the final deliverable is needed ([export.md](references/export.md)). Always pass `--json` on the CLI.
+5. **Report clearly.** State the entry file, what you verified (frames inspected, PNGs viewed, quality check results), and anything unverified (e.g., un-auditioned audio).
 
-Do not claim the video "looks right" unless you rendered a frame and looked
-at the image. A clean `inspect.mjs` run proves the scene evaluates and where
-layers sit; it does not prove the rendered pixels.
+## Packages and first-party plugins
 
-## Packages
+### Bundled runtime packages (`@celesta.studio/*`)
 
-| Package | Provides |
+| Package | Exports summary |
 | --- | --- |
-| `@celesta.studio/react` | `Composition`, `Sequence`, `Series`, `Scenes`/`defineScenes`/`useScene`, `SceneBoundary`/`SceneRenderError`, `listChapters` (`<Composition chapters>`), `Stagger`, `FreezeFrame`, `MotionBlur`, `Trail`, `Group`, `Rect`, `Text`, `Span`, `Theme`/`useTheme`, `definePalettes`/`mix`/`alpha`/`contrastRatio`, `Image`, `Video`, `Audio`, `Font`, `Assets`, `useCurrentFrame`/`useCurrentTime`/`useVideoConfig`/`useIsPreview`/`useDebugGuides`, `interpolate`, `interpolateColor`, `Easings`, `spring`, `progress`, `keyframes`, `frameKeyframes`, `useBeat`/`useCue`, timecodes, `parseSubtitles`/`formatSubtitles`/`Subtitles`, `measureText`/`useTextMetrics`/`textCaret`, `registerComponent`, `defineProjectProperties`/`getProjectProperty`, and the scene types |
-| `@celesta.studio/shapes` | `Line`, `Polyline`, `Path`, `Circle`, `Ellipse`, `Arrow`, `Triangle`, `Polygon`, `Star`, `Pie`, `Heart`, `pointOnPolyline`, `trianglePath`/`polygonPath`/`starPath`/`piePath`/`heartPath`, `pointOnPath`/`tangentOnPath`, `measurePath`/`getLength`/`getPointAtLength`/`getTangentAtLength`, `interpolatePath`, `trimPath`, `parseSvgPath`/`toSvgPath` |
-| `@celesta.studio/shader` | `defineShader` (custom WGSL filters for the `shader` prop), and the built-in filters for the same array: the color filters `brightness`, `contrast`, `saturation`, `hue`, `grayscale`, `invert`, `tint`, `vignette`, the stylize effects `pixelate`, `halftone`, `chromaticAberration`, `wave`, `noise`, `scanlines`, `zoomBlur`, and `chromaKey` |
-| `@celesta.studio/components` | `FrameChrome` (corner brackets, title, timecode, chapter, and progress bar around the picture), `PatternBackground` (dots, grid, stripes, or custom marks repeated over an area), `Panel` (a sized box with background, border, padding, shadow, and clip), `Badge` (a label or chip sized from its measured text), `Counter` (a counting number with a fixed locale, decimals, prefix/suffix), `StatCard` (a card with a label, a counting number, and a note), `BarChart` and `Ranking` (horizontal bars that grow while their values count up, with ranks), `Callout` (a measured note box with a line and arrowhead to a target point), `formatNumber`, `MediaFrame` (an image or a video fitted into a framed box, contain or cover, with a caption), `CaptionTrack` (timed captions from data on a band, wrapped, emphasized, and faded, or lit word by word and paged), `Motion` (one element's entrance, hold, and exit), `TitleCard` (chapter number, kicker, fitted title, and subtitle as one title screen), `TypewriterText` (text typed out with a measured caret), `LowerThird` (a name and role on a band in a corner of the frame) |
+| `@celesta.studio/react` | `Composition`, `Sequence`, `Loop`, `Series`/`computeSeries`, `Scenes`/`defineScenes`/`useScene`/`ScenePlaceholder`, `SceneBoundary`/`SceneRenderError`, `listChapters`, `Stagger`, `FreezeFrame`, `MotionBlur`, `Trail`, `Group`, `Mask`, `Rect`, `Text`, `Span`, `Instances`, `Static`, `PluginLayer`, `Theme`/`useTheme`, `definePalettes`/`mix`/`alpha`/`contrastRatio`, `Image`, `Video`, `Audio`, `Font`/`googleFont`, `Assets`, `useCurrentFrame`/`useCurrentTime`/`useVideoConfig`/`useIsPreview`/`useDebugGuides`, `interpolate`, `interpolateColor`, `Easings`, `spring`, `progress`, `keyframes`, `frameKeyframes`, `useBeat`/`beatAt`, `useCue`/`cueAt`, `frameToTimecode`/`timecodeToFrame`, `parseSubtitles`/`formatSubtitles`/`Subtitles`, `measureText`/`useTextMetrics`/`textCaret`, `registerComponent`/`getComponentSchema`, `defineProjectProperties`/`getProjectProperty`/`listProjectProperties` |
+| `@celesta.studio/shapes` | `Path`, `Line`, `Polyline`, `Circle`, `Ellipse`, `Arrow`, `Triangle`, `Polygon`, `Star`, `Pie`, `Heart`, `{triangle,polygon,star,pie,heart}Path`, `pointOnPolyline`, `pointOnPath`/`tangentOnPath`, `measurePath`/`getLength`/`getPointAtLength`/`getTangentAtLength`, `trimPath`, `interpolatePath`, `parseSvgPath`/`toSvgPath` |
+| `@celesta.studio/components` | `Panel`, `Badge`, `PatternBackground`, `FrameChrome`, `TitleCard`, `LowerThird`, `Motion`, `Counter`, `StatCard`, `BarChart`, `Ranking`, `formatNumber`, `Callout`, `MediaFrame`, `CaptionTrack`, `TypewriterText` |
 | `@celesta.studio/layout` | `Center`, `Stack`, `Grid`, `Fit`, `SafeArea`, `safeAreaInsets`, `LayoutBounds`, `useLayoutBounds`, `Camera` |
-| `@celesta.studio/transitions` | `Transition`, `applyTransition`, `TransitionSeries`, `useTransitionSeriesScene`, `useTransitionVolume`, `defineTransition`, and the transition functions `iris`, `clockWipe`, `zoom`, `dissolve`, `blur`, `flip`, `cube`, `crossfade`, `slide`, `wipe` |
-| `@celesta.studio/text` | `TextReveal` (masked reveal by line, word, phrase, or character), `useTypewriter`, `typewriterFrames` (the frame each typed character appears on), `useCountUp`, `TextBox`, `fitText`, `useFitText`, `emphasisContent`/`resolveEmphasis`/`sliceEmphasis`/`graphemes` (emphasis by grapheme range), `resolveTimedRanges`/`timedRangeAt` (half-open frame ranges) |
-| `@celesta.studio/character` | `Character`, `CharacterView`, `Dialogue`, `DialogueSeries`, `planDialogue`, `importVoiceFolder`, `loadLipSync`, `loadDialogueLipSync`, `spokenTextOf`, `paginateSubtitles` (subtitle pages from measured text), `useLipSync`, `lipSyncFromSpeechTiming`, `speechVowelShape`, `blinkPhase`, `loadPsdPreset`, and their types |
-| `@celesta.studio/media-utils` | `preloadMedia`, `mediaDurationInFrames`, `loadAudioSpectrum`, `useAudioSpectrum`, `spectrumAt`, `analyzeAudioSpectrum` |
-| `@celesta.studio/project` | `ProjectProvider`, `ProjectTimeline`, `ProjectTrack`, `useProject`, `useProjectProperty`, `useProjectTrack`, `loadProject`, and the project file types |
+| `@celesta.studio/transitions` | `TransitionSeries`, `computeTransitionSeries`, `useTransitionSeriesScene`, `useTransitionVolume`, `defineTransition`, `Transition`, `applyTransition`, `crossfade`, `dissolve`, `slide`, `wipe`, `iris`, `clockWipe`, `zoom`, `blur`, `flip`, `cube` |
+| `@celesta.studio/text` | `TextReveal`, `useTypewriter`, `typewriterFrames`, `useCountUp`, `TextBox`, `fitText`, `useFitText`, `useTextMeasurer`, `phrases`, `phraseBoundaries`, `emphasisContent`/`resolveEmphasis`/`sliceEmphasis`/`graphemes`, `resolveTimedRanges`/`timedRangeAt` |
+| `@celesta.studio/shader` | `defineShader`, built-in filter helpers (`brightness`, `contrast`, `saturation`, `hue`, `grayscale`, `invert`, `tint`, `vignette`, `pixelate`, `halftone`, `chromaticAberration`, `wave`, `noise`, `scanlines`, `zoomBlur`, `chromaKey`) |
+| `@celesta.studio/character` | `Character`, `CharacterView`, `Dialogue`, `DialogueSeries`, `planDialogue`, `spokenTextOf`, `expressionAt`, `paginateSubtitles`, `importVoiceFolder`, `matchVoiceLevels`/`analyzeVoiceLevel`/`measureVoiceLevel`/`scaleVolume`, `speechIntervals`/`duckingVolume`, `loadLipSync`/`loadDialogueLipSync`/`useLipSync`/`lipSyncFromSpeechTiming`/`lipSyncFromKeyframes`, `loadPsdPreset`, `blinkPhase` |
+| `@celesta.studio/media-utils` | `preloadMedia`, `mediaDurationInFrames`, `loadAudioSpectrum`, `useAudioSpectrum`, `spectrumAt`, `analyzeAudioSpectrum`, `duckEnvelope`, `checkDuckGroup`, `duckGroups`, `resolveDuck` |
+| `@celesta.studio/project` | `ProjectProvider`, `ProjectTimeline`, `ProjectTrack`, `useProject`, `useProjectProperty`, `useProjectTrack`, `loadProject`, `loadProjectFromString` |
 | `@celesta.studio/debug` | `DebugOverlay`, `DebugBounds` |
-| `@celesta.studio/math` | `random`, `noise`, `loopNoise`, and math helpers |
+| `@celesta.studio/math` | `random*`, `shuffle`, `noise*`, `fbm*`, `loopNoise`, `loopFbm`, `clamp*`, `lerp*`, `remap*`, `smoothstep`, waves, `TAU`/angles/points, `isHexColor`/`parseHexColor` |
 
-### First-party plugins
+Legacy `@celesta/*` imports warn in favor of `@celesta.studio/*`; run `node <skill>/scripts/migrate-packages.mjs <folder>` to migrate old imports automatically.
 
-These come from Celesta's plugin registry (see
-[plugins.md](references/plugins.md#registry-plugins)), are imported as
-`@celesta-plugin/<id>`, and follow Celesta's version:
+### First-party registry plugins (`@celesta-plugin/<id>`)
+
+Add to a project with `celesta plugin add <id>` when the user wants the plugin (see [plugins.md](references/plugins.md)):
 
 | Plugin | Provides |
 | --- | --- |
-| `@celesta-plugin/code` | `Code`, `highlightCode`, and syntax highlighting |
-| `@celesta-plugin/lottie` | `Lottie` (Lottie/Bodymovin JSON animations), `inspectLottie`, `lottieFrameAt`, and the Lottie file types |
-| `@celesta-plugin/voicevox` | `prepareNarration` (synthesize and cache a script's voices with VOICEVOX Engine), `NarrationError`, `lipSyncFromVoicevox`, `timingFromVoicevox`, `voicevoxVowelShape`, and their types |
-| `@celesta-plugin/aivis-speech` | `lipSyncFromAivisSpeech`, `timingFromAivisSpeech`, and their types |
-| `@celesta-plugin/sharevox` | `prepareNarration` (synthesize and cache a script's voices with SHAREVOX Engine, default port 50025), `NarrationError`, `lipSyncFromSharevox`, `timingFromSharevox`, `SHAREVOX_DEFAULT_URL`, and their types |
-| `@celesta-plugin/coeiroink` | `prepareNarration` (synthesize and cache a script's voices with COEIROINK v2's own API, default port 50032; voices are `speakerUuid` + `styleId`), `NarrationError`, `lipSyncFromCoeiroink`, `timingFromCoeiroink`, `COEIROINK_DEFAULT_URL`, and their types |
-| `@celesta-plugin/score` | `defineScore` (sound effects, drums, and simple music written as data, rendered in `prepare()` to the same WAV every run), `ScoreAudio`, `PATCH_NAMES`/`DRUM_NAMES`/`EFFECT_NAMES`, and their types |
-| `@celesta-plugin/vrm` | `Vrm` (VRM 1.0 avatars in 3D; a program per system) |
-
-A project that uses one declares it: `celesta plugin add <id>` (with
-Celesta's version on a pre-release, `code@0.10.0-alpha.4`, since a bare id
-matches no pre-release) writes `plugins.dependencies` in
-`celesta.config.json` and `celesta.lock`; run it only when the user wants
-the plugin added. The four component plugins were packages
-(`@celesta.studio/code`, `@celesta.studio/lottie`,
-`@celesta.studio/voicevox`, `@celesta.studio/aivis-speech`): those imports
-still work, and warn (``<file> imports @celesta.studio/code, which is now a
-plugin; run `celesta plugin add code` and import @celesta-plugin/code
-instead``). Write `@celesta-plugin/<id>` in new code. The browser
-playground serves `code` and `lottie` under either import without a plugin.
-
-An import from the wrong package fails with `@celesta.studio/react does not export
-Circle; import it from @celesta.studio/shapes`; move it to the named package. Code
-written before the split imports everything from `@celesta/react`, the scope
-the packages had before `@celesta.studio`: the runtime still resolves every
-`@celesta/*` name to its `@celesta.studio/*` package, but warns
-(`<file> imports @celesta/react, an old name; import @celesta.studio/react
-instead`) in Problems and export output; write `@celesta.studio/*` in new code. Run
-`node <this skill>/scripts/migrate-packages.mjs <project folder>` to rename
-`@celesta/*` imports and move named imports and re-exports at once, then fix
-any `import * as` namespace it reports by hand.
+| `@celesta-plugin/code` | `Code`, `codeThemes`, `useCodePoint`, `codeCharacterCount`, `tokenizeCode`, `highlightCode`, `codeLines` |
+| `@celesta-plugin/lottie` | `Lottie`, `inspectLottie`, `lottieFrameAt` |
+| `@celesta-plugin/score` | `defineScore`, `ScoreAudio`, `parsePitch`, `PATCH_NAMES`, `DRUM_NAMES`, `EFFECT_NAMES` |
+| `@celesta-plugin/voicevox` | `prepareNarration`, `prepareNarrationWith`, `timingFromVoicevox`, `lipSyncFromVoicevox`, `voicevoxVowelShape`, `NarrationError` |
+| `@celesta-plugin/sharevox` | `prepareNarration`, `timingFromSharevox`, `lipSyncFromSharevox`, `SHAREVOX_DEFAULT_URL`, `NarrationError` |
+| `@celesta-plugin/coeiroink` | `prepareNarration`, `timingFromCoeiroink`, `lipSyncFromCoeiroink`, `COEIROINK_DEFAULT_URL`, `NarrationError` |
+| `@celesta-plugin/aivis-speech` | `timingFromAivisSpeech`, `lipSyncFromAivisSpeech` |
+| `@celesta-plugin/vrm` | `Vrm` (3D VRM 1.0 avatars, `.vrma` motions, humanoid bone tracks) |
 
 ## References
 
-Load only the one you need; each is self-contained.
+Load only the reference matching your current task:
 
-| Task | Read |
+| Load when working on… | Reference |
 | --- | --- |
-| Find Celesta tools, start a project (`celesta init`), add npm packages, type-check, how the user previews | [setup.md](references/setup.md) |
-| List templates (`celesta templates`) or start from a ready-made video (`celesta init <folder> --template slideshow\|ranking\|dialogue`), then edit its `props.json` and data file | [setup.md](references/setup.md#create-a-react-project) |
-| Entry file and `prepare()`, layer props (incl. effects, color filters: `brightness`, `saturation`, `tint`, `vignette`, …, stylize effects: `pixelate`, `halftone`, `wave`, `noise`, `scanlines`, `zoomBlur`, …, and `chromaKey` for green screens), `Rect`/gradients, `Path`/`Line`/`Polyline`, `Circle`/`Ellipse`/`Arrow`, `Group` clip, `PatternBackground` (dots, grid, stripes), `Panel` (cards with padding), `Badge` (labels and chips sized to their text), `Callout` (notes pointing at a target), `Counter`/`StatCard`/`BarChart`/`Ranking` (counting numbers, stat cards, bar charts), `Image`, `Video`, `MediaFrame` (framed images and videos), `Audio`, `Font`/`Assets`, layout helpers (`Center`, `SafeArea`, `Stack`, `Grid`, `Fit`), vertical video and platform UI safe areas, `preloadMedia`, audio spectrum and loudness (`loadAudioSpectrum`, `useAudioSpectrum`), audio keyframes and `frameKeyframes`, debug guides | [react-core.md](references/react-core.md) |
-| Frame hooks, `interpolate`, `interpolateColor`, `Easings`, `spring`, `progress`, `keyframes` (keyed values with per-key easing, holds, drift during holds, cuts), `Easings.whip`, `Sequence`, `Series`, `Scenes`/`useScene`, `SceneBoundary`, `<Composition chapters>`/`listChapters`, `FrameChrome`, `TransitionSeries`, `Stagger`, `Motion`, `Transition`, `useBeat`, `useCue`, `Camera`, timecodes | [animation.md](references/animation.md) |
-| `Text`, `TextStyle`, shorthand props and `Theme`, palettes (`definePalettes`), fonts and fallback, font stacks (和欧混植), text language (`lang`), emoji, line breaking, `TextReveal`, `TypewriterText`, `useTypewriter`, `useCountUp`, `useTextMetrics`/`measureText`, `TextBox`/`useFitText`/`fitText`, `TitleCard`, `LowerThird` | [text.md](references/text.md) |
-| Subtitle files: reading SRT/WebVTT (`parseSubtitles`), drawing timed captions from data (`CaptionTrack`), `<Subtitles>`, writing them with `formatSubtitles` or `--subtitles` on export | [subtitles.md](references/subtitles.md) |
-| Syntax-highlighted code, typing code, highlighted lines, carets, drawing code lines yourself (`@celesta-plugin/code`) | [code.md](references/code.md) |
-| Sound effects and simple music without audio files: a tick per typed character, a whoosh into each cut, drums and patterns on the beat grid (`@celesta-plugin/score`, `defineScore`, `ScoreAudio`) | [score.md](references/score.md) |
-| About to write a small helper (clamp, eased progress, random hash, timecode, text width, current section): the API that already does it | [helpers.md](references/helpers.md) |
-| Seeded random, noise, clamp/lerp/remap, waves, angles, points (`@celesta.studio/math`) | [math.md](references/math.md) |
-| A seamless loop (Shorts, TikTok): loop length from beats and bars, periodic motion, looping noise, folding the music's tail back, `inspect.mjs --loop`, exporting with `--loop` | [loops.md](references/loops.md) |
-| Custom WGSL filters: ripples, glitches, color grades (`@celesta.studio/shader`, the `shader` prop); ordering built-in filters among them | [shader.md](references/shader.md) |
-| Characters, portraits, subtitles (incl. custom `subtitle.render` bands and name plates), voices, `planDialogue`/`DialogueSeries`, voice-tool export folders (`importVoiceFolder`), voice level matching and BGM ducking (`matchVoiceLevels`, `duckingVolume`; `<Audio duck>` in react-core.md), VOICEVOX, SHAREVOX, and COEIROINK synthesis with `prepareNarration`, lip sync (WAV, VOICEVOX, AivisSpeech, SHAREVOX, or COEIROINK), PSD portraits, blinking, in React and JSON | [dialogue.md](references/dialogue.md) |
-| `.celesta.json` schema, time values, tracks, item types, transforms, keyframes, easing names, validation rules, full example | [project-json.md](references/project-json.md) |
-| Template inputs (`defineProjectProperties`, `useProjectProperty`, `getProjectProperty`, `props.json`, `--props`/`--props-file`), React reading a project, `<ProjectTimeline />`, `registerComponent` | [project-data.md](references/project-data.md) |
-| `inspect.mjs`, PNG frames, contact sheets, checking JSON and audio | [verify.md](references/verify.md) |
-| MP4 export options, encoders and their settings (`--video-option`, `--list-components`, `--describe`), export presets (`--preset`, `export-presets.json`, a project's default preset), loudness for streaming (`--loudness`, LUFS, true peak), `--json` results, progress output, exporting without a GPU | [export.md](references/export.md) |
-| What is slow to render and how to find it | [performance.md](references/performance.md) |
-| Review comments people left in the app (`celesta-comments/`, `list_comments`, `reply_to_comment`, `resolve_comment`, orphaned comments) | [review.md](references/review.md) |
-| `@celesta-plugin/<id>` imports, `CELESTA_PLUGIN_PATH`/`--plugin-dir`, registry plugins (`plugins.dependencies`, `celesta.lock`, `celesta plugin` / `Celesta-cli`, `plugins_unsatisfied`), plugin errors, VRM avatars (`<Vrm>`, `CELESTA_VRM_TEXTURE_CACHE`) | [plugins.md](references/plugins.md) |
-| An error message or warning | [errors.md](references/errors.md) |
+| Locating CLI/exporter/MCP binaries, `celesta init` & templates, npm packages, TypeScript checking | [setup.md](references/setup.md) |
+| Entry file, `prepare()`, common layer/3D/filter props, `Composition`, `Rect`, `Group`/`Mask`, `Theme`/`definePalettes`, `Static`, `Instances`, layout (`Center`, `Stack`, `Grid`, `Fit`, `SafeArea`), vertical video, debug guides | [react-core.md](references/react-core.md) |
+| `Image`, `Video`, `Audio`, audio fades & `duck`/`duckGroup`, `Font`/`Assets`, `preloadMedia`, `loadAudioSpectrum`, `frameKeyframes` | [media.md](references/media.md) |
+| Vector shapes (`Path`, `Line`, `Polyline`, `Circle`, `Ellipse`, `Arrow`, `Triangle`, `Polygon`, `Star`, `Pie`, `Heart`), path geometry/morphing/SVG helpers, `<Lottie>` | [shapes.md](references/shapes.md) |
+| Ready-made UI & data components (`Panel`, `Badge`, `PatternBackground`, `FrameChrome`, `TitleCard`, `LowerThird`, `Motion`, `Counter`, `StatCard`, `BarChart`, `Ranking`, `Callout`, `MediaFrame`, `TypewriterText`) | [components.md](references/components.md) |
+| Frame hooks, determinism rules, `interpolate`, `interpolateColor`, `Easings`, `spring`, `progress`, `keyframes` (holds, cuts, drift), `Sequence`, `Loop`, `FreezeFrame`, `MotionBlur`, `Trail`, `Stagger`, `useBeat`, `useCue`, `Camera`, timecodes | [animation.md](references/animation.md) |
+| Multi-scene structure, rough cuts, `defineScenes`/`Scenes`/`useScene`, `chapters`, `SceneBoundary`, `Series`, `TransitionSeries`, `Transition`, custom transitions | [scenes.md](references/scenes.md) |
+| `Text`, `TextStyle`, `Span`, OpenType features, Japanese `lineBreak: 'phrase'`, font stacks & `lang`, `TextReveal`, `useTypewriter`, `useCountUp`, `useTextMetrics`/`measureText`, `TextBox`/`fitText`, emphasis & timed ranges | [text.md](references/text.md) |
+| SRT/WebVTT parsing (`parseSubtitles`), `CaptionTrack` (word-by-word highlights, paging), `Subtitles`, `--subtitles` sidecar export, `formatSubtitles` | [subtitles.md](references/subtitles.md) |
+| Character portraits (PNG & PSD), `Character`/`CharacterView`/`Dialogue`, `planDialogue`/`DialogueSeries`, custom `subtitle.render`, `subtitlePages`/`paginateSubtitles`, WAV lip sync, blinking, JSON dialogue | [dialogue.md](references/dialogue.md) |
+| Speech synthesis & external voice pipelines: VOICEVOX, SHAREVOX, COEIROINK (`prepareNarration`), AivisSpeech, `SpeechTiming`, `importVoiceFolder`, `matchVoiceLevels`, `duckingVolume` | [speech-plugins.md](references/speech-plugins.md) |
+| Syntax-highlighted code, typing reveals, carets, custom line rendering (`@celesta-plugin/code`) | [code.md](references/code.md) |
+| Procedural sound effects, ticks, drums, and music as data (`@celesta-plugin/score`) | [score.md](references/score.md) |
+| Custom WGSL fragment filters and shader arrays (`@celesta.studio/shader`) | [shader.md](references/shader.md) |
+| Seamless loops for Shorts/TikTok/Reels, periodic motion, `loopNoise`, audio tail folding, `--loop` verification | [loops.md](references/loops.md) |
+| Quick lookup before writing a custom utility ("Instead of X, use Y") | [helpers.md](references/helpers.md) |
+| Seeded random, Perlin/value noise, math, waves, angles, vectors, hex validation (`@celesta.studio/math`) | [math.md](references/math.md) |
+| Template inputs (`defineProjectProperties`, `props.json`, `--props`), `<ProjectTimeline />`, `registerComponent` | [project-data.md](references/project-data.md) |
+| `.celesta.json` timeline format, rational times, tracks, items, keyframes, validation rules | [project-json.md](references/project-json.md) |
+| Plugin discovery, approval, `celesta plugin` CLI, `celesta.config.json`/`celesta.lock`, media plugins (`ffmpeg`, `ffmpeg-x264`), authoring plugins | [plugins.md](references/plugins.md) |
+| 3D VRM 1.0 avatars, cameras, lighting, `.vrma` motions, humanoid bone tracks (`@celesta-plugin/vrm`) | [vrm.md](references/vrm.md) |
+| Headless verification: `celesta doctor`, `inspect.mjs` (`--native`, `--loop`, `--psd-layers`), PNG stills, contact sheets, safe-area guides, `--check-quality` | [verify.md](references/verify.md) |
+| CLI/MCP video, audio-only, GIF, and still export flags, hardware/x264 encoders, presets, LUFS loudness, `--json` result schema & error codes, headless CPU Vulkan | [export.md](references/export.md) |
+| GPU rendering cost model, `<Static>`, `<Instances>`, group-level effects, benchmarking slow spans | [performance.md](references/performance.md) |
+| Reading, fixing, replying to, and resolving review threads in `celesta-comments/` | [review.md](references/review.md) |
+| Symptom-to-fix lookup for compiler, runtime, JSON, plugin, quality, and export errors | [errors.md](references/errors.md) |

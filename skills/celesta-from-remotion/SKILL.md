@@ -1,115 +1,89 @@
 ---
 name: celesta-from-remotion
-description: Migrate a Remotion project or scene to Celesta. Use when the user wants to port code that imports remotion or @remotion/*, or uses remotion.config, registerRoot(), or Remotion Composition. Covers finding the Remotion entry, keeping frame-based motion, replacing HTML and CSS with Celesta layers, and verifying the port before export.
+description: >-
+  Migrates Remotion projects and compositions to Celesta. Covers auditing
+  Remotion entries and registerRoot(), preserving frame-based timing and
+  calculateMetadata durations, replacing HTML/CSS/DOM and @remotion/* packages
+  with Celesta layers and plugins, surfacing browser-only gaps, and verifying
+  rendered PNGs and audio against Remotion reference stills before export. Use
+  whenever code imports remotion or @remotion/*, uses remotion.config or
+  registerRoot(), or the user asks to port or convert a Remotion video to
+  Celesta.
+license: MIT OR Apache-2.0
+compatibility: >-
+  Requires Celesta and either the companion celesta skill or the Celesta MCP
+  server (read_docs) for API references, frame inspection, and video export.
 ---
 
 # Migrate from Remotion to Celesta
 
-Keep the React component structure, data, and frame math that do not depend on
-the browser. Rewrite how they draw: Celesta renders video layers, not a DOM.
-Use the [Celesta skill](../celesta/SKILL.md) for general API details, setup,
-inspection, and export. If only this skill is installed, install `celesta`
-from the same repository, or use the Celesta MCP server's `read_docs` topics
-(`setup`, `react-core`, `animation`, `verify`, and `export`).
+Preserve pure React component hierarchy, data, and frame-driven math; rewrite rendering primitives because Celesta draws GPU video layers rather than a browser DOM. Pair this skill with the `celesta` skill (or call Celesta MCP `read_docs` on topics `setup`, `react-core`, `media`, `shapes`, `animation`, `scenes`, `project-data`, `verify`, and `export`).
 
-## Port one composition first
+## Contents
 
-1. **Inventory the source.** Start at the Remotion entry and `registerRoot()`.
-   Check `package.json`, `remotion.config.*`, the selected composition and its
-   imports, styles, fonts, and public assets. Record composition IDs, size,
-   fps, frame count, default and dynamic props, sequence offsets, and audio or
-   video trim points. Check for timing hidden in wrappers such as
-   `Interactive.withSchema({ wrapInSequence: true })` and `Interactive.Div`
-   with `from`, not just explicit `<Sequence>` tags. Identify the Remotion or
-   browser APIs used and mark each as reusable, replaceable, or unresolved.
-   If the source runs, render reference stills with its entry and composition ID
-   (`npx remotion still src/index.ts MyScene reference.png --frame=45`).
-   Include the start, sequence boundaries or transitions, and the last frame.
-2. **Set up a separate Celesta entry.** Use the Celesta
-   [setup guide](../celesta/references/setup.md#create-a-react-project).
-   Keep the source project intact so you can compare it. Match one
-   composition's dimensions, fps, and duration for the same inputs. Reuse
-   deterministic helpers, replace Remotion imports in the Celesta entry's
-   dependency tree, and move configurable inputs to
-   [project properties](../celesta/references/project-data.md):
-   `defineProjectProperties` comes from `@celesta.studio/react`,
-   `useProjectProperty` from `@celesta.studio/project`.
-   For `calculateMetadata`, move asynchronous loading or probing into an
-   exported `prepare()` (see [React core](../celesta/references/react-core.md))
-   or precompute data for fixed inputs. Pass resolved dimensions and duration
-   to the root, not a frame-dependent calculation. Preserve the source's
-   rounding: `mediaDurationInFrames` rounds up, so if the source uses
-   `Math.floor(seconds * fps)`, carry that calculation over.
-3. **Port the drawing and timeline.** Apply the tables below one component at
-   a time. Keep calculations tied to the local frame; write placement,
-   transforms, and effects as layer props. Use entry-relative asset paths
-   and check that media begins on the same frame and at the same source time.
-4. **Verify before export.** Use the Celesta
-   [verification guide](../celesta/references/verify.md) to inspect the port:
-   use MCP `inspect` or `node <celesta-skill>/scripts/inspect.mjs film.tsx --frames 0,45,-1`.
-   If the exporter isn't detected (for example, when running from a separate
-   project directory), pass `--native <exporter-path>` to use its
-   renderer-backed text and media checks. Confirm metadata, asset resolution,
-   layer order, and audio timing. Sample frames just before, at, and after
-   sequence boundaries. Inspect is not a pixel check: compare
-   rendered PNGs or the desktop preview against the Remotion reference, and
-   listen to the audio when it matters. Report which checks you ran and any
-   differences you did not resolve. If the inspector flags a blank or
-   low-contrast frame during an intentional source fade, compare that frame
-   with the source before changing the animation.
-5. **Export the verified result.** Use MCP `export_video` or
-   `Celesta-export --react film.tsx output.mp4` (substitute the installed
-   executable as described in [Export](../celesta/references/export.md)).
-   If using a source build, preflight with `--list-components --check`.
-   On Linux, H.264 MP4 needs the standard FFmpeg muxer/decoder (and AAC for
-   sound) and the separate x264 encoder; having `ffmpeg` on PATH or being able
-   to export a PNG does not prove those Celesta plugins are available.
-   Use a new output path. Check dimensions, frame rate, duration, and expected
-   audio streams with `ffprobe` before calling the port complete.
+- [Migration workflow (one composition at a time)](#migration-workflow-one-composition-at-a-time)
+- [Remotion to Celesta API mapping](#remotion-to-celesta-api-mapping)
+- [HTML, CSS, and SVG replacements](#html-css-and-svg-replacements)
+- [Flagging unsupported browser features and licensing](#flagging-unsupported-browser-features-and-licensing)
 
-## Concept mapping
+## Migration workflow (one composition at a time)
 
-Import the Celesta equivalents from `@celesta.studio/react` unless noted.
+1. **Inventory the Remotion source.**
+   - Inspect `registerRoot()`, `package.json`, `remotion.config.*`, fonts, styles, and `public/` assets.
+   - Record composition IDs, `width`, `height`, `fps`, `durationInFrames`, `defaultProps` / schemas, `<Sequence>` offsets, hidden wrapper offsets (such as `Interactive.withSchema({ wrapInSequence: true })` or `Interactive.Div` `from`), and audio/video trim points.
+   - Classify every Remotion or browser API as **reusable**, **replaceable**, or **unresolved** (DOM/Canvas/WebGL/CSS-layout-dependent).
+   - If the source project runs, render reference stills at frame `0`, sequence/transition boundaries, and the final frame:
+     ```sh
+     npx remotion still src/index.ts MyComp /tmp/ref-45.png --frame=45
+     ```
+2. **Scaffold a separate Celesta entry.**
+   - Keep the Remotion source intact for side-by-side comparison. Initialize a Celesta project (`celesta init`, topic `setup`) matching `width`, `height`, `fps`, and `durationInFrames`.
+   - Map `defaultProps` / input schemas to `defineProjectProperties` (`@celesta.studio/react`) and `useProjectProperty` / `getProjectProperty` (`@celesta.studio/project` / `react`, topic `project-data`).
+   - Move `calculateMetadata` async work into `export async function prepare()` (topic `react-core`), storing resolved dimensions/durations in module variables. Preserve exact frame rounding (`mediaDurationInFrames` uses `Math.ceil`; keep `Math.floor(seconds * fps)` if the Remotion source truncated).
+3. **Port timeline, media, and visuals.**
+   - Apply the API and DOM replacement tables below one component at a time.
+   - Copy or reference `public/` assets using **entry-relative paths** (`./assets/logo.png`).
+   - Convert frame-based media trims (`startFrom` in Remotion frames) to **seconds** (`trimFrames / sourceFps`), and avoid adding duplicate `<Audio>` tags for `<Video>` clips that already carry sound.
+4. **Verify headlessly against the reference (topic `verify`).**
+   - Run MCP `inspect` or `node <celesta-skill>/scripts/inspect.mjs film.tsx --frames 0,45,-1` (pass `--native <Celesta-export>` when components measure text) to confirm layer order, asset paths, and audio spans around sequence boundaries.
+   - Render PNG stills (`render_frames` or `Celesta-export --json --react film.tsx --frames 0,45 /tmp/port.png`) and visually compare them against the Remotion reference stills. If `inspect` warns about `blank_first_frame` or `low_contrast_text` during an intentional fade, verify against the source still before altering timing.
+5. **Export and verify streams (topic `export`).**
+   - Preflight encoder availability with `Celesta-export --list-components --check` (Linux H.264 MP4 requires both `ffmpeg` and the optional `ffmpeg-x264` plugin; system `ffmpeg` on `PATH` is not used by Celesta).
+   - Export to a new path (`export_video` or `Celesta-export --json --react film.tsx out.mp4`) and verify resolution, fps, duration, and audio streams with `ffprobe`. Report all checks run and any visual/audio differences.
 
-| Remotion | Celesta | What to check |
+## Remotion to Celesta API mapping
+
+Imports come from `@celesta.studio/react` unless another package or plugin is named:
+
+| Remotion | Celesta | Migration check |
 | --- | --- | --- |
-| `registerRoot()` and `<Composition component={…}>` | Default-export a React component that returns a root `<Composition>` with the scene as children | Keep `width`, `height`, `fps`, and `durationInFrames` for the same input. For multiple roots, give each a unique `id` and use `--composition <id>` to select it. |
-| `useCurrentFrame()`, `useVideoConfig()` | Same hook names | Call inside the composition. Inside a `Sequence`, the clock and `durationInFrames` are local to it. |
-| `interpolate()` | `interpolate()` for numbers; `interpolateColor()` for colors | Map CSS strings such as `"0deg"` or `"150px"` to numeric layer props. Remotion's perceptual-scale output is not a Celesta option. Check easing and extrapolation on both ends. |
-| `spring()`, `Easing.spring()` | Frame-based `spring({ frame, fps, config })` or a ported easing function | Remotion's `Easing.spring()` is an easing factory, not Celesta's frame-based helper. Compare intermediate frames, timing, and overshoot before accepting a substitution. |
-| `<Sequence from={…} durationInFrames={…}>` | Same timing props on `<Sequence>` | Children mount only inside the window and frame 0 is its start. No HTML layout wrapper is created. |
-| `staticFile('logo.png')` | Pass a file path as `src`, e.g. `<Image src="./assets/logo.png" />` | Relative paths start at the composition entry, not a served `public/` directory. |
-| `<Img>`, video and audio components | `<Image>`, `<Video>`, `<Audio>` | Check sizing, track volume, and cuts. Celesta's `startFrom` is in **seconds** into the source; divide frame-based trims by the source composition fps. |
-| Remotion Studio / `npx remotion render` | Celesta desktop preview / `Celesta-export --react` | Open the entry TSX directly and pass the entry and output paths to the exporter. |
+| `registerRoot()` + `<Composition id component={…}>` | `export default function Root()` returning `<Composition>` (or a fragment of `<Composition id="…">` roots) | Select among multiple roots with `--composition <id>`. Static positive integer `width`, `height`, `fps`, `durationInFrames` (even dimensions for video export). |
+| `useCurrentFrame()`, `useVideoConfig()` | `useCurrentFrame()`, `useVideoConfig()` | Inside `<Sequence>`, both frame `0` and `durationInFrames` are local to that sequence. |
+| `interpolate()`, `interpolateColors()` | `interpolate()`, `interpolateColor()` | Strip CSS units (`"150px"` → `150`, `"45deg"` → `45`). Check `extrapolateLeft`/`extrapolateRight` (`interpolate` defaults to `'extend'`; `interpolateColor` defaults to `'clamp'` and requires `#RRGGBB`/`#RRGGBBAA`). |
+| `spring()`, `Easing.spring()` | `spring({ frame, fps, config })`, `Easings.*` | `Easing.spring()` is an easing curve factory, not Celesta's `spring()`; compare mid-motion frames and overshoot visually. |
+| `random('seed')` | `random('seed')` from **`@celesta.studio/math`** | Imported from `@celesta.studio/math`, not `@celesta.studio/react`. |
+| `<Sequence>`, `<Series>`, `<Freeze>`, `<Loop>` | `<Sequence>`, `<Series>`, `<FreezeFrame>`, `<Loop>` | `<Sequence>` creates no DOM layout wrapper; `<FreezeFrame frame>` takes an absolute composition frame and mutes child audio. |
+| `@remotion/transitions` (`TransitionSeries`) | `TransitionSeries`, `computeTransitionSeries` (`@celesta.studio/transitions`) | Use `computeTransitionSeries` for root `durationInFrames` and `useTransitionVolume()` for audio crossfades (topic `scenes`). |
+| `staticFile('file.png')` | Entry-relative path `'./assets/file.png'` | Paths resolve from the `.tsx` entry's directory, not `public/`. |
+| `<Img>`, `<Video>` / `<OffthreadVideo>`, `<Audio>` | `<Image>`, `<Video>`, `<Audio>` | **`startFrom` is in seconds** (`remotionStartFrom / fps`). `<Video>` plays its own audio unless `muted` (topic `media`). |
+| `@remotion/media-utils` (`useAudioData`, `visualizeAudio`) | `preloadMedia`, `loadAudioSpectrum` + `useAudioSpectrum` (`@celesta.studio/media-utils`) | Decode and analyze once in `prepare()`, then read per frame with `useAudioSpectrum` (topic `media`). |
+| `@remotion/lottie` | `<Lottie>` (`@celesta-plugin/lottie`, `celesta plugin add lottie`) | Check unsupported Lottie features with `inspectLottie(data)` (topic `shapes`). |
+| `@remotion/captions` | `<CaptionTrack>` (`@celesta.studio/components`), `parseSubtitles` | Word-by-word highlights and paging differ slightly from browser DOM wrapping; compare rendered frames (topic `subtitles`). |
 
-## HTML and CSS replacements
+## HTML, CSS, and SVG replacements
 
-| Source feature | Celesta replacement |
+| Browser / CSS construct | Celesta equivalent |
 | --- | --- |
-| `<div>`, `<span>`, stylesheets, classes, Tailwind | `Group` for layers that move together, `Rect` for boxes, `Text` for text. `Text.style` uses Celesta's text style, not CSS. |
-| `AbsoluteFill`, absolute positioning, `z-index` | Use a composition-sized `Rect` for the background and `x`, `y`, and anchors for placement. Later siblings draw above earlier siblings. |
-| Flexbox, CSS Grid | Use `Stack`, `Grid`, or `Center` from `@celesta.studio/layout`, or calculate positions explicitly. |
-| Backgrounds, borders, gradients, rounded corners | Use `Rect` with `fill`, `stroke`, `strokeWidth`, and `cornerRadius`. Gradients are paint objects, not CSS strings. |
-| CSS transforms, opacity, transitions, `@keyframes` | Set `x`, `y`, `rotation`, `scale`, and `opacity` from frame calculations. Set pivots explicitly: CSS often rotates around the center; Celesta layers generally default to top-left. CSS animation rules don't run. |
-| `overflow: hidden`, CSS masks and filters | Use rectangular `Group.clip`, pass `<Mask>` as a group's `mask`, or use named layer effects such as `blur` and `shadow`. Check the rendered result; CSS values aren't parsed. |
-| Inline SVG DOM | Redraw with Celesta shapes or `Path` from `@celesta.studio/shapes` (`commands` or `[x, y]` point pairs, with `progress` for stroke reveals). Recreate the SVG view box, pivot, and gradient coordinates explicitly, or use a pre-rendered PNG via `Image`. |
+| `<div>`, `<span>`, Tailwind, CSS stylesheets | `<Group>` for grouping, `<Rect>` / `<Panel>` (`@celesta.studio/components`) for boxes/cards, `<Text>` + `<Span>` for typography (`TextStyle`, not CSS). |
+| `AbsoluteFill`, `position: absolute`, `z-index` | Full-canvas `<Rect width={w} height={h} />` for backgrounds; `x`, `y`, `anchorX`, `anchorY` for placement. Draw order follows JSX sibling order (later siblings on top). |
+| Flexbox / CSS Grid | `<Stack>`, `<Grid>`, `<Center>`, `<Fit>`, `<SafeArea>` (`@celesta.studio/layout`), `<Badge>`/`<Panel>` (`@celesta.studio/components`), or `useTextMetrics()` math. |
+| CSS `transform`, `transform-origin`, `@keyframes` | Compute `x`, `y`, `scale`, `rotation`, `skewX`/`Y`, `rotationX`/`Y`, `perspective`, `opacity` from `useCurrentFrame()`. **Set pivots explicitly:** CSS defaults `transform-origin` to `50% 50%`, whereas Celesta defaults `anchorX`/`anchorY` to `0` (top-left; use `anchorX={0.5} anchorY={0.5}`, or `originX`/`originY` on `<Group>`). |
+| `border-radius`, `linear-gradient`, `box-shadow` | `<Rect>` / `<Panel>` with `cornerRadius`, `Paint` gradient objects (`{ type: 'linear' \| 'radial', … }`), and `shadow={{ color, blur, offsetX, offsetY }}`. |
+| `overflow: hidden`, CSS `mask`, `filter` | `<Group clip={{ x, y, width, height, cornerRadius }}>`, `<Group mask={…}>` / `<Mask>`, built-in filter props (`blur`, `brightness`, `contrast`, `saturation`, `hue`, `grayscale`, `vignette`, `chromaKey`, …), or `defineShader` (`@celesta.studio/shader`). |
+| Inline `<svg>` / `<path d="…">` | `<Path commands={parseSvgPath(d)} progress={…} />`, `<Circle>`, `<Ellipse>`, `<Arrow>`, `<Polygon>`, `<Star>` (`@celesta.studio/shapes`), or static `.svg` files via `<Image src="./icon.svg" />`. |
 
-## Flag gaps instead of guessing
+## Flagging unsupported browser features and licensing
 
-Don't leave DOM-only libraries, HTML widgets, iframes, CSS animations,
-browser layout measurements, or browser-only effects in the Celesta
-composition. Don't assume the user's `@remotion/*` package has a matching
-Celesta API. For each unresolved feature, name where it is used, what changes
-for the viewer, and the options: rewrite, use pre-rendered media if acceptable
-and permitted, or keep that scene in Remotion. Ask before replacing an
-essential feature with a visually or functionally different substitute.
-For example, Studio interactivity is distinct from the rendered layers.
-Browser-measured caption wrapping and Remotion audio-analysis hooks are not
-drop-in APIs either: try Celesta text measurement or timed captions, or
-precompute waveform samples for a `Path` and compare their timing. Report
-changes in wrapping, word highlights, or the waveform rather than claiming
-pixel parity.
-
-Have the user check [Remotion's official licensing page](https://www.remotion.dev/docs/license)
-for the terms that apply to their project, and confirm licenses for assets
-and dependencies they plan to carry over. Don't interpret the terms for them.
+- Never leave HTML elements, CSS animations, `<iframe>`, Canvas/Three.js DOM widgets, or `getBoundingClientRect()` calls in a Celesta entry, and never guess that an unlisted `@remotion/*` package has a 1:1 Celesta equivalent.
+- For every unresolved browser-dependent feature, report where it appears, what changes visually or functionally, and ask the user before substituting an approximation (rewrite with Celesta layers/plugins, pre-render media if permitted, or keep that scene in Remotion). Note any text-wrapping, caption-highlight, or waveform differences openly rather than claiming pixel identity.
+- Direct the user to [Remotion's official licensing documentation](https://www.remotion.dev/docs/license) to review terms applicable to their project and carried-over assets/dependencies; do not interpret license terms on their behalf.

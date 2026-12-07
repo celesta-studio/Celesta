@@ -31,82 +31,109 @@ const REMOTION_SKILL: &str = include_str!(concat!(
 pub static TOPICS: &[Topic] = &[
     Topic {
         name: "overview",
-        description: "Formats, the rules that are easy to get wrong, the workflow, and the package list",
+        description: "Formats, runtime rules, verification workflow, packages, plugins, and reference index",
         markdown: SKILL,
     },
     Topic {
         name: "celesta-from-remotion",
-        description: "Port a Remotion composition: frame APIs, HTML/CSS replacements, and verification",
+        description: "Port a Remotion composition: API mappings, HTML/CSS replacements, and verification",
         markdown: REMOTION_SKILL,
     },
     reference!(
         "setup",
-        "Find the tools, start a project (templates), npm packages, type-checking, the MCP server"
+        "Locate CLI/exporter/MCP tools, start projects (celesta init & templates), npm packages, TypeScript checking"
     ),
     reference!(
         "react-core",
-        "Entry files and prepare(), layers, shapes, Group, Image/Video/Audio, fonts, layout helpers, safe areas"
+        "Entry files, prepare(), common layer/3D/filter props, Composition, Rect, Group/Mask, Theme/palettes, Static, Instances, layout, safe areas"
+    ),
+    reference!(
+        "media",
+        "Image, Video, Audio, fades and ducking, Font/Assets, preloadMedia, loadAudioSpectrum, frameKeyframes"
+    ),
+    reference!(
+        "shapes",
+        "Path, Line, Polyline, Circle, Ellipse, Arrow, Triangle, Polygon, Star, Pie, Heart, path geometry/SVG helpers, Lottie"
+    ),
+    reference!(
+        "components",
+        "Ready-made UI and data components: Panel, Badge, PatternBackground, FrameChrome, TitleCard, LowerThird, Motion, Counter, StatCard, BarChart, Ranking, Callout, MediaFrame, TypewriterText"
     ),
     reference!(
         "animation",
-        "Frame hooks, interpolate, easing, spring, Sequence/Series/TransitionSeries, Stagger, beats, cues, Camera"
+        "Frame hooks, determinism rules, interpolate, interpolateColor, Easings, spring, progress, keyframes, Sequence, Loop, FreezeFrame, MotionBlur, Trail, Stagger, beats, cues, Camera"
+    ),
+    reference!(
+        "scenes",
+        "Multi-scene structure, rough cuts, defineScenes/Scenes/useScene, chapters, SceneBoundary, Series, TransitionSeries, Transition, custom transitions"
     ),
     reference!(
         "text",
-        "Text and TextStyle, fonts and fallback, language, line breaking, measuring and fitting text"
+        "Text, TextStyle, Span, OpenType features, Japanese lineBreak: 'phrase', font stacks and lang, TextReveal, useTypewriter, useCountUp, measuring and fitting text"
     ),
     reference!(
         "subtitles",
-        "SRT/WebVTT subtitle files: reading them into cues, Subtitles, writing them on export"
+        "SRT/WebVTT subtitle files: parseSubtitles, CaptionTrack (word highlights and paging), Subtitles, writing subtitle files on export"
+    ),
+    reference!(
+        "dialogue",
+        "Characters, PNG and PSD portraits, CharacterView/Dialogue, planDialogue/DialogueSeries, custom subtitle bands, subtitle pagination, WAV lip sync, blinking"
+    ),
+    reference!(
+        "speech-plugins",
+        "VOICEVOX, SHAREVOX, COEIROINK, and AivisSpeech synthesis/timing, SpeechTiming, importVoiceFolder, matchVoiceLevels, duckingVolume"
     ),
     reference!(
         "code",
-        "Syntax-highlighted and typed code (the code plugin, @celesta-plugin/code)"
+        "Syntax-highlighted and typed code (@celesta-plugin/code)"
     ),
     reference!(
         "score",
-        "Sound effects, drums, and simple music written as data and synthesized without audio files (the score plugin, @celesta-plugin/score)"
+        "Procedural sound effects, drums, and music as data (@celesta-plugin/score)"
     ),
     reference!(
+        "shader",
+        "Custom WGSL fragment filters and ordered built-in filter arrays (@celesta.studio/shader)"
+    ),
+    reference!("loops", "Seamless loops for Shorts, TikTok, and Reels"),
+    reference!(
         "helpers",
-        "The API to use before writing a helper: clamp, eased progress, random, timecodes, text widths, cues"
+        "Quick lookup before writing a custom helper: clamp, progress, random, timecodes, text metrics, UI cards"
     ),
     reference!(
         "math",
-        "Seeded random, noise, and math helpers (@celesta.studio/math)"
+        "Seeded random, Perlin/value/looping noise, waves, angles, vectors, hex colors (@celesta.studio/math)"
     ),
-    reference!("loops", "Seamless loops for Shorts and TikTok"),
-    reference!("shader", "Custom WGSL filters (@celesta.studio/shader)"),
-    reference!(
-        "dialogue",
-        "Characters, subtitles, voices, lip sync, PSD portraits, blinking"
-    ),
-    reference!("project-json", "The .celesta.json project format"),
     reference!(
         "project-data",
-        "Project properties, props.json, ProjectTimeline, registerComponent"
+        "Project properties (defineProjectProperties, props.json), ProjectTimeline, registerComponent"
+    ),
+    reference!("project-json", "The .celesta.json project timeline format"),
+    reference!(
+        "plugins",
+        "Plugin discovery, approval, celesta plugin CLI, celesta.config.json/celesta.lock, media plugins, authoring plugins"
+    ),
+    reference!(
+        "vrm",
+        "3D VRM 1.0 avatars, cameras, lights, .vrma motions, humanoid bone tracks (@celesta-plugin/vrm)"
     ),
     reference!(
         "verify",
-        "Checking frames, contact sheets, JSON projects, and audio"
+        "Headless verification: celesta doctor, inspect.mjs, PNG frames, contact sheets, safe areas, check_quality"
     ),
     reference!(
         "export",
-        "Video export options (MP4, MOV, WebM), JSON results and error codes, exporting without a GPU"
+        "Video, audio-only, GIF, and still export options, encoders, presets, loudness, JSON results and error codes, headless CPU Vulkan"
     ),
-    reference!("performance", "What is slow to render and how to find it"),
+    reference!(
+        "performance",
+        "GPU rendering cost model, Static, Instances, group effects, finding slow spans"
+    ),
     reference!(
         "review",
-        "Review comments on a video: list_comments, what anchors mean, resolving them"
+        "Review comments in celesta-comments/: list_comments, anchors, replying and resolving"
     ),
-    reference!(
-        "plugins",
-        "Content plugins: @celesta-plugin imports, where plugins are found, registry plugins (celesta.lock, the celesta plugin command), their errors"
-    ),
-    reference!(
-        "errors",
-        "Error messages and warnings, and what to do about them"
-    ),
+    reference!("errors", "Error messages and warnings, and how to fix them"),
 ];
 
 /// The topic's Markdown, or the table of contents without one.
@@ -160,6 +187,11 @@ mod tests {
             }
         }
         assert!(TOPICS.iter().any(|topic| topic.name == "overview"));
+        assert!(
+            TOPICS
+                .iter()
+                .any(|topic| topic.name == "celesta-from-remotion")
+        );
     }
 
     #[test]
