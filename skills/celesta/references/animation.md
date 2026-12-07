@@ -67,6 +67,13 @@ const fill = interpolateColor(frame, [0, 45], ['#101820', '#EF7B45']); // defaul
 
 Evaluates multi-segment scalar or numeric-object tracks with per-segment easing, holds, instant cuts, and hold drift (for audio prop keyframes, use `frameKeyframes()` instead):
 
+For a numeric primitive prop you want to tweak in the desktop **Properties**
+inspector, write its keys as literal `{ frame, value, easing? }` objects in
+`keyframes(useCurrentFrame(), [...])`, directly or in a single-use local
+`const`. Use a named easing and leave out `drift`. The inspector can add at the
+playhead and edit or delete those keys in the TSX source. Object-valued tracks,
+drift, and custom easing functions still need to be edited in code.
+
 ```tsx
 const { fps } = useVideoConfig();
 const cam = keyframes(useCurrentFrame(), [

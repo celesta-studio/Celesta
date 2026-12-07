@@ -9,6 +9,7 @@ mod attributes;
 mod imports;
 mod inputs;
 mod insert;
+mod keyframes;
 mod lift;
 mod locate;
 mod pass_through;
@@ -30,6 +31,7 @@ pub use imports::{
 };
 pub use inputs::resolve_inputs;
 pub use insert::{WrapLock, indent_unit, wrap_element};
+pub use keyframes::{KEYFRAME_EASINGS, Keyframe, KeyframeChange, KeyframeError, KeyframeTrack};
 pub use lift::{Lift, LiftLock, LiftProp, lift_name, plan_lift, plan_lift_avoiding};
 pub use locate::{ElementRef, element_at};
 pub use pass_through::{

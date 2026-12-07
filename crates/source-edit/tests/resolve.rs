@@ -1,6 +1,7 @@
 use celesta_source_edit::{
-    Edit, EditTarget, EditValue, ElementRef, LiteralForm, LockReason, ResolveContext, Span, apply,
-    element_at, has_attribute, resolve, resolve_call_site_prop,
+    Edit, EditTarget, EditValue, ElementRef, Keyframe, KeyframeChange, KeyframeError,
+    KeyframeTrack, LiteralForm, LockReason, ResolveContext, Span, apply, element_at, has_attribute,
+    parses, resolve, resolve_call_site_prop,
 };
 
 fn ctx() -> ResolveContext {
@@ -53,6 +54,149 @@ fn span_text(text: &str, span: Span) -> &str {
 
 fn locked(reason: LockReason) -> EditTarget {
     EditTarget::Locked(reason)
+}
+
+const KEYFRAME_SOURCE: &str = r#"import { keyframes, useCurrentFrame, Easings } from "@celesta.studio/react";
+export const A = () => {
+  const frame = useCurrentFrame();
+  const keys = [
+    { frame: 0, value: 0 },
+    { frame: 10, value: 20, easing: Easings.linear }, // keep this comment
+    { frame: 20, value: 10 },
+  ];
+  const x = keyframes(frame - 2, keys);
+  return <Rect x={x} />;
+};"#;
+
+fn track(text: &str, frames: Vec<f64>, value: f64) -> KeyframeTrack {
+    match run(
+        text,
+        "x",
+        &ResolveContext {
+            candidate_frames: frames,
+            ..with_received(value)
+        },
+    ) {
+        EditTarget::Locked(LockReason::Animated(track)) => track,
+        other => panic!("expected a keyframe track, got {other:?}"),
+    }
+}
+
+#[test]
+fn keyframe_changes_round_trip_in_source_order_without_rounding() {
+    let animation = track(KEYFRAME_SOURCE, vec![7.125, 22.0], 10.25);
+    assert_eq!(animation.playhead, Some(5.125));
+    let added = apply(
+        KEYFRAME_SOURCE,
+        &animation
+            .edits(KEYFRAME_SOURCE, KeyframeChange::Add)
+            .unwrap(),
+    )
+    .unwrap();
+    let animation = track(&added, vec![7.125], 10.25);
+    assert_eq!(
+        animation.keys().map(|key| key.frame).collect::<Vec<_>>(),
+        [0.0, 5.125, 10.0, 20.0]
+    );
+    assert_eq!(
+        animation.edits(&added, KeyframeChange::Add),
+        Err(KeyframeError::Occupied)
+    );
+
+    let moved = apply(
+        &added,
+        &animation
+            .edits(
+                &added,
+                KeyframeChange::Update {
+                    index: 2,
+                    key: Keyframe {
+                        frame: 25.001,
+                        value: 19.001,
+                        easing: "ease-in-out".to_owned(),
+                    },
+                },
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let animation = track(&moved, vec![7.125], 10.25);
+    let key = animation.keys().last().unwrap();
+    assert_eq!(
+        (key.frame, key.value, key.easing.as_str()),
+        (25.001, 19.001, "ease-in-out")
+    );
+    let deleted = apply(
+        &moved,
+        &animation
+            .edits(&moved, KeyframeChange::Delete { index: 2 })
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(parses(&deleted));
+    assert!(deleted.contains("// keep this comment"));
+    assert_eq!(track(&deleted, vec![7.125], 10.25).keys().count(), 3);
+}
+
+#[test]
+fn keyframe_track_does_not_guess_a_clock_or_write_shared_or_custom_code() {
+    let source = KEYFRAME_SOURCE.replace("Easings.linear", "'ease-in'");
+    let animation = track(&source, vec![4.0, 7.0], 1.0);
+    assert_eq!(animation.playhead, None);
+    assert_eq!(
+        animation.edits(&source, KeyframeChange::Add),
+        Err(KeyframeError::UnknownClock)
+    );
+
+    let shared = source.replace("return <Rect x={x} />", "return <Rect x={x} y={x} />");
+    assert_eq!(
+        run(&shared, "x", &with_received(0.0)),
+        locked(LockReason::SharedBinding {
+            name: "x".to_owned(),
+            uses: 2
+        })
+    );
+    let custom = source.replace("@celesta.studio/react", "./custom");
+    assert!(matches!(
+        run(&custom, "x", &with_received(0.0)),
+        EditTarget::Locked(LockReason::Expression { .. })
+    ));
+}
+
+#[test]
+fn a_single_key_can_change_easing_but_not_be_deleted() {
+    let source = r#"import { keyframes, useCurrentFrame } from "@celesta.studio/react";
+export const A = () => <Rect x={keyframes(useCurrentFrame(), [({ frame: 0, value: 10, })])} />;"#;
+    let animation = track(source, vec![0.0], 10.0);
+    assert_eq!(
+        animation.edits(source, KeyframeChange::Delete { index: 0 }),
+        Err(KeyframeError::LastKey)
+    );
+    let written = apply(
+        source,
+        &animation
+            .edits(
+                source,
+                KeyframeChange::Update {
+                    index: 0,
+                    key: Keyframe {
+                        frame: 0.0,
+                        value: 10.0,
+                        easing: "ease-in".to_owned(),
+                    },
+                },
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        track(&written, vec![0.0], 10.0)
+            .keys()
+            .next()
+            .unwrap()
+            .easing,
+        "ease-in"
+    );
 }
 
 #[test]

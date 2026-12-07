@@ -264,6 +264,9 @@ impl EditorView {
         entry_dir: &Path,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let EditTarget::Locked(LockReason::Animated(track)) = &target.target {
+            return self.keyframe_rows(key, &key_id(key), label, track, resolved, current, cx);
+        }
         let muted = cx.theme().muted_foreground;
         let row = self.element_rows.get(key);
         let targets = self.shown_targets();

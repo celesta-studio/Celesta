@@ -210,6 +210,14 @@ impl Scopes {
         self.refs.get(name).map_or(0, Vec::len)
     }
 
+    pub(crate) fn declared_once_in_file(&self, name: &str) -> bool {
+        self.declarations
+            .iter()
+            .filter(|(declared, _)| declared == name)
+            .count()
+            == 1
+    }
+
     /// Reads the expression at `span` as one place, as its inputs are: the
     /// names it declares itself (an arrow's parameters) bind only inside
     /// it, so they are dropped, and its reads of a name count as one use.

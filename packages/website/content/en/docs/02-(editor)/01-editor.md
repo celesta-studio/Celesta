@@ -49,7 +49,7 @@ Celesta writes a value only where your source states it plainly, on an element w
 
 - A number such as `x={80}` or `rotation={-12}` is replaced.
 - A prop you left out is added, such as `x={140}` on a `<Rect>` with no `x`.
-- A prop written as `interpolate(frame, [0, 30, 60], [100, 600, 300])` can be edited on a frame that is one of the listed keyframes, such as 30; the matching output value is changed. The frame is the value `frame` has where the element is written, so a `<Sequence>` between the `useCurrentFrame()` call and the element does not shift it. Between keyframes the field is read-only and shows **Between keyframes at 0 and 30**, with buttons that jump to them. Celesta does not insert keyframes.
+- A prop written as `interpolate(frame, [0, 30, 60], [100, 600, 300])` can be edited on a frame that is one of the listed keyframes, such as 30; the matching output value is changed. The frame is the value `frame` has where the element is written, so a `<Sequence>` between the `useCurrentFrame()` call and the element does not shift it. Between keyframes the field is read-only and shows **Between keyframes at 0 and 30**, with buttons that jump to them. Celesta does not insert keyframes into `interpolate()` ranges.
 - A `const x = 80` used by one element is replaced where it is declared.
 - A prop of your component, such as `x` in `const PriceTag = ({ x }) => <Rect x={x} />`, is written where the component is called, such as `<PriceTag x={40} />`, by the rules above. When the call leaves the prop out and the parameter has a default (`{ x = 0 }`), the prop is added to the call. Renamed props (`{ x: left }`) and `props.x` are followed too.
 
@@ -212,6 +212,24 @@ The **Font family**, **Font size**, **Font weight**, and **Color** rows of a `<T
 When the element is written inside one of your components and Celesta finds the call that renders it, a **Component** section follows, such as **Component · PriceTag**, with **Set at `<file>`:`<line>`** for that call. While **Edits change** shows at the top of the panel, a line under the section's **Set at** line reads **Writes this call only, whatever Edits change says**: the section's rows write that call under either option chosen at the top of the panel (see [Edit one scene or every scene](/en/docs/editor-scenes/#edit-one-scene-or-every-scene)). It lists the props written at the call in the order they are written, so you can change `label="Sale"` on `<PriceTag>` while a `<Rect>` inside it is selected. A prop a row above already shows with **Set at** is not repeated, and `key`, `ref`, spreads, and children are left out. A number gets a number field, a string a text field, and `true` or `false` a switch. When the component is registered with `registerComponent()`, its schema gives the control and the range instead, a field's `label` names its row (a prop the schema leaves out shows its name as written), a number field with `integer: true` takes whole numbers only, a field with `required: true` can't be removed, and a value of another kind than the schema's is locked. When the schema is typed with your props, as in `ComponentPropertySchema<BadgeProps>`, TypeScript makes you mark each prop the props type requires `required: true`, and only those. A value that is not written plainly is locked with its reason.
 
 **Can’t move** looks at the transform props only. A row of the **Component** section always writes its call, so it changes only the instances that call renders. For a shared element, every other row, a scrub, a drag on the canvas, and a text edited on the canvas write under the option chosen at the top of the panel, as described in [Edit one scene or every scene](/en/docs/editor-scenes/#edit-one-scene-or-every-scene).
+
+### Edit keyframes
+
+Select a layer in interactive mode and open **Properties**. A property driven by a supported `keyframes()` call lists its keys with their local frame, value, and easing. When available, use **Go to** to move the timeline playhead to a key. With playback paused, move to a frame without a key and select **Add at playhead** to insert one at the current value.
+
+Select **Edit** beside a key to change its local frame, value, or the easing of the segment that ends there. **Save** writes the change into the TSX file, reordering keys by frame if needed. You can also **Delete keyframe**, except when it is the last key. These source edits can be undone. If the layer is shared across scenes, choose **Shared value**; editing its keys changes the shared animation.
+
+The inspector supports numeric keys written as literal `{ frame, value, easing? }` objects, with an optional named easing, in a direct `keyframes(useCurrentFrame(), [...])` call or a single-use local `const`. For example, with `keyframes` and `useCurrentFrame` imported from `@celesta.studio/react`:
+
+```tsx
+const x = keyframes(useCurrentFrame(), [
+  { frame: 0, value: 160 },
+  { frame: 48, value: 640, easing: 'ease-in-out' },
+]);
+return <Rect x={x} y={220} width={120} height={120} fill="#3d8fe8" />;
+```
+
+Object-valued keys, drift, custom easing functions, and key lists shared across multiple calls remain source-only. If Celesta cannot identify the animation's local clock, it shows the keys but cannot add at the playhead or jump to a key.
 
 ## Edit text on the canvas
 

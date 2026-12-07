@@ -176,6 +176,8 @@ pub(crate) enum Shape {
     String(Span, String, LiteralForm),
     Bool(Span, bool, LiteralForm),
     Interpolate(Interpolate),
+    Keyframes(crate::keyframes::Call),
+    KeyframeArray(Span, Vec<crate::keyframes::Entry>),
     Call(String),
     Ident(String),
     /// `object.property`, as `props.label`.
@@ -257,10 +259,18 @@ pub(crate) fn shape_of(expr: &Expression<'_>) -> Shape {
             let callee = callee_name(&call.callee);
             if callee == "interpolate" {
                 Shape::Interpolate(interpolate_of(call))
+            } else if matches!(call.callee.without_parentheses(), Expression::Identifier(id) if id.name == "keyframes")
+                && let Some(call) = crate::keyframes::Call::read(call)
+            {
+                Shape::Keyframes(call)
             } else {
                 Shape::Call(callee)
             }
         }
+        Expression::ArrayExpression(array) => crate::keyframes::read_array(array).map_or_else(
+            || other(expr),
+            |entries| Shape::KeyframeArray(span_of(array.span), entries),
+        ),
         Expression::Identifier(id) => Shape::Ident(id.name.to_string()),
         Expression::StaticMemberExpression(m) => match m.object.without_parentheses() {
             Expression::Identifier(object) => Shape::Member {
