@@ -33,7 +33,7 @@
 
 use crate::document::{LoadError, read_file};
 use crate::model::FrameError;
-use crate::vrma::{Clip, ClipPose};
+use crate::vrma::{Clip, ClipPose, lerp};
 use celesta_composition::{Easing, apply_easing};
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -299,7 +299,7 @@ fn blend(previous: &ClipPose, current: &ClipPose, w: f32) -> ClipPose {
     {
         let weight = |pose: &ClipPose| pose.expressions.get(key).copied().unwrap_or(0.0);
         let (from, to) = (weight(previous), weight(current));
-        expressions.insert(key.clone(), from + (to - from) * w);
+        expressions.insert(key.clone(), lerp(from, to, w));
     }
     ClipPose {
         rotations,
@@ -524,6 +524,17 @@ mod tests {
         let (pose, _) = motion_pose(clips(&model), &motions, 3.5).unwrap().unwrap();
         let expected = Quat::from_rotation_z(-FRAC_PI_2);
         assert!(angle(arm(&pose), expected) < 1e-4, "{}", arm(&pose));
+    }
+
+    #[test]
+    fn fades_blend_expressions_without_overflow() {
+        let happy = crate::expressions::ExpressionKey::parse("happy");
+        let pose = |weight: f32| ClipPose {
+            expressions: [(happy.clone(), weight)].into(),
+            ..ClipPose::default()
+        };
+        let blended = blend(&pose(3e38), &pose(-3e38), 0.5);
+        assert_eq!(blended.expressions[&happy], 0.0);
     }
 
     #[test]

@@ -149,8 +149,16 @@ trait Key: Copy + Add<Output = Self> + Mul<f32, Output = Self> {
 
 impl Key for f32 {
     fn linear(self, other: Self, s: f32) -> Self {
-        self + (other - self) * s
+        lerp(self, other, s)
     }
+}
+
+/// `s` of the way from `from` to `to`, as glam's `lerp` takes vectors:
+/// for finite ends and `s` in 0..1 it cannot overflow, where
+/// `from + (to - from) * s` does for ends of opposite signs past half of
+/// `f32`'s range.
+pub(crate) fn lerp(from: f32, to: f32, s: f32) -> f32 {
+    from * (1.0 - s) + to * s
 }
 
 impl Key for Vec3 {
@@ -759,29 +767,28 @@ impl Retarget {
 
     /// Where the hips go in model space for `raw`, a position in a rig whose
     /// hips rest at `source_hips_rest`: the travel from there scaled by the
-    /// avatar's hips height over the rig's. A position in the avatar's own
-    /// space (`source_hips_rest` is [`Self::hips_rest`]) is kept as it is.
-    pub(crate) fn hips_world(&self, raw: Vec3, source_hips_rest: Vec3) -> Vec3 {
-        if source_hips_rest == self.hips_rest {
-            return raw;
+    /// avatar's hips height over the rig's. `None` is the avatar's own
+    /// space, where `raw` is kept as it is.
+    pub(crate) fn hips_world(&self, raw: Vec3, source_hips_rest: Option<Vec3>) -> Vec3 {
+        match source_hips_rest {
+            Some(source) => self.hips_rest + (raw - source) * (self.hips_rest.y / source.y),
+            None => raw,
         }
-        self.hips_rest + (raw - source_hips_rest) * (self.hips_rest.y / source_hips_rest.y)
     }
 
-    /// Writes `pose` onto `out`: every humanoid bone's local rotation, and
-    /// the hips' local translation for their travel from `source_hips_rest`
-    /// (the clip's `H₀`). Other nodes keep `out`'s values, which place the
-    /// hips: their parent's current world is read from `out`. A bone in
-    /// `pose` that the avatar lacks is skipped.
-    pub(crate) fn apply(&self, pose: &ClipPose, source_hips_rest: Vec3, out: &mut Pose) {
+    /// Writes `pose` onto `out`: every humanoid bone's local rotation (its
+    /// rest, exactly, where `pose` has none), and the hips' local
+    /// translation for their travel from `source_hips_rest` (the clip's
+    /// `H₀`; `None` when `pose.hips` is in the avatar's space already).
+    /// Other nodes keep `out`'s values, which place the hips: their
+    /// parent's current world is read from `out`. A bone in `pose` that the
+    /// avatar lacks is skipped.
+    pub(crate) fn apply(&self, pose: &ClipPose, source_hips_rest: Option<Vec3>, out: &mut Pose) {
         for bone in &self.bones {
-            let q = pose
-                .rotations
-                .get(&bone.bone)
-                .copied()
-                .unwrap_or(Quat::IDENTITY);
-            out.local[bone.node].rotation =
-                bone.rest_local * (bone.rest_world.inverse() * q * bone.rest_world);
+            out.local[bone.node].rotation = match pose.rotations.get(&bone.bone) {
+                Some(&q) => bone.rest_local * (bone.rest_world.inverse() * q * bone.rest_world),
+                None => bone.rest_local,
+            };
         }
 
         let world = match pose.hips {
@@ -846,7 +853,7 @@ mod tests {
         let (tree, humanoid) = avatar();
         let retarget = Retarget::new(&tree, &humanoid, &tree.rest_world());
         let mut pose = tree.rest_pose();
-        retarget.apply(&clip.sample(seconds), clip.hips_rest(), &mut pose);
+        retarget.apply(&clip.sample(seconds), Some(clip.hips_rest()), &mut pose);
         tree.world(&pose)
     }
 
@@ -910,7 +917,7 @@ mod tests {
         // A bone the clip lacks goes to rest; a node no bone is keeps its value.
         pose.local[node::HEAD].rotation = Quat::from_rotation_y(1.0);
         pose.local[node::HAIR0].rotation = Quat::from_rotation_y(1.0);
-        retarget.apply(&clip.sample(0.25), clip.hips_rest(), &mut pose);
+        retarget.apply(&clip.sample(0.25), Some(clip.hips_rest()), &mut pose);
         assert!(same_rotation(
             pose.local[node::HEAD].rotation,
             tree.rest[node::HEAD].rotation
@@ -1470,5 +1477,19 @@ mod tests {
             }),
         );
         assert!(message.contains("rotation values that are not normalized"), "{message}");
+    }
+
+    #[test]
+    fn keys_of_opposite_signs_interpolate_without_overflow() {
+        // Past half of `f32`'s range each way: `a + (b - a) * s` would
+        // overflow to −∞ at the midpoint.
+        let vrma = SyntheticVrma {
+            happy: vec![(0.0, 3e38), (1.0, -3e38)],
+            ..SyntheticVrma::clip()
+        };
+        let happy = clip(&vrma).sample(0.5).expressions[&ExpressionKey::parse("happy")];
+        assert_eq!(happy, 0.0);
+        assert_eq!(lerp(3e38, -3e38, 0.5), 0.0);
+        assert!((lerp(-3e38, 3e38, 0.25) / -1.5e38 - 1.0).abs() < 1e-6);
     }
 }

@@ -201,8 +201,16 @@ fn rest_transform(node: &gltf::Node) -> Result<Trs, LoadError> {
             node.index()
         )));
     }
-    // glTF asks for unit quaternions; files round them.
+    // glTF asks for unit quaternions; files round them. Components past
+    // about 1.8e19 overflow the squared length, which would normalize to
+    // (0, 0, 0, 0) and draw the node and its children as a point.
     let length = trs.rotation.length_squared();
+    if !length.is_finite() {
+        return Err(LoadError::Invalid(format!(
+            "node {}'s rotation is too large to make unit length",
+            node.index()
+        )));
+    }
     let rotation = if length == 0.0 {
         Quat::IDENTITY
     } else if (length - 1.0).abs() > 1e-5 {
@@ -395,5 +403,23 @@ mod tests {
             root["nodes"][node::HAIR0]["translation"] = json!([1e39, 0.0, 0.0]);
         });
         assert!(message.contains("node 8"), "{message}");
+    }
+
+    #[test]
+    fn a_rotation_too_large_to_normalize_is_refused() {
+        let message = refusal(|root| {
+            root["nodes"][node::HAIR0]["rotation"] = json!([1e20, 0.0, 0.0, 1e20]);
+        });
+        assert!(
+            message.contains("node 8's rotation is too large to make unit length"),
+            "{message}"
+        );
+        // Large but within the squared length's range: normalized.
+        let tree = tree(|root| {
+            root["nodes"][node::HAIR0]["rotation"] = json!([1e18, 0.0, 0.0, 1e18]);
+        })
+        .unwrap();
+        let rotation = tree.rest[node::HAIR0].rotation;
+        assert!((rotation.length() - 1.0).abs() < 1e-6, "{rotation}");
     }
 }
