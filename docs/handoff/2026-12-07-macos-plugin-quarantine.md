@@ -143,3 +143,20 @@ new identifier, so macOS had not seen its code before.
 - Exact wording of the failure sentence and of the guide section, in en and ja.
 - Where the new guide section sits (a subsection of "Trust and approval" is
   the likely place).
+
+### Rebase onto main (2026-12-07)
+
+`main` split the plugins guide into pages under
+`packages/website/content/{en,ja}/docs/06-(more)/05-(plugins)/`, and
+rewrote `skills/celesta/references/plugins.md`. The user-facing part
+("Plugins downloaded on macOS", the "(Windows and macOS)" notes) is now in
+`01-plugins.md`; the author paragraph on signing and native addons is in
+`05-plugin-development.md`. Links to the registry and to the macOS section
+now use the new page paths (`/en/docs/plugin-registry/`,
+`/en/docs/plugins/#plugins-downloaded-on-macos`, and the `ja` equivalents).
+The Skill keeps the same three additions in its new bullet form. The Rust
+commits did not change. `pnpm --filter @celesta.studio/website check`
+passes; `cargo clippy -p celesta-plugin-host --all-targets -- -D warnings`
+passes. `cargo test -p celesta-plugin-host` hit 5 s spawn timeouts in
+`media::tests::sibling` (and, on one run, in `child` and `host` tests)
+while other builds loaded the machine; the sibling tests pass alone.
