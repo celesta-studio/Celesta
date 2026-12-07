@@ -30,12 +30,26 @@ struct TrackEdit {
     file: PathBuf,
     element: ElementRef,
     path: String,
+    positive_size: bool,
     context: ResolveContext,
     track: KeyframeTrack,
 }
 
 impl TrackEdit {
+    fn validate_value(&self, value: f64) -> Result<(), String> {
+        if self.positive_size && value <= 0.0 {
+            return Err(format!(
+                "{} must be positive",
+                crate::element_rows::row_label(&self.path)
+            ));
+        }
+        Ok(())
+    }
+
     fn write(&self, text: &str, change: KeyframeChange) -> Result<String, String> {
+        if let KeyframeChange::Update { key, .. } = &change {
+            self.validate_value(key.value)?;
+        }
         let fresh = resolve(text, &self.element, &self.path, &self.context);
         let EditTarget::Locked(LockReason::Animated(track)) = fresh else {
             return Err(CommitError::SourceChanged.to_string());
@@ -84,6 +98,11 @@ impl EditorView {
             file: target.file.clone(),
             element: targets.element,
             path: target.path.clone(),
+            positive_size: matches!(target.path.as_str(), "width" | "height")
+                && report
+                    .chain
+                    .first()
+                    .is_some_and(|source| matches!(source.name.as_str(), "Image" | "Video")),
             context: ResolveContext {
                 primitive: true,
                 component_props: false,
@@ -318,6 +337,11 @@ impl EditorView {
                         window.refresh();
                         return false;
                     };
+                    if let Err(message) = edit.validate_value(value) {
+                        *error.borrow_mut() = Some(message);
+                        window.refresh();
+                        return false;
+                    }
                     if edit
                         .track
                         .keys()
@@ -414,6 +438,7 @@ const Scene = () => <Rect x={keyframes(useCurrentFrame(), [{ frame: 0, value: 3 
             file: "scene.tsx".into(),
             element,
             path: "x".to_owned(),
+            positive_size: false,
             context,
             track,
         };
@@ -426,5 +451,47 @@ const Scene = () => <Rect x={keyframes(useCurrentFrame(), [{ frame: 0, value: 3 
             edit.write(&externally_edited, KeyframeChange::Add),
             Err(CommitError::SourceChanged.to_string())
         );
+    }
+
+    #[test]
+    fn media_size_keyframes_reject_nonpositive_values() {
+        let text = r#"import { keyframes, useCurrentFrame } from "@celesta.studio/react";
+const Scene = () => <Video width={keyframes(useCurrentFrame(), [{ frame: 0, value: 3 }])} />;"#;
+        let element = element_at(text, 2, 21).unwrap();
+        let context = ResolveContext {
+            primitive: true,
+            component_props: false,
+            candidate_frames: vec![0.0],
+            received: Some(EditValue::Number(3.0)),
+            render_count: 1,
+        };
+        let EditTarget::Locked(LockReason::Animated(track)) =
+            resolve(text, &element, "width", &context)
+        else {
+            panic!("expected a width track");
+        };
+        let edit = TrackEdit {
+            layer: "video".to_owned(),
+            scope: None,
+            file: "scene.tsx".into(),
+            element,
+            path: "width".to_owned(),
+            positive_size: true,
+            context,
+            track,
+        };
+        let update = |value| KeyframeChange::Update {
+            index: 0,
+            key: Keyframe {
+                frame: 0.0,
+                value,
+                easing: "linear".to_owned(),
+            },
+        };
+        assert_eq!(
+            edit.write(text, update(0.0)),
+            Err("Width must be positive".to_owned())
+        );
+        assert!(edit.write(text, update(1.0)).is_ok());
     }
 }
