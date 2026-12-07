@@ -79,10 +79,11 @@ Ported from `VrmAnimationImporter.cs`, `InitialRotationPoseProvider.cs`,
   height).
 - **Sampling.** Times clamp to a channel's first and last key (the keys
   themselves, never a blend). `STEP` holds; `LINEAR` lerps translations
-  and weights (`a · (1 − s) + b · s`, as glam's `lerp`, which cannot
-  overflow for finite keys, where `a + (b − a) · s` does for keys of
-  opposite signs past half of `f32`'s range; a fade blends expression
-  weights the same way) and slerps rotations along the shorter arc; `CUBICSPLINE` is
+  and weights (`a + (b − a) · s`, or `a · (1 − s) + b · s` where `b − a`
+  overflows, for keys of opposite signs past half of `f32`'s range; the
+  first keeps a weight the keys put at 0.5 exactly 0.5, so a binary
+  expression is off there; a fade blends expression weights the same
+  way) and slerps rotations along the shorter arc; `CUBICSPLINE` is
   glTF's Hermite spline with tangents scaled by the key interval, a
   rotation normalised (its start key when it degenerates).
 - **Normalized rotations** (`BoneInitialRotation.NormalizedLocalRotation`):

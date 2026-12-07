@@ -7,10 +7,17 @@ move once. The bit-identical tasks are in
 ## What changed
 
 - **`f32` keys interpolate without overflow.** `Key for f32` and a fade's
-  expression blend use `vrma::lerp`, `a · (1 − s) + b · s` as glam's
-  `lerp` takes vectors, in place of `a + (b − a) · s`, which overflows to
-  −∞ for `3e38 → −3e38` at the midpoint. This is on top of a load-time
-  bound on clip keys (#678), not instead of it.
+  expression blend use `vrma::lerp`. It is `a + (b − a) · s` as before
+  while `b − a` is finite, and `a · (1 − s) + b · s` (as glam's `lerp`
+  takes vectors) only where the difference overflows, as it does for
+  `3e38 → −3e38`, which gave −∞ at the midpoint. The weighted sum
+  everywhere rounded twice, and turned a weight of exactly 0.5 (0.6875 →
+  0.265625 at 4/9, from 24 fps keys at frames 0 and 9 sampled at frame 4)
+  into 0.50000006, which turns a binary expression on (Devin review on
+  #981). So ordinary weights are bit-identical to before. This is on top
+  of a load-time bound on clip keys (#678), not instead of it. Checked by
+  `a_weight_halfway_between_keys_stays_half` (clip) and
+  `a_fade_halfway_between_weights_stays_half` (fade).
 - **A huge rest rotation is refused.** A node rotation whose squared
   length overflows `f32` (components past about 1.8e19) used to normalize
   to `(0, 0, 0, 0)`, drawing the node and its children as a point:
