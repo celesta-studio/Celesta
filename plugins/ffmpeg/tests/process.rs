@@ -198,7 +198,7 @@ fn manifest_and_describe_exclude_x264() {
     assert_eq!(manifest["name"], "FFmpeg");
     let mut codec = FfmpegCodec::new();
     let components = codec.describe().unwrap();
-    assert_eq!(components.len(), 11);
+    assert_eq!(components.len(), 13);
     assert!(components.iter().all(|component| component.id != "libx264"));
     for id in ["vp9", "opus"] {
         assert!(
@@ -208,8 +208,8 @@ fn manifest_and_describe_exclude_x264() {
     }
     let declared = registered();
     assert_eq!(declared.media.video_encoders.len(), 2);
-    assert_eq!(declared.media.audio_encoders.len(), 3);
-    assert_eq!(declared.media.muxers.len(), 5);
+    assert_eq!(declared.media.audio_encoders.len(), 4);
+    assert_eq!(declared.media.muxers.len(), 6);
     let refused = codec.open_video(&VideoEncoderRequest {
         component: "libx264",
         settings: &Settings::new(),

@@ -27,6 +27,7 @@ Celesta は動画を 3 つのメディアコンポーネントで書き出しま
 | | `alpha` | `true` または `false`（`true`） |
 | `ffmpeg/aac`、`ffmpeg/opus` | `bitrate` | 32000〜512000 ビット毎秒（192000） |
 | `ffmpeg/pcm` | `format` | `s16le`、`s24le`、`f32le`（`s24le`） |
+| `ffmpeg/libmp3lame` | `bitrate` | 32000〜320000 ビット毎秒（192000）。32 kHz 未満では、LAME は 160000 までしか使いません |
 
 マルチプレクサーは既定の設定のままです。MP4 と MOV は `faststart` 付きで書き出し、インデックスを先頭に置くので、ブラウザはダウンロードが終わる前に再生を始められます。
 

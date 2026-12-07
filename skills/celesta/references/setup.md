@@ -44,7 +44,7 @@ claude mcp add celesta -- /Applications/Celesta.app/Contents/MacOS/Celesta-mcp
 | `Celesta-export --json … --frame/--frames/--every … out.png` | `render_frames` (`source`, `frames`, `every`, `start`, `end`, `format`, `quality`, `debugGuides`, `muxer`, `videoEncoder`) |
 | `Celesta-export --json … --contact-sheet out.png` | `contact_sheet` (`source`, `output`, `frames`, `every`, `columns`, `tileWidth`, `debugGuides`, `quality`) |
 | `Celesta-export --json … --check-quality` | `check_quality` (`source`, `composition`, `start`, `end`, `props`, `propsFile`) |
-| `Celesta-export --json … out.mp4` (or `.mov`, `.webm`, `.gif`, `.m4a`, `.wav`, `--subtitles`) | `export_video` (`source`, `output`, `start`, `end`, `preset`, `presetFile`, `muxer`, `videoEncoder`, `audioEncoder`, `loudness`, `truePeak`, `peakHandling`, `loop`, `final`, `subtitles`, `overwrite`) |
+| `Celesta-export --json … out.mp4` (or `.mov`, `.webm`, `.gif`, `.m4a`, `.wav`, `.mp3`, `--subtitles`) | `export_video` (`source`, `output`, `start`, `end`, `preset`, `presetFile`, `muxer`, `videoEncoder`, `audioEncoder`, `loudness`, `truePeak`, `peakHandling`, `loop`, `final`, `subtitles`, `overwrite`) |
 | `Celesta-export --list-components [--check]` | `list_components` (`check`) |
 | `Celesta-export --describe <plugin/id>` | `describe_component` (`component`) |
 | Review threads in `celesta-comments/` | `list_comments`, `reply_to_comment`, `resolve_comment` |

@@ -64,7 +64,7 @@ celesta skills list                          # each skill's state: current, outd
 
 Celesta links no codecs directly; media I/O runs in protocol-2 media plugin subprocesses (`<plugin>/<component>`):
 
-- **`ffmpeg`** (bundled LGPL): universal decoder (`ffmpeg/ffmpeg`), ProRes (`ffmpeg/prores`), VP9 (`ffmpeg/vp9`), AAC (`ffmpeg/aac`), Opus (`ffmpeg/opus`), PCM (`ffmpeg/pcm`), and MP4/MOV/WebM/M4A/WAV muxers.
+- **`ffmpeg`** (bundled LGPL): universal decoder (`ffmpeg/ffmpeg`), ProRes (`ffmpeg/prores`), VP9 (`ffmpeg/vp9`), AAC (`ffmpeg/aac`), Opus (`ffmpeg/opus`), PCM (`ffmpeg/pcm`), MP3 (`ffmpeg/libmp3lame`, LAME), and MP4/MOV/WebM/M4A/WAV/MP3 muxers.
 - **`avfoundation`** (bundled on macOS): hardware/software `h264`, `hevc`, `prores`, `aac`, `mp4`/`mov` muxers, and fallback decoder. Default MP4 H.264 encoder on macOS.
 - **`mediafoundation`** (bundled on Windows): hardware/software `h264`, `hevc`, `aac` (muxed via `ffmpeg/mp4`), and fallback decoder. Default MP4 H.264 encoder on Windows.
 - **`ffmpeg-x264`** (optional GPL download): provides `ffmpeg-x264/libx264` (required for H.264 MP4 on Linux outside the Docker image, or selectable anywhere via `--video-encoder ffmpeg-x264/libx264`). Install from the matching GitHub release ZIP into the user plugin folder and allow it.

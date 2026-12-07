@@ -2,8 +2,8 @@
 
 The application packages include **only the standard `ffmpeg`
 plugin among the FFmpeg builds**: the LGPL decoder, ProRes, VP9, AAC, Opus,
-PCM, and the MP4, MOV, and WebM muxers (libopus and libvpx are BSD licensed,
-so the build stays LGPL). libx264 is GPL, so it is an individual ZIP asset on
+PCM, MP3, and the MP4, MOV, WebM, M4A, WAV, and MP3 muxers (libopus and libvpx
+are BSD licensed and LAME is LGPL 2.0 or later, so the build stays LGPL). libx264 is GPL, so it is an individual ZIP asset on
 the same GitHub release, not inside the app installer or portable ZIP. The
 [Linux Docker image](../linux/README.md) bundles both plugins and uses the
 same Ubuntu 22.04 build and packaging for x264 as the Linux ZIP.
@@ -87,8 +87,8 @@ can allow it in the app first, use `--allow-plugin ffmpeg-x264`, or pass its
 parent folder with `--plugin-dir`. No separate FFmpeg installation is needed.
 
 All release packagers pass `--distribution` to the plugin builder. It opens
-the build's encoders with `--check-build` (VP9 and Opus included for the
-standard plugin) and checks linked-library licenses with `--check-license`.
+the build's encoders with `--check-build` (VP9, Opus, and MP3 included for
+the standard plugin) and checks linked-library licenses with `--check-license`.
 Distribution validation requires the target host; a cross-compiled FFmpeg
 build cannot be staged without executing these checks. Local source builds
 without this flag may use a system GPL FFmpeg 8.1.x.

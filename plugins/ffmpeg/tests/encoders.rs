@@ -230,6 +230,36 @@ fn opus_always_takes_48_khz() {
 }
 
 #[test]
+fn mp3_takes_the_mixs_rate_when_lame_does() {
+    let mut codec = FfmpegCodec::new();
+    for (asked, answered) in [(8_000, 8_000), (44_100, 44_100), (12_345, 48_000)] {
+        let opened = open_audio(&mut codec, "libmp3lame", &Settings::new(), asked, 1).unwrap();
+        assert_eq!(
+            (opened.sample_rate, opened.channels),
+            (answered, 1),
+            "{asked} Hz"
+        );
+        codec.audio_encoder().unwrap().abort_audio(opened.session);
+    }
+    let opened = open_audio(&mut codec, "libmp3lame", &Settings::new(), 44_100, 2).unwrap();
+    // LAME's own delay (576) and its decoder's (528 + 1), which the LAME
+    // tag tells a player to drop.
+    assert_eq!(opened.delay, 1105);
+    let (packets, config) = encode_audio(&mut codec, &opened, 44_100);
+    assert_eq!(config.codec, "mp3");
+    assert!(config.description.unwrap_or_default().is_empty());
+    assert_eq!(packets[0].pts, -1105);
+    assert!(packets.iter().all(|packet| packet.key));
+    // Every packet is one frame: a sync word, MPEG-1 Layer III.
+    assert!(
+        packets
+            .iter()
+            .all(|packet| packet.bytes[0] == 0xFF && packet.bytes[1] & 0xFE == 0xFA),
+        "frames start with a sync word"
+    );
+}
+
+#[test]
 fn pcm_packs_each_chunk_as_one_packet() {
     let mut codec = FfmpegCodec::new();
     for (format, bytes) in [("s16le", 2), ("s24le", 3), ("f32le", 4)] {
@@ -263,6 +293,12 @@ fn audio_and_muxer_settings_are_checked() {
     let low = settings(&[("bitrate", SettingValue::Number(1_000.0))]);
     assert_eq!(
         refused(open_audio(&mut codec, "aac", &low, 48_000, 2)).0,
+        "bitrate"
+    );
+    // MP3 goes no higher than MPEG-1 Layer III's 320 kbit/s.
+    let high = settings(&[("bitrate", SettingValue::Number(384_000.0))]);
+    assert_eq!(
+        refused(open_audio(&mut codec, "libmp3lame", &high, 48_000, 2)).0,
         "bitrate"
     );
     let unknown = settings(&[("format", text("s32le"))]);
@@ -694,7 +730,7 @@ fn describe_names_every_manifest_component() {
             .find(|component| component.kind == ComponentKind::AudioEncoder && component.id == id)
             .unwrap()
     };
-    for id in ["aac", "opus", "pcm"] {
+    for id in ["aac", "opus", "pcm", "libmp3lame"] {
         assert!(audio(id).available, "{id}: {:?}", audio(id).reason);
         assert_eq!(audio(id).channels, [1, 2], "{id}");
     }
@@ -725,6 +761,17 @@ fn describe_names_every_manifest_component() {
             .collect();
         assert_eq!(keys, ["faststart"], "{id}");
     }
-    assert!(muxer("webm").available);
-    assert!(muxer("webm").settings.is_empty());
+    for id in ["webm", "wav", "mp3"] {
+        assert!(muxer(id).available, "{id}");
+        assert!(muxer(id).settings.is_empty(), "{id}");
+    }
+    let Some(SampleRates::Only(rates)) = &audio("libmp3lame").sample_rates else {
+        panic!("mp3 lists its rates");
+    };
+    assert_eq!(
+        rates.iter().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000
+        ])
+    );
 }

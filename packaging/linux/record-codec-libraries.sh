@@ -14,7 +14,8 @@
 #   record-codec-libraries.sh PROGRAM LICENSES [EXPECTED-LIBRARY...]
 #
 # The packager's Dockerfile runs it for the standard ffmpeg plugin, which
-# must link libopus.so and libvpx.so (from libopus0 and libvpx12); zlib's
+# must link libopus.so, libvpx.so, and libmp3lame.so (from libopus0, libvpx12,
+# and libmp3lame0); zlib's
 # libz.so comes from zlib1g, in the base image.
 set -eu
 

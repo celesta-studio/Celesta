@@ -120,10 +120,13 @@ pub(crate) enum AudioCodec {
     Opus,
     /// Uncompressed PCM, packed by the plugin itself.
     Pcm,
+    /// MPEG-1/2 Audio Layer III through LAME (libmp3lame), constant
+    /// bitrate.
+    Mp3,
 }
 
 impl AudioCodec {
-    pub(crate) const ALL: [Self; 3] = [Self::Aac, Self::Opus, Self::Pcm];
+    pub(crate) const ALL: [Self; 4] = [Self::Aac, Self::Opus, Self::Pcm, Self::Mp3];
 
     /// The component's id.
     pub(crate) const fn id(self) -> &'static str {
@@ -131,6 +134,7 @@ impl AudioCodec {
             Self::Aac => "aac",
             Self::Opus => "opus",
             Self::Pcm => "pcm",
+            Self::Mp3 => "libmp3lame",
         }
     }
 
@@ -139,9 +143,11 @@ impl AudioCodec {
     }
 
     /// The FFmpeg build that serves it, as [`VideoCodec::profile`] says.
+    /// LAME is LGPL 2.0 or later, which the standard build's LGPL 2.1 takes
+    /// (see `docs/handoff/2026-12-06-mp3-export.md`).
     pub(crate) const fn profile(self) -> Profile {
         match self {
-            Self::Aac | Self::Opus | Self::Pcm => Profile::Standard,
+            Self::Aac | Self::Opus | Self::Pcm | Self::Mp3 => Profile::Standard,
         }
     }
 
@@ -151,6 +157,7 @@ impl AudioCodec {
             Self::Aac => Some("aac"),
             Self::Opus => Some("libopus"),
             Self::Pcm => None,
+            Self::Mp3 => Some("libmp3lame"),
         }
     }
 
@@ -163,6 +170,7 @@ impl AudioCodec {
     pub(crate) fn sample_rates(self) -> SampleRates {
         match self {
             Self::Aac => SampleRates::Only(supported_sample_rates("aac")),
+            Self::Mp3 => SampleRates::Only(supported_sample_rates("libmp3lame")),
             Self::Opus => SampleRates::Only(vec![48_000]),
             Self::Pcm => SampleRates::Any,
         }
@@ -178,6 +186,20 @@ impl AudioCodec {
                 SettingKind::Number {
                     min: Some(32_000.0),
                     max: Some(512_000.0),
+                    step: None,
+                    integer: true,
+                    unit: Some("bit/s".to_owned()),
+                },
+            )],
+            // MPEG-1 Layer III's highest bitrate; LAME takes the nearest one
+            // the sample rate has (at most 160 kbit/s below 32 kHz).
+            Self::Mp3 => vec![field(
+                "bitrate",
+                "Bitrate",
+                SettingValue::Number(192_000.0),
+                SettingKind::Number {
+                    min: Some(32_000.0),
+                    max: Some(320_000.0),
                     step: None,
                     integer: true,
                     unit: Some("bit/s".to_owned()),
@@ -207,10 +229,19 @@ pub(crate) enum MuxerFormat {
     M4a,
     /// RIFF WAVE: PCM alone.
     Wav,
+    /// An MP3 file: MP3 alone, after an ID3v2 tag and a Xing/LAME frame.
+    Mp3,
 }
 
 impl MuxerFormat {
-    pub(crate) const ALL: [Self; 5] = [Self::Mp4, Self::Mov, Self::Webm, Self::M4a, Self::Wav];
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Mp4,
+        Self::Mov,
+        Self::Webm,
+        Self::M4a,
+        Self::Wav,
+        Self::Mp3,
+    ];
 
     /// The component's id.
     pub(crate) const fn id(self) -> &'static str {
@@ -220,6 +251,7 @@ impl MuxerFormat {
             Self::Webm => "webm",
             Self::M4a => "m4a",
             Self::Wav => "wav",
+            Self::Mp3 => "mp3",
         }
     }
 
@@ -259,7 +291,7 @@ impl MuxerFormat {
                 SettingValue::Boolean(true),
                 SettingKind::Boolean,
             )],
-            Self::Webm | Self::Wav => Vec::new(),
+            Self::Webm | Self::Wav | Self::Mp3 => Vec::new(),
         }
     }
 }

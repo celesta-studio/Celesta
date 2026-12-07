@@ -65,13 +65,14 @@ Default components chosen by file extension:
 | `.webm` | `ffmpeg/webm` | `ffmpeg/vp9` (`crf=20`, `alpha=true`) | `ffmpeg/opus` (`192000`) |
 | `.gif` | `builtin/gifFile` | `builtin/gif` | none |
 | `.m4a` / `.wav` | `ffmpeg/m4a` / `ffmpeg/wav` | none (audio only) | `ffmpeg/aac` / `ffmpeg/pcm` |
+| `.mp3` | `ffmpeg/mp3` | none (audio only) | `ffmpeg/libmp3lame` (LAME, `192000` CBR) |
 
 Inspect exact keys on any host with `Celesta-export --list-components --check` and `Celesta-export --json --describe <plugin/id>`:
 
 - **FFmpeg (`ffmpeg` & optional `ffmpeg-x264`):**
   - `ffmpeg-x264/libx264`: `preset` (`ultrafast`..`veryslow`, default `medium`), `rateControl` (`crf` | `vbr`), `crf` (`0`–`51`, default `18`), `bitrate` (`>= 100000`), `bitDepth` (`8` | `10`), `tune`. (Note: x264's speed preset is `--video-option preset=ultrafast`, **not** `--preset ultrafast`!)
   - `ffmpeg/prores`: `profile` (`4444` | `hq`). `ffmpeg/vp9`: `crf` (`0`–`63`, default `20`), `alpha` (`true` | `false`).
-  - `ffmpeg/aac`, `ffmpeg/opus`: `bitrate` (`32000`–`512000`, default `192000`). `ffmpeg/pcm`: `format` (`s16le` | `s24le` | `f32le`).
+  - `ffmpeg/aac`, `ffmpeg/opus`: `bitrate` (`32000`–`512000`, default `192000`). `ffmpeg/pcm`: `format` (`s16le` | `s24le` | `f32le`). `ffmpeg/libmp3lame`: `bitrate` (`32000`–`320000`, default `192000`; at most `160000` below 32 kHz).
 - **AVFoundation (`avfoundation`, macOS):** `avfoundation/h264` and `avfoundation/hevc` (`rateControl`: `quality` | `bitrate`, `quality` `0`–`100` default `70`, `bitrate`, `keyframeInterval`, `bFrames`, `hardware` `true` | `false`; `h264` adds `profile`, `hevc` adds `bitDepth` `8` | `10`; software `h264` requires `rateControl=bitrate`), `avfoundation/prores`, `avfoundation/aac`, `avfoundation/mp4`, `avfoundation/mov`.
 - **Media Foundation (`mediafoundation`, Windows):** `mediafoundation/h264`, `mediafoundation/hevc` (same keys as AVFoundation; muxed into `ffmpeg/mp4` or `ffmpeg/mov`), and `mediafoundation/aac` (`bitrate`: `96000` | `128000` | `160000` | `192000`).
 
@@ -84,7 +85,7 @@ Inspect exact keys on any host with `Celesta-export --list-components --check` a
 - **Transparent video:** Omit any full-canvas background `<Rect>` and export `.mov` (`ffmpeg/prores` `profile=4444`) or `.webm` (`ffmpeg/vp9` `alpha=true`). Check `outputs[0].alpha === true`.
 - **Looping video:** Pass `--loop` on `.mp4`/`.mov`/`.m4a` when exporting seamless loops ([loops.md](loops.md)).
 - **Animated GIF (`.gif`, built-in, no media plugin needed):** Options via `--video-option`: `frameRate` (`source` or `50`/`30`/`25`/`24`/`20`/`15`/`12`/`10`/`5`), `scale` (`1`–`100`%), `palette` (`global` | `frame`), `colors` (`2`–`256`), `dither` (`true` | `false`), `plays` (`0` = infinite), `transparent` (`true` | `false`, 1-bit alpha).
-- **Audio-only (`.m4a`, `.wav`):** Skips GPU frame rendering completely—fast for soundtrack mastering or speech checks. Supports `--from`/`--to`, `--loudness`, `--loop` (`.m4a`), and `--subtitles`.
+- **Audio-only (`.m4a`, `.wav`, `.mp3`):** Skips GPU frame rendering completely—fast for soundtrack mastering or speech checks. Supports `--from`/`--to`, `--loudness`, `--loop` (`.m4a`), and `--subtitles`. An MP3 decodes to exactly the mix's samples in players that read its LAME tag (FFmpeg does); others add a few tens of milliseconds of silence.
 
 ## Loudness normalization (`--loudness`)
 
@@ -113,7 +114,7 @@ With `--json`, stdout receives a single JSON object (`status: "ok"` or `"error"`
  "warnings":[],"stats":{"elapsedSeconds":2.4,"renderFps":62.5}}
 ```
 
-- `outputs` items have `type`: `"video"` (`video: null` for `.m4a`/`.wav`), `"frame"`, `"contactSheet"`, or `"subtitles"`.
+- `outputs` items have `type`: `"video"` (`video: null` for `.m4a`/`.wav`/`.mp3`), `"frame"`, `"contactSheet"`, or `"subtitles"`.
 - `codedWarnings` lists `{ code, message }` (`nondeterministic_render`, `rough_scenes`, and quality codes); `quality` lists structured quality findings.
 - On failure (`status: "error"`, exit `1`, or `2` for `usage`), `error` carries `{ code, message, hint?, frame?, issues?, failedFrames? }`:
 
@@ -122,9 +123,9 @@ With `--json`, stdout receives a single JSON object (`status: "ok"` or `"error"`
 | `usage` | Invalid CLI flags/combinations (exit code `2`). |
 | `output_exists` | Output file exists without `--overwrite`. |
 | `invalid_selection` / `empty_range` | Frame index out of bounds, sheet `> 16384` px, bad still extension, or empty `--from`/`--to` span. |
-| `unsupported_output` | No muxer handles output extension (`.mp4`, `.m4v`, `.mov`, `.webm`, `.gif`, `.m4a`, `.wav`), or missing frame flag on `.png`/`.jpg`/`.webp`. |
+| `unsupported_output` | No muxer handles output extension (`.mp4`, `.m4v`, `.mov`, `.webm`, `.gif`, `.m4a`, `.wav`, `.mp3`), or missing frame flag on `.png`/`.jpg`/`.webp`. |
 | `component_unavailable` / `incompatible_components` | Missing/unapproved/unsupported encoder or encoder-muxer mismatch (`--list-components --check`). |
-| `audio_required` | `--audio-encoder none` on audio-only `.m4a`/`.wav`. |
+| `audio_required` | `--audio-encoder none` on audio-only `.m4a`/`.wav`/`.mp3`. |
 | `invalid_option` | Unknown, out-of-range, or inactive `--video-option` / `--audio-option` (`--describe <plugin/id>`). |
 | `unknown_preset` / `invalid_presets` | Missing preset name (or x264 speed passed to `--preset` instead of `--video-option preset=…`) or malformed `export-presets.json`. |
 | `no_decoder` / `unsupported_media` | No runnable media decoder plugin, or media file unreadable by installed decoders. |

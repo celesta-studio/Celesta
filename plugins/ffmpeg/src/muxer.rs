@@ -1,5 +1,5 @@
 //! The muxers on libavformat: MP4, QuickTime, and WebM, one stream per
-//! track, and the audio-only M4A and WAV, written from the encoders'
+//! track, and the audio-only M4A, WAV, and MP3, written from the encoders'
 //! packets as they are.
 //!
 //! Negative audio times pass through, as `main`'s `mux_audio` gave them:
@@ -7,7 +7,10 @@
 //! delay and the loop pre-roll alike, so `leadingAudio` needs nothing more),
 //! and WebM's `CodecDelay` from the stream's `initial_padding`; an Opus
 //! packet shorter than the samples it holds gets the padding to discard, as
-//! libopus marked it on `main`. Every video stream is tagged
+//! libopus marked it on `main`. MP3's packets get the encoder's delay (the
+//! first) and the padding after the last samples (a short packet) as
+//! libmp3lame marks them, which the MP3 muxer writes into the LAME tag that
+//! tells a decoder what to drop. Every video stream is tagged
 //! with the track's color (`AvColor`), so MP4 gets `colr` `nclx`, MOV `nclc`,
 //! and WebM `Colour`; a color name libavutil does not know is refused at open.
 
@@ -49,6 +52,52 @@ struct Stream {
     /// For an Opus track, its timescale: a packet shorter than the samples
     /// it holds ends the stream, and the rest is padding to discard.
     opus: Option<u32>,
+    /// For an MP3 track, what its packets' skip side data needs.
+    mp3: Option<Mp3Gaps>,
+}
+
+/// An MP3 track's delay and frame length, which libmp3lame's
+/// `AV_PKT_DATA_SKIP_SAMPLES` carried and the packets here do not.
+struct Mp3Gaps {
+    /// The encoder's delay in samples, until the first packet carries it.
+    delay: Option<u32>,
+    /// The samples one frame holds.
+    frame_size: i64,
+    /// The padding the packets so far have ended with, in samples: once
+    /// the input runs out, every frame after it is padding, those LAME
+    /// flushes after the last sample in full.
+    padding: u32,
+    /// The track's timescale and sample rate, which packet durations and
+    /// samples are counted in.
+    timescale: i64,
+    sample_rate: i64,
+}
+
+impl Mp3Gaps {
+    /// The skip side data for a packet of `duration`: the delay on the
+    /// first packet, and on one shorter than a frame (an empty one
+    /// included) the padding up to its end; none for any other.
+    /// libmp3lame gives each packet its own padding, but libavformat's MP3
+    /// muxer keeps only the last packet's, so a frame of padding alone
+    /// after a short one would leave the short one's out of the LAME tag.
+    fn skip_samples(&mut self, duration: i64) -> Option<[u8; 10]> {
+        let samples = duration * self.sample_rate / self.timescale;
+        let padding = u32::try_from(self.frame_size - samples)
+            .ok()
+            .filter(|&padding| padding > 0)
+            .map(|padding| {
+                self.padding = self.padding.saturating_add(padding);
+                self.padding
+            });
+        let delay = self.delay.take();
+        if delay.is_none() && padding.is_none() {
+            return None;
+        }
+        let mut data = [0; 10];
+        data[..4].copy_from_slice(&delay.unwrap_or(0).to_le_bytes());
+        data[4..8].copy_from_slice(&padding.unwrap_or(0).to_le_bytes());
+        Some(data)
+    }
 }
 
 /// An output `AVFormatContext` and its file, closed and freed when dropped.
@@ -107,6 +156,7 @@ fn codec_id(muxer: &str, config: &TrackConfig) -> Result<(AVCodecID, u32), Media
         ("apch", _) => (AVCodecID::AV_CODEC_ID_PRORES, tag(b"apch")),
         ("mp4a", _) => (AVCodecID::AV_CODEC_ID_AAC, 0),
         ("opus", _) => (AVCodecID::AV_CODEC_ID_OPUS, 0),
+        ("mp3", _) => (AVCodecID::AV_CODEC_ID_MP3, 0),
         (_, "lpcm.s16le") => (AVCodecID::AV_CODEC_ID_PCM_S16LE, 0),
         (_, "lpcm.s24le") => (AVCodecID::AV_CODEC_ID_PCM_S24LE, 0),
         (_, "lpcm.f32le") => (AVCodecID::AV_CODEC_ID_PCM_F32LE, 0),
@@ -207,6 +257,7 @@ unsafe fn add_stream(
         (*stream).time_base = track_base;
         set_extradata(parameters, config.description.as_deref().unwrap_or(&[]))?;
         let mut opus = None;
+        let mut mp3 = None;
         match track {
             Track::Video {
                 width,
@@ -256,6 +307,18 @@ unsafe fn add_stream(
                 })?;
                 match id {
                     AVCodecID::AV_CODEC_ID_AAC => (*parameters).frame_size = 1024,
+                    AVCodecID::AV_CODEC_ID_MP3 => {
+                        // MPEG-1 Layer III; MPEG-2's halved rates hold 576.
+                        let frame_size = if *sample_rate >= 32_000 { 1152 } else { 576 };
+                        (*parameters).frame_size = frame_size;
+                        mp3 = Some(Mp3Gaps {
+                            delay: u32::try_from(*delay).ok().filter(|&delay| delay > 0),
+                            frame_size: i64::from(frame_size),
+                            padding: 0,
+                            timescale: i64::from(timescale),
+                            sample_rate: i64::from(*sample_rate),
+                        });
+                    }
                     AVCodecID::AV_CODEC_ID_OPUS => {
                         (*parameters).frame_size = 960;
                         opus = Some(timescale);
@@ -274,6 +337,7 @@ unsafe fn add_stream(
             index: (*stream).index,
             track_base,
             opus,
+            mp3,
         })
     }
 }
@@ -412,12 +476,9 @@ impl MuxerSession {
     }
 
     fn write_one(&mut self, given: &TrackPacket) -> Result<(), MediaError> {
-        let stream = self.streams.get(given.track).ok_or_else(|| {
-            MediaError::Codec(format!(
-                "a packet for track {} of {}",
-                given.track,
-                self.streams.len()
-            ))
+        let tracks = self.streams.len();
+        let stream = self.streams.get_mut(given.track).ok_or_else(|| {
+            MediaError::Codec(format!("a packet for track {} of {tracks}", given.track))
         })?;
         let source = &given.packet;
         let size = c_int::try_from(source.bytes.len())
@@ -481,6 +542,23 @@ impl MuxerSession {
                     data[4..8].copy_from_slice(&padding.to_le_bytes());
                 }
             }
+            if let Some(skip) = stream
+                .mp3
+                .as_mut()
+                .and_then(|gaps| gaps.skip_samples(source.duration))
+            {
+                let data = av_packet_new_side_data(
+                    packet,
+                    AVPacketSideDataType::AV_PKT_DATA_SKIP_SAMPLES,
+                    skip.len(),
+                );
+                if data.is_null() {
+                    return Err(MediaError::Codec(
+                        "FFmpeg could not allocate a packet's delay and padding".to_owned(),
+                    ));
+                }
+                std::slice::from_raw_parts_mut(data, skip.len()).copy_from_slice(&skip);
+            }
             let target = (**(*context).streams.add(stream.index as usize)).time_base;
             av_packet_rescale_ts(packet, stream.track_base, target);
             let result = av_interleaved_write_frame(context, packet);
@@ -526,6 +604,38 @@ mod tests {
     }
 
     #[test]
+    fn mp3_packets_carry_the_delay_and_the_last_ones_padding() {
+        let mut gaps = Mp3Gaps {
+            delay: Some(1105),
+            frame_size: 1152,
+            padding: 0,
+            timescale: 44_100,
+            sample_rate: 44_100,
+        };
+        let skip = |delay: u32, padding: u32| {
+            let mut data = [0; 10];
+            data[..4].copy_from_slice(&delay.to_le_bytes());
+            data[4..8].copy_from_slice(&padding.to_le_bytes());
+            Some(data)
+        };
+        assert_eq!(gaps.skip_samples(1152), skip(1105, 0));
+        assert_eq!(gaps.skip_samples(1152), None);
+        assert_eq!(gaps.skip_samples(806), skip(0, 346));
+        // A frame of padding alone after the short one carries both.
+        assert_eq!(gaps.skip_samples(0), skip(0, 346 + 1152));
+        // A timescale other than the rate counts in samples all the same.
+        let mut gaps = Mp3Gaps {
+            delay: None,
+            frame_size: 576,
+            padding: 0,
+            timescale: 48_000,
+            sample_rate: 24_000,
+        };
+        assert_eq!(gaps.skip_samples(1152), None);
+        assert_eq!(gaps.skip_samples(1000), skip(0, 76));
+    }
+
+    #[test]
     fn hevc_keeps_its_sample_entry_spelling() {
         let config = |codec: &str| TrackConfig {
             codec: codec.to_owned(),
@@ -567,6 +677,10 @@ mod tests {
         assert_eq!(
             codec_id("mov", &config("lpcm.s24le")).unwrap().0,
             AVCodecID::AV_CODEC_ID_PCM_S24LE
+        );
+        assert_eq!(
+            codec_id("mp3", &config("mp3")).unwrap(),
+            (AVCodecID::AV_CODEC_ID_MP3, 0)
         );
         let error = codec_id("webm", &config("theora")).unwrap_err();
         assert_eq!(

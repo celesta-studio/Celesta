@@ -3,7 +3,7 @@
 
 By default, the optional ffmpeg-x264 plugin as an installable download for
 the GitHub release, its plugin folder at the ZIP root. The standard ffmpeg
-plugin (decoding, muxing, ProRes, VP9, AAC, Opus, PCM) comes with Celesta;
+plugin (decoding, muxing, ProRes, VP9, AAC, Opus, PCM, MP3) comes with Celesta;
 only the GPL libx264 build is a separate download.
 
 With --registry, every first-party plugin with a process built on this
@@ -45,7 +45,7 @@ run = packaging.run
 # FFmpeg's --check-license, --check-build and --manifest. AVFoundation, Media
 # Foundation, and VRM link system frameworks and libraries only.
 PLUGINS = {
-    "ffmpeg": dict(formulas=packaging.STANDARD_NATIVE_FORMULAS, vcpkg="", linux=("libopus.so", "libvpx.so"), ffmpeg=True),
+    "ffmpeg": dict(formulas=packaging.STANDARD_NATIVE_FORMULAS, vcpkg="", linux=("libopus.so", "libvpx.so", "libmp3lame.so"), ffmpeg=True),
     "ffmpeg-x264": dict(formulas=("x264",), vcpkg="FFMPEG_X264_", linux=("libx264.so",), ffmpeg=True),
     "avfoundation": dict(formulas=(), vcpkg=None, linux=(), ffmpeg=False),
     "mediafoundation": dict(formulas=(), vcpkg=None, linux=(), ffmpeg=False),

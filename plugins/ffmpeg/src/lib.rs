@@ -3,8 +3,9 @@
 //! libavcodec and libavformat through `ffmpeg-sys-next` for encoding and
 //! muxing).
 //!
-//! The default provider serves decoding, ProRes, VP9, AAC, Opus, PCM, and
-//! muxing on LGPL FFmpeg (with libvpx and libopus, both BSD licensed).
+//! The default provider serves decoding, ProRes, VP9, AAC, Opus, PCM, MP3,
+//! and muxing on LGPL FFmpeg (with libvpx and libopus, both BSD licensed,
+//! and LAME, LGPL 2.0 or later).
 //! [`FfmpegCodec::x264`] shares the implementation with the separate
 //! `ffmpeg-x264` process, which alone exposes libx264 and links GPL FFmpeg.
 
