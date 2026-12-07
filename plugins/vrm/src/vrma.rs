@@ -153,12 +153,20 @@ impl Key for f32 {
     }
 }
 
-/// `s` of the way from `from` to `to`, as glam's `lerp` takes vectors:
-/// for finite ends and `s` in 0..1 it cannot overflow, where
-/// `from + (to - from) * s` does for ends of opposite signs past half of
-/// `f32`'s range.
+/// `s` of the way from `from` to `to`. `from + (to - from) * s`, the
+/// form the plugin always used, rounds once less than the weighted sum
+/// and so keeps a weight the keys put at exactly 0.5 there, which a binary
+/// expression reads as off (the sum gives 0.50000006 between 0.6875 and
+/// 0.265625 at 4/9). Only when the difference overflows (ends of opposite
+/// signs past half of `f32`'s range) is it the weighted sum, which for
+/// finite ends and `s` in 0..1 cannot.
 pub(crate) fn lerp(from: f32, to: f32, s: f32) -> f32 {
-    from * (1.0 - s) + to * s
+    let difference = to - from;
+    if difference.is_finite() {
+        from + difference * s
+    } else {
+        from * (1.0 - s) + to * s
+    }
 }
 
 impl Key for Vec3 {
@@ -1491,5 +1499,21 @@ mod tests {
         assert_eq!(happy, 0.0);
         assert_eq!(lerp(3e38, -3e38, 0.5), 0.0);
         assert!((lerp(-3e38, 3e38, 0.25) / -1.5e38 - 1.0).abs() < 1e-6);
+    }
+
+    /// A weight the keys put at exactly 0.5 stays 0.5, so a binary
+    /// expression is off there: the weighted sum rounds it to 0.50000006.
+    #[test]
+    fn a_weight_halfway_between_keys_stays_half() {
+        let s = 4.0_f32 / 9.0;
+        assert!(0.6875 * (1.0 - s) + 0.265625 * s > 0.5);
+        assert_eq!(lerp(0.6875, 0.265625, s), 0.5);
+        // 24 frames a second, keys at frames 0 and 9, sampled at frame 4.
+        let vrma = SyntheticVrma {
+            happy: vec![(0.0, 0.6875), (9.0 / 24.0, 0.265625)],
+            ..SyntheticVrma::clip()
+        };
+        let happy = clip(&vrma).sample(4.0 / 24.0).expressions[&ExpressionKey::parse("happy")];
+        assert_eq!(happy, 0.5);
     }
 }

@@ -537,6 +537,19 @@ mod tests {
         assert_eq!(blended.expressions[&happy], 0.0);
     }
 
+    /// A fade 4/9 of the way between weights 0.6875 and 0.265625 is
+    /// exactly 0.5, which a binary expression reads as off.
+    #[test]
+    fn a_fade_halfway_between_weights_stays_half() {
+        let happy = crate::expressions::ExpressionKey::parse("happy");
+        let pose = |weight: f32| ClipPose {
+            expressions: [(happy.clone(), weight)].into(),
+            ..ClipPose::default()
+        };
+        let blended = blend(&pose(0.6875), &pose(0.265625), 4.0 / 9.0);
+        assert_eq!(blended.expressions[&happy], 0.5);
+    }
+
     #[test]
     fn fade_blends_from_the_previous_motion() {
         let (model, _files) = reference();
