@@ -52,7 +52,7 @@ so an unchanged script reopens and exports without the engine. Bump a
 `revision` or pass `refresh` after changing the engine's user dictionary,
 the engine, or its models. Lines with their own `audio` are not synthesized.
 Failures throw a `NarrationError` with `lineId`, `speaker`, and `stage`.
-See `skills/celesta/references/dialogue.md` for every option and
+See `skills/celesta/references/speech-plugins.md` (and `dialogue.md`) for every option and
 `packages/cli/examples/with-narration.tsx` for a runnable example.
 
 ## Mora and phoneme timing
