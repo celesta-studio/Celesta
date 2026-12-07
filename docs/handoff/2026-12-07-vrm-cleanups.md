@@ -57,7 +57,16 @@ The tasks that change output bits land separately (see the end).
   linked from a file of theirs, or holds open, and `write_cached` would
   find one with the right bytes and answer it (Devin review on #980).
   Failing to remove one refuses the cache. Checked by
-  `a_cache_others_could_write_to_is_emptied_of_images`.
+  `a_cache_others_could_write_to_is_emptied_of_images`. Removal is not
+  what makes a file safe, though: `holds_bytes` answers a file only if
+  it is the user's, writable by no one else (mode & 022), and has one
+  name (nlink 1), and otherwise writes it again, replacing it. That still
+  holds when a removal failed and the folder stayed 0700 (so the next
+  open does not remove again), and for a name `kind_of` does not match
+  that a case-insensitive volume opens under the plugin's lowercase name
+  (Devin review on #980). Checked by
+  `a_cache_file_others_could_change_is_replaced`. `forget` is Unix-only,
+  as only Unix lets others write to a folder of the user's.
 - **Normalized-integer VRMA rotations.** `geometry::rotations` reads
   `FLOAT` or normalized `BYTE`, `UNSIGNED_BYTE`, `SHORT`, and
   `UNSIGNED_SHORT` rotation outputs, widened as glTF 2.0's section 3.11
