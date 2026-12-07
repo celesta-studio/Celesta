@@ -38,6 +38,15 @@ pub struct Pose {
     pub local: Vec<Trs>,
 }
 
+/// Every node at rest, in the root's axes: what the lookAt, the springs,
+/// and the retargeting start from, worked out once per model.
+pub(crate) struct RestWorld {
+    /// [`NodeTree::world`] of the rest pose.
+    pub worlds: Vec<Mat4>,
+    /// [`NodeTree::world_rotations`] of the rest pose.
+    pub rotations: Vec<Quat>,
+}
+
 impl NodeTree {
     /// The tree of `document`'s nodes; a node with two parents or a cycle
     /// is refused, as is a transform that is not finite in `f32`.
@@ -54,13 +63,10 @@ impl NodeTree {
         let mut rest = Vec::with_capacity(count);
         for node in gltf.nodes() {
             let index = node.index();
+            // gltf has checked every child is one of the nodes.
             for child in node.children() {
                 let child = child.index();
-                let Some(parent) = parents.get_mut(child) else {
-                    return Err(LoadError::Invalid(format!(
-                        "node {index} names child {child}, but the file has {count} nodes"
-                    )));
-                };
+                let parent = &mut parents[child];
                 if let Some(first) = *parent {
                     return Err(LoadError::Invalid(if first == index {
                         format!("node {index} lists child {child} twice")
@@ -148,6 +154,29 @@ impl NodeTree {
             };
         }
         worlds
+    }
+
+    /// Each node's world rotation in `pose`: its parent's times its own,
+    /// scale left out, as Unity's `Transform.rotation` keeps it.
+    pub(crate) fn world_rotations(&self, pose: &Pose) -> Vec<Quat> {
+        let mut rotations = vec![Quat::IDENTITY; self.parents.len()];
+        for &node in &self.pre_order {
+            let local = pose.local[node].rotation;
+            rotations[node] = match self.parents[node] {
+                Some(parent) => rotations[parent] * local,
+                None => local,
+            };
+        }
+        rotations
+    }
+
+    /// Every node at rest.
+    pub(crate) fn rest_world(&self) -> RestWorld {
+        let rest = self.rest_pose();
+        RestWorld {
+            worlds: self.world(&rest),
+            rotations: self.world_rotations(&rest),
+        }
     }
 }
 

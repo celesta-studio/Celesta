@@ -49,7 +49,7 @@
 //!
 //! `VRMC_vrm_expressions_node_transform` binds are not read.
 
-use crate::document::{Document, LoadError};
+use crate::document::{Document, LoadError, finite_f32};
 use crate::model::DrawSource;
 use crate::mtoon::{Mtoon, MtoonOverrides};
 use crate::notices::Warnings;
@@ -414,11 +414,11 @@ pub(crate) struct Applied {
 /// does not read them.
 fn finite<const N: usize>(values: &[f64]) -> Option<[f32; N]> {
     let values: [f64; N] = values.get(..N)?.try_into().ok()?;
-    let values = values.map(|value| value as f32);
-    values
-        .iter()
-        .all(|value| value.is_finite())
-        .then_some(values)
+    let mut narrowed = [0.0; N];
+    for (narrowed, value) in narrowed.iter_mut().zip(values) {
+        *narrowed = finite_f32(value)?;
+    }
+    Some(narrowed)
 }
 
 /// Reads and checks the file's expressions: every bind's material is the

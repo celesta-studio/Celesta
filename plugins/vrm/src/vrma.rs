@@ -41,9 +41,9 @@
 
 use crate::document::{LoadError, VrmAsset, embedded_buffers, json_and_blob, validated_gltf};
 use crate::expressions::{ExpressionKey, Preset};
-use crate::geometry::{Accessors, At, floats};
+use crate::geometry::{Accessors, At, floats, rotations};
 use crate::humanoid::{HumanBone, Humanoid};
-use crate::nodes::{NodeTree, Pose};
+use crate::nodes::{NodeTree, Pose, RestWorld};
 use glam::{Mat4, Quat, Vec3, Vec4};
 use gltf::accessor::Dimensions;
 use gltf::animation::{Interpolation, Property};
@@ -265,8 +265,10 @@ impl Clip {
         let expressions = clip_expressions(&vrma, count)?;
         let buffers = embedded_buffers(&gltf, blob, ".vrma")?;
 
-        let rest_worlds = tree.world(&tree.rest_pose());
-        let rest_rotations = rest_world_rotations(&tree);
+        let RestWorld {
+            worlds: rest_worlds,
+            rotations: rest_rotations,
+        } = tree.rest_world();
         let hips_node = bones.get(&HumanBone::Hips).copied();
         let hips_rest = hips_node.map_or(Vec3::ZERO, |hips| rest_worlds[hips].w_axis.truncate());
 
@@ -329,9 +331,11 @@ impl Clip {
                 };
                 match target {
                     Target::Bone(node) => {
-                        let rotation = reader.read(path, Dimensions::Vec4, |[x, y, z, w]| {
-                            Quat::from_xyzw(x, y, z, w)
-                        })?;
+                        let rotation = reader.read_with(
+                            path,
+                            |accessors, at, output, what| rotations(accessors, at, output, what),
+                            |[x, y, z, w]| Quat::from_xyzw(x, y, z, w),
+                        )?;
                         let rotation = reader.rotations(rotation)?;
                         let (local, world) = (tree.rest[node].rotation, rest_rotations[node]);
                         clip.bones.push(BoneChannel {
@@ -551,20 +555,6 @@ fn clip_expressions(
     Ok(named.into_iter().collect())
 }
 
-/// Each node's rest rotation in the root's axes: its parent's times its own,
-/// scale left out, as Unity's `Transform.rotation` is.
-fn rest_world_rotations(tree: &NodeTree) -> Vec<Quat> {
-    let mut rotations = vec![Quat::IDENTITY; tree.parents.len()];
-    for &node in &tree.pre_order {
-        let local = tree.rest[node].rotation;
-        rotations[node] = match tree.parents[node] {
-            Some(parent) => rotations[parent] * local,
-            None => local,
-        };
-    }
-    rotations
-}
-
 /// Reads one channel's sampler, its keys counted toward what is left of the
 /// clip's budget.
 struct Reader<'a, 'd> {
@@ -582,7 +572,7 @@ impl<'d> Reader<'_, 'd> {
     }
 
     /// The sampler's keys: times finite and rising, `N`-float values
-    /// (`what`, of `dimensions`) finite, one per time (three for
+    /// (`what`, `FLOAT`s of `dimensions`) finite, one per time (three for
     /// `CUBICSPLINE`), each made a `T` by `value`.
     fn read<const N: usize, T>(
         &mut self,
@@ -593,6 +583,25 @@ impl<'d> Reader<'_, 'd> {
     where
         [f32; N]: gltf::accessor::Item,
     {
+        self.read_with(
+            what,
+            |accessors, at, output, what| floats(accessors, at, output, what, dimensions),
+            value,
+        )
+    }
+
+    /// [`Self::read`], its values decoded by `values`.
+    fn read_with<const N: usize, T>(
+        &mut self,
+        what: &str,
+        values: impl FnOnce(
+            &Accessors<'d>,
+            At<'d, 'd>,
+            &gltf::Accessor<'d>,
+            &str,
+        ) -> Result<std::rc::Rc<Vec<[f32; N]>>, LoadError>,
+        value: impl Fn([f32; N]) -> T,
+    ) -> Result<Channel<T>, LoadError> {
         let at = self.at();
         let interpolation = self.sampler.interpolation();
         let (input, output) = (self.sampler.input(), self.sampler.output());
@@ -639,7 +648,7 @@ impl<'d> Reader<'_, 'd> {
                 pair[1], pair[0]
             )));
         }
-        let values = floats::<[f32; N]>(self.accessors, self.at(), &output, what, dimensions)?;
+        let values = values(self.accessors, self.at(), &output, what)?;
         if values.iter().flatten().any(|v| !v.is_finite()) {
             return Err(invalid(format_args!(
                 "{at} has a {what} that is not finite"
@@ -685,6 +694,9 @@ pub(crate) struct Retarget {
     /// By bone order.
     bones: Vec<RetargetBone>,
     hips: usize,
+    /// The hips' ancestors, the root first, whose current worlds place
+    /// the hips.
+    hips_ancestors: Vec<usize>,
     /// The hips' rest position in model space (`H₀'`).
     hips_rest: Vec3,
 }
@@ -700,9 +712,16 @@ struct RetargetBone {
 }
 
 impl Retarget {
-    pub(crate) fn new(tree: &NodeTree, humanoid: &Humanoid) -> Self {
-        let rotations = rest_world_rotations(tree);
+    /// `humanoid`'s bones on `tree`, at rest at `rest`.
+    pub(crate) fn new(tree: &NodeTree, humanoid: &Humanoid, rest: &RestWorld) -> Self {
         let hips = humanoid.required(HumanBone::Hips);
+        let mut hips_ancestors = Vec::new();
+        let mut node = tree.parents[hips];
+        while let Some(parent) = node {
+            hips_ancestors.push(parent);
+            node = tree.parents[parent];
+        }
+        hips_ancestors.reverse();
         Self {
             bones: humanoid
                 .bones
@@ -711,11 +730,12 @@ impl Retarget {
                     bone,
                     node,
                     rest_local: tree.rest[node].rotation,
-                    rest_world: rotations[node],
+                    rest_world: rest.rotations[node],
                 })
                 .collect(),
             hips,
-            hips_rest: tree.world(&tree.rest_pose())[hips].w_axis.truncate(),
+            hips_ancestors,
+            hips_rest: rest.worlds[hips].w_axis.truncate(),
         }
     }
 
@@ -740,13 +760,7 @@ impl Retarget {
     /// (the clip's `H₀`). Other nodes keep `out`'s values, which place the
     /// hips: their parent's current world is read from `out`. A bone in
     /// `pose` that the avatar lacks is skipped.
-    pub(crate) fn apply(
-        &self,
-        pose: &ClipPose,
-        source_hips_rest: Vec3,
-        tree: &NodeTree,
-        out: &mut Pose,
-    ) {
+    pub(crate) fn apply(&self, pose: &ClipPose, source_hips_rest: Vec3, out: &mut Pose) {
         for bone in &self.bones {
             let q = pose
                 .rotations
@@ -762,15 +776,12 @@ impl Retarget {
             None => self.hips_rest,
         };
         // The hips' parent's current world, walked down from the root.
-        let mut chain = Vec::new();
-        let mut node = tree.parents[self.hips];
-        while let Some(parent) = node {
-            chain.push(parent);
-            node = tree.parents[parent];
-        }
-        let parent = chain.iter().rev().fold(Mat4::IDENTITY, |world, &node| {
-            world * out.local[node].matrix()
-        });
+        let parent = self
+            .hips_ancestors
+            .iter()
+            .fold(Mat4::IDENTITY, |world, &node| {
+                world * out.local[node].matrix()
+            });
         let local = parent.inverse().transform_point3(world);
         // A parent scaled to nothing has no inverse: the hips stay put.
         if local.is_finite() {
@@ -820,9 +831,9 @@ mod tests {
     /// The avatar's world matrices with `clip` retargeted onto it at `seconds`.
     fn posed(clip: &Clip, seconds: f64) -> Vec<Mat4> {
         let (tree, humanoid) = avatar();
-        let retarget = Retarget::new(&tree, &humanoid);
+        let retarget = Retarget::new(&tree, &humanoid, &tree.rest_world());
         let mut pose = tree.rest_pose();
-        retarget.apply(&clip.sample(seconds), clip.hips_rest(), &tree, &mut pose);
+        retarget.apply(&clip.sample(seconds), clip.hips_rest(), &mut pose);
         tree.world(&pose)
     }
 
@@ -881,12 +892,12 @@ mod tests {
     fn retarget_leaves_unkeyed_bones_and_other_nodes_alone() {
         let clip = clip(&SyntheticVrma::clip());
         let (tree, humanoid) = avatar();
-        let retarget = Retarget::new(&tree, &humanoid);
+        let retarget = Retarget::new(&tree, &humanoid, &tree.rest_world());
         let mut pose = tree.rest_pose();
         // A bone the clip lacks goes to rest; a node no bone is keeps its value.
         pose.local[node::HEAD].rotation = Quat::from_rotation_y(1.0);
         pose.local[node::HAIR0].rotation = Quat::from_rotation_y(1.0);
-        retarget.apply(&clip.sample(0.25), clip.hips_rest(), &tree, &mut pose);
+        retarget.apply(&clip.sample(0.25), clip.hips_rest(), &mut pose);
         assert!(same_rotation(
             pose.local[node::HEAD].rotation,
             tree.rest[node::HEAD].rotation
@@ -1292,5 +1303,57 @@ mod tests {
         }
         let worlds = posed(&clip, 1.5);
         assert!(worlds.iter().all(Mat4::is_finite));
+    }
+
+    #[test]
+    fn normalized_integer_rotations_are_read_as_floats() {
+        let float = clip(&SyntheticVrma::clip()).sample(1.0).rotations[&HumanBone::LeftUpperArm];
+        // The arm's Rz(−90°) as BYTE and SHORT, within their rounding.
+        for (component, tolerance) in [(5120, 1e-2), (5122, 1e-4)] {
+            let vrma = SyntheticVrma {
+                arm_component: component,
+                ..SyntheticVrma::clip()
+            };
+            let arm = clip(&vrma).sample(1.0).rotations[&HumanBone::LeftUpperArm];
+            assert!(arm.dot(float).abs() > 1.0 - tolerance, "{component}: {arm}");
+        }
+        // The unsigned types hold no negative component: a turn about +Z
+        // whose components each type writes exactly.
+        let turn = Quat::from_xyzw(0.0, 0.0, 0.6, 0.8);
+        for component in [5121, 5123] {
+            let vrma = SyntheticVrma {
+                arm: vec![(0.0, Quat::IDENTITY), (1.0, turn)],
+                arm_component: component,
+                ..SyntheticVrma::clip()
+            };
+            let arm = clip(&vrma).sample(1.0).rotations[&HumanBone::LeftUpperArm];
+            assert!(same_rotation(arm, turn), "{component}: {arm}");
+        }
+        // The most negative SHORT is −1 as −32767 is.
+        let edge = SyntheticVrma {
+            arm: vec![(0.0, Quat::from_xyzw(0.0, 0.0, -1.0, 0.0))],
+            arm_component: 5122,
+            ..SyntheticVrma::clip()
+        };
+        let pose = clip(&edge).sample(0.0);
+        assert_eq!(
+            pose.rotations[&HumanBone::LeftUpperArm],
+            Quat::from_xyzw(0.0, 0.0, -1.0, 0.0)
+        );
+
+        // An integer type that is not normalized is refused.
+        let message = refusal(
+            &SyntheticVrma {
+                arm_component: 5122,
+                ..SyntheticVrma::clip()
+            }
+            .glb_with(|root| {
+                let output = root["animations"][0]["samplers"][0]["output"]
+                    .as_u64()
+                    .unwrap() as usize;
+                root["accessors"][output]["normalized"] = json!(false);
+            }),
+        );
+        assert!(message.contains("that is not normalized"), "{message}");
     }
 }

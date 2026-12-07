@@ -217,11 +217,10 @@ pub(crate) fn primitive_geometry<'d>(
             triangle_list(mode, &(0..count).collect::<Vec<u32>>(), at)?
         }
     };
-    if triangles.is_empty() {
-        // Cannot happen: `draws_triangles` skipped strips and fans of fewer
-        // than 3 vertices, and a list has at least one index, in threes.
-        return Ok(None);
-    }
+    // `draws_triangles` skipped strips and fans of fewer than 3 vertices, a
+    // list has at least one index, in threes, and an accessor of no
+    // elements was refused.
+    debug_assert!(!triangles.is_empty());
 
     // Keep only the drawn vertices, in their order in the file, so a
     // primitive costs its triangles, not a whole shared accessor.
@@ -477,6 +476,36 @@ pub(crate) fn floats<'d, T: Item + 'static>(
     let streams = Streams { accessors, at };
     streams.expect(accessor, what, dimensions, &[DataType::F32])?;
     streams.decoded(accessor, what, None, || streams.read(accessor, what))
+}
+
+/// `accessor`'s rotations (`what`): `VEC4`s of `FLOAT`, or of normalized
+/// `BYTE`, `UNSIGNED_BYTE`, `SHORT`, or `UNSIGNED_SHORT`, which glTF 2.0
+/// also allows for an animation's rotation outputs, widened as its
+/// section 3.11 does. Checked, decoded once, and counted as [`floats`] is.
+pub(crate) fn rotations<'d>(
+    accessors: &Accessors<'d>,
+    at: At<'_, 'd>,
+    accessor: &Accessor<'d>,
+    what: &str,
+) -> Result<Rc<Vec<[f32; 4]>>, LoadError> {
+    use DataType::{F32, I8, I16, U8, U16};
+    let streams = Streams { accessors, at };
+    streams.expect(accessor, what, Dimensions::Vec4, &[F32, I8, U8, I16, U16])?;
+    if accessor.data_type() != F32 && !accessor.normalized() {
+        return Err(streams.at.invalid(format_args!(
+            "has {what} of {:?} that is not normalized",
+            accessor.data_type()
+        )));
+    }
+    streams.decoded(accessor, what, None, || {
+        Ok(match accessor.data_type() {
+            I8 => widen_signed(streams.read::<[i8; 4]>(accessor, what)?, 127.0),
+            U8 => widen(streams.read::<[u8; 4]>(accessor, what)?, 255.0),
+            I16 => widen_signed(streams.read::<[i16; 4]>(accessor, what)?, 32767.0),
+            U16 => widen(streams.read::<[u16; 4]>(accessor, what)?, 65535.0),
+            _ => streams.read(accessor, what)?,
+        })
+    })
 }
 
 impl At<'_, '_> {
@@ -874,6 +903,18 @@ fn widen<T: Copy + Into<f32>, const N: usize>(items: Vec<[T; N]>, max: f32) -> V
     items
         .into_iter()
         .map(|item| item.map(|value| value.into() / max))
+        .collect()
+}
+
+/// Normalised signed integers as floats in −1..1: the most negative
+/// integer, one past `-max`, is −1 too (glTF 2.0, 3.11).
+fn widen_signed<T: Copy + Into<f32>, const N: usize>(
+    items: Vec<[T; N]>,
+    max: f32,
+) -> Vec<[f32; N]> {
+    items
+        .into_iter()
+        .map(|item| item.map(|value| (value.into() / max).max(-1.0)))
         .collect()
 }
 

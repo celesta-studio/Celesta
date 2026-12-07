@@ -130,7 +130,7 @@ pub(crate) fn apply_checked_tracks(
         let mut values = [None; 6];
         for (slot, (axis, animation)) in values.iter_mut().zip(track.axes()) {
             if let Some(animation) = animation {
-                *slot = Some(value(&format!("tracks.{name}.{axis}"), animation, at)?);
+                *slot = Some(value(name, axis, animation, at)?);
             }
         }
         let [pitch, yaw, roll, x, y, z] = values;
@@ -197,15 +197,24 @@ fn check_keyframes(key: &str, animation: &KeyframeAnimation<f64>) -> Result<(), 
     Ok(())
 }
 
-/// `animation` (at `key`), its keyframes checked, at `at`.
-fn value(key: &str, animation: &KeyframeAnimation<f64>, at: Time) -> Result<f32, FrameError> {
-    let (from, to, eased) = keyframe_segment(animation, at)
-        .map_err(|error| FrameError(format!("{key} cannot be read at {at:?}: {error}")))?;
+/// `animation`, bone `name`'s `axis`, its keyframes checked, at `at`.
+/// Every step reads it, so the key in an error is made only for one.
+fn value(
+    name: &str,
+    axis: &str,
+    animation: &KeyframeAnimation<f64>,
+    at: Time,
+) -> Result<f32, FrameError> {
+    let (from, to, eased) = keyframe_segment(animation, at).map_err(|error| {
+        FrameError(format!(
+            "tracks.{name}.{axis} cannot be read at {at:?}: {error}"
+        ))
+    })?;
     let value = (from + (to - from) * eased) as f32;
     // An easing that overshoots can carry a value past `f32`.
     if !value.is_finite() {
         return Err(FrameError(format!(
-            "{key} is not finite at {} s",
+            "tracks.{name}.{axis} is not finite at {} s",
             at.value as f64 / 1e6
         )));
     }

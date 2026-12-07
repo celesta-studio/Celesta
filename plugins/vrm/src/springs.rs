@@ -35,8 +35,8 @@
 //! options (external force, scaling with the model, stopping the
 //! write-back), which stay at their defaults.
 
-use crate::document::{Document, LoadError};
-use crate::nodes::{NodeTree, Pose};
+use crate::document::{Document, LoadError, finite_f32};
+use crate::nodes::{NodeTree, Pose, RestWorld};
 use glam::{Mat4, Quat, Vec3};
 use serde::Deserialize;
 use vrm_spec::vrmc_spring_bone_1_0::{Collider, VRMC_SPRING_BONE, VrmcSpringBoneSchema};
@@ -136,6 +136,11 @@ pub(crate) struct Springs {
     read: Vec<usize>,
     /// By node: its index in `read`, if a step reads it.
     slots: Vec<usize>,
+    /// By node: whether it is a collider's, whose scale a step reads.
+    scaled: Vec<bool>,
+    /// By node: whether it is a spring's centre, whose inverse a step
+    /// reads.
+    centred: Vec<bool>,
 }
 
 /// `VRMC_springBone_extended_collider`, read here: `vrm-spec` has no types
@@ -174,10 +179,14 @@ struct ExtendedPlane {
 }
 
 impl Springs {
-    /// The springs of `document`, whose tree is `tree`, within
-    /// [`SPRING_WORK_BUDGET`].
-    pub(crate) fn read(document: &Document, tree: &NodeTree) -> Result<Self, LoadError> {
-        Self::read_with_budget(document, tree, SPRING_WORK_BUDGET)
+    /// The springs of `document`, whose tree is `tree`, at rest at `rest`,
+    /// within [`SPRING_WORK_BUDGET`].
+    pub(crate) fn read(
+        document: &Document,
+        tree: &NodeTree,
+        rest: &RestWorld,
+    ) -> Result<Self, LoadError> {
+        Self::read_with_budget(document, tree, rest, SPRING_WORK_BUDGET)
     }
 
     /// The springs of `document`, refused when a step would check more
@@ -191,6 +200,7 @@ impl Springs {
     pub(crate) fn read_with_budget(
         document: &Document,
         tree: &NodeTree,
+        rest: &RestWorld,
         budget: u64,
     ) -> Result<Self, LoadError> {
         let Some(value) = document
@@ -239,9 +249,10 @@ impl Springs {
             })
             .collect();
 
-        let rest = tree.rest_pose();
-        let rest_world = tree.world(&rest);
-        let rest_rotation = world_rotations(tree, &rest);
+        let RestWorld {
+            worlds: rest_world,
+            rotations: rest_rotation,
+        } = rest;
         let mut taken = vec![false; count];
         let mut work = 0u64;
         let mut springs = Vec::new();
@@ -276,14 +287,11 @@ impl Springs {
                     let Some(value) = value else {
                         return Ok(default);
                     };
-                    let narrow = value as f32;
-                    if narrow.is_finite() {
-                        Ok(narrow)
-                    } else {
-                        Err(LoadError::Invalid(format!(
+                    finite_f32(value).ok_or_else(|| {
+                        LoadError::Invalid(format!(
                             "{VRMC_SPRING_BONE} spring {s} joint {j} {field} is not finite: {value}"
-                        )))
-                    }
+                        ))
+                    })
                 };
                 let gravity_dir = match joint.gravity_dir {
                     None => Vec3::NEG_Y,
@@ -391,12 +399,24 @@ impl Springs {
         for (slot, &node) in read.iter().enumerate() {
             slots[node] = slot;
         }
+        let mut scaled = vec![false; count];
+        let mut centred = vec![false; count];
+        for spring in &springs {
+            for &(node, _) in &spring.colliders {
+                scaled[node] = true;
+            }
+            if let Some(center) = spring.center {
+                centred[center] = true;
+            }
+        }
         Ok(Self {
             springs,
             pairs: work,
             limited,
             read,
             slots,
+            scaled,
+            centred,
         })
     }
 
@@ -445,9 +465,11 @@ impl Springs {
         for spring in &self.springs {
             for logic in &spring.joints {
                 let head = transforms.head(logic, pose);
-                let centre = spring.center.map(|center| transforms.world(center));
+                let centre = spring
+                    .center
+                    .map(|center| (transforms.world(center), transforms.to_centre(center)));
                 let to_world = |tail: Vec3| match centre {
-                    Some(centre) => centre.transform_point3(tail),
+                    Some((centre, _)) => centre.transform_point3(tail),
                     None => tail,
                 };
                 let current = to_world(state.current[index]);
@@ -475,7 +497,7 @@ impl Springs {
                 }
 
                 next.push(match centre {
-                    Some(centre) => centre.inverse().transform_point3(tail),
+                    Some((_, to_centre)) => to_centre.transform_point3(tail),
                     None => tail,
                 });
                 transforms.turn(logic, head, tail, pose);
@@ -510,8 +532,10 @@ impl Springs {
 /// UniVRM's `Transforms` array for one step: the world matrix and world
 /// rotation in the step's pose of every node the step reads (see
 /// [`Springs::read`]), a head's updated once it turns. Each is what
-/// [`NodeTree::world`] and [`world_rotations`] give for it, by the same
-/// operations, without the nodes no step reads.
+/// [`NodeTree::world`] and [`NodeTree::world_rotations`] give for it, by
+/// the same operations, without the nodes no step reads. A collider's
+/// scale and a centre's inverse are worked out from them once, and again
+/// when they change, rather than for every joint that reads them.
 struct Transforms<'a> {
     /// [`Springs::slots`].
     slots: &'a [usize],
@@ -519,6 +543,16 @@ struct Transforms<'a> {
     world: Vec<Mat4>,
     /// By slot.
     rotation: Vec<Quat>,
+    /// By slot: a collider's [`lossy_scale`], made positive.
+    scale: Vec<Vec3>,
+    /// By slot: a centre's world matrix inverted.
+    to_centre: Vec<Mat4>,
+    /// [`Springs::read`].
+    read: &'a [usize],
+    /// [`Springs::scaled`].
+    scaled: &'a [bool],
+    /// [`Springs::centred`].
+    centred: &'a [bool],
 }
 
 impl<'a> Transforms<'a> {
@@ -540,11 +574,43 @@ impl<'a> Transforms<'a> {
             world.push(node_world);
             rotation.push(node_rotation);
         }
-        Self {
+        let slots = world.len();
+        let mut transforms = Self {
             slots: &springs.slots,
             world,
             rotation,
+            scale: vec![Vec3::ZERO; slots],
+            to_centre: vec![Mat4::IDENTITY; slots],
+            read: &springs.read,
+            scaled: &springs.scaled,
+            centred: &springs.centred,
+        };
+        for slot in 0..slots {
+            transforms.derive(slot);
         }
+        transforms
+    }
+
+    /// Works out `slot`'s scale and inverse again, if a step reads them,
+    /// from its world matrix and rotation.
+    fn derive(&mut self, slot: usize) {
+        let node = self.read[slot];
+        if self.scaled[node] {
+            self.scale[slot] = lossy_scale(&self.world[slot], self.rotation[slot]).abs();
+        }
+        if self.centred[node] {
+            self.to_centre[slot] = self.world[slot].inverse();
+        }
+    }
+
+    /// A collider node's scale, made positive.
+    fn scale(&self, node: usize) -> Vec3 {
+        self.scale[self.slots[node]]
+    }
+
+    /// A centre's world matrix inverted.
+    fn to_centre(&self, node: usize) -> Mat4 {
+        self.to_centre[self.slots[node]]
     }
 
     /// `node`'s world matrix, for a node a step reads.
@@ -592,6 +658,7 @@ impl<'a> Transforms<'a> {
         let slot = self.slots[logic.head];
         self.world[slot] = world;
         self.rotation[slot] = rotation;
+        self.derive(slot);
     }
 }
 
@@ -607,7 +674,7 @@ fn collide(
     tail: Vec3,
 ) -> Option<Vec3> {
     let world = &transforms.world(node);
-    let scale = lossy_scale(world, transforms.rotation(node)).abs();
+    let scale = transforms.scale(node);
     let max_scale = scale.x.max(scale.y).max(scale.z);
     // Outside a sphere: pushed out along its radius, then back to the
     // bone's length.
@@ -688,7 +755,7 @@ fn collider_shape(index: usize, collider: &Collider) -> Result<ColliderShape, Lo
     let invalid =
         |what: &str| LoadError::Invalid(format!("{VRMC_SPRING_BONE} collider {index} {what}"));
     let point = |value: Option<[f64; 3]>| value.map_or(Some(Vec3::ZERO), vector);
-    let radius = |value: Option<f64>| narrow(value.unwrap_or(0.0));
+    let radius = |value: Option<f64>| finite_f32(value.unwrap_or(0.0));
     let shape = &collider.shape;
     let base = if let Some(capsule) = &shape.capsule {
         (|| {
@@ -765,29 +832,9 @@ fn collider_shape(index: usize, collider: &Collider) -> Result<ColliderShape, Lo
     extended.ok_or_else(|| invalid("is not finite"))
 }
 
-/// `value` in `f32`, if finite there.
-fn narrow(value: f64) -> Option<f32> {
-    let narrow = value as f32;
-    narrow.is_finite().then_some(narrow)
-}
-
 /// Three numbers in `f32`, if each is finite there.
 fn vector([x, y, z]: [f64; 3]) -> Option<Vec3> {
-    Some(Vec3::new(narrow(x)?, narrow(y)?, narrow(z)?))
-}
-
-/// Each node's world rotation in `pose`, as Unity's `Transform.rotation`
-/// keeps it: its parent's times its local rotation.
-fn world_rotations(tree: &NodeTree, pose: &Pose) -> Vec<Quat> {
-    let mut rotations = vec![Quat::IDENTITY; tree.parents.len()];
-    for &node in &tree.pre_order {
-        let local = pose.local[node].rotation;
-        rotations[node] = match tree.parents[node] {
-            Some(parent) => rotations[parent] * local,
-            None => local,
-        };
-    }
-    rotations
+    Some(Vec3::new(finite_f32(x)?, finite_f32(y)?, finite_f32(z)?))
 }
 
 /// `BlittableTransform.lossyScale`: the diagonal of the world matrix with
@@ -892,13 +939,13 @@ mod tests {
 
     fn read(spring_bone: Value) -> (NodeTree, Springs) {
         let (document, tree) = open(spring_bone);
-        let springs = Springs::read(&document, &tree).unwrap();
+        let springs = Springs::read(&document, &tree, &tree.rest_world()).unwrap();
         (tree, springs)
     }
 
     fn refusal(spring_bone: Value) -> String {
         let (document, tree) = open(spring_bone);
-        match Springs::read(&document, &tree) {
+        match Springs::read(&document, &tree, &tree.rest_world()) {
             Ok(_) => panic!("the springs were read"),
             Err(error) => error.to_string(),
         }
@@ -1110,10 +1157,7 @@ mod tests {
             // Reading every node gives what the tree's own walks give.
             let every = Transforms::new(&whole, tree, &pose);
             assert!(every.world == tree.world(&pose), "step {step}");
-            assert!(
-                every.rotation == world_rotations(tree, &pose),
-                "step {step}"
-            );
+            assert!(every.rotation == tree.world_rotations(&pose), "step {step}");
             let mut whole_pose = pose.clone();
             springs.step(tree, &mut pose, &mut state, DT);
             whole.step(tree, &mut whole_pose, &mut whole_state, DT);
@@ -1160,7 +1204,7 @@ mod tests {
             let bytes = std::fs::read(std::path::Path::new(&directory).join(name)).unwrap();
             let document = Document::parse(&bytes).unwrap();
             let tree = NodeTree::new(&document).unwrap();
-            let springs = Springs::read(&document, &tree).unwrap();
+            let springs = Springs::read(&document, &tree, &tree.rest_world()).unwrap();
             assert!(springs.read.len() < tree.parents.len(), "{name}");
             assert_reading_is_exact(&tree, &springs);
         }
@@ -1379,7 +1423,9 @@ mod tests {
         });
         let document = Document::parse(&glb).unwrap();
         let tree = NodeTree::new(&document).unwrap();
-        let message = Springs::read(&document, &tree).unwrap_err().to_string();
+        let message = Springs::read(&document, &tree, &tree.rest_world())
+            .unwrap_err()
+            .to_string();
         assert!(
             message.contains("the bone from node 8 to node 9 is not finite"),
             "{message}"
@@ -1428,9 +1474,9 @@ mod tests {
             }],
         });
         let (document, tree) = open(spring_bone.clone());
-        let springs = Springs::read_with_budget(&document, &tree, 6).unwrap();
+        let springs = Springs::read_with_budget(&document, &tree, &tree.rest_world(), 6).unwrap();
         assert_eq!(springs.springs[0].colliders.len(), 3);
-        let message = Springs::read_with_budget(&document, &tree, 5)
+        let message = Springs::read_with_budget(&document, &tree, &tree.rest_world(), 5)
             .unwrap_err()
             .to_string();
         assert!(
@@ -1441,7 +1487,7 @@ mod tests {
         // A spring that moves nothing checks nothing.
         spring_bone["springs"][0]["joints"] = json!([{ "node": node::HAIR0 }]);
         let (document, tree) = open(spring_bone);
-        let springs = Springs::read_with_budget(&document, &tree, 0).unwrap();
+        let springs = Springs::read_with_budget(&document, &tree, &tree.rest_world(), 0).unwrap();
         assert!(springs.springs.is_empty());
     }
 
@@ -1449,6 +1495,11 @@ mod tests {
     fn no_extension_no_springs() {
         let document = Document::parse(&SyntheticVrm::avatar().glb()).unwrap();
         let tree = NodeTree::new(&document).unwrap();
-        assert!(Springs::read(&document, &tree).unwrap().springs.is_empty());
+        assert!(
+            Springs::read(&document, &tree, &tree.rest_world())
+                .unwrap()
+                .springs
+                .is_empty()
+        );
     }
 }

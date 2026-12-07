@@ -20,8 +20,9 @@
 //!   checkpoints**, the states after each step `k` with
 //!   `(k + 1) % (30 × spacing) == 0`. A request resumes from the later of
 //!   its cursor and its latest checkpoint, of those at or before the
-//!   requested step (else from step 0), so sequential frames step only the steps between them and a
-//!   scrub back resumes at most `30 × spacing` steps before its step.
+//!   requested step (else from step 0), so sequential frames step only the
+//!   steps between them and a scrub back resumes at most `30 × spacing`
+//!   steps before its step.
 //!   Performances are keyed by a SHA-256 of their motions and tracks.
 //! - **Memory:** the plugin's process keeps at most [`SPRING_CACHE_BYTES`]
 //!   of states over every model and performance, a ceiling against hostile
@@ -40,8 +41,9 @@
 //!   model's ([`step_cost`], fixed when it opens) plus its data's (its
 //!   motions' clip channels and its tracks' axes and keyframes, charged as
 //!   measured; a step reads every track and every clip's bones and hips,
-//!   never a clip's expressions, which are charged all the same). Both depend on the model, the data, and the time alone, never
-//!   on what is kept, so a frame refused cold is refused warm. A model
+//!   never a clip's expressions, which are charged all the same). Both
+//!   depend on the model, the data, and the time alone, never on what is
+//!   kept, so a frame refused cold is refused warm. A model
 //!   that cannot step four hours this way says how far it can when it
 //!   opens ([`reach_notice`]).
 
@@ -72,8 +74,9 @@ pub const MAX_SPRING_STEPS: u64 = 4 * 3600 * 60;
 ///
 /// A unit measured a few nanoseconds of one laptop core (release build) on
 /// Seed-san and UniVRM's constraint twist sample, with and without a clip,
-/// so the worst frame accepted from a cold start takes under a minute. It is set that high so real avatars keep
-/// [`MAX_SPRING_STEPS`] with room for motions and tracks:
+/// so the worst frame accepted from a cold start takes under a minute. It
+/// is set that high so real avatars keep [`MAX_SPRING_STEPS`] with room for
+/// motions and tracks:
 /// Seed-san (610 units a step) reaches 65 h alone and 27 h with a clip
 /// playing, the twist sample (2,183) 18 h and 13 h, while a file of a
 /// million empty nodes steps about 2.4 min of a layer.
@@ -195,7 +198,10 @@ impl SpringCache {
     }
 
     /// Puts `performance` back as `id`'s, the most recently used, then
-    /// gives up states past the ceiling (see the module), `id`'s last.
+    /// gives up states past the ceiling (see the module). `id`'s
+    /// checkpoints thin like any other performance's, its own included when
+    /// it has the most; only the least recently used are evicted, and never
+    /// `id`.
     fn put(&mut self, id: (u64, PerformanceKey), mut performance: Performance) {
         self.clock += 1;
         performance.last_used = self.clock;
@@ -396,12 +402,13 @@ impl Stepper {
         }
         // Checked once here, so the steps only read them.
         check_tracks(&data.tracks, model.look_at())?;
+        let motions = model.motions(data)?;
         let id = (self.model, performance_key(data)?);
         let springs = model.springs();
         let tree = model.tree();
         let pose_at = |step: u64| {
             model
-                .step_pose(step as f64 / SPRING_HZ, data)
+                .step_pose(step as f64 / SPRING_HZ, data, &motions)
                 .map_err(|error| FrameError(format!("spring bones' step {step}: {}", error.0)))
         };
 
