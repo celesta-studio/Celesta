@@ -66,6 +66,12 @@ The last one was the shared-runtime plugin returning a file URL for a
 - `process.stdout.write` goes to stderr. A worker's `console` writes to
   the worker's stdout, which Node.js pipes into the parent's
   `process.stdout`; the protocol writes to file descriptor 1 directly.
+- `packaging/macos/node-entitlements.plist` adds
+  `com.apple.security.cs.disable-library-validation` to the bundled
+  Node.js. A Developer ID build signs it with the Hardened Runtime, whose
+  library validation refused npm's native addons (another team's
+  signature, or none). The Node.js process already runs a project's code
+  with full file access, so validation protected little.
 
 The CLI process loads an entry once, so Node's module cache holding the
 packages has no reload concern.
@@ -85,3 +91,8 @@ packages has no reload concern.
   installed beside it), date-fns, zod, and nanoid renders with the
   expected values. The fsevents native addon loads too. Native addons are
   not in the Vitest suite because none is portable across CI's systems.
+- Library validation, with a copy of Node.js signed ad hoc with
+  `--options runtime` and each plist: with the old one, `require` of
+  fsevents' `.node` fails with `not valid for use in process: mapping
+  process and mapped file …`; with the new one it loads. A Developer ID
+  build was not made here.
