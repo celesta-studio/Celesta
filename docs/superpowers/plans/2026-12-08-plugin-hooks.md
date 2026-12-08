@@ -10,7 +10,7 @@
 
 **Spec:** `docs/handoff/2026-12-08-plugin-hooks-design.md`
 
-**Delivery:** four stacked PRs with `gh stack`, one per part below (Part 1: Tasks 1-3, Part 2: Tasks 4-7, Part 3: Tasks 8-9, Part 4: Tasks 10-11). Verify on the top layer only.
+**Delivery:** one PR from `orca/esbuild`, one or more commits per task. The parts below only group the tasks.
 
 ## Global Constraints
 
