@@ -873,8 +873,10 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
   reportSlowHooks(hooked.timings);
   const outputs = result.outputFiles ?? [];
   if (outputs.length !== 1) {
+    // Which esbuild plugin wrote them is not known, but only hooks' could.
+    const ids = [...hooked.timings.keys()];
     throw new Error(
-      `the bundle has ${outputs.length} output files; an esbuild plugin a plugin hook added wrote files of its own, which the bundle cannot hold`,
+      `the bundle has ${outputs.length} output files; an esbuild plugin added by the hooks of ${ids.join(', ') || 'a plugin'} wrote files of its own, which the bundle cannot hold`,
     );
   }
   const [output] = outputs;

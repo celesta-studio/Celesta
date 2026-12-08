@@ -175,9 +175,11 @@ const PROJECT_CONFIG = 'celesta.config.json';
 const PROJECT_LOCK = 'celesta.lock';
 
 /**
- * What the project an entry belongs to says about its registry plugins,
- * read only to say what to do when an import finds no plugin: Celesta
- * itself (crates/plugin-host) decides which plugins run.
+ * What the project an entry belongs to says about its plugins, read once per
+ * bundle: which plugins' hooks run (`hookPlugins`), and what to say when an
+ * import finds no plugin. Celesta itself (crates/plugin-host) decides which
+ * plugins may run; `declared_plugin_ids` there reads the same declaration
+ * for ambient declarations.
  */
 export interface ProjectPlugins {
   /** The project folder. */
