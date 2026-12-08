@@ -37,8 +37,8 @@ knows the types of a format's imports and of virtual modules.
 - The hook types are public: a package plugin authors import them from, which
   ships in the project TypeScript support now and can be published to npm
   later as it is.
-- A plugin can ship ambient declarations (`declare module '*.inp'`,
-  `declare module 'virtual:inochi/expressions'`) that the project's
+- A plugin can ship ambient declarations (`declare module '*.palette'`,
+  `declare module 'virtual:palette/names'`) that the project's
   TypeScript support includes for the plugins the project declares.
 - The editor reloads when a file the bundle read through a hook changes.
 - Celesta's own guarantees still hold with any hooks: `react` and
@@ -101,7 +101,7 @@ knows the types of a format's imports and of virtual modules.
 plugin's folder:
 
 ```json
-{ "id": "inochi", "version": "0.1.0", "module": "js/index.ts", "hooks": "js/hooks.ts" }
+{ "id": "palette", "version": "0.1.0", "module": "js/index.ts", "hooks": "js/hooks.ts" }
 ```
 
 Its default export:
@@ -113,8 +113,8 @@ export default definePlugin({
   async bundler(options, context) {
     return {
       ...options,
-      loader: { ...options.loader, '.inp': 'binary' },
-      plugins: [...(options.plugins ?? []), inpExpressions()],
+      loader: { ...options.loader, '.palette': 'text' },
+      plugins: [...(options.plugins ?? []), paletteNames()],
     };
   },
 });
@@ -139,7 +139,12 @@ A plugin's hooks run in a bundle when both hold:
    from the entry up that holds `celesta.config.json` (as
    `readProjectPlugins` finds it). Declared means an id in
    `plugins.dependencies`, or a plugin in one of the folders `plugins.paths`
-   lists. An entry with no project runs no hooks.
+   lists, or a plugin one of those depends on (its manifest's
+   `dependencies`, followed transitively): a declared plugin cannot run
+   without them, and the project's `celesta.lock` locks them too. An entry
+   with no project runs no hooks. First-party plugins are declared the same
+   way (the examples list `code` and `voicevox` in `plugins.dependencies`),
+   so their hooks follow the same rule.
 2. **It can run here.** It is among the plugins the CLI finds on
    `CELESTA_PLUGIN_PATH` (allowed, not turned off). A declared plugin that
    waits for approval, or is missing, runs no hooks; when the bundle then
@@ -213,9 +218,11 @@ deletes the folder, so:
 
 The editor's preview builds with `jsxDev`, and picking and editing layers use
 the JSX positions esbuild saw. A hook that rewrites the project's own `.tsx`
-files can shift them. Celesta records which files an esbuild plugin of a hook
-loaded (esbuild's metafile: an input whose path is in the `file` namespace
-but whose contents an `onLoad` of a hook's plugin returned). Layers whose JSX
+files can shift them. esbuild's metafile does not say which plugin supplied a
+file's contents, so Celesta records it in the wrapper it already puts around
+each hook plugin's `setup` (see "What a hook must not change"): the wrapper
+wraps the `onLoad` callbacks the plugin registers and notes each path for
+which one returned `contents`. Layers whose JSX
 comes from such a file report no source position, so the editor neither
 picks nor edits them by position; the user guide says that hooks transforming
 the project's own sources turn that off for those files.
@@ -225,7 +232,7 @@ the project's own sources turn that off for those files.
 The ready message already lists `dependencies` (files `prepare()` read), which
 the editor watches. The CLI adds the bundle's inputs outside the entry's
 watched sources (from the metafile, and `watchFiles` from `onLoad` results),
-so editing a `.inp` file reloads the preview.
+so editing a `.palette` file reloads the preview.
 
 ### Declarations for the project
 
@@ -234,10 +241,26 @@ so editing a `.inp` file reloads the preview.
   importable. `build.mts` checks the file with `tsc` and copies it (and the
   `.d.ts` files it references beside it) into the plugin directory; the
   manifest lists it.
-- `crates/react-bridge/src/project_types.rs` copies it into
-  `.celesta/plugins/<id>/` with the module's declarations, and the support
-  tsconfig includes the ambient files of **the plugins the project declares**
-  (the same rule as for hooks), whether or not the entry imports the plugin.
+- **How it enters the program.** A project's `tsconfig.json` only extends
+  `.celesta/tsconfig.json`, a template the editor re-copies when its stamp
+  changes, and today only the `@celesta-plugin/*` path mapping reaches
+  `.celesta/plugins/<id>/`, so an ambient file there is not read unless
+  something references it. Instead:
+  - The template (`stage-project-types.mjs`) ships an empty
+    `node_modules/@types/celesta-plugins/index.d.ts` and lists it in
+    `compilerOptions.types` (`['node', 'celesta-plugins']`). `types` is
+    inherited through `extends` and does not depend on the project's own
+    `include`/`files`.
+  - `crates/react-bridge/src/project_types.rs` copies each ambient file into
+    `.celesta/plugins/<id>/` and rewrites that `index.d.ts` with one
+    `/// <reference path="…" />` per plugin, for **the plugins the project
+    declares** (the same rule as for hooks), whether or not the entry imports
+    the plugin. The stamp compares only the stamp file, so this per-project
+    file does not trigger a re-copy, and a re-copy is followed by it as
+    `install_plugin_types` is today.
+  - The plugin list it uses includes the project's own plugin folders
+    (`plugins.paths`); `installed_plugins()` leaves those out today, so the
+    install path (`project_types.rs:203`) needs the project's plugins too.
 - `scripts/typecheck-examples.mjs` and the sample plugin cover it.
 
 ### Types: `@celesta.studio/plugin`
