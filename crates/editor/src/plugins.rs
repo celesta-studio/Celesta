@@ -779,6 +779,9 @@ impl EditorView {
                 if pending.from_the_internet {
                     notes.push("Downloaded from the internet.");
                 }
+                if manifest.hooks.is_some() {
+                    notes.push("Runs code while bundling, in every project that declares it.");
+                }
                 v_flex()
                     .gap_1()
                     .child(div().child(format!(

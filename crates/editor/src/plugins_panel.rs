@@ -445,6 +445,16 @@ impl EditorView {
                     .children(
                         decoder_uses.map(|text| div().text_sm().text_color(muted).child(text)),
                     )
+                    // A fact about the plugin, not a problem: muted, as the
+                    // allow prompt is where it stands out.
+                    .when(row.bundles, |column| {
+                        column.child(
+                            div()
+                                .text_sm()
+                                .text_color(muted)
+                                .child("Runs code while bundling."),
+                        )
+                    })
                     .when(internet, |column| {
                         column.child(
                             div()
@@ -771,6 +781,7 @@ mod tests {
             project_folder: false,
             bundled: false,
             needed_by: None,
+            bundles: false,
         };
         let (store, bundled) = (row("/store/avfoundation"), row("/bundled/avfoundation"));
         assert_ne!(

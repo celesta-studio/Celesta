@@ -75,6 +75,14 @@ pub(crate) struct TabRow {
     /// sharevox` for a locked one, `Installed for sharevox` for one
     /// installed for every project as their dependency.
     pub needed_by: Option<String>,
+    /// The copy on this computer has hooks, which run while Celesta bundles
+    /// an entry of a project that declares it.
+    pub bundles: bool,
+}
+
+/// Whether `entry`, a copy on this computer, has hooks.
+fn has_hooks(entry: Option<&PluginEntry>) -> bool {
+    entry.is_some_and(|entry| entry.manifest.hooks.is_some())
 }
 
 impl TabRow {
@@ -377,6 +385,7 @@ impl<'a> Reading<'a> {
             project_folder: false,
             bundled: false,
             needed_by,
+            bundles: has_hooks(entry),
         }
     }
 
@@ -465,6 +474,7 @@ impl<'a> Reading<'a> {
             project_folder: false,
             bundled: false,
             needed_by,
+            bundles: has_hooks(entry),
         }
     }
 
@@ -490,6 +500,7 @@ impl<'a> Reading<'a> {
                 project_folder: false,
                 bundled: true,
                 needed_by: None,
+                bundles: has_hooks(Some(entry)),
             }
         };
         let mut rows: Vec<TabRow> = self
@@ -569,6 +580,7 @@ impl<'a> Reading<'a> {
                     project_folder: entry.source == PluginSource::Project,
                     bundled: false,
                     needed_by: None,
+                    bundles: has_hooks(Some(entry)),
                 },
             )
         };
@@ -856,6 +868,8 @@ fn blocked_row(blocked: &BlockedPlugin, kind: &'static str) -> TabRow {
         project_folder: false,
         bundled: blocked.bundled,
         needed_by: None,
+        // A blocked copy does not run, hooks or not.
+        bundles: false,
     }
 }
 
@@ -1099,6 +1113,46 @@ mod tests {
         );
         assert_eq!(section.rows[0].menu[0], MenuCommand::TurnOn);
         assert!(model.global.is_empty() && model.by_hand.is_empty());
+    }
+
+    #[test]
+    fn a_row_for_a_plugin_with_hooks_says_it_bundles() {
+        let mut found = project(lockfile(vec![
+            ("palette", locked("0.1.0", &[Target::host()])),
+            ("vrm", locked("0.2.1", &[Target::host()])),
+        ]));
+        let with_hooks = |mut entry: PluginEntry| {
+            entry.manifest.hooks = Some("js/hooks.mjs".into());
+            entry
+        };
+        found.installed = running(vec![
+            with_hooks(entry(
+                "palette",
+                "0.1.0",
+                PluginSource::Locked,
+                PluginRole::Content,
+            )),
+            entry("vrm", "0.2.1", PluginSource::Locked, PluginRole::Content),
+            with_hooks(entry(
+                "local",
+                "0.1.0",
+                PluginSource::User,
+                PluginRole::Content,
+            )),
+        ]);
+        let model = tab_model(&found, None);
+        let rows = model.project.expect("a project section").rows;
+        let bundles: Vec<_> = rows
+            .iter()
+            .map(|row| (row.id.as_str(), row.bundles))
+            .collect();
+        assert_eq!(bundles, [("palette", true), ("vrm", false)]);
+        let by_hand: Vec<_> = model
+            .by_hand
+            .iter()
+            .map(|row| (row.id.as_str(), row.bundles))
+            .collect();
+        assert_eq!(by_hand, [("local", true)]);
     }
 
     #[test]
