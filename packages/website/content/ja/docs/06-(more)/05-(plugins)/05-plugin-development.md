@@ -20,7 +20,7 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 
 2 つ目の `--plugin-dir` で、エクスポーターにメディアプラグインを渡します。メディアプラグインのビルドには FFmpeg の開発ライブラリが必要です（[ソースからのビルド](/ja/docs/build-from-source/)をご覧ください）。
 
-プラグインは、独自のリポジトリに置くこともできます。プログラムは crates.io の `celesta-plugin` クレートに依存します（`celesta-plugin = "0.10"`）。このクレートは Celesta 本体を何もリンクしません。一方、モジュールのビルドには、クローンした Celesta のリポジトリが必要です。`@celesta.studio/*` のパッケージが npm にないためで、クローンしたリポジトリの `node scripts/plugins/build.mts <プラグインのフォルダ>` でビルドします。このスクリプトがプラグインに求めることは、サンプルの [`README.md`](https://github.com/celesta-studio/Celesta/blob/main/examples/plugins/README.md) にあります。
+プラグインは、独自のリポジトリに置くこともできます。プログラムは crates.io の `celesta-plugin` クレートに依存します（`celesta-plugin = "0.10"`）。このクレートは Celesta 本体を何もリンクしません。一方、モジュールのビルドには、クローンした Celesta のリポジトリが必要です。モジュールがインポートする `@celesta.studio/*` のパッケージが（[`@celesta.studio/plugin-kit`](#フック) を除いて）npm にないためで、クローンしたリポジトリの `node scripts/plugins/build.mts <プラグインのフォルダ>` でビルドします。このスクリプトがプラグインに求めることは、サンプルの [`README.md`](https://github.com/celesta-studio/Celesta/blob/main/examples/plugins/README.md) にあります。
 
 ## プラグインの構成とマニフェスト
 
@@ -78,7 +78,7 @@ Celesta はエントリを動かす前に、エントリと、そこからイン
 { "id": "palette", "version": "0.1.0", "hooks": "js/hooks.ts", "ambientTypes": "types/ambient.d.ts" }
 ```
 
-このモジュールのデフォルトエクスポートは、`@celesta.studio/plugin-kit` の `definePlugin` で作るフックのオブジェクトです。`@celesta.studio/plugin-kit` は Celesta と同じバージョンで npm に公開しています。エディタで型を使うには `npm install --save-dev @celesta.studio/plugin-kit esbuild` で入れてください（`esbuild` は型のためだけの peer dependency です）。`bundler` フックは、Celesta がこれからバンドルに使う esbuild のオプションを受け取り、使うオプションを返します。
+このモジュールのデフォルトエクスポートは、`@celesta.studio/plugin-kit` の `definePlugin` で作るフックのオブジェクトです。`@celesta.studio/plugin-kit` は Celesta と同じバージョンで npm に公開しています。エディタで型を使うには、ビルドの対象にする Celesta のバージョンを指定して入れてください。たとえば Celesta 0.12 なら `npm install --save-dev @celesta.studio/plugin-kit@~0.12.0` です（プレリリースは `next` タグにあります）。peer dependency の `esbuild`（型のためだけに使います）は、npm が指定の範囲で入れます。`esbuild` を範囲なしで自分で入れると、範囲外の新しい版が入り、以後のインストールが失敗することがあります。`bundler` フックは、Celesta がこれからバンドルに使う esbuild のオプションを受け取り、使うオプションを返します。
 
 ```ts
 import { definePlugin } from '@celesta.studio/plugin-kit';

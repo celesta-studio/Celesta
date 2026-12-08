@@ -8,26 +8,39 @@ with each Celesta release, at Celesta's version.
 ## What changed
 
 - **`packages/plugin-kit/package.json`.** Not private. `repository` names
-  this repository and the folder (npm's provenance checks the workflow
-  against it), `files` lists the built `.js` and `.d.ts` files and the
-  license files, `publishConfig.access` is `public`, and `esbuild` is a peer
-  dependency for its types. A README for the npm page.
+  this repository (npm's provenance checks the workflow against its URL) and
+  the folder (npm's page links to it), `files` lists the built `.js` and
+  `.d.ts` files and the license files, `publishConfig.access` is `public`,
+  and `esbuild` is a peer dependency for its types. A README for the npm
+  page, which tells authors to install the Celesta version they build for
+  and to let npm pick `esbuild` within the peer range.
 - **`scripts/plugins/version.mts`.** `NPM_PACKAGES` lists the published
   packages. `bump-version.mts` bumps their package.json with Celesta's
   version, and the release workflow's `validate` job refuses a tag their
   version does not match.
 - **`scripts/plugins/npm.mts` and `publish-npm.mts`.** For each package:
-  check it (`checkPublishable`), skip it when the registry already has the
-  version, copy it with the repository's `LICENSE-MIT` and `LICENSE-APACHE`
-  into a temporary folder, and `npm publish` that folder with the `next`
-  dist-tag for a pre-release and `latest` otherwise. `--dry-run` publishes
-  nothing. Publishing for real needs npm 11.5.1 or later (trusted publishing).
+  - check it (`checkPublishable`), and skip it when the registry already has
+    the version;
+  - copy it with the repository's `LICENSE-MIT` and `LICENSE-APACHE` into a
+    temporary folder (`stagePackage`), and refuse it when `main`, `types` or
+    an `exports` target is not in what it packs;
+  - `npm publish` that folder: to `next` for a pre-release, to `latest` for
+    a release, or to `release-<major>.<minor>` when the registry's `latest`
+    is already newer (a fix to an older line). A real publish passes
+    `--provenance`, so it fails rather than leaving the provenance out, and
+    a failure says to check the trusted publisher, as npm reports an
+    untrusted run only as `ENEEDAUTH` or `E403`.
+
+  `--dry-run` publishes nothing. Both need npm 11.5.1 or later (trusted
+  publishing); the dry run checks it too.
 - **`.github/workflows/package.yml`.**
   - `verify-npm` (beside the packaging jobs) builds the packages and runs
     the publish with `--dry-run`; `release` waits for it, so a package that
     does not pack stops the release before anything is published.
   - `npm` runs after `release` in the `npm` environment with
-    `id-token: write`, and publishes.
+    `id-token: write`, and publishes. It installs only the published
+    packages, with `--ignore-scripts`, so no dependency's install script
+    runs where an npm token can be minted.
 
 ## Setting up the registry (maintainer, once)
 
@@ -36,10 +49,27 @@ package has to exist first:
 
 1. Make sure the `@celesta.studio` scope belongs to the maintainers on
    npmjs.com.
-2. Publish the first version by hand with an account that can publish to
-   the scope: build (`pnpm --filter @celesta.studio/plugin-kit run build`),
-   then `npm publish packages/plugin-kit --access public`, or publish a
-   `0.0.0` placeholder as was done for the crates.
+2. Publish a `0.0.0` placeholder by hand, with an account that can publish
+   to the scope, as was done for the crates. Do not publish the real
+   package by hand: a hand-made tarball misses the license files and the
+   provenance the release adds, a version cannot be replaced once
+   published, and the version in the repository may be one whose release
+   has no plugin-kit. For example:
+
+   ```sh
+   mkdir plugin-kit-placeholder && cd plugin-kit-placeholder
+   printf '%s\n' '{' \
+     '  "name": "@celesta.studio/plugin-kit",' \
+     '  "version": "0.0.0",' \
+     '  "description": "Placeholder; the real package comes with Celesta releases.",' \
+     '  "license": "MIT OR Apache-2.0",' \
+     '  "repository": { "type": "git", "url": "git+https://github.com/celesta-studio/Celesta.git", "directory": "packages/plugin-kit" }' \
+     '}' > package.json
+   npm publish --access public
+   ```
+
+   The first release whose version the repository's package.json gives
+   then publishes the real package, as `latest`.
 3. In the package's settings on npmjs.com, add a trusted publisher for
    GitHub Actions: organization `celesta-studio`, repository `Celesta`,
    workflow `package.yml`, environment `npm`, and allow `npm publish`. A new

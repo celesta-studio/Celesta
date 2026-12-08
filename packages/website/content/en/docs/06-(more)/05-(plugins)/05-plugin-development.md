@@ -20,7 +20,7 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 
 The second `--plugin-dir` gives the exporter the media plugin, whose build needs the FFmpeg development libraries (see [Build from source](/en/docs/build-from-source/)).
 
-A plugin can live in a repository of its own. Its program depends on the `celesta-plugin` crate from crates.io (`celesta-plugin = "0.10"`), which links nothing of Celesta. Its module still needs a checkout of the Celesta repository to build, because the `@celesta.studio/*` packages are not on npm: build it with the checkout's `node scripts/plugins/build.mts <the plugin's folder>`. The samples' [`README.md`](https://github.com/celesta-studio/Celesta/blob/main/examples/plugins/README.md) says what the script expects of such a plugin.
+A plugin can live in a repository of its own. Its program depends on the `celesta-plugin` crate from crates.io (`celesta-plugin = "0.10"`), which links nothing of Celesta. Its module still needs a checkout of the Celesta repository to build, because the `@celesta.studio/*` packages it imports (all but [`@celesta.studio/plugin-kit`](#hooks)) are not on npm: build it with the checkout's `node scripts/plugins/build.mts <the plugin's folder>`. The samples' [`README.md`](https://github.com/celesta-studio/Celesta/blob/main/examples/plugins/README.md) says what the script expects of such a plugin.
 
 ## Plugin parts and the manifest
 
@@ -78,7 +78,7 @@ In a repository plugin, name the hooks module in `plugin.json`:
 { "id": "palette", "version": "0.1.0", "hooks": "js/hooks.ts", "ambientTypes": "types/ambient.d.ts" }
 ```
 
-Its default export is an object of hooks, made with `definePlugin` from `@celesta.studio/plugin-kit`, which is on npm with the same version as Celesta (`npm install --save-dev @celesta.studio/plugin-kit esbuild` for your editor's types; `esbuild` is a peer dependency for types only). The `bundler` hook receives the esbuild options Celesta is about to bundle with and returns the options to use:
+Its default export is an object of hooks, made with `definePlugin` from `@celesta.studio/plugin-kit`, which is on npm with the same version as Celesta. For your editor's types, install the version of the Celesta you build for, such as `npm install --save-dev @celesta.studio/plugin-kit@~0.12.0` for Celesta 0.12 (pre-releases are under the `next` tag); npm installs the `esbuild` it takes as a peer dependency, for types only, within the range it gives. Installing `esbuild` yourself without a range can take a newer one outside that range and break later installs. The `bundler` hook receives the esbuild options Celesta is about to bundle with and returns the options to use:
 
 ```ts
 import { definePlugin } from '@celesta.studio/plugin-kit';
