@@ -165,8 +165,15 @@ today; locking it makes every starter agree.
 The CLI reads the declaration leniently, as `readProjectPlugins` does (keys
 of `plugins.dependencies`, plus the ids of found plugins whose directory is
 in a `plugins.paths` folder), and follows `dependencies` from the found
-plugins' manifests. The editor applies the same rule for ambient
-declarations (below).
+plugins' manifests. "In a folder" compares real paths (symbolic links
+resolved, `/var` and `/private/var` alike) and whole path components, so
+`plugins-extra/` is not inside `plugins/`. The editor applies the same rule
+for ambient declarations (below).
+
+When the bundle fails, the error also names each declared plugin that did
+not run: a waiting one that has hooks ("has bundler hooks but waits for
+approval"), and a missing one with `projectHint`'s advice (whether it has
+hooks cannot be known without its manifest).
 
 ### The `bundler` hook
 
@@ -189,7 +196,8 @@ declarations (below).
   after each hook, so the error names the plugin:
   - `entryPoints`, `bundle`, `write` (false), `format` (`esm`),
     `platform` (`node`), `absWorkingDir`, `outfile`/`outdir` (unset),
-    `splitting`, `metafile` (Celesta sets it to true after the hooks)
+    `splitting`, `metafile` (Celesta sets it to true after the hooks),
+    `packages` (`'external'` would leave every npm package unbundled)
   - `sourcemap` (`inline`), `sourceRoot`, `sourcesContent`
   - `jsx`, `jsxDev`, `jsxImportSource`, `jsxFactory`, `jsxFragment`,
     `tsconfig`, `tsconfigRaw`, `inject`: these can move JSX off
@@ -198,8 +206,10 @@ declarations (below).
   - `plugins` must stay an array (Celesta prepends to it)
 - **Changes from inside an esbuild plugin.** An esbuild plugin's `setup` can
   change `build.initialOptions`. Celesta wraps the `setup` of each plugin a
-  hook added and checks the same options after it, so that error names the
-  plugin too.
+  hook added and checks the same options, and what the bundle can hold
+  (below), after it, so that error names the plugin too. The wrapper also
+  refuses an `onLoad` result whose `loader` is `file` or `copy`, and after
+  the build Celesta checks there is exactly one output file.
 - **`context`:**
   - `entry`: the entry's absolute path
   - `projectRoot`: the folder with `celesta.config.json`
@@ -223,7 +233,8 @@ deletes the folder, so:
 - **Externals must be importable from anywhere.** Node built-in modules, or
   absolute paths and `file:` URLs (as `shared-runtime` returns). A bare
   package name a hook makes external would resolve from the temporary
-  folder, so it is refused with the plugin's id. Code in externals is outside
+  folder, so it is refused with the plugin's id, as is `packages:
+  'external'`. Code in externals is outside
   the nondeterminism check, as `@celesta.studio/*` is.
 
 ### Editing by source position
@@ -234,7 +245,8 @@ files can shift them. esbuild's metafile does not say which plugin supplied a
 file's contents, so Celesta records it in the wrapper it already puts around
 each hook plugin's `setup` (see "What a hook must not change"): the wrapper
 wraps the `onLoad` callbacks the plugin registers and notes each path for
-which one returned `contents`. The CLI hands that set to the runtime
+which one returned `contents` (for the `file` namespace only; virtual
+modules have no file to edit). The CLI hands that set to the runtime
 (`@celesta.studio/react/internal`) before it imports the bundle, and
 `jsxDEV` records no position for an element written in such a file. The
 source chain then skips those elements as it skips any without a position,
@@ -247,16 +259,21 @@ project's own sources make the editor edit at the call site for those files.
 
 The ready message already lists `dependencies` (files `prepare()` read), which
 the editor watches. The CLI adds the bundle's inputs outside the entry's
-watched sources (from the metafile, and `watchFiles` from `onLoad` results),
-so editing a `.palette` file reloads the preview.
+watched sources (from the metafile, and `watchFiles` and `watchDirs` from
+`onResolve` and `onLoad` results), so editing a `.palette` file, or adding a
+file to a folder a virtual module lists, reloads the preview.
 
 ### Declarations for the project
 
 - `plugin.json` gains `"ambientTypes": "types/ambient.d.ts"` (name
   provisional): ambient declarations for what the plugin's hooks make
-  importable. `build.mts` checks the file with `tsc` and copies it (and the
-  `.d.ts` files it references beside it) into the plugin directory; the
-  manifest lists it.
+  importable. The file must sit in a folder below the plugin's folder (not
+  the plugin's folder itself), which holds only declarations: `build.mts`
+  checks the file with `tsc`, copies that folder's `.d.ts` files, names
+  kept, to `types/` in the plugin directory, and the manifest lists
+  `types/<file name>`. As for skills, a `types/` output that overlaps the
+  source folder fails the run before anything is built, and `--skip-js`
+  refuses a missing `types/<file name>`.
 - **How it enters the program.** A project's `tsconfig.json` only extends
   `.celesta/tsconfig.json`, a template the editor re-copies when its stamp
   changes, and today only the `@celesta-plugin/*` path mapping reaches
@@ -277,6 +294,9 @@ so editing a `.palette` file reloads the preview.
   - The plugin list it uses includes the project's own plugin folders
     (`plugins.paths`); `installed_plugins()` leaves those out today, so the
     install path (`project_types.rs:203`) needs the project's plugins too.
+    It must not fail on lock problems (a project declaring plugins it has
+    not locked yet is normal), so it discovers with `find_in` over the
+    project's folders rather than `find_for_project_reporting`.
 - `scripts/typecheck-examples.mjs` and the sample plugin cover it.
 
 ### Types: `@celesta.studio/plugin`
@@ -289,7 +309,12 @@ with plugin modules under `@celesta-plugin/<id>`):
   esbuild version the CLI uses
 - Staged into the project TypeScript support (`stage-project-types.mjs`) like
   the other `@celesta.studio/*` packages, so `build.mts` checks a hooks
-  module against it today; publishable to npm later unchanged.
+  module against it today, but without the legacy `@celesta/plugin` alias,
+  a name that never existed.
+- `esbuild` is a dependency for now, so its declarations are staged with
+  it. Before publishing to npm, it moves to a peer dependency (types only;
+  Celesta supplies `context.esbuild`), so authors do not install esbuild's
+  native binary for the types.
 
 ### esbuild version
 
@@ -328,7 +353,8 @@ plugin.
   a plugin with hooks.
 - Registry, locked and bundled plugins run without that prompt. The Plugins
   tab shows "runs code while bundling" on every plugin with hooks, whatever
-  its source. Showing it on the registry's index and plugin page needs the
+  its source, as a muted line (it is a fact, not a problem); the allow
+  prompt is where it stands out. Showing it on the registry's index and plugin page needs the
   registry format's `kind` to carry it; that is a follow-up issue, as the
   index is generated outside this repository.
 - The user guide says the same.

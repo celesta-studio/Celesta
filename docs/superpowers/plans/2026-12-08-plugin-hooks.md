@@ -15,8 +15,10 @@
 ## Global Constraints
 
 - Source manifest keys (`plugin.json`): `"hooks"` and `"ambientTypes"`, paths relative to the plugin's folder. Appended to `PLUGIN_SOURCE_KEYS` after `os`, in that order.
-- Built manifest (`celesta-plugin.json`) values: `"hooks": "js/hooks.mjs"`, `"ambientTypes": "types/index.d.ts"`; written right after `types`, in that order.
-- Package: `@celesta.studio/plugin`, folder `packages/plugin`, version `0.11.0`, `private: true`, license `MIT OR Apache-2.0`, with `esbuild` `^0.28.0` as a **dependency** (so its declarations are staged).
+- Built manifest (`celesta-plugin.json`) values: `"hooks": "js/hooks.mjs"`, `"ambientTypes": "types/<file name of the source ambientTypes>"`; written right after `types`, in that order.
+- `ambientTypes` must be in a folder below the plugin's folder (never the plugin's folder itself); that folder's `.d.ts` files are copied to `types/` with their names kept.
+- Package: `@celesta.studio/plugin`, folder `packages/plugin`, version `0.11.0`, `private: true`, license `MIT OR Apache-2.0`, with `esbuild` `^0.28.0` as a **dependency** for now (so its declarations are staged; it becomes a peer dependency before an npm release). No legacy `@celesta/plugin` alias.
+- "Inside a folder" checks compare real paths (fall back to `path.resolve` for a missing path) by whole path components, in TS and Rust alike.
 - Error text: `plugin <id>: bundler hook: <message>`; protected change: `plugin <id>: bundler hook changed <option>, which Celesta needs`; from an esbuild plugin's setup: `plugin <id>: esbuild plugin <name> changed <option>, which Celesta needs`.
 - Unknown hook warning (stderr): `plugin <id>: unknown hook <name> ignored`.
 - Slow report (stderr): `plugin <id>: bundler hooks took <n> ms`, when the plugin's total (hook plus its esbuild plugins' callbacks) is ≥ 250 ms.
@@ -65,7 +67,7 @@
 - [ ] **Step 2: Run** `pnpm install && pnpm --dir packages/plugin test`. Expected: FAIL (module not found).
 - [ ] **Step 3: Implement** `src/index.ts` with the interfaces above; `definePlugin` returns its argument.
 - [ ] **Step 4: Run** `pnpm --dir packages/plugin test`. Expected: PASS.
-- [ ] **Step 5: Check staging.** Run `pnpm run build:runtime`, then confirm `packages/cli/dist/project-types/node_modules/@celesta.studio/plugin/dist/index.d.ts` and `.../node_modules/esbuild/lib/main.d.ts` exist and `dist/project-types/tsconfig.json` maps `@celesta.studio/plugin`.
+- [ ] **Step 5: Staging.** In `packages/cli/scripts/stage-project-types.mjs`, leave `@celesta.studio/plugin` out of the legacy `@celesta/*` alias entries. Run `pnpm run build:runtime`, then confirm `packages/cli/dist/project-types/node_modules/@celesta.studio/plugin/dist/index.d.ts` and `.../node_modules/esbuild/lib/main.d.ts` exist, `dist/project-types/tsconfig.json` maps `@celesta.studio/plugin`, and has no `@celesta/plugin` key.
 - [ ] **Step 6: Commit** `Add @celesta.studio/plugin with the bundler hook types (#961)`.
 
 ### Task 2: Build scripts learn `hooks` and `ambientTypes`
@@ -78,15 +80,15 @@
 
 **Interfaces:**
 - Consumes: `@celesta.studio/plugin` staged into `packages/cli/dist/project-types` (Task 1).
-- Produces: built plugin directories with `js/hooks.mjs` and `types/index.d.ts` (plus the `.d.ts` files beside the source ambient file, same layout), and manifest keys per Global Constraints.
+- Produces: built plugin directories with `js/hooks.mjs` and `types/<name>.d.ts` (the `.d.ts` files of the ambient file's folder, names kept), and manifest keys per Global Constraints.
 
-- [ ] **Step 1: Write failing manifest tests:** `accepts a plugin with hooks and nothing else` (no throw for `{id, version, hooks}`); "refuses a plugin with nothing to build" now expects `it has neither a module, hooks, nor a cargoPackage to build`; `writes hooks and ambientTypes after types` (`Object.keys` order `…, 'module', 'types', 'hooks', 'ambientTypes', …` and values `js/hooks.mjs`, `types/index.d.ts`); the key-list message test still passes with the two keys appended after `os`.
+- [ ] **Step 1: Write failing manifest tests:** `accepts a plugin with hooks and nothing else` (no throw for `{id, version, hooks}`); "refuses a plugin with nothing to build" now expects `it has neither a module, hooks, nor a cargoPackage to build`; `writes hooks and ambientTypes after types` (`Object.keys` order `…, 'module', 'types', 'hooks', 'ambientTypes', …` and values `js/hooks.mjs`, `types/ambient.d.ts` for source `types/ambient.d.ts`); `refuses ambientTypes in the plugin's own folder` (`ambient.d.ts` throws); the key-list message test still passes with the two keys appended after `os`.
 - [ ] **Step 2: Run** `pnpm --dir scripts/plugins exec vitest run test/manifest.test.mts`. Expected: FAIL on the new tests.
 - [ ] **Step 3: Implement** in `manifest.mts`: `hooks?: string; ambientTypes?: string` on `PluginSource`; `hooks?: 'js/hooks.mjs'; ambientTypes?: 'types/index.d.ts'` on `PluginManifest`; `checkPluginSource` counts `hooks` as something to build (message above); `pluginManifest` writes the two keys after `types` when present.
 - [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Write failing build tests** in the real-build describe block (pattern of `build.mts with a module that depends on another plugin`, 60 s timeout): `builds hooks into js/hooks.mjs that Node imports` (import the file; `typeof mod.default.bundler === 'function'`); `bundles the hooks module's npm imports` (hooks imports a local helper file and `@celesta.studio/plugin`; the output has no bare imports other than `node:`); `keeps js/hooks.mjs when the module is built too`; `fails on a type error in hooks`; `builds a plugin with hooks only` (no project-types skip); `copies ambientTypes to types/index.d.ts with the .d.ts files beside it`; `fails on a type error in ambientTypes`; and in the `--skip-js` describe: `refuses --skip-js when js/hooks.mjs is missing`.
+- [ ] **Step 5: Write failing build tests** in the real-build describe block (pattern of `build.mts with a module that depends on another plugin`, 60 s timeout): `builds hooks into js/hooks.mjs that Node imports` (import the file; `typeof mod.default.bundler === 'function'`); `bundles the hooks module's npm imports` (hooks imports a local helper file and `@celesta.studio/plugin`; the output has no bare imports other than `node:`); `keeps js/hooks.mjs when the module is built too`; `fails on a type error in hooks`; `builds a plugin with hooks only` (no project-types skip); `copies the ambientTypes folder's .d.ts files to types/ with their names`; `fails on a type error in ambientTypes`; `fails before building when the output types/ overlaps the ambientTypes folder` (`--out` chosen so they overlap); and in the `--skip-js` describe: `refuses --skip-js when js/hooks.mjs is missing`, `refuses --skip-js when the ambientTypes file is missing`, `refuses --skip-js for a hooks-only plugin built for another range`.
 - [ ] **Step 6: Run** `pnpm run build:runtime && pnpm --dir scripts/plugins exec vitest run test/build.test.mts`. Expected: FAIL on the new tests.
-- [ ] **Step 7: Implement** in `build.mts`: `buildHooks(source, out, hooks)` runs after `buildModule`: typecheck with `tsc --noEmit` through a tsconfig extending the project TypeScript support (`files: [entry]`, not `emitDeclarations`), then esbuild `bundle: true, format: 'esm', platform: 'node', outfile: js/hooks.mjs`, keeping only Node built-ins external; `copyAmbientTypes(source, out, ambientTypes)` typechecks the file the same way, then replaces `out/types` with the `.d.ts` files of its folder (renaming the named file to `index.d.ts`). The project-types precondition and `--skip-js` check consider `hooks` and `ambientTypes`. Update the header comment and usage.
+- [ ] **Step 7: Implement** in `build.mts`: `buildHooks(source, out, hooks)` runs after `buildModule`: typecheck with `tsc --noEmit` through a tsconfig extending the project TypeScript support (`files: [entry]`, not `emitDeclarations`), then esbuild `bundle: true, format: 'esm', platform: 'node', outfile: js/hooks.mjs`, keeping only Node built-ins external; `copyAmbientTypes(source, out, ambientTypes)` typechecks the file the same way, then replaces `out/types` with the `.d.ts` files of its folder (not recursive, names kept). The overlap check runs in the pre-check loop beside the skills one (`build.mts:273-279`). The project-types precondition and the `--skip-js` checks (files present, same `celesta` range) consider `hooks` and `ambientTypes`, not only `module`. Update the header comment and usage.
 - [ ] **Step 8: Run** step 6's command, then `pnpm --dir scripts/plugins test`. Expected: PASS.
 - [ ] **Step 9: Packaging.** Write `test_a_component_plugin_with_hooks_only_is_one_archive` (namelist `["celesta-plugin.json","js/hooks.mjs"]`); change `package_component`'s gate to raise only when `"executable" in manifest` or neither `module` nor `hooks` is; run `python3 -B -m unittest scripts/test_package_media_plugins.py`. Expected: PASS.
 - [ ] **Step 10: Commit** `Build plugin hooks and ambient declarations (#961)`.
@@ -121,10 +123,11 @@
   - `ProjectPlugins` gains `paths: string[]` (absolute folders from `plugins.paths` that are contained relative paths; others dropped).
   - `export function hookPlugins(plugins: Plugins, project: ProjectPlugins | undefined): FoundPlugin[]`: the found plugins with `hooks` that are declared (id in `project.declared`, or directory inside one of `project.paths`) or a transitive dependency of one, ordered dependencies-first then by id; `[]` without a project.
   - `export function waitingHookPlugins(waiting: Plugins, project: ProjectPlugins | undefined): FoundPlugin[]`: the same selection over the waiting plugins, for error hints.
+  - `export function undeclaredRunHints(plugins: Plugins, waiting: Plugins, project: ProjectPlugins | undefined): string[]`: for each declared id found in neither set, `projectHint`'s message; for each waiting declared plugin with hooks, `plugin <id> has bundler hooks but waits for approval`.
 
-- [ ] **Step 1: Write failing tests** in `hook-plugins.test.mts` (fixtures with `writeManifest`): `reads hooks and dependencies from the manifest`; `a plugin with hooks and no module is found`; `rejects a hooks path that leaves the plugin`; `reads a backslash hooks path`; `selects declared plugins and their dependencies`; `selects plugins in a plugins.paths folder`; `leaves out plugins the project does not declare`; `selects none without a project`; `orders dependencies first, then by id`; `ends a dependency cycle in id order`; `a config that is not JSON selects none`; `drops plugins.paths entries outside the project`.
+- [ ] **Step 1: Write failing tests** in `hook-plugins.test.mts` (fixtures with `writeManifest`): `reads hooks and dependencies from the manifest`; `a plugin with hooks and no module is found`; `rejects a hooks path that leaves the plugin`; `reads a backslash hooks path`; `selects declared plugins and their dependencies`; `selects plugins in a plugins.paths folder`; `selects a plugins.paths plugin reached through a symbolic link or /var vs /private/var`; `does not take plugins-extra/ for plugins/`; `leaves out plugins the project does not declare`; `selects none without a project`; `orders dependencies first, then by id`; `ends a dependency cycle in id order`; `a config that is not JSON selects none`; `drops plugins.paths entries outside the project`; `hints at a declared plugin that is missing`; `hints at a waiting declared plugin with hooks`.
 - [ ] **Step 2: Run** `pnpm run build:runtime && pnpm --dir packages/cli exec vitest run test/hook-plugins.test.mts`. Expected: FAIL.
-- [ ] **Step 3: Implement** the interfaces. `readManifest` no longer returns early when `module` is absent; `hooks` gets the same containment and `staysInside` checks as `module`.
+- [ ] **Step 3: Implement** the interfaces. `readManifest` (`plugins.ts:108`) returns early when `module` is absent today; restructure it so `module`, `hooks` and `dependencies` are each read when present, `hooks` with the same containment and `staysInside` checks as `module`.
 - [ ] **Step 4: Run** step 2's command and `pnpm --dir packages/cli exec vitest run test/plugins.test.mts`. Expected: PASS.
 - [ ] **Step 5: Commit** `Find the plugins whose hooks a project's bundle runs (#961)`.
 
@@ -141,10 +144,10 @@
   ```ts
   export interface HookResult {
     options: BuildOptions;
-    /** Absolute real paths whose contents an onLoad of a hook's esbuild plugin returned. */
+    /** Absolute real paths, `file` namespace only, whose contents an onLoad of a hook's esbuild plugin returned. */
     transformed: Set<string>;
-    /** Files onLoad results listed in watchFiles. */
-    watchFiles: Set<string>;
+    /** Absolute paths from watchFiles and watchDirs of onResolve and onLoad results. */
+    watched: Set<string>;
   }
   export async function applyBundlerHooks(
     options: BuildOptions, plugins: FoundPlugin[],
@@ -152,17 +155,18 @@
   ): Promise<HookResult>;
   /** The first protected option that differs, by name (`define['import.meta.dirname']` style), or undefined. */
   export function changedProtectedOption(before: BuildOptions, after: BuildOptions): string | undefined;
-  /** Why the options cannot be bundled by the CLI (`file`/`copy` loader, bare external), or undefined. */
+  /** Why the options cannot be bundled by the CLI (`file`/`copy` loader, bare external, `packages: 'external'`), or undefined. */
   export function unsupportedOutput(options: BuildOptions): string | undefined;
   ```
+- Checked after each hook **and** after each wrapped esbuild plugin's `setup`: `changedProtectedOption` and `unsupportedOutput`. The `onLoad` wrapper refuses a result whose `loader` is `file` or `copy`. After `esbuild.build`, `outputFiles.length` must be 1.
 - Protected options are exactly the spec's list ("What a hook must not change"), compared with a JSON snapshot of those options taken before each call; `plugins` is only checked to still be an array.
 - If #960 has merged by then, Celesta's `require` banner is joined in front of the hooks' `banner.js` after the last hook.
 - Externals allowed: Node built-ins (`node:` prefix or `module.builtinModules`), absolute paths, `file:` URLs.
 
-- [ ] **Step 1: Write failing unit tests** (call `applyBundlerHooks` directly with hooks `.mjs` written to temp plugin dirs): `calls hooks in the given order, each with the previous result`; `passes the context with the plugin's directory and the CLI's esbuild`; `a hook that throws fails with plugin <id>: bundler hook: <message>`; `a hook that returns a non-object fails`; `a hook that changes format fails naming format`; `a hook that mutates options in place and changes format fails`; `a hook that changes define['import.meta.dirname'] fails`; `a hook may add defines, loaders, banner and plugins`; `an esbuild plugin whose setup changes initialOptions.jsxImportSource fails naming the esbuild plugin`; `records files an onLoad of a hook's plugin returned contents for`; `warns about an unknown hook`; `reports a slow plugin` (hook sleeping 300 ms); `refuses a file loader`; `refuses a bare external but accepts node: and absolute ones`.
-- [ ] **Step 2: Write failing integration tests** (spawn the built CLI, entry inside a temp project declaring fixture plugins, pattern of `plugins.test.mts` `run`/`project`): `a declared plugin's loader lets the entry import its format`; `an undeclared plugin's hooks do not run`; `hooks run in dependency-then-id order` (two plugins append to `banner.js`; the entry exports what they set); `a hook's onResolve for react does not replace the runtime's React` (`<Flag>`-style render succeeds); `a scene error still points at the entry's line with a hook plugin present` (reuse `examples/with-scene-error.tsx` assertion `at Broken (<entry>:40:`); `nondeterministic calls are still reported with a hook plugin present`; `a waiting declared plugin with hooks is named when the bundle fails` (error contains `plugin <id> has bundler hooks but waits for approval`).
+- [ ] **Step 1: Write failing unit tests** (call `applyBundlerHooks` directly with hooks `.mjs` written to temp plugin dirs): `calls hooks in the given order, each with the previous result`; `passes the context with the plugin's directory and the CLI's esbuild`; `a hook that throws fails with plugin <id>: bundler hook: <message>`; `a hook that returns a non-object fails`; `a hook that changes format fails naming format`; `a hook that mutates options in place and changes format fails`; `a hook that changes define['import.meta.dirname'] fails`; `a hook may add defines, loaders, banner and plugins`; `an esbuild plugin whose setup changes initialOptions.jsxImportSource fails naming the esbuild plugin`; `records files an onLoad of a hook's plugin returned contents for`; `does not record a virtual module's path`; `records watchFiles and watchDirs from onResolve and onLoad`; `warns about an unknown hook`; `reports a slow plugin` (hook sleeping 300 ms); `refuses a file loader`; `refuses a bare external but accepts node: and absolute ones`; `refuses packages: external`; `refuses an external a setup adds to initialOptions`; `refuses an onLoad result with loader file`.
+- [ ] **Step 2: Write failing integration tests** (spawn the built CLI, entry inside a temp project declaring fixture plugins, pattern of `plugins.test.mts` `run`/`project`): `a declared plugin's loader lets the entry import its format`; `an undeclared plugin's hooks do not run`; `hooks run in dependency-then-id order` (two plugins append to `banner.js`; the entry exports what they set); `a hook's onResolve for react does not replace the runtime's React` (`<Flag>`-style render succeeds); `a scene error still points at the entry's line with a hook plugin present` (reuse `examples/with-scene-error.tsx` assertion `at Broken (<entry>:40:`); `nondeterministic calls are still reported with a hook plugin present`; `a waiting declared plugin with hooks is named when the bundle fails` (error contains `plugin <id> has bundler hooks but waits for approval`); `a missing declared plugin is named with the install hint when the bundle fails`.
 - [ ] **Step 3: Run** `pnpm run build:runtime && pnpm --dir packages/cli exec vitest run test/bundler-hooks.test.mts`. Expected: FAIL.
-- [ ] **Step 4: Implement** `hooks.ts` and wire `loadEntry`: build the options without `plugins`; find plugins, waiting plugins and the project before the build; `applyBundlerHooks`; `unsupportedOutput`; then `plugins: [sharedRuntime, ...result.options.plugins]` and `metafile: true`; the stand-in sub-build uses `result.options.loader`. On a failed build, append the waiting-hooks hint. Wrapping: each esbuild plugin a hook added gets a `setup` wrapper that snapshots, runs the original, checks `initialOptions`, and wraps its `onResolve`/`onLoad` callbacks for timing and (for `onLoad`) recording `contents` paths and `watchFiles`.
+- [ ] **Step 4: Implement** `hooks.ts` and wire `loadEntry`: build the options without `plugins`; find plugins, waiting plugins and the project before the build; `applyBundlerHooks`; `unsupportedOutput`; then `plugins: [sharedRuntime, ...result.options.plugins]` and `metafile: true`; the stand-in sub-build uses `result.options.loader`. On a failed build, append `undeclaredRunHints`. Wrapping: each esbuild plugin a hook added gets a `setup` wrapper that snapshots, runs the original, checks `initialOptions`, and wraps its `onResolve`/`onLoad` callbacks for timing and (for `onLoad`) recording `contents` paths and `watchFiles`.
 - [ ] **Step 5: Run** step 3's command and `pnpm --dir packages/cli test`. Expected: PASS.
 - [ ] **Step 6: Commit** `Run plugins' bundler hooks in the CLI bundle (#961)`.
 
@@ -179,7 +183,7 @@
 
 - [ ] **Step 1: Write failing tests:** react: `jsxDEV records no position for a file the test rejects` (`sourceOfProps(element.props)` is undefined) and `clearing the test records positions again`; cli: `a layer from a file a hook transformed points at its call site in the entry` (a hook plugin's `onLoad` serves `title.tsx` with a comment line prepended; `layerSource` chain's first entry is `entry.tsx`), run under a `realpath`'d tmpdir and a non-realpath'd one.
 - [ ] **Step 2: Run** `pnpm --dir packages/react exec vitest run <that file>` and `pnpm run build:runtime && pnpm --dir packages/cli exec vitest run test/layer-source.test.mts`. Expected: FAIL.
-- [ ] **Step 3: Implement** the setter; the CLI passes a test that resolves `fileName` against the entry directory and compares real paths with `transformed`, only when `transformed` is non-empty.
+- [ ] **Step 3: Implement** the setter; the CLI passes a test that resolves `fileName` against the entry directory and compares real paths with `transformed`, only when `transformed` is non-empty. The test memoizes its answer per `fileName` (a `Map`), so `realpathSync` runs once per file, never per element or frame; a path that does not resolve is not transformed.
 - [ ] **Step 4: Run** step 2's commands. Expected: PASS.
 - [ ] **Step 5: Commit** `Leave out source positions from files a plugin hook transformed (#961)`.
 
@@ -190,10 +194,10 @@
 - Test: `packages/cli/test/bundler-hooks.test.mts`
 
 **Interfaces:**
-- Consumes: the build's metafile, `HookResult.watchFiles` (Task 5); `trackPrepareDependency` from `@celesta.studio/react/internal`.
-- Produces: ready message `dependencies` also listing each metafile input in the `file` namespace and each `watchFiles` path that is under the project root (or the entry's folder without a project), not under `node_modules`, and that the editor's source walker would not watch (outside the entry's folder, or an extension other than tsx, ts, mts, cts, jsx, js, mjs, cjs, json, css, wgsl, srt, vtt).
+- Consumes: the build's metafile, `HookResult.watched` (Task 5); `trackPrepareDependency` from `@celesta.studio/react/internal` (it handles folders too).
+- Produces: ready message `dependencies` also listing each metafile input in the `file` namespace and each `watched` path that is under the project root (or the entry's folder without a project), not under `node_modules`, and that the editor's source walker would not watch (outside the entry's folder, or an extension other than tsx, ts, mts, cts, jsx, js, mjs, cjs, json, css, wgsl, srt, vtt).
 
-- [ ] **Step 1: Write failing tests:** `the ready message lists a .palette file a hook's loader read`; `it does not list the entry's own .tsx files`; `it lists watchFiles an onLoad returned`.
+- [ ] **Step 1: Write failing tests:** `the ready message lists a .palette file a hook's loader read`; `it does not list the entry's own .tsx files`; `it lists watchFiles an onLoad returned`; `it lists a folder an onResolve returned in watchDirs`.
 - [ ] **Step 2: Run** `pnpm run build:runtime && pnpm --dir packages/cli exec vitest run test/bundler-hooks.test.mts`. Expected: FAIL.
 - [ ] **Step 3: Implement** with `trackPrepareDependency(absolutePath)` per file.
 - [ ] **Step 4: Run** step 2's command. Expected: PASS.
@@ -213,7 +217,7 @@
 
 - [ ] **Step 1: Write failing tests:** `a row for a plugin with hooks says it bundles` for a by-hand row and a locked row with a local entry; `a row without hooks does not`.
 - [ ] **Step 2: Run** `cargo nextest run -p celesta-editor`. Expected: FAIL.
-- [ ] **Step 3: Implement** the field, the panel line (copy the "Downloaded from the internet." pattern) and the allow-prompt note, with the exact copy from Global Constraints.
+- [ ] **Step 3: Implement** the field, the panel line in the muted colour of the `needed_by` line (not the danger colour of "Downloaded from the internet."), and the allow-prompt note beside the other notes, with the exact copy from Global Constraints.
 - [ ] **Step 4: Run** step 2's command and clippy. Expected: PASS.
 - [ ] **Step 5: Commit** `Show which plugins run code while bundling (#961)`.
 
@@ -228,10 +232,11 @@
 
 **Interfaces:**
 - Produces: `pub fn declared_plugin_ids(root: &Path, plugins: &[PluginEntry]) -> BTreeSet<String>` in plugin-host: lenient keys of `plugins.dependencies`, ids of `plugins` whose directory is inside a contained `plugins.paths` folder, closed over `manifest.dependencies` of `plugins`; empty for a missing or unreadable config.
-- `install_plugin_types(target, plugins)` keeps its signature (the project root is `target.parent()`), copies each plugin's `types` as today (no longer skipping a plugin without `types` for the ambient part), copies the ambient folder of each **declared** plugin to `plugins/<id>/ambient/`, and rewrites `node_modules/@types/celesta-plugins/index.d.ts` with `/// <reference path="../../../plugins/<id>/ambient/index.d.ts" />` per declared plugin in id order (`export {};` when none).
-- `installed_plugins()` takes the project root and includes the project's locked plugins (`InstalledPlugins::find_for_project_reporting`, manifest.rs:1617; check its signature).
+- `install_plugin_types(target, plugins)` keeps its signature (the project root is `target.parent()`), copies each plugin's `types` as today (no longer skipping a plugin without `types` for the ambient part), copies the `.d.ts` files of each **declared** plugin's `ambient_types()` folder to `plugins/<id>/ambient/`, and rewrites `node_modules/@types/celesta-plugins/index.d.ts` with `/// <reference path="../../../plugins/<id>/ambient/<file name>" />` per declared plugin in id order (`export {};` when none).
+- `installed_plugins(root: &Path)`: `InstalledPlugins::find_in(&[], &project_paths, &settings, &registry)` (manifest.rs:1454) with `project_paths` from `listed_project_plugin_paths(root)` (existing folders; an error gives none) and a registry context for the project, taking `plugins` and `waiting` as today. Never `find_for_project_reporting`, which fails on an unlocked project.
+- `declared_plugin_ids` compares real paths by whole components (Global Constraints).
 
-- [ ] **Step 1: Write failing tests:** plugin-host `declared_plugin_ids_reads_dependencies_paths_and_their_dependencies`, `declared_plugin_ids_is_lenient_about_bad_entries`, `declared_plugin_ids_is_empty_without_a_config`; react-bridge `installs_ambient_declarations_of_declared_plugins_only`, `a_plugin_with_ambient_types_and_no_module_is_installed`, `the_reference_file_is_rewritten_when_a_plugin_is_removed`.
+- [ ] **Step 1: Write failing tests:** plugin-host `declared_plugin_ids_reads_dependencies_paths_and_their_dependencies`, `declared_plugin_ids_is_lenient_about_bad_entries`, `declared_plugin_ids_is_empty_without_a_config`, `declared_plugin_ids_matches_paths_through_symbolic_links`, `declared_plugin_ids_does_not_take_a_sibling_folder_with_the_same_prefix`; react-bridge `installs_ambient_declarations_of_declared_plugins_only`, `a_plugin_with_ambient_types_and_no_module_is_installed`, `the_reference_file_is_rewritten_when_a_plugin_is_removed`, `set_up_works_for_a_project_that_declares_plugins_it_has_not_locked`, `set_up_includes_plugins_from_plugins_paths`.
 - [ ] **Step 2: Run** `cargo nextest run -p celesta-plugin-host -p celesta-react-bridge`. Expected: FAIL.
 - [ ] **Step 3: Implement** the helper, `install_plugin_types` and the template change; teach `typecheck-examples.mjs` to copy declared plugins' (including `plugins.paths` samples') ambient folders and write the reference file the same way.
 - [ ] **Step 4: Run** step 2's command, `pnpm run build:runtime`, `pnpm run typecheck:examples`, and clippy. Expected: PASS.
@@ -248,10 +253,11 @@
 
 **Interfaces:**
 - `plugin.json`: `{"id": "palette", "version": "0.1.0", "hooks": "js/hooks.ts", "ambientTypes": "types/ambient.d.ts"}` (hooks only).
+- Typecheck coverage: `typecheck-examples.mjs` only checks `examples/<name>` projects, so the end-to-end ambient flow is tested by a Vitest test that runs real `tsc`.
 - Format: a `.palette` file is lines `name #rrggbb`; blank lines and lines starting with `#` followed by a space are comments. Importing one gives `Readonly<Record<string, string>>`.
 - `types/ambient.d.ts`: `declare module '*.palette' { const colors: Readonly<Record<string, string>>; export default colors; }`.
 
-- [ ] **Step 1: Write failing tests:** `the palette sample lets an entry import a .palette file` (renders a rect whose color is the file's); `a malformed .palette line fails the bundle naming the file and line`; `editing the .palette file is listed in dependencies`.
+- [ ] **Step 1: Write failing tests:** `the palette sample lets an entry import a .palette file` (renders a rect whose color is the file's); `a malformed .palette line fails the bundle naming the file and line`; `editing the .palette file is listed in dependencies`; and in `scripts/plugins/test/build.test.mts` (real-build group) `a project declaring the palette sample typechecks its .palette import` (build the sample, lay out `.celesta/` from `packages/cli/dist/project-types` plus the sample's `types/` and the `@types/celesta-plugins` reference file as Task 9 writes them, run `tsc --noEmit` on a project importing `./brand.palette`, expect exit 0; the same with `colors.missing.toUpperCase()` on a `number` assignment expects a type error).
 - [ ] **Step 2: Run** `pnpm run build:runtime && pnpm --dir packages/cli exec vitest run test/bundler-hooks.test.mts`. Expected: FAIL.
 - [ ] **Step 3: Implement** the sample: `js/hooks.ts` adds an esbuild plugin with `onLoad({ filter: /\.palette$/ })` returning `export default Object.freeze({...})` and `loader: 'js'`; `demo.tsx` imports `./brand.palette` (add the file).
 - [ ] **Step 4: Run** step 2's command, `pnpm --dir scripts/plugins test` (repository check of `plugin.json`) and `cargo nextest run -p celesta-plugin-host`. Expected: PASS.
@@ -262,7 +268,7 @@
 **Files:**
 - Modify: `packages/website/content/{en,ja}/docs/06-(more)/05-(plugins)/05-plugin-development.md` (new section "Hooks" after "Plugin parts and the manifest"), `.../01-plugins.md` ("Trust and approval")
 - Modify: `skills/celesta/references/plugins.md` ("Authoring a content plugin", Contents)
-- Modify: `renovate.json` (packageRule: `matchPackageNames: ["esbuild", "esbuild-wasm"]`, `groupName: "esbuild"`, `matchUpdateTypes: ["minor"]`, `dependencyDashboardApproval: true`, a `description` saying minor bumps ship only in a Celesta minor release)
+- Modify: `renovate.json`, two packageRules: one with `matchPackageNames: ["esbuild", "esbuild-wasm"]`, `groupName: "esbuild"` for every update; one with the same names, `matchUpdateTypes: ["minor"]`, `dependencyDashboardApproval: true`, and a `description` saying minor bumps ship only in a Celesta minor release
 - Create: `docs/handoff/2026-12-08-plugin-hooks.md` (what was implemented, checks run, the follow-ups)
 
 - [ ] **Step 1: Write** the guide section (en and ja): the hooks module, `definePlugin`, the `bundler` hook with an example, which plugins' hooks run, the protected options, inline-only assets and allowed externals, `ambientTypes`, source editing at the call site for transformed files, esbuild version policy. Trust section: hooks run in every bundle of a project that declares the plugin.
