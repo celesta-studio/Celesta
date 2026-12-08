@@ -78,7 +78,7 @@ Celesta はエントリを動かす前に、エントリと、そこからイン
 { "id": "palette", "version": "0.1.0", "hooks": "js/hooks.ts", "ambientTypes": "types/ambient.d.ts" }
 ```
 
-このモジュールのデフォルトエクスポートは、`@celesta.studio/plugin-kit` の `definePlugin` で作るフックのオブジェクトです。`bundler` フックは、Celesta がこれからバンドルに使う esbuild のオプションを受け取り、使うオプションを返します。
+このモジュールのデフォルトエクスポートは、`@celesta.studio/plugin-kit` の `definePlugin` で作るフックのオブジェクトです。`@celesta.studio/plugin-kit` は Celesta と同じバージョンで npm に公開しています。エディタで型を使うには `npm install --save-dev @celesta.studio/plugin-kit esbuild` で入れてください（`esbuild` は型のためだけの peer dependency です）。`bundler` フックは、Celesta がこれからバンドルに使う esbuild のオプションを受け取り、使うオプションを返します。
 
 ```ts
 import { definePlugin } from '@celesta.studio/plugin-kit';

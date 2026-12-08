@@ -56,6 +56,14 @@ jobs:
               exit 1
             fi
           done
+          # The npm packages published with the release (NPM_PACKAGES in scripts/plugins/version.mts).
+          for package in plugin-kit; do
+            package_version="$(node -p "require('./packages/$package/package.json').version")"
+            if [[ "$package_version" != "$version" ]]; then
+              echo "packages/$package/package.json gives $package_version, not the workspace version $version; run node scripts/plugins/bump-version.mts" >&2
+              exit 1
+            fi
+          done
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [[ "$version" == *-* ]]; then
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
@@ -73,11 +81,12 @@ jobs:
     secrets: inherit
 
   # A pre-release version becomes a GitHub pre-release, which is never the
-  # latest release. It waits for `verify-crates` too, so a crate that does
-  # not build stops the release before anything is published.
+  # latest release. It waits for `verify-crates` and `verify-npm` too, so a
+  # crate that does not build, or an npm package that does not pack, stops
+  # the release before anything is published.
   release:
     name: Create release
-    needs: [validate, package, verify-crates]
+    needs: [validate, package, verify-crates, verify-npm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -136,6 +145,59 @@ jobs:
             args+=(-p "$crate")
           done
           cargo package --locked --allow-dirty "${args[@]}"
+
+  # Builds the npm packages and runs their publish with --dry-run: each is
+  # checked (not private, at the release's version, with its repository
+  # folder), packed with the repository's license files, and sent nowhere.
+  verify-npm:
+    name: Verify npm packages
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # Node.js and pnpm as mise.lock pins them.
+      - uses: jdx/mise-action@v5.4.0
+        with:
+          version: 2026.11.9
+          cache_save: false
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm --filter @celesta.studio/plugin-kit run build
+
+      - name: Publish (dry run)
+        run: node scripts/plugins/publish-npm.mts --dry-run
+
+  # npm trusts this workflow (package.yml) in the npm environment for each
+  # package (trusted publishing), so no token is stored: npm exchanges the
+  # job's OIDC token for one that lasts the publish, and adds provenance. A
+  # rerun publishes only what an earlier attempt left. See
+  # docs/handoff/2026-12-09-plugin-kit-npm.md.
+  npm:
+    name: Publish npm packages
+    needs: [release]
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: jdx/mise-action@v5.4.0
+        with:
+          version: 2026.11.9
+          cache_save: false
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm --filter @celesta.studio/plugin-kit run build
+
+      - name: Publish
+        run: node scripts/plugins/publish-npm.mts
 
   # crates.io trusts this workflow (package.yml) in the crates-io environment
   # for each crate (Trusted Publishing), so no API token is stored: the auth
