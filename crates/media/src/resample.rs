@@ -3,12 +3,17 @@
 
 use crate::error::MediaError;
 use crate::types::AudioBuffer;
+use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{
-    Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+    Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, SincInterpolationType,
+    WindowFunction,
 };
 
 /// Input frames the resampler takes at a time.
 const CHUNK_FRAMES: usize = 1024;
+
+/// Taps in the sinc interpolation filter.
+const SINC_LEN: usize = 256;
 
 /// `audio` at `sample_rate`: the same channels, `round(frames × to / from)`
 /// frames, lined up with the input. The same rate returns a clone.
@@ -47,81 +52,57 @@ pub fn resample_audio(audio: &AudioBuffer, sample_rate: u32) -> Result<AudioBuff
         MediaError::Codec(format!("cannot resample the audio: {error}"))
     };
     let parameters = SincInterpolationParameters {
-        sinc_len: 256,
-        f_cutoff: 0.95,
+        sinc_len: SINC_LEN,
+        f_cutoff: Some(0.95),
         oversampling_factor: 256,
         interpolation: SincInterpolationType::Linear,
         window: WindowFunction::BlackmanHarris2,
     };
-    let mut resampler = SincFixedIn::<f32>::new(
-        f64::from(sample_rate) / f64::from(audio.sample_rate),
+    let ratio = f64::from(sample_rate) / f64::from(audio.sample_rate);
+    let mut resampler = Async::<f32>::new_sinc(
+        ratio,
         1.0,
-        parameters,
+        &parameters,
         CHUNK_FRAMES,
         channels,
+        FixedAsync::Input,
     )
     .map_err(|error| failed(&error))?;
 
-    let planar: Vec<Vec<f32>> = (0..channels)
-        .map(|channel| {
-            audio
-                .samples
-                .iter()
-                .skip(channel)
-                .step_by(channels)
-                .copied()
-                .collect()
-        })
-        .collect();
-    let mut output: Vec<Vec<f32>> = vec![Vec::new(); channels];
-    let append = |output: &mut Vec<Vec<f32>>, chunk: Vec<Vec<f32>>| {
-        for (all, chunk) in output.iter_mut().zip(chunk) {
-            all.extend(chunk);
-        }
-    };
-
+    // rubato's sinc resampler delays its output by `sinc_len / 2 × to / from
+    // − 1` output frames. `output_delay` and `process_all` round that half
+    // a sinc down instead and land up to a frame early, so the delay is cut
+    // here, to the nearest frame, which leaves an impulse at input frame `n`
+    // peaking at output frame `n × to / from`.
+    let delay = (SINC_LEN as f64 / 2.0 * ratio - 1.0).round().max(0.0) as usize;
+    let input =
+        InterleavedSlice::new(&audio.samples, channels, frames).map_err(|error| failed(&error))?;
+    let mut output: Vec<f32> = Vec::with_capacity((delay + wanted) * channels);
     let mut start = 0;
-    while frames - start >= resampler.input_frames_next() {
-        let end = start + resampler.input_frames_next();
-        let chunk: Vec<&[f32]> = planar.iter().map(|channel| &channel[start..end]).collect();
-        append(
-            &mut output,
+    // The whole chunks, the zero-padded tail, then silence until `wanted`
+    // frames are past the delay.
+    while output.len() < (delay + wanted) * channels {
+        let next = resampler.input_frames_next();
+        let indexing = Indexing {
+            input_offset: start,
+            output_offset: 0,
+            partial_len: (frames - start < next).then_some(frames - start),
+            active_channels_mask: None,
+        };
+        output.extend(
             resampler
-                .process(&chunk, None)
-                .map_err(|error| failed(&error))?,
+                .process(&input, Some(&indexing))
+                .map_err(|error| failed(&error))?
+                .take_data(),
         );
-        start = end;
+        start += next.min(frames - start);
     }
-    // The tail, zero-padded, then silence until `wanted` frames have come
-    // out. rubato's sinc resampler already lines its output up with its
-    // input (an impulse at input frame `n` peaks at output frame
-    // `n × to / from`), so no delay is cut from the front.
-    let tail: Vec<&[f32]> = planar.iter().map(|channel| &channel[start..]).collect();
-    append(
-        &mut output,
-        resampler
-            .process_partial(Some(&tail), None)
-            .map_err(|error| failed(&error))?,
-    );
-    while output[0].len() < wanted {
-        append(
-            &mut output,
-            resampler
-                .process_partial(None::<&[&[f32]]>, None)
-                .map_err(|error| failed(&error))?,
-        );
-    }
-
-    let mut samples = Vec::with_capacity(wanted * channels);
-    for frame in 0..wanted {
-        for channel in &output {
-            samples.push(channel[frame]);
-        }
-    }
+    output.truncate((delay + wanted) * channels);
+    output.drain(..delay * channels);
     Ok(AudioBuffer {
         sample_rate,
         channels: audio.channels,
-        samples,
+        samples: output,
     })
 }
 
@@ -179,8 +160,8 @@ mod tests {
         assert!(resampled.samples.is_empty());
     }
 
-    /// Ruling R8: rubato's output is already lined up with its input, so
-    /// nothing is cut from the front. An impulse at input frame `n` peaks
+    /// Ruling R8: the output is lined up with the input, once rubato's
+    /// delay is cut from the front. An impulse at input frame `n` peaks
     /// within a frame of `n × to / from`: an output frame between 44.1 and
     /// 48 kHz and when downsampling, an input frame when upsampling by more,
     /// which trails by just under one (5 output frames from 8 to 48 kHz,

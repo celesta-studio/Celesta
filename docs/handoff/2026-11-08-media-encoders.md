@@ -536,8 +536,10 @@ Rulings:
   its first codec, and a muxer taking audio with no audio encoder
   installed needs `--audio-encoder none` rather than dropping the audio.
 - R7: a named muxer is not checked against the output's extension.
-- R8: `resample_audio` trims no output delay: rubato's sinc output is
-  already lined up with its input (now pinned by a test, below).
+- R8: `resample_audio`'s output is lined up with its input (pinned by a
+  test, below). Under rubato 0.16 no delay was trimmed; rubato 5 delays
+  the output, and `resample_audio` cuts it
+  (`docs/handoff/2026-12-08-rubato-5.md`).
 - R9, R10: `finish_mix` stays on the mix thread; with no audio encoder no
   mix is made and the report has no loudness (warned when a loudness
   target was given).
