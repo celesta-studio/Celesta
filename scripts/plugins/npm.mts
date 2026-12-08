@@ -1,7 +1,8 @@
 // What publish-npm.mts needs to publish the packages in NPM_PACKAGES
 // (version.mts): the checks a package must pass, the dist-tag a version
-// goes to, what the registry already has, and the folder npm publishes, a
-// copy of the package with the repository's license files added.
+// goes to, what the registry already has (npm view), and the folder pnpm
+// publishes, a copy of the package with the repository's license files
+// added, with what it packs (npm pack).
 import { execFile, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -108,10 +109,9 @@ export async function latestVersion(name: string, view: View = runView): Promise
   return viewed(name, 'dist-tags.latest', view);
 }
 
-/** Whether npm `version` can publish through trusted publishing (11.5.1 or later). */
-export function npmSupportsTrustedPublishing(version: string): boolean {
-  const [major, minor, patch] = numbers(version.trim());
-  return major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1)));
+/** Whether pnpm `version` can publish through trusted publishing (12.12.1 or later). */
+export function pnpmSupportsTrustedPublishing(version: string): boolean {
+  return !isOlder(version.trim(), '12.12.1');
 }
 
 /**
@@ -132,7 +132,7 @@ export function missingEntryPoints(manifest: { main?: unknown; types?: unknown; 
 /**
  * Copies the package in `folder` (relative to `root`), without its
  * node_modules, into a folder of its own under `into`, with the repository's
- * license files beside its package.json, and returns that folder, which npm
+ * license files beside its package.json, and returns that folder, which pnpm
  * publishes. The package's own files list then decides what goes in.
  */
 export function stagePackage(root: string, folder: string, into: string): string {

@@ -11,8 +11,8 @@ import {
   isPublished,
   latestVersion,
   missingEntryPoints,
-  npmSupportsTrustedPublishing,
   packedFiles,
+  pnpmSupportsTrustedPublishing,
   stagePackage,
 } from '../npm.mts';
 import { NPM_PACKAGES, workspaceVersion } from '../version.mts';
@@ -135,12 +135,13 @@ describe('isPublished', () => {
   });
 });
 
-describe('npmSupportsTrustedPublishing', () => {
-  it('needs npm 11.5.1 or later', () => {
-    expect(npmSupportsTrustedPublishing('11.5.1')).toBe(true);
-    expect(npmSupportsTrustedPublishing('12.0.0')).toBe(true);
-    expect(npmSupportsTrustedPublishing('11.5.0')).toBe(false);
-    expect(npmSupportsTrustedPublishing('10.9.2')).toBe(false);
+describe('pnpmSupportsTrustedPublishing', () => {
+  it('needs pnpm 12.12.1 or later', () => {
+    expect(pnpmSupportsTrustedPublishing('12.12.1')).toBe(true);
+    expect(pnpmSupportsTrustedPublishing('12.24.0\n')).toBe(true);
+    expect(pnpmSupportsTrustedPublishing('13.0.0')).toBe(true);
+    expect(pnpmSupportsTrustedPublishing('12.12.0')).toBe(false);
+    expect(pnpmSupportsTrustedPublishing('10.20.0')).toBe(false);
   });
 });
 

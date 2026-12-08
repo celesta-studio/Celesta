@@ -8,11 +8,14 @@
 // release to `latest`, or to `release-<major>.<minor>` when `latest` is
 // already newer. stagePackage adds the repository's license files to each.
 //
-// npm authenticates through trusted publishing: the registry trusts
-// package.yml in the `npm` environment of celesta-studio/Celesta, and npm
-// (11.5.1 or later) exchanges the job's OIDC token for a short-lived one. A
-// real publish passes --provenance, so it fails instead of leaving the
-// provenance out. See docs/handoff/2026-12-09-plugin-kit-npm.md.
+// pnpm publishes, authenticating through npm's trusted publishing: the
+// registry trusts package.yml in the `npm` environment of
+// celesta-studio/Celesta, and pnpm (12.12.1 or later) exchanges the job's
+// OIDC token for a short-lived one, kept in memory. A real publish passes
+// --provenance, so it fails instead of leaving the provenance out. pnpm's git
+// checks are skipped: the release runs on a tag, and the folder published is
+// a copy. npm reads the registry and lists what a package packs. See
+// docs/handoff/2026-12-09-plugin-kit-npm.md.
 //
 //   node scripts/plugins/publish-npm.mts [--dry-run]
 import { spawnSync } from 'node:child_process';
@@ -28,8 +31,8 @@ import {
   isPublished,
   latestVersion,
   missingEntryPoints,
-  npmSupportsTrustedPublishing,
   packedFiles,
+  pnpmSupportsTrustedPublishing,
   stagePackage,
 } from './npm.mts';
 import { NPM_PACKAGES, workspaceVersion } from './version.mts';
@@ -47,8 +50,10 @@ const shell = process.platform === 'win32';
 
 const celestaVersion = workspaceVersion(readFileSync(join(root, 'Cargo.toml'), 'utf8'));
 // Checked for a dry run too, so the release's verify-npm job finds it first.
-const npmVersion = (spawnSync('npm', ['--version'], { encoding: 'utf8', shell }).stdout ?? '').trim();
-if (!npmSupportsTrustedPublishing(npmVersion)) fail(`npm ${npmVersion || '(not found)'} cannot publish through trusted publishing; it needs 11.5.1 or later`);
+const pnpmVersion = (spawnSync('pnpm', ['--version'], { encoding: 'utf8', shell }).stdout ?? '').trim();
+if (!pnpmSupportsTrustedPublishing(pnpmVersion)) {
+  fail(`pnpm ${pnpmVersion || '(not found)'} cannot publish through trusted publishing; it needs 12.12.1 or later`);
+}
 
 const staging = mkdtempSync(join(tmpdir(), 'celesta-npm-'));
 process.on('exit', () => rmSync(staging, { recursive: true, force: true }));
@@ -71,15 +76,16 @@ for (const folder of NPM_PACKAGES) {
   if (missing.length > 0) fail(`${folder} would not hold ${missing.join(', ')}; run pnpm run build:runtime first`);
   const tag = distTag(manifest.version, await latestVersion(manifest.name));
   console.log(`${spec} (${tag}): ${files.join(', ')}`);
-  const published = spawnSync('npm', ['publish', stage, '--tag', tag, ...(dryRun ? ['--dry-run'] : ['--provenance'])], {
-    cwd: root,
-    stdio: 'inherit',
-    shell,
-  });
+  const published = spawnSync(
+    'pnpm',
+    ['publish', stage, '--tag', tag, '--access', 'public', '--no-git-checks', ...(dryRun ? ['--dry-run'] : ['--provenance'])],
+    { cwd: root, stdio: 'inherit', shell },
+  );
   if (published.status !== 0) {
     fail(
-      `npm publish ${spec} failed. An ENEEDAUTH or E403 here usually means npm did not trust this run: check the package's ` +
-        'trusted publisher on npmjs.com (celesta-studio / Celesta, workflow package.yml, environment npm) and ' +
+      `pnpm publish ${spec} failed. An ENEEDAUTH or E403 here usually means the registry did not trust this run: check the ` +
+        "package's trusted publisher on npmjs.com (celesta-studio / Celesta, workflow package.yml, environment npm); " +
+        'rerunning with --loglevel=debug shows why pnpm fell back from trusted publishing. See ' +
         'docs/handoff/2026-12-09-plugin-kit-npm.md',
     );
   }

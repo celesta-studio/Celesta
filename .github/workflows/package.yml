@@ -172,9 +172,9 @@ jobs:
         run: node scripts/plugins/publish-npm.mts --dry-run
 
   # npm trusts this workflow (package.yml) in the npm environment for each
-  # package (trusted publishing), so no token is stored: npm exchanges the
-  # job's OIDC token for one that lasts the publish, and adds provenance. A
-  # rerun publishes only what an earlier attempt left. See
+  # package (trusted publishing), so no token is stored: pnpm publish
+  # exchanges the job's OIDC token for one that lasts the publish, and adds
+  # provenance. A rerun publishes only what an earlier attempt left. See
   # docs/handoff/2026-12-09-plugin-kit-npm.md.
   npm:
     name: Publish npm packages

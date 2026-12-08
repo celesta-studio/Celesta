@@ -24,15 +24,20 @@ with each Celesta release, at Celesta's version.
   - copy it with the repository's `LICENSE-MIT` and `LICENSE-APACHE` into a
     temporary folder (`stagePackage`), and refuse it when `main`, `types` or
     an `exports` target is not in what it packs;
-  - `npm publish` that folder: to `next` for a pre-release, to `latest` for
-    a release, or to `release-<major>.<minor>` when the registry's `latest`
-    is already newer (a fix to an older line). A real publish passes
-    `--provenance`, so it fails rather than leaving the provenance out, and
-    a failure says to check the trusted publisher, as npm reports an
-    untrusted run only as `ENEEDAUTH` or `E403`.
+  - `pnpm publish` that folder (`--access public --no-git-checks`: the
+    release runs on a tag, and the folder is a copy): to `next` for a
+    pre-release, to `latest` for a release, or to `release-<major>.<minor>`
+    when the registry's `latest` is already newer (a fix to an older line).
+    A real publish passes `--provenance`, so it fails rather than leaving the
+    provenance out. pnpm falls back to configured credentials when the
+    trusted-publishing exchange fails, and the job has none, so a failure
+    says to check the trusted publisher and that `--loglevel=debug` shows
+    why the exchange failed.
 
-  `--dry-run` publishes nothing. Both need npm 11.5.1 or later (trusted
-  publishing); the dry run checks it too.
+  npm only reads the registry (`npm view`) and lists what a package packs
+  (`npm pack --dry-run`); the tarball pnpm builds from the same folder holds
+  the same files. `--dry-run` publishes nothing. Both need pnpm 12.12.1 or
+  later (trusted publishing; mise pins 12.24.0); the dry run checks it too.
 - **`.github/workflows/package.yml`.**
   - `verify-npm` (beside the packaging jobs) builds the packages and runs
     the publish with `--dry-run`; `release` waits for it, so a package that
