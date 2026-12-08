@@ -154,10 +154,11 @@ import { Vrm } from '@celesta-plugin/vrm';
   when it opens, and fails past its reach, naming the time.
 - Clips with key times, values, or `CUBICSPLINE` tangent components
   outside ±1e6 fail at load; the error names the sampler.
-- A moving spring's centre is dropped if its combined rest scale with
-  its ancestors falls below `1e-6` along an axis or its rest matrix cannot
-  be inverted in f32. The spring swings in model space and the load
-  warning names the spring and the centre node.
+- A moving spring's centre is dropped if the product of its and each
+  ancestor's smallest absolute scale is below `1e-6` (a conservative bound
+  across poses), or if its rest matrix cannot be inverted in f32. The
+  spring swings in model space and the load warning names the spring and
+  the centre node.
 - Not read: `VRMC_springBone_limit` (warned; those joints swing past their
   limits), glTF animations after a clip's
   first. Springs ignore gaze and expressions. No foot IK: as in

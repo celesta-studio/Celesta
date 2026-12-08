@@ -64,7 +64,7 @@ Keep `motion`, `motions`, and `tracks` **constant across frames** (spring-bone s
 ## Spring bones, caching, notices, and limits
 
 - **Deterministic physics:** Spring bones step on a fixed 60 Hz simulation clock from sequence frame 0 (up to 4 hours, or shorter on heavy rigs), producing identical poses when scrubbing or exporting at any fps.
-- **Spring centre fallback:** A moving spring swings in model space if its centre's combined rest scale with its ancestors falls below `1e-6` along an axis or its rest matrix cannot be inverted in f32. The load warning names the spring and centre node.
+- **Spring centre fallback:** A moving spring swings in model space if multiplying the centre's and each ancestor's minimum absolute scale gives less than `1e-6` (a conservative bound across poses), or if its rest matrix cannot be inverted in f32. The load warning names the spring and centre node.
 - **Clip key bounds:** Clips with key times, values, or `CUBICSPLINE` tangent components outside ±1e6 fail at load with a sampler-specific error.
 - **License notices:** Opening a `.vrm` emits the model's VRM 1.0 usage permissions as `note:` / `warning:` messages—always relay restrictive license warnings (commercial use, credit, redistribution) to the user.
 - **Limits & cache:** VRM 0.x is refused (convert to VRM 1.0 first). Max `.vrm` size `1 GiB`, glTF JSON `64 MiB`, max `256` distinct `.vrma` clips per layer. Extracted textures cache in the user cache dir (override with absolute, user-owned `CELESTA_VRM_TEXTURE_CACHE`; outside Windows the plugin makes that folder private, mode `700`, and removes the cached images in it if others could write there, so point it at a dedicated folder).

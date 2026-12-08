@@ -1322,16 +1322,19 @@ mod tests {
                 message.contains("animation 0 sampler 0 has a key time past ±1e6 seconds"),
                 "{message}"
             );
-            // A `CUBICSPLINE` tangent past the bound, its value in range.
-            let message = refused(SyntheticVrma {
-                interpolation: "CUBICSPLINE",
-                tangent: past,
-                ..SyntheticVrma::clip()
-            });
-            assert!(
-                message.contains("animation 0 sampler 0 has a rotation in-tangent past ±1e6"),
-                "{message}"
-            );
+            for (tangents, part) in [([past, 0.0], "in"), ([0.0, past], "out")] {
+                let message = refused(SyntheticVrma {
+                    interpolation: "CUBICSPLINE",
+                    tangents,
+                    ..SyntheticVrma::clip()
+                });
+                assert!(
+                    message.contains(&format!(
+                        "animation 0 sampler 0 has a rotation {part}-tangent past ±1e6"
+                    )),
+                    "{message}"
+                );
+            }
         }
     }
 
@@ -1341,7 +1344,7 @@ mod tests {
         // from one bound to the other: the spline still stays in `f32`.
         let clip = clip(&SyntheticVrma {
             interpolation: "CUBICSPLINE",
-            tangent: MAX_KEY,
+            tangents: [MAX_KEY; 2],
             arm: vec![
                 (
                     -MAX_KEY,
@@ -1603,14 +1606,14 @@ mod tests {
 
     #[test]
     fn keys_of_opposite_signs_interpolate_without_overflow() {
-        // Past half of `f32`'s range each way: `a + (b - a) * s` would
-        // overflow to −∞ at the midpoint.
         let vrma = SyntheticVrma {
-            happy: vec![(0.0, 3e38), (1.0, -3e38)],
+            happy: vec![(0.0, MAX_KEY), (1.0, -MAX_KEY)],
             ..SyntheticVrma::clip()
         };
         let happy = clip(&vrma).sample(0.5).expressions[&ExpressionKey::parse("happy")];
         assert_eq!(happy, 0.0);
+        // Past half of `f32`'s range each way: `a + (b - a) * s` would
+        // overflow to −∞ at the midpoint.
         assert_eq!(lerp(3e38, -3e38, 0.5), 0.0);
         assert!((lerp(-3e38, 3e38, 0.25) / -1.5e38 - 1.0).abs() < 1e-6);
     }

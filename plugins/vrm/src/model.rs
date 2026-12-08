@@ -2015,6 +2015,30 @@ mod tests {
         assert!(terms < skipped, "{messages:?}");
     }
 
+    #[test]
+    fn opening_a_model_warns_of_a_dropped_spring_center() {
+        let model = edited(|root| {
+            root["nodes"][node::LEFT_FOOT]["scale"] = json!([0.0, 1.0, 1.0]);
+            root["extensions"]["VRMC_springBone"] = json!({
+                "specVersion": "1.0",
+                "springs": [{
+                    "center": node::LEFT_FOOT,
+                    "joints": [{ "node": node::HAIR0 }, { "node": node::HAIR1 }],
+                }],
+            });
+        });
+        let warning = format!(
+            "VRMC_springBone spring 0 center, node {}, dropped (the scale bound across poses is \
+             below 1e-6): the spring swings in model space instead",
+            node::LEFT_FOOT
+        );
+        assert!(
+            model.notices().iter().any(|notice| {
+                notice.level == NoticeLevel::Warning && notice.message == warning
+            })
+        );
+    }
+
     /// The avatar with `copies` copies of Body primitive 0 after its two.
     fn copied_box(copies: usize) -> Vec<u8> {
         SyntheticVrm::avatar().glb_with(|root| {
