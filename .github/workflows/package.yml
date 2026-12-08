@@ -162,7 +162,8 @@ jobs:
           version: 2026.11.9
           cache_save: false
 
-      - run: pnpm install --frozen-lockfile
+      # The packages alone, without install scripts, as the publish job does.
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-kit..."
 
       - name: Build
         run: pnpm --filter @celesta.studio/plugin-kit run build
@@ -191,7 +192,9 @@ jobs:
           version: 2026.11.9
           cache_save: false
 
-      - run: pnpm install --frozen-lockfile
+      # This job can mint an npm token, so it installs only the packages it
+      # publishes and runs no dependency's install script.
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-kit..."
 
       - name: Build
         run: pnpm --filter @celesta.studio/plugin-kit run build
