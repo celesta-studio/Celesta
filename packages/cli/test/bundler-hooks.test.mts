@@ -240,8 +240,20 @@ test('refuses a file loader', async () => {
 });
 
 test('refuses a bare external but accepts node: and absolute ones', () => {
-  assert.match(unsupportedOutput({ external: ['sharp'] }) ?? '', /external "sharp" is not a Node built-in module, an absolute path, or a file: URL/);
-  assert.equal(unsupportedOutput({ external: ['node:fs', 'fs', '/abs/x.js', 'file:///x.mjs', 'node:*'] }), undefined);
+  assert.match(unsupportedOutput({ external: ['sharp'] }) ?? '', /external "sharp" is not a Node built-in module, a file: URL, or \(outside Windows\) an absolute path/);
+  assert.equal(unsupportedOutput({ external: ['node:fs', 'fs', '/abs/x.js', 'file:///x.mjs', 'node:*'] }, 'linux'), undefined);
+});
+
+test('refuses a Windows absolute path as an external, which an ES module cannot import, but takes a file: URL', () => {
+  assert.match(unsupportedOutput({ external: ['C:\\plugins\\x.js'] }, 'win32') ?? '', /external "C:\\\\plugins\\\\x\.js" is not a Node built-in module/);
+  assert.equal(unsupportedOutput({ external: ['file:///C:/plugins/x.mjs', 'node:fs'] }, 'win32'), undefined);
+  assert.equal(unsupportedOutput({ external: ['/plugins/x.js'] }, 'linux'), undefined);
+});
+
+test('a hook may set metafile, which Celesta sets anyway', async () => {
+  const dir = folder();
+  const result = await hooked(dir, [hookPlugin(dir, 'a', 'export default { bundler: (o) => ({ ...o, metafile: true }) };\n')]);
+  assert.equal(result.options.metafile, true);
 });
 
 test('refuses packages: external', () => {
@@ -250,7 +262,7 @@ test('refuses packages: external', () => {
 
 test('names the protected option a change touches', () => {
   assert.equal(changedProtectedOption({ format: 'esm' }, { format: 'esm' }), undefined);
-  assert.equal(changedProtectedOption({ metafile: undefined }, { metafile: true }), 'metafile');
+  assert.equal(changedProtectedOption({ splitting: undefined }, { splitting: true }), 'splitting');
   assert.equal(changedProtectedOption({ jsx: 'automatic' }, { jsx: 'automatic', tsconfigRaw: '{}' }), 'tsconfigRaw');
   assert.equal(changedProtectedOption({ plugins: [] }, { plugins: {} as never }), 'plugins');
 });
@@ -450,6 +462,45 @@ test('the ready message lists watchFiles an onLoad returned and watchDirs an onR
   const paths = dependencyPaths(result.stdout);
   assert.ok(paths.includes(join(root, 'names.json')), JSON.stringify(paths));
   assert.ok(paths.includes(join(root, 'assets')), JSON.stringify(paths));
+});
+
+test('without hooks, the ready message lists a project file outside the entry folder but nothing in node_modules', () => {
+  const root = project([], {});
+  mkdirSync(join(root, 'scenes'));
+  mkdirSync(join(root, 'shared'));
+  mkdirSync(join(root, 'node_modules', 'tiny'), { recursive: true });
+  writeFileSync(join(root, 'shared', 'label.ts'), "export const label = 'shared';\n");
+  writeFileSync(join(root, 'node_modules', 'tiny', 'package.json'), JSON.stringify({ name: 'tiny', main: 'index.js' }));
+  writeFileSync(join(root, 'node_modules', 'tiny', 'index.js'), "module.exports = 'tiny';\n");
+  const entry = join(root, 'scenes', 'entry.tsx');
+  writeFileSync(
+    entry,
+    "import { Composition, Text } from '@celesta.studio/react';\nimport { label } from '../shared/label';\nimport tiny from 'tiny';\n" +
+      'export default () => <Composition width={8} height={8} fps={30} durationInFrames={9}><Text>{label + tiny}</Text></Composition>;\n',
+  );
+  const result = runCli(entry, {});
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const paths = dependencyPaths(result.stdout);
+  assert.ok(paths.includes(join(root, 'shared', 'label.ts')), JSON.stringify(paths));
+  assert.ok(!paths.some((path) => path.includes('node_modules')), JSON.stringify(paths));
+  assert.ok(!paths.includes(entry), JSON.stringify(paths));
+});
+
+test("a bundle with more than one output file fails naming the plugins whose hooks ran", () => {
+  const plugins = folder();
+  hookPlugin(
+    plugins,
+    'extra',
+    "export default { bundler: (o) => ({ ...o, plugins: [...o.plugins, { name: 'extra', setup(b) { b.onEnd((result) => { result.outputFiles?.push({ path: '/tmp/extra.js', contents: new Uint8Array(), hash: '', text: '' }); }); } }] }) };\n",
+  );
+  const root = project(['extra'], {
+    'entry.tsx':
+      "import { Composition } from '@celesta.studio/react';\n" +
+      'export default () => <Composition width={8} height={8} fps={30} durationInFrames={9} />;\n',
+  });
+  const result = runCli(join(root, 'entry.tsx'), { CELESTA_PLUGIN_PATH: plugins });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /the bundle has 2 output files; an esbuild plugin added by the hooks of extra wrote files of its own/);
 });
 
 test('the ready message lists a file outside the project a hook asked to watch', () => {

@@ -41,7 +41,6 @@ const PROTECTED = [
   'outfile',
   'outdir',
   'splitting',
-  'metafile',
   'packages',
   'sourcemap',
   'sourceRoot',
@@ -87,9 +86,10 @@ function isBuiltin(name: string): boolean {
  * Why the CLI cannot use what `options` would make, or undefined: it writes
  * the single output file to a temporary folder, imports it, and removes the
  * folder, so loaders that write files of their own are refused, and so are
- * externals Node would look for from that folder.
+ * externals Node would look for from that folder, or cannot import at all
+ * (see {@link importableAnywhere}). `platform` is Node's, for tests.
  */
-export function unsupportedOutput(options: BuildOptions): string | undefined {
+export function unsupportedOutput(options: BuildOptions, platform: NodeJS.Platform = process.platform): string | undefined {
   for (const [extension, loader] of Object.entries(options.loader ?? {})) {
     if (loader === 'file' || loader === 'copy') {
       return `the loader for ${extension} is ${loader}, which writes a file of its own; the bundle holds only what it inlines`;
@@ -97,17 +97,24 @@ export function unsupportedOutput(options: BuildOptions): string | undefined {
   }
   if (options.packages === 'external') return "packages: 'external' would leave every npm package out of the bundle";
   for (const name of options.external ?? []) {
-    if (!importableAnywhere(name)) return `external ${JSON.stringify(name)} ${NOT_IMPORTABLE}`;
+    if (!importableAnywhere(name, platform)) return `external ${JSON.stringify(name)} ${NOT_IMPORTABLE}`;
   }
   return undefined;
 }
 
-/** Whether an external `name` imports from the temporary folder the bundle runs from. */
-function importableAnywhere(name: string): boolean {
-  return isBuiltin(name) || path.isAbsolute(name) || name.startsWith('file:');
+/**
+ * Whether an external `name` imports from the temporary folder the bundle
+ * runs from: a Node built-in module, a `file:` URL, or, outside Windows, an
+ * absolute path. The bundle is an ES module and esbuild leaves an external's
+ * specifier as it is, so on Windows `C:\…` would be read as a URL with the
+ * scheme `c:`.
+ */
+function importableAnywhere(name: string, platform: NodeJS.Platform = process.platform): boolean {
+  return isBuiltin(name) || name.startsWith('file:') || (platform !== 'win32' && path.posix.isAbsolute(name));
 }
 
-const NOT_IMPORTABLE = 'is not a Node built-in module, an absolute path, or a file: URL; the bundle is imported from a temporary folder';
+const NOT_IMPORTABLE =
+  'is not a Node built-in module, a file: URL, or (outside Windows) an absolute path; the bundle is an ES module imported from a temporary folder';
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

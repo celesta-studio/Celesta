@@ -196,8 +196,9 @@ hooks cannot be known without its manifest).
   after each hook, so the error names the plugin:
   - `entryPoints`, `bundle`, `write` (false), `format` (`esm`),
     `platform` (`node`), `absWorkingDir`, `outfile`/`outdir` (unset),
-    `splitting`, `metafile` (Celesta sets it to true after the hooks),
-    `packages` (`'external'` would leave every npm package unbundled)
+    `splitting`, `packages` (`'external'` would leave every npm package
+    unbundled). `metafile` is not protected: Celesta sets it to true after
+    the hooks, whatever they set.
   - `sourcemap` (`inline`), `sourceRoot`, `sourcesContent`
   - `jsx`, `jsxDev`, `jsxImportSource`, `jsxFactory`, `jsxFragment`,
     `tsconfig`, `tsconfigRaw`, `inject`: these can move JSX off
@@ -230,8 +231,10 @@ deletes the folder, so:
   `copy`) and extra output files are refused with the plugin's id; a format's
   data comes in as `binary`, `base64`, `text` or `json`, or as code an
   `onLoad` returns (such as the file's absolute path, read at `prepare`).
-- **Externals must be importable from anywhere.** Node built-in modules, or
-  absolute paths and `file:` URLs (as `shared-runtime` returns). A bare
+- **Externals must be importable from anywhere.** Node built-in modules,
+  `file:` URLs (as `shared-runtime` returns), or, outside Windows, absolute
+  paths: esbuild keeps an external's specifier as it is, and the bundle's
+  ES module import reads `C:\…` as a URL with the scheme `c:`. A bare
   package name a hook makes external would resolve from the temporary
   folder, so it is refused with the plugin's id, as is `packages:
   'external'`. Code in externals is outside
