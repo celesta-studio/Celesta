@@ -22,8 +22,9 @@ the avatar still opens with default tangents on the affected mesh primitive.
 The load warning names that primitive; its normal-map shading may differ.
 
 MToon keeps its shared base color UV transform when a resolved base image is
-skipped (for example, over the decode limit). A KTX2-only base texture does
-not supply a transform.
+skipped (for example, over the decode limit or with an unsupported MIME
+type). A KTX2 base texture with no core image source does not supply a
+transform.
 
 ```tsx
 import { Vrm } from '@celesta-plugin/vrm';

@@ -1850,6 +1850,22 @@ mod tests {
     }
 
     #[test]
+    fn an_unsupported_base_image_mime_keeps_the_transform() {
+        let mut vrm = SyntheticVrm::avatar();
+        vrm.images[0].0 = "image/gif".into();
+        let (materials, _cache) = load(&vrm);
+        let body = mtoon(&materials, 0);
+        let transform = TextureTransform {
+            offset: [0.5, 0.0],
+            ..TextureTransform::default()
+        };
+        assert_eq!(body.base_color_texture, None);
+        assert_eq!(body.base_transform, Some(transform));
+        assert_eq!(materials.base_transforms[0], Some(transform));
+        assert!(warnings(&materials)[0].contains("texture 0 is image/gif"));
+    }
+
+    #[test]
     fn a_ktx2_only_base_texture_does_not_supply_a_transform() {
         let (materials, _cache) = load_with(&SyntheticVrm::avatar(), |root| {
             root["textures"][0] =
