@@ -1,5 +1,5 @@
 // The VRM plugin's demo: Seed-san in full view, relaxed, playing a VRM
-// animation once, nodding once, looking at the camera and mouthing the
+// animation once (including its eye movement), nodding once and mouthing the
 // vowels. Neither Seed-san nor the animation is in the repository, and the
 // demo needs both: see README.md for where to download `Seed-san.vrm` and
 // `test.vrma` into plugins/vrm/assets/. Build the plugin and the codec plugin
@@ -20,7 +20,6 @@ function Avatar() {
     <Vrm
       src="./assets/Seed-san.vrm"
       camera="full"
-      lookAt="camera"
       expressions={{ relaxed: 0.3 }}
       mouth={mouth}
       // Needs ./assets/test.vrma (see README.md); the demo does not run without it.

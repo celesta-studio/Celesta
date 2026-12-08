@@ -19,6 +19,7 @@ use crate::notices::Warnings;
 use celesta_plugin::{Geometry, MorphTarget};
 use glam::{Mat4, Vec3};
 use gltf::accessor::{Accessor, DataType, Dimensions, Item, Iter};
+use gltf::animation::util::Rotations;
 use gltf::mesh::{Mode, Semantic};
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
@@ -477,6 +478,41 @@ pub(crate) fn floats<'d, T: Item + 'static>(
     let streams = Streams { accessors, at };
     streams.expect(accessor, what, dimensions, &[DataType::F32])?;
     streams.decoded(accessor, what, None, || streams.read(accessor, what))
+}
+
+/// An animation sampler's VEC4 rotation values, widening the normalized
+/// integer formats allowed by glTF.
+pub(crate) fn rotation_components<'d>(
+    accessors: &Accessors<'d>,
+    at: At<'_, 'd>,
+    accessor: &Accessor<'d>,
+) -> Result<Rc<Vec<[f32; 4]>>, LoadError> {
+    let streams = Streams { accessors, at };
+    let what = "rotation";
+    use DataType::{F32, I8, I16, U8, U16};
+    streams.expect(accessor, what, Dimensions::Vec4, &[F32, I8, U8, I16, U16])?;
+    if accessor.data_type() != F32 && !accessor.normalized() {
+        return Err(streams.at.invalid(format_args!(
+            "has integer {what} values that are not normalized"
+        )));
+    }
+    streams.decoded(accessor, what, None, || {
+        let buffer = |buffer| streams.buffer(buffer);
+        let rotation = match accessor.data_type() {
+            I8 => Iter::new(accessor.clone(), buffer).map(Rotations::I8),
+            U8 => Iter::new(accessor.clone(), buffer).map(Rotations::U8),
+            I16 => Iter::new(accessor.clone(), buffer).map(Rotations::I16),
+            U16 => Iter::new(accessor.clone(), buffer).map(Rotations::U16),
+            _ => Iter::new(accessor.clone(), buffer).map(Rotations::F32),
+        };
+        rotation
+            .map(|values| values.into_f32().collect())
+            .ok_or_else(|| {
+                streams
+                    .at
+                    .invalid(format_args!("has {what} it cannot read"))
+            })
+    })
 }
 
 impl At<'_, '_> {

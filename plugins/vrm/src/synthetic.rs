@@ -630,6 +630,7 @@ pub mod vrma_node {
     pub const LEFT_LOWER_ARM: usize = 3;
     /// The node whose translation x is `happy`'s weight.
     pub const HAPPY: usize = 4;
+    pub const LOOK_AT: usize = 5;
 }
 
 /// How to build a VRM animation; [`SyntheticVrma::clip`] is the reference
@@ -648,6 +649,8 @@ pub struct SyntheticVrma {
     pub hips: Vec<(f32, Vec3)>,
     /// `happy`'s keys: (seconds, weight).
     pub happy: Vec<(f32, f32)>,
+    /// The lookAt node's keys: (seconds, local rotation).
+    pub gaze: Vec<(f32, Quat)>,
     /// Every sampler's: `"LINEAR"`, `"STEP"`, or `"CUBICSPLINE"` (with zero
     /// tangents).
     pub interpolation: &'static str,
@@ -667,6 +670,7 @@ impl SyntheticVrma {
             ],
             hips: vec![(0.0, Vec3::new(0.0, h, 0.0)), (1.0, Vec3::new(0.0, h, 0.5))],
             happy: vec![(0.0, 0.0), (1.0, 1.0)],
+            gaze: Vec::new(),
             interpolation: "LINEAR",
         }
     }
@@ -734,6 +738,12 @@ impl SyntheticVrma {
             .map(|&(time, weight)| (time, [weight, 0.0, 0.0, 0.0]))
             .unzip();
         keyed(times, values, "VEC3", HAPPY, "translation");
+        let (times, values) = self
+            .gaze
+            .iter()
+            .map(|&(time, rotation)| (time, rotation.to_array()))
+            .unzip();
+        keyed(times, values, "VEC4", LOOK_AT, "rotation");
 
         let h = self.hips_rest_y;
         let mut root = json!({
@@ -771,6 +781,17 @@ impl SyntheticVrma {
             "bufferViews": bin.views,
             "buffers": [{ "byteLength": bin.data.len() }],
         });
+        if !self.gaze.is_empty() {
+            root["extensions"]["VRMC_vrm_animation"]["lookAt"] = json!({ "node": LOOK_AT });
+            root["scenes"][0]["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(LOOK_AT));
+            root["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({ "name": "lookAt" }));
+        }
         edit(&mut root);
         glb(&root, bin.data)
     }

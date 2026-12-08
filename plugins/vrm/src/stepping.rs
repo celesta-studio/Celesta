@@ -872,7 +872,8 @@ mod tests {
         assert_eq!(model.stepper().steps(), 61);
         assert_eq!(EXPRESSION_SAMPLES.get(), 0, "the steps sampled expressions");
         // The frame's own pose still reads every clip's expressions.
-        let (_, weights) = model.base_pose(1.0, &fading).unwrap();
+        let (_, clip) = model.base_pose(1.0, &fading).unwrap();
+        let weights = clip.expressions;
         assert_eq!(weights.len(), customs + 1);
         assert_eq!(EXPRESSION_SAMPLES.get(), 5 * (customs as u64 + 1));
     }
