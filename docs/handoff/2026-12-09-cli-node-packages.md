@@ -37,7 +37,14 @@ The last one was the shared-runtime plugin returning a file URL for a
     (named imports of `module.exports` properties that Node's own
     CommonJS lexer would not find) still works.
   - ES-module detection follows Node.js: `.mjs`/`.cjs`, else the nearest
-    package.json `type`, else module syntax in the file.
+    package.json `type`, else module syntax in the file (`import`,
+    `export`, `import.meta`, top-level `await`), which esbuild parses
+    (`metafile.inputs[…].format`), so comments and strings do not count.
+  - The build sets `conditions: []` and `mainFields: ['main']`: esbuild
+    otherwise adds the `module` condition and field, which Node.js does
+    not read. The entry and the packages Node.js loads then get the same
+    file of a package, so one instance, and a `module` file is never
+    `require`d as CommonJS.
   - Everything else is bundled as before: the entry's own files, a
     package's TypeScript sources, JSON, text, and packages linked from
     outside a `node_modules` (workspace links resolve to real paths).
@@ -53,20 +60,26 @@ The last one was the shared-runtime plugin returning a file URL for a
   URL, matching the existing `import.meta.dirname`/`filename` defines.
 - The shared-runtime plugin returns a path, not a URL, for `require` calls.
 - Clock reads from the externalized packages' folders are still reported
-  as the entry's (`setNondeterminismSource`). A package's own dependencies
-  that it loads (not the entry) are not.
+  as the entry's (`setNondeterminismSource`). A package's own
+  dependencies are not, whether installed in its own `node_modules`
+  (npm's nesting) or elsewhere (hoisted, pnpm's `.pnpm`).
+- `process.stdout.write` goes to stderr. A worker's `console` writes to
+  the worker's stdout, which Node.js pipes into the parent's
+  `process.stdout`; the protocol writes to file descriptor 1 directly.
 
 The CLI process loads an entry once, so Node's module cache holding the
 packages has no reload concern.
 
 ## Checks
 
-- `packages/cli/test/node-packages.test.mts` (9 tests): `__dirname`,
-  `import.meta.url`, `createRequire`, a computed `require`, a worker,
-  CommonJS and ES module hooks on the runtime's React, named imports of
-  CommonJS exports, nondeterminism reports from a package, and the entry's
-  own `import.meta.url` and `require`.
-- `packages/cli`: `pnpm test` passes (29 files, 151 tests, 1 skipped).
+- `packages/cli/test/node-packages.test.mts` (12 tests): `__dirname`,
+  `import.meta.url`, `createRequire`, a computed `require`, a worker that
+  logs, CommonJS and ES module hooks on the runtime's React, named imports
+  of CommonJS exports, the `module` condition, `type`-less packages
+  (top-level `await`, `export` in a comment), nondeterminism reports from
+  a package and not from its dependency, and the entry's own
+  `import.meta.url` and `require`.
+- `packages/cli`: `pnpm test` passes (29 files, 154 tests, 1 skipped).
 - By hand (macOS), one entry importing lodash, d3-scale, sharp (native,
   used in `prepare()`), ag-psd, use-debounce (with a local `react`
   installed beside it), date-fns, zod, and nanoid renders with the

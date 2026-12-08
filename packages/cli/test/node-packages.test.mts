@@ -91,10 +91,10 @@ test('a CommonJS package requires a package by a computed name', () => {
   }), 6);
 });
 
-test("a package starts a worker from its own folder", () => {
+test("a package starts a worker from its own folder, and the worker's logs stay off the protocol", () => {
   assert.equal(width({
     ...pkg('starts-worker', {
-      'worker.js': "import { parentPort } from 'node:worker_threads';\nparentPort.postMessage(7);",
+      'worker.js': "import { parentPort } from 'node:worker_threads';\nconsole.log('worker diagnostic');\nparentPort.postMessage(7);",
       'index.js':
         "import { Worker } from 'node:worker_threads';\n" +
         "export default await new Promise((resolve, reject) => {\n" +
@@ -124,6 +124,28 @@ test("named imports of a CommonJS package's exports still work", () => {
   }), 20);
 });
 
+test('the entry gets the file Node.js would, not the `module` condition', () => {
+  assert.equal(width({
+    ...pkg('conditional', {
+      'esm/index.js': 'export default 1;',
+      'index.cjs': 'module.exports = 2;',
+    }, { type: 'commonjs', exports: { module: './esm/index.js', default: './index.cjs' } }),
+    ...pkg('requires-conditional', { 'index.js': "module.exports = require('conditional');" }),
+    ...entry(
+      "import direct from 'conditional';\nimport indirect from 'requires-conditional';",
+      'direct === indirect ? direct : 0',
+    ),
+  }), 2);
+});
+
+test('a package without `type` is an ES module when Node.js parses one', () => {
+  assert.equal(width({
+    ...pkg('awaits', { 'index.js': 'const value = await Promise.resolve(3); export default value;' }),
+    ...pkg('commented', { 'index.js': '/*\nexport default 0;\n*/\nmodule.exports = { four: 4 };' }),
+    ...entry("import three from 'awaits';\nimport { four } from 'commented';", 'three + four'),
+  }), 7);
+});
+
 test("a package's clock reads in a frame are reported as the entry's", () => {
   const [ready] = run({
     ...pkg('random', { 'index.js': 'module.exports = () => Math.random();' }),
@@ -134,6 +156,19 @@ test("a package's clock reads in a frame are reported as the entry's", () => {
   });
   assert.equal(ready.error, undefined);
   assert.deepEqual(ready.nondeterministic, ['Math.random()']);
+});
+
+test("a package's own dependency's clock reads are not reported", () => {
+  const [ready] = run({
+    ...pkg('outer', { 'index.js': "module.exports = require('inner');" }),
+    ...pkg('outer/node_modules/inner', { 'index.js': 'module.exports = () => Math.random();' }),
+    'entry.tsx':
+      "import { Composition, Text } from '@celesta.studio/react';\nimport random from 'outer';\n" +
+      'const Value = () => <Text>{String(random())}</Text>;\n' +
+      'export default () => <Composition width={8} height={8} fps={30} durationInFrames={9}><Value /></Composition>;\n',
+  });
+  assert.equal(ready.error, undefined);
+  assert.equal(ready.nondeterministic, undefined);
 });
 
 test("the entry's import.meta.url and require name its own folder", () => {

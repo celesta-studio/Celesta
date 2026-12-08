@@ -93,6 +93,11 @@ globalThis.console = Object.assign(
   Object.create(console) as Console,
   new Console({ stdout: process.stderr, stderr: process.stderr }),
 );
+// The same for anything else written to `process.stdout`: a worker's
+// `console` (a package's worker, say) writes to the worker's stdout, which
+// Node.js pipes into this process's `process.stdout`. The protocol writes
+// to file descriptor 1 directly (`writeLine`), so it is unaffected.
+process.stdout.write = process.stderr.write.bind(process.stderr) as typeof process.stdout.write;
 
 // The protocol's messages are exported for the tests that drive the built CLI.
 
@@ -724,6 +729,17 @@ function trackHookReads(metafile: import('esbuild').Metafile | undefined, watche
   }
 }
 
+/**
+ * Whether a stack frame is in the package at `folder` itself, and not in
+ * a dependency installed in that package's own `node_modules`: the
+ * packages the entry imports report clock reads, their dependencies do not,
+ * however the package manager lays them out.
+ */
+function inPackageFolder(frame: string, folder: string): boolean {
+  const start = frame.indexOf(folder);
+  return start !== -1 && !/(?:^|[\\/])node_modules[\\/]/.test(frame.slice(start + folder.length));
+}
+
 /** The esbuild namespace of the modules standing in for waiting plugins. */
 const STAND_IN_NAMESPACE = 'celesta-waiting-plugin';
 
@@ -761,9 +777,9 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
       return undefined;
     }
   });
-  // The folders of the installed packages the entry loads, as paths
+  // The folders of the installed packages the entry imports, as paths
   // (CommonJS stack frames) and file URLs (ES modules').
-  const packageFrames = new Set<string>();
+  const packageFolders = new Set<string>();
   // esbuild names importers by their real paths.
   const entryDirectory = fs.realpathSync(path.dirname(entryPath));
   // `@celesta.studio/shader` sources and subtitle files, imported as their text.
@@ -799,6 +815,11 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
     // temporary directory the bundle is imported from.
     sourceRoot: pathToFileURL(`${path.dirname(entryPath)}${path.sep}`).href,
     loader: baseLoader,
+    // Node.js reads neither the `module` condition nor the `module` field.
+    // esbuild picks the files Node.js would, so the entry and the packages
+    // Node.js loads share one copy of a package, and a `module` file is not
+    // `require`d as CommonJS.
+    ...(nativePackages ? { conditions: [], mainFields: ['main'] } : {}),
     absWorkingDir: path.dirname(entryPath),
     logLevel: 'silent',
     define: {
@@ -916,11 +937,11 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
           });
           // An import esbuild cannot resolve reports its own error.
           if (result.errors.length > 0 || result.external || result.namespace !== 'file') return undefined;
-          const format = packageFileFormat(result.path);
+          const format = await packageFileFormat(result.path, esbuild);
           if (format === undefined) return undefined;
           const directory = packageDirectory(result.path);
-          packageFrames.add(`${directory}${path.sep}`);
-          packageFrames.add(`${pathToFileURL(directory).href}/`);
+          packageFolders.add(`${directory}${path.sep}`);
+          packageFolders.add(`${pathToFileURL(directory).href}/`);
           if (format === 'module' && args.kind !== 'require-call') {
             return { path: pathToFileURL(result.path).href, external: true };
           }
@@ -987,7 +1008,8 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
     // The entry's own code and the plugin modules are in the bundle, and
     // the npm packages it imports in their folders; React and the Celesta
     // packages are not, so their own clock reads are not reported.
-    setNondeterminismSource((frame) => frame.includes(bundleUrl) || [...packageFrames].some((folder) => frame.includes(folder)));
+    const folders = [...packageFolders];
+    setNondeterminismSource((frame) => frame.includes(bundleUrl) || folders.some((folder) => inPackageFolder(frame, folder)));
     mod = await import(bundleUrl);
   } catch (error) {
     throw misplacedImportError(error) ?? error;

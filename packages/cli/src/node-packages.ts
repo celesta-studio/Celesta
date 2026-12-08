@@ -51,7 +51,7 @@ export function shareRuntimeModules(resolveShared: (specifier: string) => string
  * any other file, which esbuild bundles (the entry's own files, a package's
  * TypeScript sources, JSON, text).
  */
-export function packageFileFormat(file: string): PackageFileFormat | undefined {
+export async function packageFileFormat(file: string, esbuild: typeof import('esbuild')): Promise<PackageFileFormat | undefined> {
   if (!file.split(/[\\/]/).includes('node_modules')) return undefined;
   switch (path.extname(file)) {
     case '.node':
@@ -63,11 +63,31 @@ export function packageFileFormat(file: string): PackageFileFormat | undefined {
     case '.js': {
       const type = packageType(path.dirname(file));
       if (type === 'module' || type === 'commonjs') return type;
-      // No `type`: Node.js runs a file with module syntax as an ES module.
-      return /^[ \t]*(?:import[\s{*'"]|export[\s{*])/m.test(fs.readFileSync(file, 'utf8')) ? 'module' : 'commonjs';
+      // No `type`: Node.js runs a file with module syntax (`import`,
+      // `export`, `import.meta`, top-level `await`) as an ES module, and
+      // esbuild's parser finds the same syntax.
+      return (await moduleSyntax(file, esbuild)) ? 'module' : 'commonjs';
     }
     default:
       return undefined;
+  }
+}
+
+/** Whether `file` has ES module syntax, as esbuild parses it. */
+async function moduleSyntax(file: string, esbuild: typeof import('esbuild')): Promise<boolean> {
+  try {
+    const { metafile } = await esbuild.build({
+      entryPoints: [file],
+      bundle: false,
+      write: false,
+      metafile: true,
+      platform: 'node',
+      logLevel: 'silent',
+    });
+    return Object.values(metafile.inputs).some((input) => input.format === 'esm');
+  } catch {
+    // A file esbuild cannot parse is left to Node.js to report.
+    return false;
   }
 }
 
