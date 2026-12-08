@@ -598,7 +598,7 @@ impl<'d> Reader<'d> {
 
     fn resolve_texture_ref(
         &mut self,
-        at: &At,
+        at: &At<'d>,
         info: Option<gltf::texture::Info<'d>>,
         color_space: ColorSpace,
     ) -> Result<(Option<TextureRef>, Option<TextureTransform>), LoadError> {
@@ -786,7 +786,7 @@ impl<'d> Reader<'d> {
     /// whether it resolved to an image index, even if that image was unreadable.
     fn resolve_slot(
         &mut self,
-        at: &At,
+        at: &At<'d>,
         texture: usize,
         color_space: ColorSpace,
     ) -> Result<(Option<usize>, bool), LoadError> {
