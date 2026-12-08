@@ -394,6 +394,44 @@ test('nondeterministic calls are still reported with a hook plugin present', () 
   assert.deepEqual(ready.nondeterministic, ['Math.random()']);
 });
 
+type Ready = { dependencies?: { path: string }[] };
+const dependencyPaths = (stdout: string) => ((lines(stdout)[0] as Ready).dependencies ?? []).map((dependency) => dependency.path);
+
+test("the ready message lists a file a hook's loader read", () => {
+  const plugins = folder();
+  hookPlugin(plugins, 'greeting', TEXT_LOADER);
+  const root = project(['greeting'], { 'entry.tsx': GREETING_ENTRY, 'hello.greeting': 'hello\n' });
+  const result = runCli(join(root, 'entry.tsx'), { CELESTA_PLUGIN_PATH: plugins });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const paths = dependencyPaths(result.stdout);
+  assert.ok(paths.includes(join(root, 'hello.greeting')), JSON.stringify(paths));
+  // The editor watches the entry's own sources already.
+  assert.ok(!paths.includes(join(root, 'entry.tsx')), JSON.stringify(paths));
+});
+
+const WATCHING =
+  "export default { bundler: (o, c) => ({ ...o, plugins: [...o.plugins, { name: 'watch', setup(b) {\n" +
+  "  b.onResolve({ filter: /^virtual:names$/ }, () => ({ path: 'names', namespace: 'v', watchDirs: [c.projectRoot + '/assets'] }));\n" +
+  "  b.onLoad({ filter: /.*/, namespace: 'v' }, () => ({ contents: 'export default \"ok\";', loader: 'js', watchFiles: [c.projectRoot + '/names.json'] }));\n" +
+  '} }] }) };\n';
+
+test('the ready message lists watchFiles an onLoad returned and watchDirs an onResolve returned', () => {
+  const plugins = folder();
+  hookPlugin(plugins, 'names', WATCHING);
+  const root = project(['names'], {
+    'entry.tsx':
+      "import { Composition, Text } from '@celesta.studio/react';\nimport names from 'virtual:names';\n" +
+      'export default () => <Composition width={8} height={8} fps={30} durationInFrames={9}><Text>{names}</Text></Composition>;\n',
+    'names.json': '[]',
+  });
+  mkdirSync(join(root, 'assets'));
+  const result = runCli(join(root, 'entry.tsx'), { CELESTA_PLUGIN_PATH: plugins });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const paths = dependencyPaths(result.stdout);
+  assert.ok(paths.includes(join(root, 'names.json')), JSON.stringify(paths));
+  assert.ok(paths.includes(join(root, 'assets')), JSON.stringify(paths));
+});
+
 const REWRITE_TITLE =
   "import { readFileSync } from 'node:fs';\n" +
   "export default { bundler: (o) => ({ ...o, plugins: [...o.plugins, { name: 'rewrite', setup(b) {\n" +

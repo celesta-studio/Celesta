@@ -32,6 +32,7 @@ import {
   setTextMeasurer,
   setUnusableSourceFile,
   takeNondeterministicCalls,
+  trackPrepareDependency,
 } from '@celesta.studio/react/internal';
 import type {
   AudioClipDescriptor,
@@ -666,6 +667,55 @@ interface LoadedEntry {
   legacyImports: LegacyImport[];
 }
 
+/**
+ * The extensions of the entry's own sources the editor watches already
+ * (crates/editor/src/source.rs, `walk_sources`), and the folders it skips.
+ */
+const WATCHED_SOURCES = new Set(['.tsx', '.ts', '.mts', '.cts', '.jsx', '.js', '.mjs', '.cjs', '.json', '.css', '.wgsl', '.srt', '.vtt']);
+const UNWATCHED_FOLDERS = new Set(['node_modules', 'dist', '.tmp', '.git']);
+
+/** `file` with symbolic links resolved, or as it is when it cannot be. */
+function realOrSelf(file: string): string {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return file;
+  }
+}
+
+/**
+ * Lists, among the ready message's dependencies, the files the bundle read
+ * (`metafile`'s inputs) and the files and folders hooks' esbuild plugins
+ * asked to be watched (`watched`) that the editor would not reload for on
+ * its own: those under `root` (the project's folder), outside `node_modules`,
+ * and outside the entry's folder or of a kind its source watch skips, such
+ * as a plugin's own file format.
+ */
+function trackHookReads(metafile: import('esbuild').Metafile | undefined, watched: Set<string>, entryPath: string, root: string): void {
+  const entryFolder = realOrSelf(path.dirname(entryPath));
+  const realRoot = realOrSelf(root);
+  const inside = (file: string, folder: string) => {
+    const relative = path.relative(folder, file);
+    return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  };
+  const inputs = Object.keys(metafile?.inputs ?? {})
+    // Other namespaces (`v:names`) have no file to watch.
+    .filter((input) => path.isAbsolute(input) || !/^[\w-]+:/.test(input))
+    .map((input) => path.resolve(path.dirname(entryPath), input));
+  for (const file of [...inputs, ...watched]) {
+    const real = realOrSelf(file);
+    if (!inside(real, realRoot)) continue;
+    const parts = path.relative(realRoot, real).split(path.sep);
+    if (parts.includes('node_modules')) continue;
+    const watchedAlready =
+      inputs.includes(file) &&
+      inside(real, entryFolder) &&
+      WATCHED_SOURCES.has(path.extname(real)) &&
+      !path.relative(entryFolder, real).split(path.sep).some((part) => UNWATCHED_FOLDERS.has(part));
+    if (!watchedAlready) trackPrepareDependency(file);
+  }
+}
+
 /** The esbuild namespace of the modules standing in for waiting plugins. */
 const STAND_IN_NAMESPACE = 'celesta-waiting-plugin';
 
@@ -827,6 +877,7 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
     );
   }
   const [output] = outputs;
+  trackHookReads(result.metafile, hooked.watched, entryPath, (await project)?.root ?? entryDirectory);
   if (hooked.transformed.size > 0) {
     // A JSX position in a file a hook's esbuild plugin rewrote need not match
     // the file on disk, so the editor must not pick or edit by it. Asked once
