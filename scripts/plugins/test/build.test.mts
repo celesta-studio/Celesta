@@ -560,6 +560,34 @@ describe('build.mts with hooks and ambient declarations', () => {
     expect(ran.stdout).toBe(JSON.stringify(sep));
   }, 60_000);
 
+  it('builds hooks whose CommonJS dependency reads __dirname and __filename', () => {
+    const legacy = join(plugin, 'node_modules', 'legacy-where');
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, 'package.json'), JSON.stringify({ name: 'legacy-where', main: 'index.js', types: 'index.d.ts' }));
+    writeFileSync(
+      join(legacy, 'index.js'),
+      "const { basename } = require('node:path');\nmodule.exports = function where() { return basename(__dirname) + '/' + basename(__filename); };\n",
+    );
+    writeFileSync(join(legacy, 'index.d.ts'), 'declare function where(): string;\nexport = where;\n');
+    writeFileSync(
+      join(plugin, 'js', 'hooks.ts'),
+      "import { definePlugin } from '@celesta.studio/plugin-kit';\nimport where from 'legacy-where';\n" +
+        'export default definePlugin({ bundler: (options) => ({ ...options, define: { ...options.define, WHERE: JSON.stringify(where()) } }) });\n',
+    );
+    const result = buildHooks();
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+    const runner = join(tree, 'run-where.mjs');
+    writeFileSync(
+      runner,
+      `const { default: hooks } = await import(${JSON.stringify(pathToFileURL(join(out, 'js', 'hooks.mjs')).href)});\n` +
+        'process.stdout.write(hooks.bundler({ define: {} }).define.WHERE);\n',
+    );
+    const ran = spawnSync(process.execPath, [runner], { encoding: 'utf8' });
+    expect(ran.status, ran.stderr).toBe(0);
+    // The bundled module's own folder and file: the dependency's are gone once it is bundled.
+    expect(ran.stdout).toBe(JSON.stringify('js/hooks.mjs'));
+  }, 60_000);
+
   it('keeps js/hooks.mjs when the module is built too', () => {
     writeSource({ id: 'demo', version: '0.1.0', module: 'js/index.ts', hooks: 'js/hooks.ts', ambientTypes: 'types/ambient.d.ts' });
     writeFileSync(join(plugin, 'js', 'index.ts'), 'export const answer: number = 42;\n');

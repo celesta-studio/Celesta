@@ -509,10 +509,20 @@ async function buildHooks(source: string, out: string, hooks: string): Promise<v
     bundle: true,
     format: 'esm',
     platform: 'node',
-    // A CommonJS dependency bundled in calls `require`, which an ES module
-    // does not have: give it Node's, or it fails with "Dynamic require".
+    // A CommonJS dependency bundled in uses `require`, `__filename` and
+    // `__dirname`, which an ES module does not have: give it Node's
+    // `require` (or it fails with "Dynamic require") and this module's file
+    // and folder. The dependency's own are gone once it is bundled, so one
+    // that reads files beside itself still cannot find them.
     banner: {
-      js: "import { createRequire as __celestaCreateRequire } from 'node:module'; const require = __celestaCreateRequire(import.meta.url);",
+      js: [
+        "import { createRequire as __celestaCreateRequire } from 'node:module';",
+        "import { dirname as __celestaDirname } from 'node:path';",
+        "import { fileURLToPath as __celestaFileURLToPath } from 'node:url';",
+        'const require = __celestaCreateRequire(import.meta.url);',
+        'const __filename = __celestaFileURLToPath(import.meta.url);',
+        'const __dirname = __celestaDirname(__filename);',
+      ].join(' '),
     },
     plugins: [
       {
