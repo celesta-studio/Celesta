@@ -1484,7 +1484,10 @@ mod tests {
                 root["accessors"][output]["normalized"] = json!(false);
             }),
         );
-        assert!(message.contains("rotation values that are not normalized"), "{message}");
+        assert!(
+            message.contains("rotation values that are not normalized"),
+            "{message}"
+        );
     }
 
     #[test]
