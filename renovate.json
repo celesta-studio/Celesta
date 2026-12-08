@@ -68,6 +68,25 @@
       "enabled": false
     },
     {
+      "description": "esbuild and esbuild-wasm move together: the CLI bundles entries with one and the web engine with the other.",
+      "matchPackageNames": [
+        "esbuild",
+        "esbuild-wasm"
+      ],
+      "groupName": "esbuild"
+    },
+    {
+      "description": "Plugins' bundler hooks get esbuild's own options and plugin API, which change between 0.x minor versions. A minor bump ships only in a Celesta minor release, so a plugin's celesta range also fixes the esbuild it gets; approve it on the dashboard when that release is being prepared.",
+      "matchPackageNames": [
+        "esbuild",
+        "esbuild-wasm"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
       "description": "pnpm refuses packages younger than its minimumReleaseAge (1 day by default), so a younger update fails pnpm install in CI. Waiting longer also leaves room for the dependencies it pulls in, released alongside it, and for npm's 72-hour unpublish window. Crates wait as long, for the same reason. Runtimes (Node.js, Rust) are not held back.",
       "matchDatasources": [
         "npm",
