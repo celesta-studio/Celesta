@@ -338,10 +338,10 @@ test('reads the declared and locked plugins of the nearest project', async () =>
   const declares = JSON.stringify({ plugins: { dependencies: { code: '0.10', lottie: '0.10' } } });
   const root = project(declares, JSON.stringify({ format: 1, plugins: { code: { version: '0.10.0' } } }));
   mkdirSync(join(root, 'a', 'b'), { recursive: true });
-  assert.deepEqual(await readProjectPlugins(join(root, 'a', 'b')), { root, declared: ['code', 'lottie'], locked: ['code'], local: {} });
+  assert.deepEqual(await readProjectPlugins(join(root, 'a', 'b')), { root, declared: ['code', 'lottie'], locked: ['code'], local: {}, paths: [] });
 
   const unlocked = project(declares);
-  assert.deepEqual(await readProjectPlugins(unlocked), { root: unlocked, declared: ['code', 'lottie'], locked: 'none', local: {} });
+  assert.deepEqual(await readProjectPlugins(unlocked), { root: unlocked, declared: ['code', 'lottie'], locked: 'none', local: {}, paths: [] });
   const withLocal = project(
     declares,
     JSON.stringify({ format: 1, local: { lottie: { path: 'plugins/lottie', version: '0.10.0' } }, plugins: { code: { version: '0.10.0' } } }),
@@ -351,6 +351,7 @@ test('reads the declared and locked plugins of the nearest project', async () =>
     declared: ['code', 'lottie'],
     locked: ['code', 'lottie'],
     local: { lottie: 'plugins/lottie' },
+    paths: [],
   });
   const broken = project(declares, '{');
   assert.equal((await readProjectPlugins(broken))?.locked, 'unreadable');
@@ -362,7 +363,7 @@ test('reads the declared and locked plugins of the nearest project', async () =>
 test('a missing plugin the project declares says what would install it', async () => {
   const none = await findPlugins('');
   const error = (id: string, locked: string[] | 'none' | 'unreadable', local: Record<string, string> = {}) =>
-    (resolvePluginModule(`@celesta-plugin/${id}`, none, { root: '/work/film', declared: ['code', 'lottie'], locked, local }) as { error: string }).error;
+    (resolvePluginModule(`@celesta-plugin/${id}`, none, { root: '/work/film', declared: ['code', 'lottie'], locked, local, paths: [] }) as { error: string }).error;
   assert.equal(
     error('code', 'none'),
     'no plugin "code" is installed: celesta.config.json declares it, but the project has no celesta.lock; ' +

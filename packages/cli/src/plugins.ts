@@ -25,6 +25,8 @@ interface Manifest {
   id: string;
   module?: string;
   types?: string;
+  hooks?: string;
+  dependencies?: unknown;
 }
 
 export interface FoundPlugin {
@@ -32,6 +34,10 @@ export interface FoundPlugin {
   directory: string;
   /** Absolute path of its JavaScript module, if it has one. */
   module?: string;
+  /** Absolute path of its hooks module, if it has one. */
+  hooks?: string;
+  /** The ids of the plugins it depends on, from its manifest's `dependencies`. */
+  dependencies: string[];
 }
 
 /** A plugin directory whose manifest could not be used, and why. */
@@ -108,15 +114,25 @@ async function readManifest(directory: string): Promise<FoundPlugin | SkippedPlu
   if (!isValidPluginId(id)) {
     return { directory, reason: `its id ${JSON.stringify(id)} is not a valid plugin id` };
   }
-  if (typeof manifest.module !== 'string') return { id, directory };
-  if (!isContainedPath(manifest.module)) {
-    return { directory, id, reason: `${JSON.stringify(manifest.module)} is not a relative path inside the plugin directory` };
+  const dependencies =
+    typeof manifest.dependencies === 'object' && manifest.dependencies !== null && !Array.isArray(manifest.dependencies)
+      ? Object.keys(manifest.dependencies).filter(isValidPluginId)
+      : [];
+  const plugin: FoundPlugin = { id, directory, dependencies };
+  // The module and the hooks, each when the manifest names one.
+  for (const key of ['module', 'hooks'] as const) {
+    const file = manifest[key];
+    if (typeof file !== 'string') continue;
+    if (!isContainedPath(file)) {
+      return { directory, id, reason: `${JSON.stringify(file)} is not a relative path inside the plugin directory` };
+    }
+    const absolute = manifestPath(directory, file);
+    if (!(await staysInside(directory, absolute))) {
+      return { directory, id, reason: `${JSON.stringify(file)} leads outside the plugin directory` };
+    }
+    plugin[key] = absolute;
   }
-  const module = manifestPath(directory, manifest.module);
-  if (!(await staysInside(directory, module))) {
-    return { directory, id, reason: `${JSON.stringify(manifest.module)} leads outside the plugin directory` };
-  }
-  return { id, directory, module };
+  return plugin;
 }
 
 /** The plugins `root` holds: itself when it has a manifest, else its subdirectories', in name order. */
@@ -172,6 +188,11 @@ export interface ProjectPlugins {
   locked: string[] | 'none' | 'unreadable';
   /** The folder, relative to `root`, of each id the lock takes from a project folder (its `local` entries). */
   local: Record<string, string>;
+  /**
+   * The absolute folders `plugins.paths` lists that stay inside the project
+   * (relative, without `..`, not linking out), where its own plugins are.
+   */
+  paths: string[];
 }
 
 /** The keys of `value`'s object `key`, or none when it is not an object. */
@@ -215,7 +236,98 @@ export async function readProjectPlugins(directory: string): Promise<ProjectPlug
   } catch (error) {
     locked = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'none' : 'unreadable';
   }
-  return { root, declared, locked, local };
+  const listed = typeof plugins === 'object' && plugins !== null ? (plugins as Record<string, unknown>).paths : undefined;
+  const paths: string[] = [];
+  for (const entry of Array.isArray(listed) ? listed : []) {
+    if (typeof entry !== 'string' || !isContainedPath(entry)) continue;
+    const folder = manifestPath(root, entry);
+    if (folder !== root && (await staysInside(root, folder))) paths.push(folder);
+  }
+  return { root, declared, locked, local, paths };
+}
+
+/** `file` with symbolic links resolved, or as it is when it does not exist. */
+async function realOrResolved(file: string): Promise<string> {
+  try {
+    return await realpath(file);
+  } catch {
+    return path.resolve(file);
+  }
+}
+
+/** Whether `file` is `folder` or inside it, comparing whole path components. */
+function isWithin(file: string, folder: string): boolean {
+  const inside = path.relative(folder, file);
+  return inside === '' || (inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside));
+}
+
+/**
+ * The plugins among `plugins` that `project` declares, by id in
+ * `plugins.dependencies` or by being in a `plugins.paths` folder (real paths
+ * compared), and the ones those depend on in turn, ordered dependencies
+ * first, then by id; a dependency cycle ends where it comes back.
+ */
+async function declaredPlugins(plugins: Plugins, project: ProjectPlugins | undefined): Promise<FoundPlugin[]> {
+  if (project === undefined) return [];
+  const folders = await Promise.all(project.paths.map(realOrResolved));
+  const roots = new Set(project.declared);
+  for (const plugin of plugins.found) {
+    const directory = await realOrResolved(plugin.directory);
+    if (folders.some((folder) => isWithin(directory, folder))) roots.add(plugin.id);
+  }
+  const byId = new Map(plugins.found.map((plugin) => [plugin.id, plugin]));
+  const ordered: FoundPlugin[] = [];
+  const seen = new Set<string>();
+  const visit = (id: string) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const plugin = byId.get(id);
+    if (plugin === undefined) return;
+    for (const dependency of [...plugin.dependencies].sort(byCodeUnit)) visit(dependency);
+    ordered.push(plugin);
+  };
+  for (const id of [...roots].sort(byCodeUnit)) visit(id);
+  return ordered;
+}
+
+function byCodeUnit(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * The plugins whose hooks a bundle of an entry in `project` runs: those of
+ * `plugins` (the ones that may run) the project declares, or that a declared
+ * one depends on, which have hooks, ordered dependencies first, then by id.
+ * None without a project.
+ */
+export async function hookPlugins(plugins: Plugins, project: ProjectPlugins | undefined): Promise<FoundPlugin[]> {
+  return (await declaredPlugins(plugins, project)).filter((plugin) => plugin.hooks !== undefined);
+}
+
+/** {@link hookPlugins} over the plugins that wait for the user's approval, whose hooks do not run. */
+export async function waitingHookPlugins(waiting: Plugins, project: ProjectPlugins | undefined): Promise<FoundPlugin[]> {
+  return hookPlugins(waiting, project);
+}
+
+/**
+ * What to say, when a bundle fails, about the plugins `project` declares
+ * that did not run: each declared id neither `plugins` nor `waiting` has,
+ * with what would install it, and each waiting plugin with hooks that the
+ * project declares or depends on.
+ */
+export async function undeclaredRunHints(plugins: Plugins, waiting: Plugins, project: ProjectPlugins | undefined): Promise<string[]> {
+  if (project === undefined) return [];
+  const waitingHooks = await waitingHookPlugins(waiting, project);
+  const has = (set: Plugins, id: string) => set.found.some((plugin) => plugin.id === id);
+  const hints: string[] = [];
+  for (const id of project.declared) {
+    if (has(plugins, id) || has(waiting, id)) continue;
+    hints.push(`no plugin "${id}" is installed: ${projectHint(id, project)}`);
+  }
+  for (const plugin of waitingHooks) {
+    hints.push(`plugin "${plugin.id}" has bundler hooks but waits for approval in the Celesta app`);
+  }
+  return hints;
 }
 
 /**
