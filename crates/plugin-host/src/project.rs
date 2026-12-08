@@ -7,7 +7,7 @@
 use crate::manifest::is_contained_path;
 use celesta_registry_format::{Target, is_registry_id};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The project settings file at a project root.
@@ -169,6 +169,58 @@ fn read_config(path: &Path) -> Result<Option<ProjectConfig>, ProjectConfigError>
             path: path.to_path_buf(),
             source,
         })
+}
+
+/// The ids of the plugins `root`'s project declares, whose hooks a bundle
+/// of its entries runs and whose ambient declarations its TypeScript support
+/// includes: the keys of `plugins.dependencies`, the ids of `plugins` whose
+/// folder is in a `plugins.paths` folder (real paths, compared by whole
+/// components), and the ids those depend on in turn, among `plugins`. Read
+/// leniently, unlike [`project_dependencies`]: an entry that is not what it
+/// should be is left out, and a missing or unreadable file declares nothing,
+/// as the React runtime reads it (`packages/cli/src/plugins.ts`).
+pub fn declared_plugin_ids(root: &Path, plugins: &[crate::PluginEntry]) -> BTreeSet<String> {
+    let mut declared = BTreeSet::new();
+    let Ok(text) = std::fs::read_to_string(root.join(PROJECT_CONFIG)) else {
+        return declared;
+    };
+    let Ok(config) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return declared;
+    };
+    let section = &config["plugins"];
+    if let Some(dependencies) = section["dependencies"].as_object() {
+        declared.extend(dependencies.keys().cloned());
+    }
+    let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let folders: Vec<PathBuf> = section["paths"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|entry| is_contained_path(entry))
+        .filter_map(|entry| std::fs::canonicalize(root.join(entry)).ok())
+        .filter(|folder| folder.starts_with(&real_root) && *folder != real_root)
+        .collect();
+    for plugin in plugins {
+        let directory =
+            std::fs::canonicalize(&plugin.directory).unwrap_or_else(|_| plugin.directory.clone());
+        if folders.iter().any(|folder| directory.starts_with(folder)) {
+            declared.insert(plugin.manifest.id.clone());
+        }
+    }
+    // What the declared plugins depend on, in turn.
+    let mut pending: Vec<String> = declared.iter().cloned().collect();
+    while let Some(id) = pending.pop() {
+        let Some(plugin) = plugins.iter().find(|plugin| plugin.manifest.id == id) else {
+            continue;
+        };
+        for dependency in plugin.manifest.dependencies.keys() {
+            if declared.insert(dependency.clone()) {
+                pending.push(dependency.clone());
+            }
+        }
+    }
+    declared
 }
 
 /// Whether plugin skills are copied into the project automatically: false
@@ -441,6 +493,106 @@ mod tests {
 
     fn write_config(project: &Path, config: serde_json::Value) {
         std::fs::write(project.join(PROJECT_CONFIG), config.to_string()).unwrap();
+    }
+
+    /// A plugin directory `id` in `folder` depending on `dependencies`.
+    fn plugin(folder: &Path, id: &str, dependencies: &[&str]) {
+        let dependencies: serde_json::Map<_, _> = dependencies
+            .iter()
+            .map(|dependency| ((*dependency).to_owned(), "1".into()))
+            .collect();
+        crate::manifest::tests::write_manifest(
+            &folder.join(id),
+            serde_json::json!({
+                "id": id, "version": "1.0.0", "protocol": 1, "celesta": "*",
+                "hooks": "js/hooks.mjs", "dependencies": dependencies,
+            }),
+        );
+    }
+
+    fn found(folders: &[PathBuf]) -> Vec<crate::PluginEntry> {
+        crate::manifest::discover(folders).0
+    }
+
+    #[test]
+    fn declared_plugin_ids_reads_dependencies_paths_and_their_dependencies() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project");
+        let elsewhere = root.path().join("elsewhere");
+        plugin(&project.join("plugins"), "local", &["b"]);
+        plugin(&elsewhere, "a", &[]);
+        plugin(&elsewhere, "b", &["c"]);
+        plugin(&elsewhere, "c", &[]);
+        plugin(&elsewhere, "d", &[]);
+        write_config(
+            &project,
+            serde_json::json!({ "plugins": { "dependencies": { "a": "1" }, "paths": ["./plugins"] } }),
+        );
+        let entries = found(&[project.join("plugins"), elsewhere]);
+        let ids: Vec<_> = declared_plugin_ids(&project, &entries)
+            .into_iter()
+            .collect();
+        assert_eq!(ids, ["a", "b", "c", "local"]);
+    }
+
+    #[test]
+    fn declared_plugin_ids_is_lenient_about_bad_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path();
+        write_config(
+            project,
+            serde_json::json!({ "plugins": { "dependencies": { "a": 1, "b": "x" }, "paths": [5, "../outside", "missing"] } }),
+        );
+        let ids: Vec<_> = declared_plugin_ids(project, &[]).into_iter().collect();
+        assert_eq!(ids, ["a", "b"]);
+    }
+
+    #[test]
+    fn declared_plugin_ids_is_empty_without_a_config() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(declared_plugin_ids(root.path(), &[]).is_empty());
+        std::fs::write(root.path().join(PROJECT_CONFIG), "{").unwrap();
+        assert!(declared_plugin_ids(root.path(), &[]).is_empty());
+    }
+
+    #[test]
+    fn declared_plugin_ids_matches_paths_through_symbolic_links() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project");
+        plugin(&project.join("real"), "local", &[]);
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(project.join("real"), project.join("plugins"));
+        #[cfg(windows)]
+        let linked =
+            std::os::windows::fs::symlink_dir(project.join("real"), project.join("plugins"));
+        if linked.is_err() {
+            eprintln!("skipped: could not create a symbolic link");
+            return;
+        }
+        write_config(
+            &project,
+            serde_json::json!({ "plugins": { "paths": ["plugins"] } }),
+        );
+        // Found through the real folder, declared through the link.
+        let entries = found(&[project.join("real")]);
+        let ids: Vec<_> = declared_plugin_ids(&project, &entries)
+            .into_iter()
+            .collect();
+        assert_eq!(ids, ["local"]);
+    }
+
+    #[test]
+    fn declared_plugin_ids_does_not_take_a_sibling_folder_with_the_same_prefix() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project");
+        std::fs::create_dir_all(project.join("plugins")).unwrap();
+        plugin(&project.join("plugins-extra"), "extra", &[]);
+        write_config(
+            &project,
+            serde_json::json!({ "plugins": { "paths": ["plugins"] } }),
+        );
+        let entries = found(&[project.join("plugins-extra")]);
+        assert!(declared_plugin_ids(&project, &entries).is_empty());
     }
 
     #[test]

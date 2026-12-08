@@ -59,8 +59,9 @@ pub use media::{
 };
 pub use project::{
     ListedPluginFolders, PROJECT_CONFIG, ProjectConfigError, ProjectDependencies, RELEASE_TARGETS,
-    agent_skills_enabled, has_project_config, listed_project_plugin_paths, mark_project_root,
-    project_dependencies, project_plugin_paths, project_root, project_root_of_dir,
+    agent_skills_enabled, declared_plugin_ids, has_project_config, listed_project_plugin_paths,
+    mark_project_root, project_dependencies, project_plugin_paths, project_root,
+    project_root_of_dir,
 };
 pub use registry::{ProjectLock, RegistryContext, is_build, probe_registry_plugin};
 pub use settings::{

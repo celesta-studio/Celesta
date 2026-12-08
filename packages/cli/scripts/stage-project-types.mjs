@@ -49,6 +49,10 @@ for (const name of celesta) {
 }
 copyTypes('@types/react', source);
 copyTypes('@types/node', source);
+// The ambient declarations of the plugins a project declares: Celesta
+// rewrites this file with a reference to each (crates/react-bridge/src/project_types.rs).
+mkdirSync(join(modules, '@types', 'celesta-plugins'), { recursive: true });
+writeFileSync(join(modules, '@types', 'celesta-plugins', 'index.d.ts'), 'export {};\n');
 
 writeJson(join(destination, 'tsconfig.json'), {
   compilerOptions: {
@@ -66,7 +70,7 @@ writeJson(join(destination, 'tsconfig.json'), {
     // Only the bundled declarations, so a project's own `@types/node` or
     // `@types/react` of another version cannot collide with them.
     typeRoots: ['./node_modules/@types'],
-    types: ['node'],
+    types: ['node', 'celesta-plugins'],
     paths: {
       ...Object.fromEntries(celesta.map((name) => [name, [`./node_modules/${name}`]])),
       // The names before the `@celesta.studio` scope, which the runtime

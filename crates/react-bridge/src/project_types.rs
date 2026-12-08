@@ -7,7 +7,11 @@
 //! Copying them from the running Celesta keeps them in step with the runtime
 //! without a package registry or an install step.
 
-use celesta_plugin_host::{InstalledPlugins, PluginEntry, mark_project_root, project_root};
+use celesta_plugin_host::{
+    InstalledPlugins, PluginEntry, RegistryContext, UserSettings, declared_plugin_ids,
+    listed_project_plugin_paths, mark_project_root, project_root,
+};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -119,41 +123,99 @@ pub fn refresh_project_types(
     Ok(refreshed)
 }
 
-/// The plugins `InstalledPlugins::find` returns, as the exporter finds
-/// them: not a project's own plugin folders, and including plugins that
-/// wait for the user's approval. Only their declarations are copied, which
-/// run nothing.
-fn installed_plugins() -> Vec<PluginEntry> {
-    let found = InstalledPlugins::find(&[], &[]).0;
-    found.plugins.into_iter().chain(found.waiting).collect()
+/// Every plugin on this computer `root`'s project could use, allowed or
+/// not, turned off or not, its own plugin folders (`plugins.paths`) and its
+/// lock's copies included when the user trusts it. Only their declarations
+/// are copied, which run nothing. A project that declares plugins it has not
+/// locked yet is no problem here, unlike for an export.
+fn installed_plugins(root: &Path) -> Vec<PluginEntry> {
+    let (settings, _) = UserSettings::current();
+    let (registry, _) = RegistryContext::current(Some(root), &settings);
+    let project = listed_project_plugin_paths(root)
+        .map(|folders| folders.existing)
+        .unwrap_or_default();
+    InstalledPlugins::find_in(&[], &project, &settings, &registry)
+        .0
+        .plugins
 }
+
+/// The file the support tsconfig's `types` names, which references the
+/// ambient declarations of the plugins the project declares.
+const AMBIENT_REFERENCES: &str = "node_modules/@types/celesta-plugins/index.d.ts";
 
 /// Copies each plugin's declarations to `target/plugins/<id>/index.d.ts`,
 /// where the support tsconfig maps `@celesta-plugin/<id>`, replacing what
 /// earlier plugins left. The other `.d.ts` files beside the manifest's
 /// `types` and in folders below it come along in the same layout, since the
 /// declarations of a module of several files import from one another.
+///
+/// The ambient declarations (`ambientTypes`) of the plugins the project in
+/// `target`'s parent folder declares ([`declared_plugin_ids`]) go to
+/// `target/plugins/<id>/ambient/`, with the `.d.ts` files beside them, and
+/// [`AMBIENT_REFERENCES`] is rewritten to reference each, by id, so that the
+/// project's TypeScript reads them whether or not an entry imports the plugin.
 pub fn install_plugin_types(target: &Path, plugins: &[PluginEntry]) -> io::Result<()> {
     let directory = target.join("plugins");
     if directory.exists() {
         fs::remove_dir_all(&directory)?;
     }
+    let declared = declared_plugin_ids(target.parent().unwrap_or(target), plugins);
+    let mut references = BTreeMap::new();
     for plugin in plugins {
         // `discover` already skips bad ids; the id names a directory here.
-        let Some(types) = plugin.types() else {
+        let id = &plugin.manifest.id;
+        if !celesta_plugin_host::is_valid_id(id) {
+            continue;
+        }
+        let destination = directory.join(id);
+        if let Some(types) = plugin.types() {
+            fs::create_dir_all(&destination)?;
+            if let Some(folder) = types.parent() {
+                copy_declarations(folder, &destination)?;
+            }
+            fs::copy(&types, destination.join("index.d.ts"))?;
+        }
+        // The first copy of an id, in search order, is the one that runs.
+        if !declared.contains(id) || references.contains_key(id) {
+            continue;
+        }
+        let Some(ambient) = plugin.ambient_types().filter(|ambient| ambient.is_file()) else {
             continue;
         };
-        if !celesta_plugin_host::is_valid_id(&plugin.manifest.id) {
+        let (Some(folder), Some(name)) = (ambient.parent(), ambient.file_name()) else {
             continue;
+        };
+        let into = destination.join("ambient");
+        fs::create_dir_all(&into)?;
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file()
+                && entry.file_name().to_string_lossy().ends_with(".d.ts")
+            {
+                fs::copy(entry.path(), into.join(entry.file_name()))?;
+            }
         }
-        let destination = directory.join(&plugin.manifest.id);
-        fs::create_dir_all(&destination)?;
-        if let Some(folder) = types.parent() {
-            copy_declarations(folder, &destination)?;
-        }
-        fs::copy(&types, destination.join("index.d.ts"))?;
+        references.insert(
+            id.clone(),
+            format!(
+                "/// <reference path=\"../../../plugins/{id}/ambient/{}\" />\n",
+                name.to_string_lossy()
+            ),
+        );
     }
-    Ok(())
+    let file = target.join(AMBIENT_REFERENCES);
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let text: String = references.into_values().collect();
+    fs::write(
+        file,
+        if text.is_empty() {
+            "export {};\n".into()
+        } else {
+            text
+        },
+    )
 }
 
 /// Copies the `.d.ts` files in `from`, and in the folders below it, to the
@@ -200,7 +262,7 @@ fn install(template: &Path, root: &Path) -> io::Result<()> {
         target.join(".gitignore"),
         "# Generated by Celesta and refreshed when Celesta updates.\n*\n",
     )?;
-    install_plugin_types(&target, &installed_plugins())?;
+    install_plugin_types(&target, &installed_plugins(root))?;
     fs::write(target.join(STAMP), stamp)
 }
 
@@ -339,6 +401,161 @@ pub(crate) mod tests {
         assert!(!target.join("plugins/example/index.js").exists());
         // A plugin no longer installed loses its declarations.
         assert!(!target.join("plugins/old").exists());
+    }
+
+    /// A plugin directory `id` under `folder` with ambient declarations
+    /// (types/ambient.d.ts referencing types/colors.d.ts), and module
+    /// declarations when `types`.
+    fn ambient_plugin(folder: &Path, id: &str, types: bool) -> PluginEntry {
+        let directory = folder.join(id);
+        write(
+            &directory.join("types/ambient.d.ts"),
+            "/// <reference path=\"./colors.d.ts\" />\ndeclare module '*.palette';",
+        );
+        write(&directory.join("types/colors.d.ts"), "type Colors = 1;");
+        write(&directory.join("types/notes.txt"), "not a declaration");
+        if types {
+            write(&directory.join("js/index.d.ts"), "export {};");
+        }
+        PluginEntry {
+            manifest: celesta_plugin_host::Manifest {
+                dependencies: Default::default(),
+                id: id.into(),
+                name: None,
+                version: "0.1.0".into(),
+                protocol: 1,
+                celesta: Some("*".into()),
+                executable: Default::default(),
+                module: types.then(|| "js/index.js".into()),
+                types: types.then(|| "js/index.d.ts".into()),
+                hooks: Some("js/hooks.mjs".into()),
+                ambient_types: Some("types/ambient.d.ts".into()),
+                components: Vec::new(),
+                roles: vec![celesta_plugin_host::PluginRole::Content],
+                media: None,
+                skills: Vec::new(),
+            },
+            directory,
+            source: celesta_plugin_host::PluginSource::Explicit,
+            replaces: None,
+        }
+    }
+
+    const REFERENCES: &str = "node_modules/@types/celesta-plugins/index.d.ts";
+
+    #[test]
+    fn installs_ambient_declarations_of_declared_plugins_only() {
+        let scratch = Scratch::new("ambient");
+        let project = scratch.0.join("project");
+        write(
+            &project.join(celesta_plugin_host::PROJECT_CONFIG),
+            r#"{ "plugins": { "dependencies": { "palette": "0.1" } } }"#,
+        );
+        let installed = scratch.0.join("installed");
+        let plugins = [
+            ambient_plugin(&installed, "palette", true),
+            ambient_plugin(&installed, "other", true),
+        ];
+        let target = project.join(PROJECT_TYPES_DIR);
+
+        install_plugin_types(&target, &plugins).unwrap();
+
+        let ambient = target.join("plugins/palette/ambient");
+        assert!(ambient.join("ambient.d.ts").is_file());
+        assert!(ambient.join("colors.d.ts").is_file());
+        assert!(!ambient.join("notes.txt").exists());
+        // Not declared: its module's declarations, for imports, but no ambient ones.
+        assert!(target.join("plugins/other/index.d.ts").is_file());
+        assert!(!target.join("plugins/other/ambient").exists());
+        assert_eq!(
+            fs::read_to_string(target.join(REFERENCES)).unwrap(),
+            "/// <reference path=\"../../../plugins/palette/ambient/ambient.d.ts\" />\n"
+        );
+    }
+
+    #[test]
+    fn a_plugin_with_ambient_types_and_no_module_is_installed() {
+        let scratch = Scratch::new("ambient-only");
+        let project = scratch.0.join("project");
+        write(
+            &project.join(celesta_plugin_host::PROJECT_CONFIG),
+            r#"{ "plugins": { "dependencies": { "palette": "0.1" } } }"#,
+        );
+        let plugins = [ambient_plugin(
+            &scratch.0.join("installed"),
+            "palette",
+            false,
+        )];
+        let target = project.join(PROJECT_TYPES_DIR);
+
+        install_plugin_types(&target, &plugins).unwrap();
+
+        assert!(
+            target
+                .join("plugins/palette/ambient/ambient.d.ts")
+                .is_file()
+        );
+        assert!(!target.join("plugins/palette/index.d.ts").exists());
+    }
+
+    #[test]
+    fn the_reference_file_is_rewritten_when_a_plugin_is_removed() {
+        let scratch = Scratch::new("ambient-removed");
+        let project = scratch.0.join("project");
+        write(
+            &project.join(celesta_plugin_host::PROJECT_CONFIG),
+            r#"{ "plugins": { "dependencies": { "palette": "0.1" } } }"#,
+        );
+        let plugins = [ambient_plugin(
+            &scratch.0.join("installed"),
+            "palette",
+            true,
+        )];
+        let target = project.join(PROJECT_TYPES_DIR);
+        install_plugin_types(&target, &plugins).unwrap();
+
+        install_plugin_types(&target, &[]).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(target.join(REFERENCES)).unwrap(),
+            "export {};\n"
+        );
+        assert!(!target.join("plugins/palette").exists());
+    }
+
+    #[test]
+    fn set_up_includes_plugins_from_plugins_paths() {
+        let scratch = Scratch::unmarked("ambient-paths");
+        let template = template(&scratch.0, "1");
+        let project = scratch.0.join("project");
+        write(
+            &project.join(celesta_plugin_host::PROJECT_CONFIG),
+            r#"{ "plugins": { "paths": ["plugins"], "dependencies": { "registry-only": "1" } } }"#,
+        );
+        let plugin = ambient_plugin(&project.join("plugins"), "palette", true);
+        write(
+            &plugin.directory.join("celesta-plugin.json"),
+            &serde_json::json!({
+                "id": "palette", "version": "0.1.0", "protocol": 1, "celesta": "*",
+                "module": "js/index.js", "types": "js/index.d.ts",
+                "hooks": "js/hooks.mjs", "ambientTypes": "types/ambient.d.ts",
+            })
+            .to_string(),
+        );
+
+        // The project declares a plugin it has not locked: set-up still works.
+        set_up_project_types_in(&template, &project).unwrap();
+
+        let target = project.join(PROJECT_TYPES_DIR);
+        assert!(
+            target
+                .join("plugins/palette/ambient/ambient.d.ts")
+                .is_file()
+        );
+        assert_eq!(
+            fs::read_to_string(target.join(REFERENCES)).unwrap(),
+            "/// <reference path=\"../../../plugins/palette/ambient/ambient.d.ts\" />\n"
+        );
     }
 
     #[test]
