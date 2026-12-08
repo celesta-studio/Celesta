@@ -307,6 +307,8 @@ pub(crate) mod tests {
                 executable: Default::default(),
                 module: Some("js/index.js".into()),
                 types: Some("js/index.d.ts".into()),
+                hooks: None,
+                ambient_types: None,
                 components: Vec::new(),
                 roles: vec![celesta_plugin_host::PluginRole::Content],
                 media: None,

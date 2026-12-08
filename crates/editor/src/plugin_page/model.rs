@@ -802,6 +802,8 @@ mod tests {
                 executable: BTreeMap::new(),
                 module: None,
                 types: None,
+                hooks: None,
+                ambient_types: None,
                 components: Vec::new(),
                 roles: vec![PluginRole::Media],
                 media: None,

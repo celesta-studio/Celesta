@@ -42,6 +42,8 @@ pub fn fingerprint(entry: &PluginEntry) -> io::Result<String> {
         .values()
         .chain(&manifest.module)
         .chain(&manifest.types)
+        .chain(&manifest.hooks)
+        .chain(&manifest.ambient_types)
         .collect();
     named.sort();
     named.dedup();
@@ -137,6 +139,8 @@ impl PendingPlugin {
             .chain(manifest.executable.values().map(String::as_str))
             .chain(manifest.module.as_deref())
             .chain(manifest.types.as_deref())
+            .chain(manifest.hooks.as_deref())
+            .chain(manifest.ambient_types.as_deref())
             .any(|name| from_the_internet(&entry.file(name)));
         Self {
             entry,
@@ -430,6 +434,40 @@ mod tests {
             "2",
         );
         assert_ne!(fingerprint(&entry()).unwrap(), other_platform);
+    }
+
+    #[test]
+    fn fingerprints_change_with_the_hooks_and_ambient_declarations() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("p");
+        std::fs::create_dir_all(directory.join("js")).unwrap();
+        std::fs::create_dir_all(directory.join("types")).unwrap();
+        std::fs::write(directory.join("js/hooks.mjs"), "export default {};").unwrap();
+        std::fs::write(directory.join("types/ambient.d.ts"), "").unwrap();
+        std::fs::write(
+            directory.join(MANIFEST),
+            serde_json::json!({
+                "id": "p", "version": "1", "protocol": 1, "celesta": COMPATIBLE,
+                "hooks": "js/hooks.mjs", "ambientTypes": "types/ambient.d.ts",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let entry = || found(root.path(), PluginSource::User).plugins.remove(0);
+        let first = fingerprint(&entry()).unwrap();
+        std::fs::write(
+            directory.join("js/hooks.mjs"),
+            "export default { bundler() {} };",
+        )
+        .unwrap();
+        let hooks_changed = fingerprint(&entry()).unwrap();
+        assert_ne!(hooks_changed, first);
+        std::fs::write(
+            directory.join("types/ambient.d.ts"),
+            "declare module '*.palette';",
+        )
+        .unwrap();
+        assert_ne!(fingerprint(&entry()).unwrap(), hooks_changed);
     }
 
     #[test]

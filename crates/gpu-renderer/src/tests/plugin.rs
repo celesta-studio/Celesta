@@ -699,6 +699,8 @@ fn a_plugin_that_cannot_open_is_not_started_for_every_frame() {
                 .into(),
                 module: None,
                 types: None,
+                hooks: None,
+                ambient_types: None,
                 components: Vec::new(),
                 roles: vec![PluginRole::Content],
                 media: None,

@@ -926,6 +926,8 @@ mod tests {
                 executable: BTreeMap::from([(os.to_owned(), format!("bin/{id}"))]),
                 module: None,
                 types: None,
+                hooks: None,
+                ambient_types: None,
                 components: Vec::new(),
                 roles: vec![role],
                 media: None,

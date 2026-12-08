@@ -487,6 +487,8 @@ mod tests {
                 executable: BTreeMap::new(),
                 module: None,
                 types: None,
+                hooks: None,
+                ambient_types: None,
                 components: Vec::new(),
                 roles: Vec::new(),
                 media: None,
