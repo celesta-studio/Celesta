@@ -509,6 +509,11 @@ async function buildHooks(source: string, out: string, hooks: string): Promise<v
     bundle: true,
     format: 'esm',
     platform: 'node',
+    // A CommonJS dependency bundled in calls `require`, which an ES module
+    // does not have: give it Node's, or it fails with "Dynamic require".
+    banner: {
+      js: "import { createRequire as __celestaCreateRequire } from 'node:module'; const require = __celestaCreateRequire(import.meta.url);",
+    },
     plugins: [
       {
         name: 'plugin-types-package',

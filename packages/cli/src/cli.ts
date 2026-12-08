@@ -684,14 +684,15 @@ function realOrSelf(file: string): string {
 }
 
 /**
- * Lists, among the ready message's dependencies, the files the bundle read
- * (`metafile`'s inputs) and the files and folders hooks' esbuild plugins
- * asked to be watched (`watched`) that the editor would not reload for on
- * its own: those under `root` (the project's folder), outside `node_modules`,
- * and outside the entry's folder or of a kind its source watch skips, such
- * as a plugin's own file format.
+ * Lists, among the ready message's dependencies, every file and folder hooks'
+ * esbuild plugins asked to be watched (`watched`), wherever it is, and the
+ * files the bundle read (`metafile`'s inputs) that the editor would not
+ * reload for on its own: those under `root` (the project's folder), outside
+ * `node_modules`, and outside the entry's folder or of a kind its source
+ * watch skips, such as a plugin's own file format.
  */
 function trackHookReads(metafile: import('esbuild').Metafile | undefined, watched: Set<string>, entryPath: string, root: string): void {
+  for (const file of watched) trackPrepareDependency(file);
   const entryFolder = realOrSelf(path.dirname(entryPath));
   const realRoot = realOrSelf(root);
   const inside = (file: string, folder: string) => {
@@ -702,13 +703,13 @@ function trackHookReads(metafile: import('esbuild').Metafile | undefined, watche
     // Other namespaces (`v:names`) have no file to watch.
     .filter((input) => path.isAbsolute(input) || !/^[\w-]+:/.test(input))
     .map((input) => path.resolve(path.dirname(entryPath), input));
-  for (const file of [...inputs, ...watched]) {
+  for (const file of inputs) {
+    if (watched.has(file)) continue;
     const real = realOrSelf(file);
     if (!inside(real, realRoot)) continue;
     const parts = path.relative(realRoot, real).split(path.sep);
     if (parts.includes('node_modules')) continue;
     const watchedAlready =
-      inputs.includes(file) &&
       inside(real, entryFolder) &&
       WATCHED_SOURCES.has(path.extname(real)) &&
       !path.relative(entryFolder, real).split(path.sep).some((part) => UNWATCHED_FOLDERS.has(part));

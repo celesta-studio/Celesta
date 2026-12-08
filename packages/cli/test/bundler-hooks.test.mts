@@ -280,6 +280,25 @@ test('refuses an onLoad result with loader file', async () => {
   await assert.rejects(esbuild.build(result.options), /plugin a: esbuild plugin files loads .*image\.png with the file loader/);
 });
 
+test("refuses a bare external a hook's esbuild plugin returns from onResolve", async () => {
+  const dir = folder();
+  const result = await hooked(
+    dir,
+    [
+      hookPlugin(
+        dir,
+        'a',
+        "export default { bundler: (o) => ({ ...o, plugins: [{ name: 'ext', setup(b) { b.onResolve({ filter: /^(left-pad|node:fs)$/ }, (args) => ({ path: args.path, external: true })); } }] }) };\n",
+      ),
+    ],
+    "import pad from 'left-pad';\nexport { pad };\n",
+  );
+  await assert.rejects(esbuild.build(result.options), /plugin a: esbuild plugin ext makes "left-pad" external, which is not a Node built-in module/);
+  // A Node built-in module may stay external.
+  const builtin = await hooked(dir, [hookPlugin(dir, 'b', "export default { bundler: (o) => ({ ...o, plugins: [{ name: 'ext', setup(b) { b.onResolve({ filter: /^node:fs$/ }, (args) => ({ path: args.path, external: true })); } }] }) };\n")], "import { readFileSync } from 'node:fs';\nexport { readFileSync };\n");
+  await esbuild.build(builtin.options);
+});
+
 // Through the built CLI.
 
 /** A project folder declaring `declared`, with plugin directories on `pluginPath`. */
@@ -344,7 +363,8 @@ test('hooks run in dependency-then-id order', () => {
   const result = runCli(join(root, 'entry.tsx'), { CELESTA_PLUGIN_PATH: plugins });
   assert.equal(result.status, 0, result.stderr + result.stdout);
   const [, frame] = lines(result.stdout) as [unknown, { scene: Scene }];
-  assert.deepEqual(texts(frame.scene.layers), ['zam']);
+  // m is ready first by id; a waits for z.
+  assert.deepEqual(texts(frame.scene.layers), ['mza']);
 });
 
 test("a hook's onResolve for react does not replace the runtime's React", () => {
@@ -430,6 +450,28 @@ test('the ready message lists watchFiles an onLoad returned and watchDirs an onR
   const paths = dependencyPaths(result.stdout);
   assert.ok(paths.includes(join(root, 'names.json')), JSON.stringify(paths));
   assert.ok(paths.includes(join(root, 'assets')), JSON.stringify(paths));
+});
+
+test('the ready message lists a file outside the project a hook asked to watch', () => {
+  const plugins = folder();
+  const data = join(plugins, 'shared-names.json');
+  writeFileSync(data, '[]');
+  hookPlugin(
+    plugins,
+    'names',
+    "export default { bundler: (o) => ({ ...o, plugins: [...o.plugins, { name: 'watch', setup(b) {\n" +
+      "  b.onResolve({ filter: /^virtual:names$/ }, () => ({ path: 'names', namespace: 'v' }));\n" +
+      `  b.onLoad({ filter: /.*/, namespace: 'v' }, () => ({ contents: 'export default "ok";', loader: 'js', watchFiles: [${JSON.stringify(data)}] }));\n` +
+      '} }] }) };\n',
+  );
+  const root = project(['names'], {
+    'entry.tsx':
+      "import { Composition, Text } from '@celesta.studio/react';\nimport names from 'virtual:names';\n" +
+      'export default () => <Composition width={8} height={8} fps={30} durationInFrames={9}><Text>{names}</Text></Composition>;\n',
+  });
+  const result = runCli(join(root, 'entry.tsx'), { CELESTA_PLUGIN_PATH: plugins });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.ok(dependencyPaths(result.stdout).includes(data), JSON.stringify(dependencyPaths(result.stdout)));
 });
 
 const REWRITE_TITLE =

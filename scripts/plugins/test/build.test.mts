@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -532,6 +532,32 @@ describe('build.mts with hooks and ambient declarations', () => {
     expect(bundle).toContain('.palette');
     expect(bundle).not.toMatch(/\bfrom\s*["'](?!node:)/);
     expect(bundle).not.toMatch(/\bimport\s*\(\s*["'](?!node:)/);
+  }, 60_000);
+
+  it('builds hooks whose CommonJS dependency requires a Node module', () => {
+    // A CommonJS package in the plugin's own node_modules, bundled in.
+    const legacy = join(plugin, 'node_modules', 'legacy');
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, 'package.json'), JSON.stringify({ name: 'legacy', main: 'index.js', types: 'index.d.ts' }));
+    writeFileSync(join(legacy, 'index.js'), "module.exports = function separator() { return require('node:path').sep; };\n");
+    writeFileSync(join(legacy, 'index.d.ts'), 'declare function separator(): string;\nexport = separator;\n');
+    writeFileSync(
+      join(plugin, 'js', 'hooks.ts'),
+      "import { definePlugin } from '@celesta.studio/plugin';\nimport separator from 'legacy';\n" +
+        'export default definePlugin({ bundler: (options) => ({ ...options, define: { ...options.define, SEP: JSON.stringify(separator()) } }) });\n',
+    );
+    const result = buildHooks();
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+    // Imported from a module of its own, where Node gives no `require`.
+    const runner = join(tree, 'run-hooks.mjs');
+    writeFileSync(
+      runner,
+      `const { default: hooks } = await import(${JSON.stringify(pathToFileURL(join(out, 'js', 'hooks.mjs')).href)});\n` +
+        'process.stdout.write(hooks.bundler({ define: {} }).define.SEP);\n',
+    );
+    const ran = spawnSync(process.execPath, [runner], { encoding: 'utf8' });
+    expect(ran.status, ran.stderr).toBe(0);
+    expect(ran.stdout).toBe(JSON.stringify(sep));
   }, 60_000);
 
   it('keeps js/hooks.mjs when the module is built too', () => {

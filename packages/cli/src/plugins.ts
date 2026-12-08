@@ -276,17 +276,26 @@ async function declaredPlugins(plugins: Plugins, project: ProjectPlugins | undef
     if (folders.some((folder) => isWithin(directory, folder))) roots.add(plugin.id);
   }
   const byId = new Map(plugins.found.map((plugin) => [plugin.id, plugin]));
-  const ordered: FoundPlugin[] = [];
-  const seen = new Set<string>();
-  const visit = (id: string) => {
-    if (seen.has(id)) return;
-    seen.add(id);
+  // The declared plugins and the found plugins they depend on, in turn.
+  const selected = new Map<string, FoundPlugin>();
+  const pending = [...roots];
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
     const plugin = byId.get(id);
-    if (plugin === undefined) return;
-    for (const dependency of [...plugin.dependencies].sort(byCodeUnit)) visit(dependency);
-    ordered.push(plugin);
-  };
-  for (const id of [...roots].sort(byCodeUnit)) visit(id);
+    if (plugin === undefined || selected.has(id)) continue;
+    selected.set(id, plugin);
+    pending.push(...plugin.dependencies);
+  }
+  // Each turn takes, by id, the first plugin whose dependencies have all
+  // come; when none has (a cycle), the first left by id.
+  const ordered: FoundPlugin[] = [];
+  const done = new Set<string>();
+  const left = [...selected.keys()].sort(byCodeUnit);
+  while (left.length > 0) {
+    const ready = left.findIndex((id) => selected.get(id)!.dependencies.every((dependency) => done.has(dependency) || !selected.has(dependency)));
+    const [id] = left.splice(ready === -1 ? 0 : ready, 1);
+    done.add(id!);
+    ordered.push(selected.get(id!)!);
+  }
   return ordered;
 }
 

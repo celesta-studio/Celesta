@@ -97,12 +97,17 @@ export function unsupportedOutput(options: BuildOptions): string | undefined {
   }
   if (options.packages === 'external') return "packages: 'external' would leave every npm package out of the bundle";
   for (const name of options.external ?? []) {
-    if (!isBuiltin(name) && !path.isAbsolute(name) && !name.startsWith('file:')) {
-      return `external ${JSON.stringify(name)} is not a Node built-in module, an absolute path, or a file: URL; the bundle is imported from a temporary folder`;
-    }
+    if (!importableAnywhere(name)) return `external ${JSON.stringify(name)} ${NOT_IMPORTABLE}`;
   }
   return undefined;
 }
+
+/** Whether an external `name` imports from the temporary folder the bundle runs from. */
+function importableAnywhere(name: string): boolean {
+  return isBuiltin(name) || path.isAbsolute(name) || name.startsWith('file:');
+}
+
+const NOT_IMPORTABLE = 'is not a Node built-in module, an absolute path, or a file: URL; the bundle is imported from a temporary folder';
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -160,6 +165,10 @@ function watchedPlugin(added: Plugin, id: string, result: HookResult): Plugin {
         build.onResolve(options, (args) =>
           time(async () => {
             const found = await callback(args);
+            const external = found?.path ?? args.path;
+            if (found?.external === true && !importableAnywhere(external)) {
+              throw new Error(`plugin ${id}: esbuild plugin ${added.name} makes ${JSON.stringify(external)} external, which ${NOT_IMPORTABLE}`);
+            }
             watch(found);
             return found;
           }),

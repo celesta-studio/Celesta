@@ -149,7 +149,14 @@ test('ends a dependency cycle in id order', async () => {
     { id: 'a', dependencies: { b: '1' } },
     { id: 'b', dependencies: { a: '1' } },
   ]);
-  assert.deepEqual(await ids(dir, project({ plugins: { dependencies: { a: '1', b: '1' } } })), ['b', 'a']);
+  assert.deepEqual(await ids(dir, project({ plugins: { dependencies: { a: '1', b: '1' } } })), ['a', 'b']);
+  // Whichever of the cycle the project names.
+  assert.deepEqual(await ids(dir, project({ plugins: { dependencies: { b: '1' } } })), ['a', 'b']);
+});
+
+test('runs a plugin as soon as its dependencies have, by id among those ready', async () => {
+  const dir = plugins([{ id: 'b', dependencies: { d: '1' } }, { id: 'c' }, { id: 'd' }]);
+  assert.deepEqual(await ids(dir, project({ plugins: { dependencies: { b: '1', c: '1' } } })), ['c', 'd', 'b']);
 });
 
 test('a config that is not JSON selects none', async () => {
