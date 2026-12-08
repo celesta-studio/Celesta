@@ -2,7 +2,28 @@
   "name": "@celesta.studio/plugin-kit",
   "version": "0.11.0",
   "description": "Types and helpers for writing Celesta plugin hooks.",
+  "keywords": [
+    "celesta",
+    "plugin",
+    "esbuild"
+  ],
+  "homepage": "https://celesta.natsuneko.cat/en/docs/plugin-development/#hooks",
+  "bugs": "https://github.com/celesta-studio/Celesta/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/celesta-studio/Celesta.git",
+    "directory": "packages/plugin-kit"
+  },
   "license": "MIT OR Apache-2.0",
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

@@ -45,6 +45,9 @@ const files: Record<string, string> = {
   'plugins/score/plugin.json': '{\n  "id": "score",\n  "version": "0.9.0"\n}\n',
   'plugins/sharevox/plugin.json': '{\n  "id": "sharevox",\n  "version": "0.9.0"\n}\n',
   'plugins/voicevox/plugin.json': '{\n  "id": "voicevox",\n  "version": "0.9.0"\n}\n',
+  // The npm packages published with Celesta's releases.
+  'packages/plugin-kit/package.json':
+    '{\n  "name": "@celesta.studio/plugin-kit",\n  "version": "0.9.0",\n  "peerDependencies": {\n    "esbuild": "^0.28.0"\n  }\n}\n',
 };
 
 let root: string;
@@ -110,7 +113,8 @@ describe('bump-version.mts', () => {
     expect(read('plugins/vrm/Cargo.toml')).toBe(files['plugins/vrm/Cargo.toml'].replace('0.9.0', '0.9.1'));
     expect(read('plugins/code/plugin.json')).toBe(files['plugins/code/plugin.json'].replace('0.9.0', '0.9.1'));
     expect(existsSync(join(root, 'plugins/code/Cargo.toml'))).toBe(false);
-    expect(result.stdout).toContain('Bump packages/*/package.json and templates/package.json by hand.');
+    expect(read('packages/plugin-kit/package.json')).toBe(files['packages/plugin-kit/package.json'].replace('0.9.0', '0.9.1'));
+    expect(result.stdout).toContain('Bump the other packages/*/package.json and templates/package.json by hand.');
   });
 
   it('puts every file back when Cargo fails', () => {
@@ -200,7 +204,8 @@ describe('bump-version.mts', () => {
         'failed: plugins/ffmpeg/plugin.json; ' +
         'not written: plugins/ffmpeg-x264/Cargo.toml, plugins/ffmpeg-x264/plugin.json, plugins/lottie/plugin.json, ' +
         'plugins/mediafoundation/Cargo.toml, plugins/mediafoundation/plugin.json, plugins/score/plugin.json, ' +
-        'plugins/sharevox/plugin.json, plugins/voicevox/plugin.json, plugins/vrm/Cargo.toml, plugins/vrm/plugin.json',
+        'plugins/sharevox/plugin.json, plugins/voicevox/plugin.json, plugins/vrm/Cargo.toml, plugins/vrm/plugin.json, ' +
+        'packages/plugin-kit/package.json',
     );
     expect(result.stderr).toContain('the bump was undone, every file is as it was');
     expect(existsSync(join(root, 'ran-update'))).toBe(false);
@@ -236,7 +241,7 @@ describe('bump-version.mts', () => {
         'plugins/ffmpeg-x264/plugin.json, ' +
         'plugins/lottie/plugin.json, plugins/mediafoundation/Cargo.toml, plugins/mediafoundation/plugin.json, ' +
         'plugins/score/plugin.json, plugins/sharevox/plugin.json, plugins/voicevox/plugin.json, plugins/vrm/Cargo.toml, ' +
-        'plugins/vrm/plugin.json, Cargo.lock, plugins/Cargo.lock',
+        'plugins/vrm/plugin.json, packages/plugin-kit/package.json, Cargo.lock, plugins/Cargo.lock',
     );
     expect(result.stderr).toMatch(/not restored: plugins\/ffmpeg\/plugin\.json \(.+\)/);
     expect(read('plugins/ffmpeg/plugin.json')).toBe(files['plugins/ffmpeg/plugin.json'].replace('0.9.0', '0.9.1'));
