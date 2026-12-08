@@ -129,6 +129,10 @@ fn frame_hook(expr: &Expression<'_>) -> bool {
 }
 
 impl Call {
+    pub(crate) fn has_literal_keys(&self) -> bool {
+        matches!(self.keys, Keys::Literal(_))
+    }
+
     pub(crate) fn read(call: &CallExpression<'_>) -> Option<Self> {
         if call.optional || call.arguments.len() != 2 {
             return None;
