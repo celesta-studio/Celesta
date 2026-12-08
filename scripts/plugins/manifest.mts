@@ -47,7 +47,7 @@ export interface PluginSource {
   os?: string[];
   /**
    * The hooks module's entry, relative to the plugin's folder: its default
-   * export is the plugin's hooks (`@celesta.studio/plugin`). Built into
+   * export is the plugin's hooks (`@celesta.studio/plugin-kit`). Built into
    * js/hooks.mjs with everything but Node's built-in modules bundled in.
    */
   hooks?: string;

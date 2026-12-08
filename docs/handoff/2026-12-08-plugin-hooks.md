@@ -3,7 +3,7 @@
 Issue: #961. Design: [`2026-12-08-plugin-hooks-design.md`](2026-12-08-plugin-hooks-design.md).
 
 A plugin can name a hooks module in `plugin.json` (`"hooks"`). Its default
-export, made with `definePlugin` from the new `@celesta.studio/plugin`, has a
+export, made with `definePlugin` from the new `@celesta.studio/plugin-kit`, has a
 `bundler` hook that receives the esbuild options the CLI is about to bundle
 an entry with and returns the options to use. A plugin can also ship
 ambient declarations (`"ambientTypes"`) that a declaring project's TypeScript
@@ -11,14 +11,16 @@ support includes.
 
 ## What changed
 
-- **`packages/plugin` (`@celesta.studio/plugin`).** `definePlugin`,
+- **`packages/plugin-kit` (`@celesta.studio/plugin-kit`).** `definePlugin`,
   `PluginHooks`, `BundlerHook`, `BundlerContext`, `KNOWN_HOOKS`, and the
   esbuild types a hook needs (`BuildOptions`, `EsbuildPlugin`, `PluginBuild`,
   `Loader`, `OnLoadArgs`, `OnLoadResult`, `OnResolveArgs`, `OnResolveResult`).
-  The CLI depends on it, so it is staged into the project TypeScript support
-  (without an `@celesta/plugin` alias, a name that never existed). `esbuild`
-  is a dependency for its declarations; it becomes a peer dependency before
-  any npm release.
+  Unlike the other `@celesta.studio/*` packages it is not private: it is
+  meant for plugin authors, and is to be published to npm with Celesta's
+  releases. The CLI depends on it, so it is staged into the project
+  TypeScript support (without an `@celesta/plugin-kit` alias, a name that
+  never existed). `esbuild` is a peer dependency for its types; the support
+  stages the CLI's own esbuild declarations.
 - **`scripts/plugins/build.mts` and `manifest.mts`.** `hooks` is checked with
   `tsc` against the project types and built into `js/hooks.mjs` with
   everything but Node's built-in modules bundled in, after the module (whose
@@ -80,7 +82,7 @@ support includes.
 
 ## Checks
 
-- `pnpm --dir packages/plugin test`
+- `pnpm --dir packages/plugin-kit test`
 - `pnpm --dir packages/react test`, `pnpm --dir packages/cli test` (after
   `pnpm run build:runtime`)
 - `pnpm --dir scripts/plugins test`

@@ -494,7 +494,7 @@ function typeCheck(files: string[], scratch: string, compilerOptions: object = {
 /**
  * The hooks module as one ES module, js/hooks.mjs, which Celesta imports
  * from the plugin directory: everything but Node's built-in modules is
- * bundled in, `@celesta.studio/plugin` from the runtime.
+ * bundled in, `@celesta.studio/plugin-kit` from the runtime.
  *
  * @param source The plugin's folder.
  * @param out The plugin directory.
@@ -518,7 +518,7 @@ async function buildHooks(source: string, out: string, hooks: string): Promise<v
       {
         name: 'plugin-types-package',
         setup(build: { onResolve: (options: { filter: RegExp }, callback: (args: { path: string }) => unknown) => void }) {
-          build.onResolve({ filter: /^@celesta\.studio\/plugin$/ }, () => ({ path: fromRuntime.resolve('@celesta.studio/plugin') }));
+          build.onResolve({ filter: /^@celesta\.studio\/plugin-kit$/ }, () => ({ path: fromRuntime.resolve('@celesta.studio/plugin-kit') }));
         },
       },
     ],

@@ -23,7 +23,7 @@ lines and lines starting with `# ` are left out; any other line that is not
 
 - `plugin.json` names the hooks module (`"hooks": "js/hooks.ts"`), which
   `scripts/plugins/build.mts` builds into `js/hooks.mjs`. Its default export,
-  made with `definePlugin` from `@celesta.studio/plugin`, has a `bundler`
+  made with `definePlugin` from `@celesta.studio/plugin-kit`, has a `bundler`
   hook that adds an esbuild plugin loading `.palette` files.
 - `plugin.json` also names ambient declarations
   (`"ambientTypes": "types/ambient.d.ts"`): `declare module '*.palette'`.

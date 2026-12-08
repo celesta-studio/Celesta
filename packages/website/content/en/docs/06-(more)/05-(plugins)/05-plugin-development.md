@@ -78,11 +78,11 @@ In a repository plugin, name the hooks module in `plugin.json`:
 { "id": "palette", "version": "0.1.0", "hooks": "js/hooks.ts", "ambientTypes": "types/ambient.d.ts" }
 ```
 
-Its default export is an object of hooks, made with `definePlugin` from `@celesta.studio/plugin`. The `bundler` hook receives the esbuild options Celesta is about to bundle with and returns the options to use:
+Its default export is an object of hooks, made with `definePlugin` from `@celesta.studio/plugin-kit`. The `bundler` hook receives the esbuild options Celesta is about to bundle with and returns the options to use:
 
 ```ts
-import { definePlugin } from '@celesta.studio/plugin';
-import type { EsbuildPlugin } from '@celesta.studio/plugin';
+import { definePlugin } from '@celesta.studio/plugin-kit';
+import type { EsbuildPlugin } from '@celesta.studio/plugin-kit';
 
 const palettes: EsbuildPlugin = {
   name: 'palette',

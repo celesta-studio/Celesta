@@ -107,7 +107,7 @@ plugin's folder:
 Its default export:
 
 ```ts
-import { definePlugin } from '@celesta.studio/plugin';
+import { definePlugin } from '@celesta.studio/plugin-kit';
 
 export default definePlugin({
   async bundler(options, context) {
@@ -299,9 +299,10 @@ file to a folder a virtual module lists, reloads the preview.
     project's folders rather than `find_for_project_reporting`.
 - `scripts/typecheck-examples.mjs` and the sample plugin cover it.
 
-### Types: `@celesta.studio/plugin`
+### Types: `@celesta.studio/plugin-kit`
 
-A new package (name provisional; it follows the npm scope `@celesta.studio`,
+A new package, published to npm with Celesta's releases, unlike the other
+`@celesta.studio/*` packages (it follows the npm scope `@celesta.studio`,
 with plugin modules under `@celesta-plugin/<id>`):
 
 - `definePlugin`, `PluginHooks`, `BundlerHook`, `BundlerContext`
@@ -309,12 +310,11 @@ with plugin modules under `@celesta-plugin/<id>`):
   esbuild version the CLI uses
 - Staged into the project TypeScript support (`stage-project-types.mjs`) like
   the other `@celesta.studio/*` packages, so `build.mts` checks a hooks
-  module against it today, but without the legacy `@celesta/plugin` alias,
-  a name that never existed.
-- `esbuild` is a dependency for now, so its declarations are staged with
-  it. Before publishing to npm, it moves to a peer dependency (types only;
-  Celesta supplies `context.esbuild`), so authors do not install esbuild's
-  native binary for the types.
+  module against it today, but without the legacy `@celesta/plugin-kit`
+  alias, a name that never existed.
+- `esbuild` is a peer dependency, for its types (Celesta supplies
+  `context.esbuild` at run time). The project TypeScript support stages the
+  CLI's own esbuild declarations beside it.
 
 ### esbuild version
 
@@ -331,7 +331,7 @@ wants to check.
   `tsc` against the project TypeScript support, and the manifest gets
   `"hooks": "js/hooks.mjs"`. Unlike the component module, everything but
   Node's built-in modules is bundled into it (including
-  `@celesta.studio/plugin`, whose runtime part is `definePlugin` alone): the
+  `@celesta.studio/plugin-kit`, whose runtime part is `definePlugin` alone): the
   CLI imports it from the plugin directory, where no `node_modules` resolve.
 - `plugin.json`'s allowed keys (`scripts/plugins/manifest.mts`) and the Rust
   manifest (`crates/plugin-host/src/manifest.rs`) gain `hooks` and
@@ -402,8 +402,8 @@ importing a format another plugin adds still reads; it runs no hook plugins.
 
 ## Left to the builder
 
-- The exact names of the `plugin.json` keys and the package (`hooks`,
-  `ambientTypes`, `@celesta.studio/plugin` are provisional).
+- The exact names of the `plugin.json` keys (`hooks` and `ambientTypes` are
+  provisional).
 - The slow-hook threshold.
 - How the sample plugin's format is shaped.
 - How the CLI learns the declared ids (reading `celesta.config.json` itself,

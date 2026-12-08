@@ -1,4 +1,4 @@
-// Plugins' `bundler` hooks (`@celesta.studio/plugin`): each plugin a project
+// Plugins' `bundler` hooks (`@celesta.studio/plugin-kit`): each plugin a project
 // declares that has a hooks module gets the esbuild options the CLI is about
 // to bundle the entry with, and returns the options to use. Celesta keeps
 // what it needs: a hook, or an esbuild plugin a hook adds, that changes one
@@ -11,8 +11,8 @@ import { builtinModules } from 'node:module';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { KNOWN_HOOKS } from '@celesta.studio/plugin';
-import type { BundlerContext, PluginHooks } from '@celesta.studio/plugin';
+import { KNOWN_HOOKS } from '@celesta.studio/plugin-kit';
+import type { BundlerContext, PluginHooks } from '@celesta.studio/plugin-kit';
 import type { BuildOptions, OnLoadResult, OnResolveResult, Plugin, PluginBuild } from 'esbuild';
 
 import type { FoundPlugin } from './plugins';

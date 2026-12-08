@@ -1,7 +1,6 @@
 {
-  "name": "@celesta.studio/plugin",
+  "name": "@celesta.studio/plugin-kit",
   "version": "0.11.0",
-  "private": true,
   "description": "Types and helpers for writing Celesta plugin hooks.",
   "license": "MIT OR Apache-2.0",
   "main": "./dist/index.js",
@@ -19,10 +18,11 @@
     "test": "tsc -b test && vitest run",
     "clean": "rm -rf dist"
   },
-  "dependencies": {
+  "peerDependencies": {
     "esbuild": "^0.28.0"
   },
   "devDependencies": {
+    "esbuild": "^0.28.0",
     "@types/node": "^26.0.0",
     "typescript": "^5.7.3",
     "vitest": "^5.0.3"

@@ -3,8 +3,8 @@
 // can `import colors from './brand.palette'`.
 import { readFile } from 'node:fs/promises';
 
-import { definePlugin } from '@celesta.studio/plugin';
-import type { EsbuildPlugin, OnLoadResult } from '@celesta.studio/plugin';
+import { definePlugin } from '@celesta.studio/plugin-kit';
+import type { EsbuildPlugin, OnLoadResult } from '@celesta.studio/plugin-kit';
 
 /** A `name #rrggbb` line. */
 const LINE = /^([A-Za-z_$][\w$-]*)\s+(#[0-9a-fA-F]{6})$/;

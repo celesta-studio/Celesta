@@ -78,11 +78,11 @@ Celesta はエントリを動かす前に、エントリと、そこからイン
 { "id": "palette", "version": "0.1.0", "hooks": "js/hooks.ts", "ambientTypes": "types/ambient.d.ts" }
 ```
 
-このモジュールのデフォルトエクスポートは、`@celesta.studio/plugin` の `definePlugin` で作るフックのオブジェクトです。`bundler` フックは、Celesta がこれからバンドルに使う esbuild のオプションを受け取り、使うオプションを返します。
+このモジュールのデフォルトエクスポートは、`@celesta.studio/plugin-kit` の `definePlugin` で作るフックのオブジェクトです。`bundler` フックは、Celesta がこれからバンドルに使う esbuild のオプションを受け取り、使うオプションを返します。
 
 ```ts
-import { definePlugin } from '@celesta.studio/plugin';
-import type { EsbuildPlugin } from '@celesta.studio/plugin';
+import { definePlugin } from '@celesta.studio/plugin-kit';
+import type { EsbuildPlugin } from '@celesta.studio/plugin-kit';
 
 const palettes: EsbuildPlugin = {
   name: 'palette',

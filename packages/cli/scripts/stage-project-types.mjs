@@ -18,7 +18,7 @@ const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
 const celesta = Object.keys(manifest.dependencies).filter((name) => name.startsWith('@celesta.studio/'));
 // Packages added after the move to `@celesta.studio`, which never had an
 // `@celesta/` name to map.
-const BORN_SCOPED = new Set(['@celesta.studio/plugin']);
+const BORN_SCOPED = new Set(['@celesta.studio/plugin-kit']);
 
 // Declarations and license notices only; the runtime ships the JavaScript.
 function copyTypes(name, parent) {
@@ -49,6 +49,9 @@ for (const name of celesta) {
 }
 copyTypes('@types/react', source);
 copyTypes('@types/node', source);
+// The esbuild types `@celesta.studio/plugin-kit` takes as a peer dependency:
+// this runtime's, which plugins' hooks get.
+copyTypes('esbuild', source);
 // The ambient declarations of the plugins a project declares: Celesta
 // rewrites this file with a reference to each (crates/react-bridge/src/project_types.rs).
 mkdirSync(join(modules, '@types', 'celesta-plugins'), { recursive: true });

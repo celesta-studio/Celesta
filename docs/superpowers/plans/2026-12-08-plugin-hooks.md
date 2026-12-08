@@ -4,7 +4,7 @@
 
 **Goal:** A plugin ships a hooks module whose `bundler` hook receives and returns the CLI's esbuild options, for the plugins a project declares, plus ambient declarations the project's TypeScript support includes.
 
-**Architecture:** A new type package `@celesta.studio/plugin` defines the hooks. `scripts/plugins/build.mts` builds `hooks` to `js/hooks.mjs` and copies `ambientTypes`; both Rust and the CLI read the new manifest keys. The CLI picks the declared plugins, calls their `bundler` hooks in order before `esbuild.build`, checks what they changed, wraps the esbuild plugins they add, and prepends its own `shared-runtime` plugin. The editor shows which plugins have hooks, reloads on files a hook read, and installs the declared plugins' ambient declarations into `.celesta/`.
+**Architecture:** A new type package `@celesta.studio/plugin-kit` defines the hooks. `scripts/plugins/build.mts` builds `hooks` to `js/hooks.mjs` and copies `ambientTypes`; both Rust and the CLI read the new manifest keys. The CLI picks the declared plugins, calls their `bundler` hooks in order before `esbuild.build`, checks what they changed, wraps the esbuild plugins they add, and prepends its own `shared-runtime` plugin. The editor shows which plugins have hooks, reloads on files a hook read, and installs the declared plugins' ambient declarations into `.celesta/`.
 
 **Tech Stack:** TypeScript (CLI compiled to CommonJS, scripts run by Node ≥24 as `.mts`), esbuild 0.28, Vitest; Rust (serde, GPUI editor); Python unittest for packaging.
 
@@ -17,7 +17,7 @@
 - Source manifest keys (`plugin.json`): `"hooks"` and `"ambientTypes"`, paths relative to the plugin's folder. Appended to `PLUGIN_SOURCE_KEYS` after `os`, in that order.
 - Built manifest (`celesta-plugin.json`) values: `"hooks": "js/hooks.mjs"`, `"ambientTypes": "types/<file name of the source ambientTypes>"`; written right after `types`, in that order.
 - `ambientTypes` must be in a folder below the plugin's folder (never the plugin's folder itself); that folder's `.d.ts` files are copied to `types/` with their names kept.
-- Package: `@celesta.studio/plugin`, folder `packages/plugin`, version `0.11.0`, `private: true`, license `MIT OR Apache-2.0`, with `esbuild` `^0.28.0` as a **dependency** for now (so its declarations are staged; it becomes a peer dependency before an npm release). No legacy `@celesta/plugin` alias.
+- Package: `@celesta.studio/plugin-kit`, folder `packages/plugin-kit`, version `0.11.0`, `private: true`, license `MIT OR Apache-2.0`, with `esbuild` `^0.28.0` as a **dependency** for now (so its declarations are staged; it becomes a peer dependency before an npm release). No legacy `@celesta/plugin` alias.
 - "Inside a folder" checks compare real paths (fall back to `path.resolve` for a missing path) by whole path components, in TS and Rust alike.
 - Error text: `plugin <id>: bundler hook: <message>`; protected change: `plugin <id>: bundler hook changed <option>, which Celesta needs`; from an esbuild plugin's setup: `plugin <id>: esbuild plugin <name> changed <option>, which Celesta needs`.
 - Unknown hook warning (stderr): `plugin <id>: unknown hook <name> ignored`.
@@ -39,11 +39,11 @@
 
 ## Part 1: package, manifests, build
 
-### Task 1: `@celesta.studio/plugin`
+### Task 1: `@celesta.studio/plugin-kit`
 
 **Files:**
-- Create: `packages/plugin/{package.json,tsconfig.json,vitest.config.mjs,.gitignore,src/index.ts,test/index.test.mts,test/tsconfig.json}` (copy `packages/math`'s shape)
-- Modify: `packages/cli/package.json` (dependency `"@celesta.studio/plugin": "workspace:*"`), `HANDOFF.md` package table (`:211`, `:223`)
+- Create: `packages/plugin-kit/{package.json,tsconfig.json,vitest.config.mjs,.gitignore,src/index.ts,test/index.test.mts,test/tsconfig.json}` (copy `packages/math`'s shape)
+- Modify: `packages/cli/package.json` (dependency `"@celesta.studio/plugin-kit": "workspace:*"`), `HANDOFF.md` package table (`:211`, `:223`)
 
 **Interfaces:**
 - Produces (from `src/index.ts`):
@@ -64,11 +64,11 @@
   ```
 
 - [ ] **Step 1: Write the failing tests** in `test/index.test.mts`: `definePlugin returns its argument` (`expect(definePlugin(hooks)).toBe(hooks)`); `KNOWN_HOOKS lists bundler` (`toEqual(['bundler'])`); `a bundler hook receives BuildOptions` with `expectTypeOf<Parameters<BundlerHook>[0]>().toEqualTypeOf<BuildOptions>()`.
-- [ ] **Step 2: Run** `pnpm install && pnpm --dir packages/plugin test`. Expected: FAIL (module not found).
+- [ ] **Step 2: Run** `pnpm install && pnpm --dir packages/plugin-kit test`. Expected: FAIL (module not found).
 - [ ] **Step 3: Implement** `src/index.ts` with the interfaces above; `definePlugin` returns its argument.
-- [ ] **Step 4: Run** `pnpm --dir packages/plugin test`. Expected: PASS.
-- [ ] **Step 5: Staging.** In `packages/cli/scripts/stage-project-types.mjs`, leave `@celesta.studio/plugin` out of the legacy `@celesta/*` alias entries. Run `pnpm run build:runtime`, then confirm `packages/cli/dist/project-types/node_modules/@celesta.studio/plugin/dist/index.d.ts` and `.../node_modules/esbuild/lib/main.d.ts` exist, `dist/project-types/tsconfig.json` maps `@celesta.studio/plugin`, and has no `@celesta/plugin` key.
-- [ ] **Step 6: Commit** `Add @celesta.studio/plugin with the bundler hook types (#961)`.
+- [ ] **Step 4: Run** `pnpm --dir packages/plugin-kit test`. Expected: PASS.
+- [ ] **Step 5: Staging.** In `packages/cli/scripts/stage-project-types.mjs`, leave `@celesta.studio/plugin-kit` out of the legacy `@celesta/*` alias entries. Run `pnpm run build:runtime`, then confirm `packages/cli/dist/project-types/node_modules/@celesta.studio/plugin-kit/dist/index.d.ts` and `.../node_modules/esbuild/lib/main.d.ts` exist, `dist/project-types/tsconfig.json` maps `@celesta.studio/plugin-kit`, and has no `@celesta/plugin` key.
+- [ ] **Step 6: Commit** `Add @celesta.studio/plugin-kit with the bundler hook types (#961)`.
 
 ### Task 2: Build scripts learn `hooks` and `ambientTypes`
 
@@ -79,14 +79,14 @@
 - Test: `scripts/plugins/test/manifest.test.mts`, `scripts/plugins/test/build.test.mts`, `scripts/test_package_media_plugins.py`
 
 **Interfaces:**
-- Consumes: `@celesta.studio/plugin` staged into `packages/cli/dist/project-types` (Task 1).
+- Consumes: `@celesta.studio/plugin-kit` staged into `packages/cli/dist/project-types` (Task 1).
 - Produces: built plugin directories with `js/hooks.mjs` and `types/<name>.d.ts` (the `.d.ts` files of the ambient file's folder, names kept), and manifest keys per Global Constraints.
 
 - [ ] **Step 1: Write failing manifest tests:** `accepts a plugin with hooks and nothing else` (no throw for `{id, version, hooks}`); "refuses a plugin with nothing to build" now expects `it has neither a module, hooks, nor a cargoPackage to build`; `writes hooks and ambientTypes after types` (`Object.keys` order `…, 'module', 'types', 'hooks', 'ambientTypes', …` and values `js/hooks.mjs`, `types/ambient.d.ts` for source `types/ambient.d.ts`); `refuses ambientTypes in the plugin's own folder` (`ambient.d.ts` throws); the key-list message test still passes with the two keys appended after `os`.
 - [ ] **Step 2: Run** `pnpm --dir scripts/plugins exec vitest run test/manifest.test.mts`. Expected: FAIL on the new tests.
 - [ ] **Step 3: Implement** in `manifest.mts`: `hooks?: string; ambientTypes?: string` on `PluginSource`; `hooks?: 'js/hooks.mjs'; ambientTypes?: 'types/index.d.ts'` on `PluginManifest`; `checkPluginSource` counts `hooks` as something to build (message above); `pluginManifest` writes the two keys after `types` when present.
 - [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Write failing build tests** in the real-build describe block (pattern of `build.mts with a module that depends on another plugin`, 60 s timeout): `builds hooks into js/hooks.mjs that Node imports` (import the file; `typeof mod.default.bundler === 'function'`); `bundles the hooks module's npm imports` (hooks imports a local helper file and `@celesta.studio/plugin`; the output has no bare imports other than `node:`); `keeps js/hooks.mjs when the module is built too`; `fails on a type error in hooks`; `builds a plugin with hooks only` (no project-types skip); `copies the ambientTypes folder's .d.ts files to types/ with their names`; `fails on a type error in ambientTypes`; `fails before building when the output types/ overlaps the ambientTypes folder` (`--out` chosen so they overlap); and in the `--skip-js` describe: `refuses --skip-js when js/hooks.mjs is missing`, `refuses --skip-js when the ambientTypes file is missing`, `refuses --skip-js for a hooks-only plugin built for another range`.
+- [ ] **Step 5: Write failing build tests** in the real-build describe block (pattern of `build.mts with a module that depends on another plugin`, 60 s timeout): `builds hooks into js/hooks.mjs that Node imports` (import the file; `typeof mod.default.bundler === 'function'`); `bundles the hooks module's npm imports` (hooks imports a local helper file and `@celesta.studio/plugin-kit`; the output has no bare imports other than `node:`); `keeps js/hooks.mjs when the module is built too`; `fails on a type error in hooks`; `builds a plugin with hooks only` (no project-types skip); `copies the ambientTypes folder's .d.ts files to types/ with their names`; `fails on a type error in ambientTypes`; `fails before building when the output types/ overlaps the ambientTypes folder` (`--out` chosen so they overlap); and in the `--skip-js` describe: `refuses --skip-js when js/hooks.mjs is missing`, `refuses --skip-js when the ambientTypes file is missing`, `refuses --skip-js for a hooks-only plugin built for another range`.
 - [ ] **Step 6: Run** `pnpm run build:runtime && pnpm --dir scripts/plugins exec vitest run test/build.test.mts`. Expected: FAIL on the new tests.
 - [ ] **Step 7: Implement** in `build.mts`: `buildHooks(source, out, hooks)` runs after `buildModule`: typecheck with `tsc --noEmit` through a tsconfig extending the project TypeScript support (`files: [entry]`, not `emitDeclarations`), then esbuild `bundle: true, format: 'esm', platform: 'node', outfile: js/hooks.mjs`, keeping only Node built-ins external; `copyAmbientTypes(source, out, ambientTypes)` typechecks the file the same way, then replaces `out/types` with the `.d.ts` files of its folder (not recursive, names kept). The overlap check runs in the pre-check loop beside the skills one (`build.mts:273-279`). The project-types precondition and the `--skip-js` checks (files present, same `celesta` range) consider `hooks` and `ambientTypes`, not only `module`. Update the header comment and usage.
 - [ ] **Step 8: Run** step 6's command, then `pnpm --dir scripts/plugins test`. Expected: PASS.

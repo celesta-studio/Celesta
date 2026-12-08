@@ -481,10 +481,10 @@ describe('build.mts with a module that depends on another plugin', () => {
 
 // Real builds of hooks modules and ambient declarations, which need the
 // runtime built first, as above: the hooks are checked against the project
-// types' `@celesta.studio/plugin`.
+// types' `@celesta.studio/plugin-kit`.
 describe('build.mts with hooks and ambient declarations', () => {
   const HOOKS =
-    "import { definePlugin } from '@celesta.studio/plugin';\n" +
+    "import { definePlugin } from '@celesta.studio/plugin-kit';\n" +
     "import { extension } from './extension';\n" +
     'export default definePlugin({\n' +
     '  bundler: (options) => ({ ...options, loader: { ...options.loader, [extension]: "text" } }),\n' +
@@ -543,7 +543,7 @@ describe('build.mts with hooks and ambient declarations', () => {
     writeFileSync(join(legacy, 'index.d.ts'), 'declare function separator(): string;\nexport = separator;\n');
     writeFileSync(
       join(plugin, 'js', 'hooks.ts'),
-      "import { definePlugin } from '@celesta.studio/plugin';\nimport separator from 'legacy';\n" +
+      "import { definePlugin } from '@celesta.studio/plugin-kit';\nimport separator from 'legacy';\n" +
         'export default definePlugin({ bundler: (options) => ({ ...options, define: { ...options.define, SEP: JSON.stringify(separator()) } }) });\n',
     );
     const result = buildHooks();
