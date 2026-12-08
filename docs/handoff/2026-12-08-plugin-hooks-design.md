@@ -156,6 +156,18 @@ So the user folder, the bundled plugins, a registry install and
 what turns its hooks on, and every starter (editor, exporter, MCP,
 `ReactBridge` without a project) gets the same hooks for the same project.
 
+One difference stays, by rule 2: a plugin in a `plugins.paths` folder that
+`celesta.lock` does not lock reaches the CLI in the editor (once the project
+is trusted) but not in `celesta-exporter` or MCP, which take project folders
+only through the lock. Its hooks follow its module there, as its imports do
+today; locking it makes every starter agree.
+
+The CLI reads the declaration leniently, as `readProjectPlugins` does (keys
+of `plugins.dependencies`, plus the ids of found plugins whose directory is
+in a `plugins.paths` folder), and follows `dependencies` from the found
+plugins' manifests. The editor applies the same rule for ambient
+declarations (below).
+
 ### The `bundler` hook
 
 `bundler(options: BuildOptions, context: BundlerContext): BuildOptions | Promise<BuildOptions>`
@@ -177,7 +189,7 @@ what turns its hooks on, and every starter (editor, exporter, MCP,
   after each hook, so the error names the plugin:
   - `entryPoints`, `bundle`, `write` (false), `format` (`esm`),
     `platform` (`node`), `absWorkingDir`, `outfile`/`outdir` (unset),
-    `splitting`
+    `splitting`, `metafile` (Celesta sets it to true after the hooks)
   - `sourcemap` (`inline`), `sourceRoot`, `sourcesContent`
   - `jsx`, `jsxDev`, `jsxImportSource`, `jsxFactory`, `jsxFragment`,
     `tsconfig`, `tsconfigRaw`, `inject`: these can move JSX off
@@ -222,10 +234,14 @@ files can shift them. esbuild's metafile does not say which plugin supplied a
 file's contents, so Celesta records it in the wrapper it already puts around
 each hook plugin's `setup` (see "What a hook must not change"): the wrapper
 wraps the `onLoad` callbacks the plugin registers and notes each path for
-which one returned `contents`. Layers whose JSX
-comes from such a file report no source position, so the editor neither
-picks nor edits them by position; the user guide says that hooks transforming
-the project's own sources turn that off for those files.
+which one returned `contents`. The CLI hands that set to the runtime
+(`@celesta.studio/react/internal`) before it imports the bundle, and
+`jsxDEV` records no position for an element written in such a file. The
+source chain then skips those elements as it skips any without a position,
+so picking a layer lands on the nearest element written in an untransformed
+file (usually the call site in the entry), and prop overrides never match
+inside a transformed file. The user guide says that hooks transforming the
+project's own sources make the editor edit at the call site for those files.
 
 ### Reloading on files a hook reads
 
