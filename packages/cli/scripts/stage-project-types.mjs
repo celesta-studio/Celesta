@@ -16,6 +16,9 @@ rmSync(destination, { recursive: true, force: true });
 
 const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
 const celesta = Object.keys(manifest.dependencies).filter((name) => name.startsWith('@celesta.studio/'));
+// Packages added after the move to `@celesta.studio`, which never had an
+// `@celesta/` name to map.
+const BORN_SCOPED = new Set(['@celesta.studio/plugin']);
 
 // Declarations and license notices only; the runtime ships the JavaScript.
 function copyTypes(name, parent) {
@@ -67,8 +70,12 @@ writeJson(join(destination, 'tsconfig.json'), {
     paths: {
       ...Object.fromEntries(celesta.map((name) => [name, [`./node_modules/${name}`]])),
       // The names before the `@celesta.studio` scope, which the runtime
-      // still resolves (packages/cli/src/cli.ts).
-      ...Object.fromEntries(celesta.map((name) => [name.replace('@celesta.studio/', '@celesta/'), [`./node_modules/${name}`]])),
+      // still resolves (packages/cli/src/cli.ts), for the packages that had one.
+      ...Object.fromEntries(
+        celesta
+          .filter((name) => !BORN_SCOPED.has(name))
+          .map((name) => [name.replace('@celesta.studio/', '@celesta/'), [`./node_modules/${name}`]]),
+      ),
       // Other packages' declarations import the core runtime's internals.
       '@celesta.studio/react/internal': ['./node_modules/@celesta.studio/react/dist/internal.d.ts'],
       // Installed content plugins' modules; Celesta copies their declarations

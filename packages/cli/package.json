@@ -26,6 +26,7 @@
     "@celesta.studio/lottie": "workspace:*",
     "@celesta.studio/math": "workspace:*",
     "@celesta.studio/media-utils": "workspace:*",
+    "@celesta.studio/plugin": "workspace:*",
     "@celesta.studio/project": "workspace:*",
     "@celesta.studio/react": "workspace:*",
     "@celesta.studio/shader": "workspace:*",

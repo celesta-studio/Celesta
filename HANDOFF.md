@@ -221,6 +221,7 @@ not `registerHostElement()`.
 | `packages/media-utils` (`@celesta.studio/media-utils`) | Media metadata helpers. |
 | `packages/project` (`@celesta.studio/project`) | Companion project data, properties, and timeline layers. |
 | `packages/debug` (`@celesta.studio/debug`) | Debug overlays. |
+| `packages/plugin` (`@celesta.studio/plugin`) | The types of plugin hooks (`definePlugin`, the `bundler` hook); see [`docs/handoff/2026-12-08-plugin-hooks-design.md`](docs/handoff/2026-12-08-plugin-hooks-design.md). |
 | `packages/code` (`@celesta.studio/code`) | Syntax-highlighted code components; the `code` plugin's module. |
 | `packages/voicevox` (`@celesta.studio/voicevox`) | VOICEVOX AudioQuery lip sync; the `voicevox` plugin's module. |
 | `packages/aivis-speech` (`@celesta.studio/aivis-speech`) | AivisSpeech AudioQuery and WAV lip sync; the `aivis-speech` plugin's module. |
