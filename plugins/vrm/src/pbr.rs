@@ -1,7 +1,7 @@
 use celesta_plugin::{CustomMaterial, SceneShader, ShaderTexture, TextureRef};
 use std::mem::size_of;
 
-use crate::mtoon::{MtoonOverrides, texture_rows};
+use crate::mtoon::MtoonOverrides;
 
 #[derive(Debug)]
 pub(crate) struct Pbr {
@@ -98,7 +98,11 @@ impl Pbr {
             .zip(rows[3..].as_chunks_mut::<2>().0.iter_mut())
             .enumerate()
         {
-            let (u, v) = texture_rows(slot, if index == 0 { binds } else { &default });
+            let overrides = if index == 0 { binds } else { &default };
+            let (u, v) = slot
+                .and_then(|texture| texture.transform)
+                .unwrap_or_default()
+                .rows(overrides.texture_offset, overrides.texture_scale);
             *pair = [u, v];
         }
         rows.as_flattened()

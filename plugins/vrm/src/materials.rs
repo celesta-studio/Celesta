@@ -78,8 +78,8 @@ pub(crate) struct Materials {
     pub notices: Vec<Notice>,
     pub pbr: Vec<Option<Pbr>>,
     /// By material: its base color texture's transform, which texture
-    /// transform binds start from. `None` without a base color texture,
-    /// or when that texture's image cannot be read.
+    /// transform binds start from. MToon keeps this when a resolved image
+    /// is skipped; other materials keep it only when the texture is read.
     pub base_transforms: Vec<Option<TextureTransform>>,
     /// By material: an MToon material's parameters, which its custom
     /// material carries packed.
@@ -489,11 +489,15 @@ impl<'d> Reader<'d> {
         };
         let pbr = material.pbr_metallic_roughness();
         let base_color = at.finite("baseColorFactor", pbr.base_color_factor())?;
-        let base_color_texture =
-            self.texture_ref(at, pbr.base_color_texture(), ColorSpace::Srgb)?;
-        let transform = base_color_texture
-            .as_ref()
-            .and_then(|texture| texture.transform);
+        let (base_color_texture, resolved_transform) =
+            self.resolve_texture_ref(at, pbr.base_color_texture(), ColorSpace::Srgb)?;
+        let transform = if mtoon.is_some() {
+            resolved_transform
+        } else {
+            base_color_texture
+                .as_ref()
+                .and_then(|texture| texture.transform)
+        };
 
         let kind = match mtoon {
             Some(mtoon) => Kind::Mtoon(Box::new(self.mtoon(
@@ -502,7 +506,10 @@ impl<'d> Reader<'d> {
                 at,
                 Mtoon {
                     base_color,
-                    base_color_texture,
+                    base_color_texture: base_color_texture.map(|base| TextureSlot {
+                        texture: base.texture,
+                    }),
+                    base_transform: transform,
                     ..Mtoon::default()
                 },
             )?)),
@@ -585,8 +592,18 @@ impl<'d> Reader<'d> {
         info: Option<gltf::texture::Info<'d>>,
         color_space: ColorSpace,
     ) -> Result<Option<TextureRef>, LoadError> {
+        let (texture, _) = self.resolve_texture_ref(at, info, color_space)?;
+        Ok(texture)
+    }
+
+    fn resolve_texture_ref(
+        &mut self,
+        at: &At<'d>,
+        info: Option<gltf::texture::Info<'d>>,
+        color_space: ColorSpace,
+    ) -> Result<(Option<TextureRef>, Option<TextureTransform>), LoadError> {
         let Some(info) = info else {
-            return Ok(None);
+            return Ok((None, None));
         };
         let transform = info
             .texture_transform()
@@ -599,9 +616,12 @@ impl<'d> Reader<'d> {
                 )
             })
             .transpose()?;
-        Ok(self
-            .slot(at, info.texture().index(), color_space)?
-            .map(|texture| TextureRef { texture, transform }))
+        let (texture, image_resolved) =
+            self.resolve_slot(at, info.texture().index(), color_space)?;
+        Ok((
+            texture.map(|texture| TextureRef { texture, transform }),
+            transform.filter(|_| image_resolved),
+        ))
     }
 
     fn linear_texture_ref(
@@ -752,14 +772,24 @@ impl<'d> Reader<'d> {
             .map(|texture| TextureSlot { texture }))
     }
 
-    /// The scene texture for glTF texture `texture` in `color_space`, or
-    /// `None` with a warning when its image cannot be read.
     fn slot(
         &mut self,
         at: &At<'d>,
         texture: usize,
         color_space: ColorSpace,
     ) -> Result<Option<usize>, LoadError> {
+        let (texture, _) = self.resolve_slot(at, texture, color_space)?;
+        Ok(texture)
+    }
+
+    /// The scene texture for glTF texture `texture` in `color_space`, and
+    /// whether it resolved to an image index, even if that image was unreadable.
+    fn resolve_slot(
+        &mut self,
+        at: &At<'d>,
+        texture: usize,
+        color_space: ColorSpace,
+    ) -> Result<(Option<usize>, bool), LoadError> {
         let Some(json) = self.json.textures.get(texture) else {
             return Err(LoadError::Invalid(format!(
                 "{at} uses texture {texture}, but the file has {} textures",
@@ -774,7 +804,7 @@ impl<'d> Reader<'d> {
                         "texture {texture} is {mime}, which the VRM plugin cannot read; {at} draws without it"
                     )
                 });
-                return Ok(None);
+                return Ok((None, false));
             }
         };
         // gltf has checked the sampler is one of the file's.
@@ -792,15 +822,15 @@ impl<'d> Reader<'d> {
             warn_once(&mut self.noticed, &mut self.warnings, texture, at, || {
                 format!("texture {texture} {reason}; {at} draws without it")
             });
-            return Ok(None);
+            return Ok((None, true));
         }
         let key = (image, color_space, sampler);
         if let Some(&index) = self.lookup.get(&key) {
-            return Ok(Some(index));
+            return Ok((Some(index), true));
         }
         self.keys.push(key);
         self.lookup.insert(key, self.keys.len() - 1);
-        Ok(Some(self.keys.len() - 1))
+        Ok((Some(self.keys.len() - 1), true))
     }
 
     /// The image a texture shows: `EXT_texture_webp`'s when it has one,
@@ -1342,14 +1372,7 @@ mod tests {
             rotation: 0.0,
             scale: [1.0, 1.0],
         };
-        assert_eq!(
-            mtoon(&materials, 0)
-                .base_color_texture
-                .as_ref()
-                .unwrap()
-                .transform,
-            Some(transform)
-        );
+        assert_eq!(mtoon(&materials, 0).base_transform, Some(transform));
         assert_eq!(materials.base_transforms[0], Some(transform));
         assert_eq!(materials.base_transforms[1], None);
         assert_eq!(materials.base_transforms.len(), 4);
@@ -1750,7 +1773,12 @@ mod tests {
         assert_eq!(body.base_color_texture, None);
         assert_eq!(body.shade_multiply_texture, None);
         assert_eq!(body.shading_shift_texture, None);
-        assert_eq!(materials.base_transforms[0], None);
+        let transform = TextureTransform {
+            offset: [0.5, 0.0],
+            ..TextureTransform::default()
+        };
+        assert_eq!(body.base_transform, Some(transform));
+        assert_eq!(materials.base_transforms[0], Some(transform));
         assert_eq!(
             warnings(&materials),
             [0, 2].map(|texture| format!(
@@ -1819,6 +1847,39 @@ mod tests {
             ]
         );
         assert_eq!(materials.textures.len(), 1);
+    }
+
+    #[test]
+    fn an_unsupported_base_image_mime_keeps_the_transform() {
+        let mut vrm = SyntheticVrm::avatar();
+        vrm.images[0].0 = "image/gif".into();
+        let (materials, _cache) = load(&vrm);
+        let body = mtoon(&materials, 0);
+        let transform = TextureTransform {
+            offset: [0.5, 0.0],
+            ..TextureTransform::default()
+        };
+        assert_eq!(body.base_color_texture, None);
+        assert_eq!(body.base_transform, Some(transform));
+        assert_eq!(materials.base_transforms[0], Some(transform));
+        assert!(warnings(&materials)[0].contains("texture 0 is image/gif"));
+    }
+
+    #[test]
+    fn a_ktx2_only_base_texture_does_not_supply_a_transform() {
+        let (materials, _cache) = load_with(&SyntheticVrm::avatar(), |root| {
+            root["textures"][0] =
+                json!({ "extensions": { "KHR_texture_basisu": { "source": 0 } } });
+            root["extensionsRequired"] = json!(["KHR_texture_basisu"]);
+            root["extensionsUsed"]
+                .as_array_mut()
+                .unwrap()
+                .push("KHR_texture_basisu".into());
+        });
+        let body = mtoon(&materials, 0);
+        assert_eq!(body.base_color_texture, None);
+        assert_eq!(body.base_transform, None);
+        assert_eq!(materials.base_transforms[0], None);
     }
 
     #[test]
