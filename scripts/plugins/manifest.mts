@@ -45,6 +45,18 @@ export interface PluginSource {
    * everywhere. Not copied into the manifest.
    */
   os?: string[];
+  /**
+   * The hooks module's entry, relative to the plugin's folder: its default
+   * export is the plugin's hooks (`@celesta.studio/plugin`). Built into
+   * js/hooks.mjs with everything but Node's built-in modules bundled in.
+   */
+  hooks?: string;
+  /**
+   * Ambient declarations (`declare module '*.palette'`) for what the hooks make
+   * importable: a .d.ts file in a folder of its own below the plugin's folder,
+   * whose .d.ts files are copied into types/ with their names.
+   */
+  ambientTypes?: string;
 }
 
 /** A license outside the SPDX license list, which a `LicenseRef-*` identifier stands for. */
@@ -87,6 +99,10 @@ export interface PluginManifest {
   executable?: Record<string, string>;
   module?: 'js/index.js';
   types?: 'js/index.d.ts';
+  /** The hooks module, which Celesta imports while it bundles an entry. */
+  hooks?: 'js/hooks.mjs';
+  /** Ambient declarations a project's TypeScript support includes for what the hooks make importable. */
+  ambientTypes?: `types/${string}`;
   components?: object[];
   media?: object;
   /** The plugins it needs, by id, to the versions it works with; left out when there are none. */
@@ -109,6 +125,8 @@ const PLUGIN_SOURCE_KEYS = [
   'media',
   'dependencies',
   'os',
+  'hooks',
+  'ambientTypes',
 ];
 
 /**
@@ -186,8 +204,21 @@ export function checkPluginSource(source: PluginSource, sourcePath: string): voi
   if (source.module === undefined && !noComponents) {
     throw new Error(`${sourcePath}: components need a module to import them from`);
   }
-  if (source.module === undefined && source.cargoPackage === undefined) {
-    throw new Error(`${sourcePath}: it has neither a module nor a cargoPackage to build`);
+  if (source.module === undefined && source.hooks === undefined && source.cargoPackage === undefined) {
+    throw new Error(`${sourcePath}: it has neither a module, hooks, nor a cargoPackage to build`);
+  }
+  const hooks: unknown = source.hooks;
+  if (hooks !== undefined && (typeof hooks !== 'string' || hooks === '')) {
+    throw new Error(`${sourcePath}: hooks must be the path of the hooks module's entry`);
+  }
+  const ambientTypes: unknown = source.ambientTypes;
+  if (ambientTypes !== undefined) {
+    try {
+      if (typeof ambientTypes !== 'string') throw new Error(AMBIENT_TYPES_RULE);
+      ambientTypesParts(ambientTypes);
+    } catch (error) {
+      throw new Error(`${sourcePath}: ${(error as Error).message}`);
+    }
   }
 }
 
@@ -412,10 +443,46 @@ export function pluginManifest(
     ...(skills !== undefined && skills.length > 0 ? { skills: skills.map((name) => `skills/${name}`) } : {}),
     ...(executable ? { executable } : {}),
     ...(source.module !== undefined ? { module: 'js/index.js', types: 'js/index.d.ts' } : {}),
+    ...(source.hooks !== undefined ? { hooks: 'js/hooks.mjs' } : {}),
+    ...(source.ambientTypes !== undefined ? { ambientTypes: builtAmbientTypes(source.ambientTypes) } : {}),
     ...(source.components ? { components: source.components } : {}),
     ...(source.media ? { media: source.media } : {}),
     ...(dependencies.length > 0 ? { dependencies: Object.fromEntries(dependencies) } : {}),
   };
+}
+
+/** Where the build puts the ambient declarations `ambientTypes` names: `types/` and the file's own name. */
+export function builtAmbientTypes(ambientTypes: string): `types/${string}` {
+  return `types/${ambientTypesParts(ambientTypes).name}`;
+}
+
+/**
+ * `ambientTypes`, split into its folder (relative to the plugin's folder,
+ * with `/` separators) and its file name; undefined unless it is a `.d.ts`
+ * file in a folder below the plugin's folder, without `..` or an absolute
+ * start.
+ */
+function ambientTypesParts(ambientTypes: string): { folder: string; name: string } {
+  const parts = ambientTypes.split(/[\\/]/).filter((part) => part !== '' && part !== '.');
+  const name = parts.pop();
+  if (
+    name === undefined ||
+    !name.endsWith('.d.ts') ||
+    parts.length === 0 ||
+    parts.includes('..') ||
+    /^[\\/]/.test(ambientTypes) ||
+    ambientTypes.includes(':')
+  ) {
+    throw new Error(AMBIENT_TYPES_RULE);
+  }
+  return { folder: parts.join('/'), name };
+}
+
+const AMBIENT_TYPES_RULE = "ambientTypes must be a .d.ts file in a folder of its own below the plugin's folder, such as types/ambient.d.ts";
+
+/** The folder, relative to the plugin's folder, whose `.d.ts` files the build copies for `ambientTypes`. */
+export function ambientTypesFolder(ambientTypes: string): string {
+  return ambientTypesParts(ambientTypes).folder;
 }
 
 /**

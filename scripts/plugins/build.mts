@@ -14,6 +14,16 @@
 // Cargo.toml's version): the one whose crates the plugin's process is built
 // with and whose runtime its module is checked against.
 //
+// A plugin's plugin.json may name a hooks module (`hooks`), which is
+// type-checked against the runtime's project types and built into
+// js/hooks.mjs with everything but Node's built-in modules bundled in, after
+// the module (whose build replaces js/); and ambient declarations
+// (`ambientTypes`, a .d.ts file in a folder of its own below the plugin's
+// folder), which are type-checked and whose folder's .d.ts files replace
+// types/, names kept. A plugin may have hooks and nothing else. An <out>
+// whose types/ overlaps that folder fails the run before anything is built,
+// and --skip-js reuses js/hooks.mjs and types/ as it reuses the module.
+//
 // A plugin's plugin.json may list the plugins whose modules its module
 // imports (`@celesta-plugin/<id>`) as `dependencies`, which the manifest
 // carries. Those imports stay imports, and the module is checked against each
@@ -61,7 +71,16 @@ import { cargoMetadata } from './cargo.mts';
 import { ffmpegEnvironment, isFfmpegPackage } from './ffmpeg.mts';
 import { pluginModulePackages } from './inputs.mts';
 import { licenseFiles } from './licenses.mts';
-import { buildsOn, celestaRange, checkDependencies, checkPluginSource, pluginManifest, pluginVersion } from './manifest.mts';
+import {
+  ambientTypesFolder,
+  builtAmbientTypes,
+  buildsOn,
+  celestaRange,
+  checkDependencies,
+  checkPluginSource,
+  pluginManifest,
+  pluginVersion,
+} from './manifest.mts';
 import type { Built, PluginManifest, PluginSource } from './manifest.mts';
 import { rustPlatform } from './platform.mts';
 import { isOsJunkName, SKILL_MARKER, skillFolders } from './skills.mts';
@@ -277,14 +296,28 @@ const plugins = positionals.flatMap((directory) => {
       fail(`${sourcePath}: the output ${join(out, 'skills')} overlaps the skill ${from}; pass another --out`);
     }
   }
+  // Each run replaces <out>/types, so it must not hold, or be held by, the ambient declarations it copies.
+  if (plugin.ambientTypes !== undefined) {
+    const folder = join(source, ambientTypesFolder(plugin.ambientTypes));
+    const outTypes = realPath(join(out, 'types'));
+    if (isWithin(realPath(folder), outTypes) || isWithin(outTypes, realPath(folder))) {
+      fail(`${sourcePath}: the output ${join(out, 'types')} overlaps the ambientTypes folder ${folder}; pass another --out`);
+    }
+  }
   const manifestPath = join(out, 'celesta-plugin.json');
   const previous: Partial<PluginManifest> = existsSync(manifestPath) ? readJson(manifestPath) : {};
-  if (values['skip-js'] && plugin.module !== undefined) {
-    for (const file of ['index.js', 'index.d.ts']) {
-      const built = join(out, 'js', file);
+  // What --skip-js reuses from an earlier run: the module, the hooks and the ambient declarations.
+  const reused = [
+    ...(plugin.module !== undefined ? ['js/index.js', 'js/index.d.ts'] : []),
+    ...(plugin.hooks !== undefined ? ['js/hooks.mjs'] : []),
+    ...(plugin.ambientTypes !== undefined ? [builtAmbientTypes(plugin.ambientTypes)] : []),
+  ];
+  if (values['skip-js'] && reused.length > 0) {
+    for (const file of reused) {
+      const built = join(out, ...file.split('/'));
       if (!existsSync(built)) fail(`${built} is missing; build ${source} once without --skip-js`);
     }
-    // A module built against another Celesta must not get this one's range.
+    // JavaScript built against another Celesta must not get this one's range.
     if (previous.celesta !== range) {
       fail(
         `${join(out, 'js')} was built for Celesta ${previous.celesta ?? '(no range)'}, not ${range}; build ${source} once without --skip-js`,
@@ -298,7 +331,9 @@ const plugins = positionals.flatMap((directory) => {
 
 const runtime = join(root, 'packages', 'cli');
 const projectTypes = join(runtime, 'dist', 'project-types');
-const buildsModules = !values['skip-js'] && plugins.some(({ plugin }) => plugin.module !== undefined);
+const buildsModules =
+  !values['skip-js'] &&
+  plugins.some(({ plugin }) => plugin.module !== undefined || plugin.hooks !== undefined || plugin.ambientTypes !== undefined);
 if (buildsModules && !existsSync(join(projectTypes, 'tsconfig.json'))) {
   fail(`${projectTypes} is missing; run pnpm install && pnpm run build:runtime in ${root}`);
 }
@@ -439,6 +474,73 @@ async function buildModule(source: string, out: string, module: string, dependen
   });
 }
 
+/**
+ * Type-checks `files` against the runtime's project TypeScript support, with
+ * a tsconfig written under `scratch`, which is removed afterwards.
+ * `compilerOptions` are added to the support's.
+ */
+function typeCheck(files: string[], scratch: string, compilerOptions: object = {}): void {
+  rmSync(scratch, { recursive: true, force: true });
+  mkdirSync(scratch, { recursive: true });
+  const config = join(scratch, 'tsconfig.json');
+  writeFileSync(config, JSON.stringify({ extends: join(projectTypes, 'tsconfig.json'), compilerOptions, files }));
+  try {
+    run(process.execPath, [fromRuntime.resolve('typescript/bin/tsc'), '-p', config]);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The hooks module as one ES module, js/hooks.mjs, which Celesta imports
+ * from the plugin directory: everything but Node's built-in modules is
+ * bundled in, `@celesta.studio/plugin` from the runtime.
+ *
+ * @param source The plugin's folder.
+ * @param out The plugin directory.
+ * @param hooks The hooks module's entry, relative to `source`.
+ */
+async function buildHooks(source: string, out: string, hooks: string): Promise<void> {
+  const entry = join(source, hooks);
+  typeCheck([entry], join(out, '.hooks-check'));
+  await fromRuntime('esbuild').build({
+    entryPoints: [entry],
+    outfile: join(out, 'js', 'hooks.mjs'),
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    plugins: [
+      {
+        name: 'plugin-types-package',
+        setup(build: { onResolve: (options: { filter: RegExp }, callback: (args: { path: string }) => unknown) => void }) {
+          build.onResolve({ filter: /^@celesta\.studio\/plugin$/ }, () => ({ path: fromRuntime.resolve('@celesta.studio/plugin') }));
+        },
+      },
+    ],
+    logLevel: 'warning',
+  });
+}
+
+/**
+ * The ambient declarations: `ambientTypes` is checked, then the .d.ts files
+ * of its folder replace types/ in the plugin directory, names kept.
+ *
+ * @param source The plugin's folder.
+ * @param out The plugin directory.
+ * @param ambientTypes The declarations' file, relative to `source`.
+ */
+function copyAmbientTypes(source: string, out: string, ambientTypes: string): void {
+  // The support skips checking declaration files, which these are; Node's
+  // own are left out so only the plugin's are checked.
+  typeCheck([join(source, ambientTypes)], join(out, '.types-check'), { skipLibCheck: false, types: [] });
+  const folder = join(source, ambientTypesFolder(ambientTypes));
+  rmSync(join(out, 'types'), { recursive: true, force: true });
+  mkdirSync(join(out, 'types'), { recursive: true });
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith('.d.ts')) copyFileSync(join(folder, entry.name), join(out, 'types', entry.name));
+  }
+}
+
 for (const { source, sourcePath, plugin, licenses, skills, out, manifestPath, previous, dependencies } of plugins) {
   mkdirSync(out, { recursive: true });
   // The other platforms' executables an earlier run copied here, while they
@@ -463,6 +565,9 @@ for (const { source, sourcePath, plugin, licenses, skills, out, manifestPath, pr
     built = { celestaVersion, cargoVersion, executable: { ...kept, ...executable } };
   }
   if (!values['skip-js'] && plugin.module !== undefined) await buildModule(source, out, plugin.module, dependencies);
+  // After the module, whose build replaces js/.
+  if (!values['skip-js'] && plugin.hooks !== undefined) await buildHooks(source, out, plugin.hooks);
+  if (!values['skip-js'] && plugin.ambientTypes !== undefined) copyAmbientTypes(source, out, plugin.ambientTypes);
 
   rmSync(join(out, 'licenses'), { recursive: true, force: true });
   if (licenses.length > 0) {

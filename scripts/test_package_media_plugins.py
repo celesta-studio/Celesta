@@ -147,6 +147,22 @@ class PluginArchives(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Output already exists"):
                 packaging.package_component("code", Path(temporary), args)
 
+    def test_a_component_plugin_with_hooks_only_is_one_archive(self):
+        built = {"id": "code", "version": "0.10.0", "protocol": 1, "celesta": ">=0.10.0, <0.11.0",
+                 "hooks": "js/hooks.mjs"}
+
+        def build(node, script, plugin, flag, stage):
+            out = Path(stage) / "code"
+            (out / "js").mkdir(parents=True)
+            (out / "js/hooks.mjs").write_text("export default {};\n")
+            (out / "celesta-plugin.json").write_text(json.dumps(built, indent=2) + "\n")
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(packaging, "run", build):
+            args = type("Args", (), {"version": None})()
+            archive = packaging.package_component("code", Path(temporary), args)
+            with zipfile.ZipFile(archive) as zipped:
+                self.assertEqual(sorted(zipped.namelist()), ["celesta-plugin.json", "js/hooks.mjs"])
+
     def test_a_component_plugin_refuses_another_version(self):
         args = type("Args", (), {"version": "9.9.9"})()
         with tempfile.TemporaryDirectory() as temporary:
