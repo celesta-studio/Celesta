@@ -1,20 +1,44 @@
 // What publish-npm.mts needs to publish the packages in NPM_PACKAGES
 // (version.mts): the checks a package must pass, the dist-tag a version
-// goes to, whether the registry already has it, and the folder npm publishes,
-// which adds the repository's license files to the package's own.
+// goes to, what the registry already has, and the folder npm publishes, a
+// copy of the package with the repository's license files added.
 import { execFile, spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 
 const REPOSITORY = 'celesta-studio/Celesta';
+const REPOSITORY_URL = /^git\+https:\/\/github\.com\/celesta-studio\/Celesta(\.git)?$/;
 
 /** The license files at the repository root that every package carries. */
 export const LICENSE_FILES = ['LICENSE-MIT', 'LICENSE-APACHE'];
 
-/** The dist-tag a version goes to: `next` for a pre-release, so `latest` stays a release. */
-export function distTag(version: string): 'latest' | 'next' {
-  return version.includes('-') ? 'next' : 'latest';
+/** `version`'s major, minor and patch numbers. */
+function numbers(version: string): [number, number, number] {
+  const [major = 0, minor = 0, patch = 0] = version.split('-')[0]!.split('.').map(Number);
+  return [major, minor, patch];
+}
+
+/** Whether release `a` comes before release `b` (pre-release parts left out). */
+function isOlder(a: string, b: string): boolean {
+  const [x, y] = [numbers(a), numbers(b)];
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i]! < y[i]!;
+  return false;
+}
+
+/**
+ * The dist-tag `version` goes to: `next` for a pre-release, so `latest`
+ * stays a release; `latest` for a release, unless the registry's `latest` is
+ * already a newer one, when a fix to an older line goes to
+ * `release-<major>.<minor>` instead of taking `latest` back.
+ */
+export function distTag(version: string, latest?: string): string {
+  if (version.includes('-')) return 'next';
+  if (latest !== undefined && isOlder(version, latest)) {
+    const [major, minor] = numbers(version);
+    return `release-${major}.${minor}`;
+  }
+  return 'latest';
 }
 
 interface Manifest {
@@ -30,8 +54,8 @@ interface Manifest {
  * Checks that `manifest`, the package.json of `folder` (relative to the
  * repository root), may be published with Celesta `celestaVersion`: not
  * private, at Celesta's version, with a license and a files list, and with a
- * repository naming this repository and the folder, which npm's provenance
- * checks the workflow against.
+ * repository naming this repository, which npm's provenance checks the
+ * workflow against, and the folder, which npm's page links to.
  */
 export function checkPublishable(manifest: Manifest, folder: string, celestaVersion: string): void {
   const path = `${folder}/package.json`;
@@ -47,40 +71,62 @@ export function checkPublishable(manifest: Manifest, folder: string, celestaVers
     throw new Error(`${path}: it has no files list, so npm would publish everything in the folder`);
   }
   const repository = manifest.repository as { url?: unknown; directory?: unknown } | undefined;
-  const url = typeof repository?.url === 'string' ? repository.url : '';
-  if (!url.replace(/\.git$/, '').endsWith(`github.com/${REPOSITORY}`) || repository?.directory !== folder) {
+  if (typeof repository?.url !== 'string' || !REPOSITORY_URL.test(repository.url) || repository.directory !== folder) {
     throw new Error(`${path}: repository must be ${REPOSITORY} with directory ${folder}`);
   }
 }
 
-/** Reads `name@version`'s version from the registry: `npm view`'s output. */
-export type View = (spec: string) => Promise<string>;
+/** `npm view <spec> <field>`'s output. */
+export type View = (spec: string, field: string) => Promise<string>;
 
-const runView: View = async (spec) => {
-  const { stdout } = await promisify(execFile)('npm', ['view', spec, 'version'], { encoding: 'utf8' });
+const runView: View = async (spec, field) => {
+  const { stdout } = await promisify(execFile)('npm', ['view', spec, field], { encoding: 'utf8', shell: process.platform === 'win32' });
   return stdout;
 };
 
-/**
- * Whether the registry already has `name` at `version`, so a rerun of the
- * release publishes only what an earlier one left. A package or version the
- * registry does not have is false; any other failure is thrown, so a network
- * error never reads as "not published".
- */
-export async function isPublished(name: string, version: string, view: View = runView): Promise<boolean> {
+/** `view(spec, field)`'s answer, trimmed, or undefined when the registry has no such package or version. */
+async function viewed(spec: string, field: string, view: View): Promise<string | undefined> {
   try {
-    return (await view(`${name}@${version}`)).trim() === version;
+    return (await view(spec, field)).trim() || undefined;
   } catch (error) {
-    const stderr = String((error as { stderr?: unknown }).stderr ?? '');
-    if (/\bE404\b/.test(stderr)) return false;
+    // Any other failure is thrown, so a network error never reads as "not there".
+    if (/\bE404\b/.test(String((error as { stderr?: unknown }).stderr ?? ''))) return undefined;
     throw error;
   }
 }
 
+/**
+ * Whether the registry already has `name` at `version`, so a rerun of the
+ * release publishes only what an earlier one left.
+ */
+export async function isPublished(name: string, version: string, view: View = runView): Promise<boolean> {
+  return (await viewed(`${name}@${version}`, 'version', view)) === version;
+}
+
+/** The version the registry's `latest` dist-tag of `name` points at, if it has the package. */
+export async function latestVersion(name: string, view: View = runView): Promise<string | undefined> {
+  return viewed(name, 'dist-tags.latest', view);
+}
+
 /** Whether npm `version` can publish through trusted publishing (11.5.1 or later). */
 export function npmSupportsTrustedPublishing(version: string): boolean {
-  const [major = 0, minor = 0, patch = 0] = version.trim().split(/[.-]/).map(Number);
+  const [major, minor, patch] = numbers(version.trim());
   return major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1)));
+}
+
+/**
+ * The files `manifest`'s `main`, `types` and `exports` point at that `files`
+ * (the packed files) lacks, as packed paths: a package built only in part, or
+ * whose files list leaves an entry point out.
+ */
+export function missingEntryPoints(manifest: { main?: unknown; types?: unknown; exports?: unknown }, files: string[]): string[] {
+  const targets = new Set<string>();
+  const collect = (value: unknown): void => {
+    if (typeof value === 'string') targets.add(value.replace(/^\.\//, ''));
+    else if (typeof value === 'object' && value !== null) for (const inner of Object.values(value)) collect(inner);
+  };
+  collect([manifest.main, manifest.types, manifest.exports]);
+  return [...targets].filter((target) => !files.includes(target)).sort();
 }
 
 /**

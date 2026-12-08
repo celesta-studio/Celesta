@@ -5,7 +5,16 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { checkPublishable, distTag, isPublished, npmSupportsTrustedPublishing, packedFiles, stagePackage } from '../npm.mts';
+import {
+  checkPublishable,
+  distTag,
+  isPublished,
+  latestVersion,
+  missingEntryPoints,
+  npmSupportsTrustedPublishing,
+  packedFiles,
+  stagePackage,
+} from '../npm.mts';
 import { NPM_PACKAGES, workspaceVersion } from '../version.mts';
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -28,7 +37,39 @@ const manifest = (fields: object = {}) => ({
 describe('distTag', () => {
   it('tags a release latest and a pre-release next', () => {
     expect(distTag('0.11.0')).toBe('latest');
+    expect(distTag('0.11.0', '0.10.2')).toBe('latest');
     expect(distTag('0.11.0-alpha.1')).toBe('next');
+    expect(distTag('0.11.0-alpha.1', '0.12.0')).toBe('next');
+  });
+
+  it('keeps latest on a newer release when an older line gets a fix', () => {
+    expect(distTag('0.10.3', '0.11.0')).toBe('release-0.10');
+    expect(distTag('0.11.0', '0.11.0')).toBe('latest');
+  });
+});
+
+describe('latestVersion', () => {
+  it("reads the registry's latest dist-tag", async () => {
+    expect(await latestVersion('@celesta.studio/plugin-kit', async () => '0.11.0\n')).toBe('0.11.0');
+  });
+
+  it('is undefined for a package the registry does not have yet', async () => {
+    const missing = async () => {
+      throw Object.assign(new Error('npm error code E404'), { stderr: 'npm error code E404' });
+    };
+    expect(await latestVersion('@celesta.studio/plugin-kit', missing)).toBeUndefined();
+  });
+});
+
+describe('missingEntryPoints', () => {
+  const entries = { main: './dist/index.js', types: './dist/index.d.ts', exports: { '.': { types: './dist/index.d.ts', default: './dist/index.js' }, './package.json': './package.json' } };
+
+  it('is empty when main, types and every export are packed', () => {
+    expect(missingEntryPoints(entries, ['dist/index.d.ts', 'dist/index.js', 'package.json'])).toEqual([]);
+  });
+
+  it('names each entry point the package would not hold', () => {
+    expect(missingEntryPoints(entries, ['dist/other.js', 'package.json'])).toEqual(['dist/index.d.ts', 'dist/index.js']);
   });
 });
 
@@ -49,10 +90,17 @@ describe('checkPublishable', () => {
     );
   });
 
-  it('refuses a repository that does not name its folder, which provenance checks', () => {
-    expect(() =>
-      checkPublishable(manifest({ repository: { type: 'git', url: 'git+https://github.com/celesta-studio/Celesta.git' } }), 'packages/plugin-kit', '0.11.0'),
-    ).toThrow('packages/plugin-kit/package.json: repository must be celesta-studio/Celesta with directory packages/plugin-kit');
+  it('refuses a repository that is not this one, or does not name the folder', () => {
+    const message = 'packages/plugin-kit/package.json: repository must be celesta-studio/Celesta with directory packages/plugin-kit';
+    const repository = (url: string, directory?: string) => manifest({ repository: { type: 'git', url, ...(directory ? { directory } : {}) } });
+    for (const wrong of [
+      repository('git+https://github.com/celesta-studio/Celesta.git'),
+      repository('git+https://notgithub.com/celesta-studio/Celesta.git', 'packages/plugin-kit'),
+      repository('git+https://github.com/someone-else/Celesta.git', 'packages/plugin-kit'),
+      repository('git+https://github.com/celesta-studio/Celesta.git', 'packages/other'),
+    ]) {
+      expect(() => checkPublishable(wrong, 'packages/plugin-kit', '0.11.0')).toThrow(message);
+    }
   });
 
   it('refuses a package without a license or a files list', () => {
@@ -68,7 +116,7 @@ describe('checkPublishable', () => {
 
 describe('isPublished', () => {
   it('is true when the registry has the version', async () => {
-    expect(await isPublished('@celesta.studio/plugin-kit', '0.11.0', async () => '0.11.0')).toBe(true);
+    expect(await isPublished('@celesta.studio/plugin-kit', '0.11.0', async () => '0.11.0\n')).toBe(true);
   });
 
   it('is false when the registry has no such package or version', async () => {
