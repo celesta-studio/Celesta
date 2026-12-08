@@ -37,6 +37,8 @@
 
 use crate::document::{Document, LoadError, finite_f32};
 use crate::nodes::{NodeTree, Pose, RestWorld};
+use crate::notices::Warnings;
+use celesta_plugin::Notice;
 use glam::{Mat4, Quat, Vec3};
 use serde::Deserialize;
 use vrm_spec::vrmc_spring_bone_1_0::{Collider, VRMC_SPRING_BONE, VrmcSpringBoneSchema};
@@ -129,6 +131,8 @@ pub(crate) struct Springs {
     pub pairs: u64,
     /// The joints that carry [`SPRING_BONE_LIMIT`], which is not read.
     pub limited: usize,
+    /// Warnings of centres dropped for unsafe scale or an unusable rest inverse.
+    pub notices: Vec<Notice>,
     /// The nodes a step reads (each joint's head and its parent, each
     /// spring's centre, each collider's node) and their ancestors, in node
     /// pre-order: the nodes UniVRM's `Transforms` array holds, and those
@@ -178,6 +182,28 @@ struct ExtendedPlane {
     normal: Option<[f64; 3]>,
 }
 
+/// The minimum guaranteed scale of a spring's centre across poses.
+const MIN_CENTER_SCALE: f32 = 1e-6;
+
+/// The product of the minimum absolute scales along each node's ancestry
+/// lower-bounds its smallest singular value in any pose: a rotation
+/// preserves length. Sum logarithms so deep hierarchies cannot overflow or
+/// underflow before reaching the centre.
+fn log_scale_bounds(tree: &NodeTree) -> Vec<f64> {
+    let mut bounds = vec![0.0; tree.parents.len()];
+    for &node in &tree.pre_order {
+        let parent = tree.parents[node].map_or(0.0, |parent| bounds[parent]);
+        bounds[node] = parent + f64::from(tree.rest[node].scale.abs().min_element()).log2();
+    }
+    bounds
+}
+
+#[derive(Clone, Copy)]
+enum CenterIssue {
+    ScaleBound,
+    RestInverse,
+}
+
 impl Springs {
     /// The springs of `document`, whose tree is `tree`, at rest at `rest`,
     /// within [`SPRING_WORK_BUDGET`].
@@ -196,7 +222,9 @@ impl Springs {
     /// file lacks is refused; a joint on a node an earlier joint already
     /// took is skipped; a spring without joints, and an index to a collider
     /// group or collider the file lacks, are skipped. A number that is not
-    /// finite in `f32` is refused.
+    /// finite in `f32` is refused. A moving spring's centre with an unsafe
+    /// scale bound or no usable inverse at rest is dropped with a warning,
+    /// the spring swinging in model space.
     pub(crate) fn read_with_budget(
         document: &Document,
         tree: &NodeTree,
@@ -268,11 +296,14 @@ impl Springs {
                     .is_some_and(|extensions| extensions.contains_key(SPRING_BONE_LIMIT))
             })
             .count();
+        let mut centers = Warnings::new("spring centres dropped");
+        let mut center_checks = None;
+        let min_log_scale = f64::from(MIN_CENTER_SCALE).log2();
         for (s, spring) in spec.springs.iter().flatten().enumerate() {
             if spring.joints.is_empty() {
                 continue;
             }
-            let center = spring
+            let mut center = spring
                 .center
                 .map(|center| node(center.value(), &|| format!("spring {s} center")))
                 .transpose()?;
@@ -343,6 +374,38 @@ impl Springs {
             if joints.is_empty() {
                 continue;
             }
+            if let Some(at) = center {
+                let (bounds, checked) = center_checks
+                    .get_or_insert_with(|| (log_scale_bounds(tree), vec![None; count]));
+                let issue = *checked[at].get_or_insert_with(|| {
+                    if bounds[at] < min_log_scale {
+                        return Some(CenterIssue::ScaleBound);
+                    }
+                    let world = rest_world[at];
+                    let determinant = world.determinant();
+                    (!(determinant.is_finite()
+                        && determinant != 0.0
+                        && world.inverse().is_finite()))
+                    .then_some(CenterIssue::RestInverse)
+                });
+                if let Some(issue) = issue {
+                    centers.push(|| {
+                        let why = match issue {
+                            CenterIssue::ScaleBound => format!(
+                                "the scale bound across poses is below {MIN_CENTER_SCALE:e}"
+                            ),
+                            CenterIssue::RestInverse => {
+                                "its rest world matrix cannot be inverted in f32".to_owned()
+                            }
+                        };
+                        format!(
+                            "{VRMC_SPRING_BONE} spring {s} center, node {at}, dropped ({why}): \
+                             the spring swings in model space instead"
+                        )
+                    });
+                    center = None;
+                }
+            }
 
             let indices: Vec<usize> = spring
                 .collider_groups
@@ -409,10 +472,13 @@ impl Springs {
                 centred[center] = true;
             }
         }
+        let mut notices = Vec::new();
+        centers.finish(&mut notices);
         Ok(Self {
             springs,
             pairs: work,
             limited,
+            notices,
             read,
             slots,
             scaled,
@@ -923,6 +989,7 @@ fn axis_angle(axis: Vec3, angle: f32) -> Quat {
 mod tests {
     use super::*;
     use crate::synthetic::{SyntheticVrm, node};
+    use celesta_plugin::NoticeLevel;
     use serde_json::{Value, json};
     use std::collections::BTreeSet;
 
@@ -949,6 +1016,16 @@ mod tests {
             Ok(_) => panic!("the springs were read"),
             Err(error) => error.to_string(),
         }
+    }
+
+    /// [`read`] of an avatar whose glTF `edit` changes.
+    fn read_with(spring_bone: Value, edit: impl FnOnce(&mut Value)) -> (NodeTree, Springs) {
+        let mut vrm = SyntheticVrm::avatar();
+        vrm.extensions.insert(VRMC_SPRING_BONE.into(), spring_bone);
+        let document = Document::parse(&vrm.glb_with(edit)).unwrap();
+        let tree = NodeTree::new(&document).unwrap();
+        let springs = Springs::read(&document, &tree, &tree.rest_world()).unwrap();
+        (tree, springs)
     }
 
     /// One spring of joints `[hair0, hair1]`, the first with `joint`'s
@@ -1382,6 +1459,182 @@ mod tests {
             json!([{ "node": 30, "shape": { "sphere": {} } }]),
         ));
         assert!(message.contains("collider 0 names node 30"), "{message}");
+    }
+
+    #[test]
+    fn a_center_that_cannot_be_inverted_is_dropped() {
+        let tilt = Quat::from_rotation_z(0.05).to_array();
+        let twist = Quat::from_euler(glam::EulerRot::XYZ, 0.25, 0.175, 0.075).to_array();
+        let below = "the scale bound across poses is below 1e-6";
+        let f32 = "its rest world matrix cannot be inverted in f32";
+        type Edit<'a> = &'a dyn Fn(&mut Value);
+        let cases: [(usize, &str, bool, Edit); 7] = [
+            (node::HIPS, below, true, &|root| {
+                root["nodes"][node::HIPS]["scale"] = json!([0.0, 0.0, 0.0]);
+            }),
+            // Two levels above the centre, and short of 0.
+            (node::CHEST, below, true, &|root| {
+                root["nodes"][node::ROOT]["scale"] = json!([1.0, 1e-7, 1.0]);
+            }),
+            // Flattened, though the world rounds to an inverse (below); the
+            // shear its rotations leave turns the hair's own rest.
+            (node::SPINE, below, false, &|root| {
+                root["nodes"][node::HIPS]["rotation"] = json!(tilt);
+                root["nodes"][node::HIPS]["scale"] = json!([1.0, 0.0, 1.0]);
+                root["nodes"][node::SPINE]["rotation"] = json!(twist);
+            }),
+            // Two axes flattened under rotations: the inverse rounds to a
+            // finite, small matrix.
+            (node::CHEST, below, false, &|root| {
+                let turn = Quat::from_euler(glam::EulerRot::XYZ, 0.3, 0.7, 1.1);
+                let spin = Quat::from_euler(glam::EulerRot::XYZ, 0.9, 0.2, 0.4);
+                root["nodes"][node::HIPS]["rotation"] = json!(turn.to_array());
+                root["nodes"][node::HIPS]["scale"] = json!([0.0, 1.0, 0.0]);
+                root["nodes"][node::SPINE]["rotation"] = json!(spin.to_array());
+            }),
+            (node::CHEST, below, false, &|root| {
+                let turn = Quat::from_euler(glam::EulerRot::XYZ, 0.3, 0.7, 1.1);
+                let spin = Quat::from_euler(glam::EulerRot::XYZ, 0.9, 0.2, 0.4);
+                root["nodes"][node::HIPS]["rotation"] = json!(turn.to_array());
+                root["nodes"][node::HIPS]["scale"] = json!([1e5, 0.0, 1e5]);
+                root["nodes"][node::SPINE]["rotation"] = json!(spin.to_array());
+            }),
+            // Its determinant rounds to 0.
+            (node::LEFT_FOOT, below, true, &|root| {
+                root["nodes"][node::LEFT_FOOT]["scale"] = json!([1e-20, 1e-20, 1e-20]);
+            }),
+            // Its determinant overflows.
+            (node::LEFT_FOOT, f32, true, &|root| {
+                root["nodes"][node::LEFT_FOOT]["scale"] = json!([1e13, 1e13, 1e13]);
+            }),
+        ];
+        for (center, why, holds, edit) in cases {
+            let mut spring_bone = hair(still(), json!([]));
+            spring_bone["springs"][0]["center"] = json!(center);
+            let (tree, springs) = read_with(spring_bone, edit);
+            assert_eq!(springs.springs[0].center, None);
+            let [notice] = &springs.notices[..] else {
+                panic!("{:?}", springs.notices);
+            };
+            assert_eq!(notice.level, NoticeLevel::Warning);
+            assert_eq!(
+                notice.message,
+                format!(
+                    "{VRMC_SPRING_BONE} spring 0 center, node {center}, dropped ({why}): \
+                     the spring swings in model space instead"
+                )
+            );
+            // Still, it holds its rest from rest.
+            if !holds {
+                continue;
+            }
+            let mut pose = tree.rest_pose();
+            let mut state = springs.initial_state(&tree, &pose);
+            let rest = state.current.clone();
+            assert!(rest.iter().all(|tail| tail.is_finite()), "{rest:?}");
+            springs.step(&tree, &mut pose, &mut state, DT);
+            for (tail, at_rest) in state.current.iter().zip(&rest) {
+                assert!(tail.abs_diff_eq(*at_rest, 1e-5), "{tail} {at_rest}");
+            }
+        }
+        // The flattened world: what the scales catch, the matrix does not.
+        let document = Document::parse(&SyntheticVrm::avatar().glb_with(cases[2].3)).unwrap();
+        let tree = NodeTree::new(&document).unwrap();
+        let world = tree.world(&tree.rest_pose())[node::SPINE];
+        assert!(
+            world.determinant() != 0.0 && world.inverse().is_finite(),
+            "{world:?}"
+        );
+    }
+
+    #[test]
+    fn a_center_within_f32_is_kept() {
+        let mut spring_bone = hair(json!({}), json!([]));
+        spring_bone["springs"][0]["center"] = json!(node::LEFT_FOOT);
+        let (_, springs) = read_with(spring_bone, |root| {
+            root["nodes"][node::LEFT_FOOT]["scale"] = json!([1e12, 1e12, 1e12]);
+        });
+        assert_eq!(springs.springs[0].center, Some(node::LEFT_FOOT));
+        assert!(springs.notices.is_empty(), "{:?}", springs.notices);
+        let mut spring_bone = hair(json!({}), json!([]));
+        spring_bone["springs"][0]["center"] = json!(node::CHEST);
+        let (_, springs) = read_with(spring_bone, |root| {
+            root["nodes"][node::HIPS]["scale"] = json!([0.001, 100.0, 0.001]);
+            root["nodes"][node::CHEST]["rotation"] = json!([0.6, 0.0, 0.0, 0.8]);
+        });
+        assert_eq!(springs.springs[0].center, Some(node::CHEST));
+        assert!(springs.notices.is_empty(), "{:?}", springs.notices);
+    }
+
+    #[test]
+    fn nonuniform_scales_that_cancel_only_at_rest_do_not_keep_a_center() {
+        let mut spring_bone = hair(json!({}), json!([]));
+        spring_bone["springs"][0]["center"] = json!(node::CHEST);
+        let (tree, springs) = read_with(spring_bone, |root| {
+            root["nodes"][node::ROOT]["scale"] = json!([1e-7, 1.0, 1.0]);
+            root["nodes"][node::HIPS]["scale"] = json!([1e7, 1.0, 1.0]);
+        });
+        let world = tree.world(&tree.rest_pose())[node::CHEST];
+        assert!((world.determinant() - 1.0).abs() < 1e-6);
+        assert!(world.inverse().is_finite());
+        assert_eq!(springs.springs[0].center, None);
+        assert!(
+            springs.notices[0]
+                .message
+                .contains("scale bound across poses")
+        );
+    }
+
+    #[test]
+    fn dropped_centers_warn_per_spring_with_shared_ancestry() {
+        const CHAIN: usize = node::FIRST_PERSON_ONLY + 1;
+        const CENTER: usize = CHAIN + 256;
+        let spring_bone = json!({
+            "specVersion": "1.0",
+            "springs": [
+                { "center": CENTER, "joints": [{ "node": node::HAIR0 }, { "node": node::HAIR1 }] },
+                { "center": CENTER, "joints": [{ "node": node::LEFT_UPPER_ARM }, { "node": node::LEFT_LOWER_ARM }] },
+                { "center": CENTER + 1, "joints": [{ "node": node::RIGHT_UPPER_ARM }, { "node": node::RIGHT_LOWER_ARM }] },
+            ],
+        });
+        let (_, springs) = read_with(spring_bone, |root| {
+            let nodes = root["nodes"].as_array_mut().unwrap();
+            for node in CHAIN..CENTER - 1 {
+                nodes.push(json!({ "children": [node + 1] }));
+            }
+            nodes.push(json!({ "children": [CENTER, CENTER + 1] }));
+            nodes.extend([json!({}), json!({})]);
+            nodes[CHAIN]["scale"] = json!([1.0, 1e-7, 1.0]);
+        });
+        assert_eq!(springs.springs.len(), 3);
+        assert_eq!(springs.notices.len(), 3);
+        for (spring, center) in [CENTER, CENTER, CENTER + 1].into_iter().enumerate() {
+            assert_eq!(springs.springs[spring].center, None);
+            assert!(!springs.read.contains(&center));
+            assert!(
+                springs.notices[spring]
+                    .message
+                    .contains(&format!("spring {spring} center, node {center}, dropped"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_center_of_a_spring_that_never_moves_is_not_read() {
+        // One joint is a tail only: the spring has nothing to step.
+        let mut spring_bone = hair(json!({}), json!([]));
+        spring_bone["springs"][0]["joints"] = json!([{ "node": node::HAIR0 }]);
+        spring_bone["springs"][0]["center"] = json!(node::HIPS);
+        let mut vrm = SyntheticVrm::avatar();
+        vrm.extensions.insert(VRMC_SPRING_BONE.into(), spring_bone);
+        let bytes = vrm.glb_with(|root| {
+            root["nodes"][node::HIPS]["scale"] = json!([0.0, 0.0, 0.0]);
+        });
+        let document = Document::parse(&bytes).unwrap();
+        let tree = NodeTree::new(&document).unwrap();
+        let springs = Springs::read(&document, &tree, &tree.rest_world()).unwrap();
+        assert_eq!(springs.joints(), 0);
+        assert!(springs.notices.is_empty());
     }
 
     #[test]
