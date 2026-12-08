@@ -182,8 +182,14 @@ fn cache_refusal(cache: &Path, reason: &str) -> LoadError {
 }
 
 /// The cache is a real directory (not a link to one), and on Unix it is
-/// `user`'s and no one else can write to it: otherwise another user could
-/// put their own image where Celesta reads the model's.
+/// `user`'s and no one else can read or write it: otherwise another user
+/// could put their own image where Celesta reads the model's, or read the
+/// textures of the avatars this user opens. The plugin makes it private;
+/// one of `user`'s made otherwise (a folder `CELESTA_VRM_TEXTURE_CACHE`
+/// names, say) is made private here. If others could write to it, the
+/// images and temporary files in it are removed too (see
+/// [`texture_cache::forget`]): making the folder private does not take
+/// back a file another user put there, linked there, or holds open.
 fn check_cache(cache: &Path, #[cfg(unix)] user: u32) -> Result<(), LoadError> {
     let metadata = fs::symlink_metadata(cache).map_err(|error| cache_error(cache, error))?;
     if metadata.file_type().is_symlink() {
@@ -198,14 +204,30 @@ fn check_cache(cache: &Path, #[cfg(unix)] user: u32) -> Result<(), LoadError> {
         if metadata.uid() != user {
             return Err(cache_refusal(cache, "belongs to another user"));
         }
-        if metadata.mode() & 0o022 != 0 {
-            return Err(cache_refusal(
-                cache,
-                &format!(
-                    "can be written by other users (mode {:o})",
-                    metadata.mode() & 0o777
-                ),
-            ));
+        if metadata.mode() & 0o077 != 0 {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(cache, fs::Permissions::from_mode(0o700)).map_err(|error| {
+                cache_refusal(
+                    cache,
+                    &format!(
+                        "can be read or written by other users (mode {:o}) and cannot be made \
+                         private: {error}",
+                        metadata.mode() & 0o777
+                    ),
+                )
+            })?;
+            if metadata.mode() & 0o022 != 0 {
+                texture_cache::forget(cache).map_err(|error| {
+                    cache_refusal(
+                        cache,
+                        &format!(
+                            "could be written by other users (mode {:o}) and what they may have \
+                             put there cannot be removed: {error}",
+                            metadata.mode() & 0o777
+                        ),
+                    )
+                })?;
+            }
         }
     }
     Ok(())
@@ -229,20 +251,12 @@ pub(crate) fn materials(document: &Document, cache: &Path) -> Result<Materials, 
     };
     let mut read = Vec::new();
     let mut base_transforms = Vec::new();
-    for material in document.gltf.materials() {
-        let index = material.index().unwrap_or(read.len());
+    for (index, material) in document.gltf.materials().enumerate() {
         let at = At {
             index,
             name: material.name(),
         };
         let (alpha_mode, kind, transform) = reader.material(&material, &at)?;
-        if let Kind::Mtoon(mtoon) = &kind {
-            // Celesta sees only the packed parameters, so the plugin checks
-            // them.
-            if let Some(reason) = mtoon::invalid(mtoon, reader.keys.len()) {
-                return Err(LoadError::Invalid(format!("{at}: {reason}")));
-            }
-        }
         read.push((alpha_mode, material.double_sided(), kind));
         base_transforms.push(transform);
     }
@@ -289,7 +303,8 @@ pub(crate) fn materials(document: &Document, cache: &Path) -> Result<Materials, 
         .keys
         .into_iter()
         .map(|(image, color_space, sampler)| SceneTexture {
-            source: TextureSource::Path(paths.get(&image).cloned().unwrap_or_default()),
+            // Every key's image is readable, so it was written.
+            source: TextureSource::Path(paths[&image].clone()),
             color_space,
             sampler,
         })
@@ -439,7 +454,9 @@ struct Reader<'d> {
     keys: Vec<(usize, ColorSpace, Sampler)>,
     lookup: HashMap<(usize, ColorSpace, Sampler), usize>,
     warnings: Warnings,
-    noticed: HashSet<String>,
+    /// The (texture, material) pairs warned of: a material by its name, or
+    /// its index without one, as the message names it.
+    noticed: HashSet<(usize, Result<&'d str, usize>)>,
 }
 
 impl<'d> Reader<'d> {
@@ -448,7 +465,7 @@ impl<'d> Reader<'d> {
     fn material(
         &mut self,
         material: &gltf::Material<'d>,
-        at: &At,
+        at: &At<'d>,
     ) -> Result<(AlphaMode, Kind, Option<TextureTransform>), LoadError> {
         let mtoon = self.document.mtoon.get(at.index).and_then(Option::as_ref);
         let alpha_mode = match material.alpha_mode() {
@@ -506,7 +523,7 @@ impl<'d> Reader<'d> {
     fn pbr(
         &mut self,
         material: &gltf::Material<'d>,
-        at: &At,
+        at: &At<'d>,
         base_color: [f32; 4],
         base_texture: Option<TextureRef>,
     ) -> Result<Pbr, LoadError> {
@@ -564,7 +581,7 @@ impl<'d> Reader<'d> {
 
     fn texture_ref(
         &mut self,
-        at: &At,
+        at: &At<'d>,
         info: Option<gltf::texture::Info<'d>>,
         color_space: ColorSpace,
     ) -> Result<Option<TextureRef>, LoadError> {
@@ -589,7 +606,7 @@ impl<'d> Reader<'d> {
 
     fn linear_texture_ref(
         &mut self,
-        at: &At,
+        at: &At<'d>,
         index: usize,
         extension: Option<&serde_json::Value>,
     ) -> Result<Option<TextureRef>, LoadError> {
@@ -619,7 +636,7 @@ impl<'d> Reader<'d> {
         &mut self,
         material: &gltf::Material<'d>,
         mtoon: &VrmcMaterialsMtoonSchema,
-        at: &At,
+        at: &At<'d>,
         mut out: Mtoon,
     ) -> Result<Mtoon, LoadError> {
         use ColorSpace::{Linear, Srgb};
@@ -726,7 +743,7 @@ impl<'d> Reader<'d> {
 
     fn texture_slot(
         &mut self,
-        at: &At,
+        at: &At<'d>,
         texture: usize,
         color_space: ColorSpace,
     ) -> Result<Option<TextureSlot>, LoadError> {
@@ -739,7 +756,7 @@ impl<'d> Reader<'d> {
     /// `None` with a warning when its image cannot be read.
     fn slot(
         &mut self,
-        at: &At,
+        at: &At<'d>,
         texture: usize,
         color_space: ColorSpace,
     ) -> Result<Option<usize>, LoadError> {
@@ -752,25 +769,18 @@ impl<'d> Reader<'d> {
         let image = match self.texture_image(texture, json)? {
             TextureImage::Image(image) => image,
             TextureImage::Unreadable(mime) => {
-                self.warn(format!(
-                    "texture {texture} is {mime}, which the VRM plugin cannot read; {at} draws without it"
-                ));
+                warn_once(&mut self.noticed, &mut self.warnings, texture, at, || {
+                    format!(
+                        "texture {texture} is {mime}, which the VRM plugin cannot read; {at} draws without it"
+                    )
+                });
                 return Ok(None);
             }
         };
-        let sampler = match json.sampler {
-            None => Sampler::default(),
-            Some(index) => match self.json.samplers.get(index.value()) {
-                Some(sampler) => scene_sampler(sampler),
-                None => {
-                    return Err(LoadError::Invalid(format!(
-                        "texture {texture} uses sampler {}, but the file has {} samplers",
-                        index.value(),
-                        self.json.samplers.len()
-                    )));
-                }
-            },
-        };
+        // gltf has checked the sampler is one of the file's.
+        let sampler = json.sampler.map_or_else(Sampler::default, |index| {
+            scene_sampler(&self.json.samplers[index.value()])
+        });
         if self.images[image].is_none() {
             let read = self.read_image(image)?;
             if let Image::Readable(_) = read {
@@ -779,8 +789,9 @@ impl<'d> Reader<'d> {
             self.images[image] = Some(read);
         }
         if let Some(Image::Unreadable(reason)) = &self.images[image] {
-            let message = format!("texture {texture} {reason}; {at} draws without it");
-            self.warn(message);
+            warn_once(&mut self.noticed, &mut self.warnings, texture, at, || {
+                format!("texture {texture} {reason}; {at} draws without it")
+            });
             return Ok(None);
         }
         let key = (image, color_space, sampler);
@@ -790,13 +801,6 @@ impl<'d> Reader<'d> {
         self.keys.push(key);
         self.lookup.insert(key, self.keys.len() - 1);
         Ok(Some(self.keys.len() - 1))
-    }
-
-    /// A warning, once however many slots give it (see `notices`).
-    fn warn(&mut self, message: String) {
-        if self.noticed.insert(message.clone()) {
-            self.warnings.push(|| message);
-        }
     }
 
     /// The image a texture shows: `EXT_texture_webp`'s when it has one,
@@ -821,19 +825,27 @@ impl<'d> Reader<'d> {
                         "texture {texture}'s EXT_texture_webp has no image source"
                     ))
                 })?,
-            // `u32::MAX` stands for no `source`.
-            None if json.source.value() == u32::MAX as usize => {
-                if extension("KHR_texture_basisu").is_some() {
-                    return Ok(TextureImage::Unreadable("image/ktx2"));
+            // `allow_empty_texture` reads a texture without `source`.
+            None => match self
+                .document
+                .gltf
+                .textures()
+                .nth(texture)
+                .and_then(|t| t.source())
+            {
+                Some(image) => image.index() as u64,
+                None => {
+                    if extension("KHR_texture_basisu").is_some() {
+                        return Ok(TextureImage::Unreadable("image/ktx2"));
+                    }
+                    if extension("MSFT_texture_dds").is_some() {
+                        return Ok(TextureImage::Unreadable("image/vnd-ms.dds"));
+                    }
+                    return Err(LoadError::Invalid(format!(
+                        "texture {texture} has no image"
+                    )));
                 }
-                if extension("MSFT_texture_dds").is_some() {
-                    return Ok(TextureImage::Unreadable("image/vnd-ms.dds"));
-                }
-                return Err(LoadError::Invalid(format!(
-                    "texture {texture} has no image"
-                )));
-            }
-            None => json.source.value() as u64,
+            },
         };
         let images = self.json.images.len();
         match usize::try_from(image) {
@@ -911,15 +923,10 @@ impl<'d> Reader<'d> {
         }))
     }
 
-    /// The bytes of buffer view `view`, which must lie inside its buffer.
+    /// The bytes of buffer view `view` (one of the file's, as gltf has
+    /// checked), which must lie inside its buffer.
     fn view_bytes(&self, image: usize, view: usize) -> Result<&'d [u8], LoadError> {
-        let views = &self.json.buffer_views;
-        let Some(json) = views.get(view) else {
-            return Err(LoadError::Invalid(format!(
-                "image {image} uses buffer view {view}, but the file has {} buffer views",
-                views.len()
-            )));
-        };
+        let json = &self.json.buffer_views[view];
         let buffer = self
             .document
             .buffers
@@ -937,6 +944,21 @@ impl<'d> Reader<'d> {
                 buffer.len()
             ))),
         }
+    }
+}
+
+/// Warns that `at` draws without `texture`, once however many of its
+/// slots use it (see `notices`). A texture shows one image, which fails in
+/// one way, so the pair keys the message, made only when it is listed.
+fn warn_once<'d>(
+    noticed: &mut HashSet<(usize, Result<&'d str, usize>)>,
+    warnings: &mut Warnings,
+    texture: usize,
+    at: &At<'d>,
+    message: impl FnOnce() -> String,
+) {
+    if noticed.insert((texture, at.name.ok_or(at.index))) {
+        warnings.push(message);
     }
 }
 
@@ -1034,6 +1056,14 @@ fn cache_error(path: &Path, error: io::Error) -> LoadError {
 /// found. A file whose time cannot be set is not held, so it is written
 /// again, which makes it new; without `mark` (a cache that cannot be
 /// written, which no sweep can empty either) it is only read.
+///
+/// On Unix the file must also be the user's alone to change: theirs, no
+/// one else's to write, and named nowhere else. Another user's file (one
+/// put there, or linked there, while others could write to the cache), or
+/// one they could have opened to write, could change after it is read; it
+/// is written again instead, which replaces it. This holds whatever
+/// [`texture_cache::forget`] could or could not remove, and for a name
+/// that matches the plugin's only on a volume that ignores case.
 fn holds_bytes(path: &Path, bytes: &[u8], mark: bool) -> bool {
     let is_file = fs::symlink_metadata(path)
         .is_ok_and(|metadata| metadata.is_file() && metadata.len() == bytes.len() as u64);
@@ -1047,6 +1077,16 @@ fn holds_bytes(path: &Path, bytes: &[u8], mark: bool) -> bool {
     let Ok(file) = options.open(path) else {
         return false;
     };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let private = file.metadata().is_ok_and(|metadata| {
+            metadata.uid() == user() && metadata.mode() & 0o022 == 0 && metadata.nlink() == 1
+        });
+        if !private {
+            return false;
+        }
+    }
     if mark && file.set_modified(SystemTime::now()).is_err() {
         return false;
     }
@@ -1093,10 +1133,12 @@ fn write_cached_with(
             std::process::id(),
             next.fetch_add(1, Ordering::Relaxed)
         ));
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        // Private, as the directory is.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&temporary);
         let mut file = match file {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -1424,6 +1466,50 @@ mod tests {
         let materials = materials(&document, cache.path()).unwrap();
         assert_eq!(std::fs::read(path(&materials, 0)).unwrap(), vrm.images[0].1);
         assert_eq!(files(cache.path()), 2);
+    }
+
+    /// A file holding the right bytes is found only if it is the user's
+    /// alone to change; one others could open to write, or named elsewhere too (a
+    /// link another user made, or one that `forget` could not remove), is
+    /// written again, which replaces it.
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_file_others_could_change_is_replaced() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let vrm = SyntheticVrm::avatar();
+        let document = document(&vrm, |_| {});
+        let root = TempDir::new().unwrap();
+        let name = format!("{}.png", sha256(&vrm.images[0].1));
+        for (case, mode, linked, replaced) in [
+            ("private", 0o600, false, false),
+            ("readable", 0o644, false, false),
+            ("group-writable", 0o660, false, true),
+            ("writable", 0o606, false, true),
+            ("linked", 0o600, true, true),
+        ] {
+            let cache = root.path().join(case);
+            std::fs::create_dir(&cache).unwrap();
+            let file = cache.join(&name);
+            std::fs::write(&file, &vrm.images[0].1).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            let before = std::fs::metadata(&file).unwrap().ino();
+            let outside = root.path().join(format!("{case}-outside"));
+            if linked {
+                std::fs::hard_link(&file, &outside).unwrap();
+            }
+            materials(&document, &cache).unwrap();
+            let after = std::fs::metadata(&file).unwrap();
+            // A replacement is made while the old file is still there, so
+            // its inode differs; a linked file must be named only outside.
+            if linked {
+                assert_eq!(std::fs::metadata(&outside).unwrap().nlink(), 1, "{case}");
+            } else {
+                assert_eq!(after.ino() != before, replaced, "{case}");
+            }
+            let made = if replaced { 0o600 } else { mode };
+            assert_eq!(after.mode() & 0o777, made, "{case}");
+            assert_eq!(std::fs::read(&file).unwrap(), vrm.images[0].1, "{case}");
+        }
     }
 
     /// Sets `path`'s time to `ago` before now.
@@ -2324,23 +2410,76 @@ mod tests {
         let mode = std::fs::metadata(&cache).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700, "{mode:o}");
         assert_eq!(files(&cache), 2);
+        // Its images are private too, whatever the umask.
+        for entry in std::fs::read_dir(&cache).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|extension| extension == "png") {
+                let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o600, "{}: {mode:o}", path.display());
+            }
+        }
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_cache_others_can_write_is_refused() {
+    fn a_cache_others_can_read_or_write_is_made_private() {
         use std::os::unix::fs::PermissionsExt;
         let root = TempDir::new().unwrap();
-        for mode in [0o777, 0o720, 0o702] {
+        let document = document(&SyntheticVrm::avatar(), |_| {});
+        for mode in [0o777, 0o720, 0o702, 0o755, 0o740, 0o701] {
             let cache = root.path().join(format!("{mode:o}"));
             std::fs::create_dir(&cache).unwrap();
             std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(mode)).unwrap();
-            let message = cache_refusal(&cache);
-            assert!(
-                message.contains("can be written by other users"),
-                "{mode:o}: {message}"
-            );
-            assert_eq!(files(&cache), 0);
+            materials(&document, &cache).unwrap();
+            let made = std::fs::metadata(&cache).unwrap().permissions().mode();
+            assert_eq!(made & 0o777, 0o700, "{mode:o}: {made:o}");
+            assert_eq!(files(&cache), 2);
+        }
+    }
+
+    /// What another user may have put in a cache they could write to is
+    /// removed when it is made private, so none of it is answered as the
+    /// model's image; files the plugin does not name stay.
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_others_could_write_to_is_emptied_of_images() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = TempDir::new().unwrap();
+        let document = document(&SyntheticVrm::avatar(), |_| {});
+        // The images the avatar's cache holds, as the plugin names them.
+        let clean = root.path().join("clean");
+        materials(&document, &clean).unwrap();
+        let names: Vec<_> = std::fs::read_dir(&clean)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name != texture_cache::LOCK_NAME)
+            .collect();
+        assert!(!names.is_empty());
+        for (mode, emptied) in [(0o777, true), (0o720, true), (0o702, true), (0o755, false)] {
+            let cache = root.path().join(format!("{mode:o}"));
+            std::fs::create_dir(&cache).unwrap();
+            // Each planted file looks the user's alone (theirs, 0600, one
+            // name) but is held open to write, as another user may have
+            // opened it while they could: only removing it takes it back.
+            let mut planted = Vec::new();
+            for name in &names {
+                let path = cache.join(name);
+                std::fs::copy(clean.join(name), &path).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+                let held = std::fs::File::options().write(true).open(&path).unwrap();
+                planted.push((path, held));
+            }
+            let own = cache.join("notes.txt");
+            std::fs::write(&own, b"mine").unwrap();
+            std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(mode)).unwrap();
+            materials(&document, &cache).unwrap();
+            for (path, held) in &planted {
+                let held = held.metadata().unwrap().ino();
+                let named = std::fs::metadata(path).unwrap().ino();
+                assert_eq!(named != held, emptied, "{mode:o}: {}", path.display());
+            }
+            assert_eq!(files(&cache), names.len() + 1);
+            assert!(own.is_file());
         }
     }
 

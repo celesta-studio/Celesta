@@ -35,6 +35,18 @@ A frame depends only on the model, `time`, and `data`. Nothing in it
 depends on frames asked for before, so a frame scrubbed to, exported at
 30 fps, or exported at 60 fps is the same, bit for bit.
 
+That holds on one platform (one OS, CPU architecture, and build), not
+across platforms. The plugin calls the standard library's `acos`,
+`sin_cos`, `atan2`, and `hypot` (springs, the lookAt, and the
+constraints), which go to the platform's libm, and glam 0.34 picks a
+backend per architecture whose dot products add in different orders
+(SSE2 on x86_64, NEON on aarch64, scalar elsewhere). The springs integrate
+those last-bit differences over many steps, so a macOS arm64 render and a
+Linux x86_64 render of the same frame can differ on every spring vertex.
+Making them agree would mean glam's `libm` and `scalar-math` features and
+`libm`'s functions in place of std's, which changes the output once on
+every platform; it is not done (see #697).
+
 ## Clips and the retarget (`vrma.rs`)
 
 Ported from `VrmAnimationImporter.cs`, `InitialRotationPoseProvider.cs`,
@@ -48,9 +60,12 @@ Ported from `VrmAnimationImporter.cs`, `InitialRotationPoseProvider.cs`,
   animation`. Its `specVersion` must be there (the schema requires it)
   but is not checked, as UniVRM's importer does not check it
   (`VrmAnimationImporter.cs`): any version is read as 1.0, and only the
-  fields can refuse the file. Only `animations[0]` is read: the `rotation` of each humanoid
-  bone's node, the `translation` of the hips' node, and for each
-  expression the `translation` x of its node. Other channels, the eye
+  fields can refuse the file. Only `animations[0]` is read: the
+  `rotation` of each humanoid bone's node (`FLOAT`, or normalized `BYTE`,
+  `UNSIGNED_BYTE`, `SHORT`, or `UNSIGNED_SHORT`, widened as glTF 2.0's
+  section 3.11 does; UniVRM reads every rotation output as `float32`), the
+  `translation` of the hips' node, and for each expression the
+  `translation` x of its node (`FLOAT` only, as glTF asks). Other channels, the eye
   bones (UniVRM's importer leaves them out), the look expressions (UniVRM's
   clip has no field for them), and the lookAt are not read. A humanoid
   with bones but no hips is refused. `duration` is the last key time over
@@ -64,7 +79,11 @@ Ported from `VrmAnimationImporter.cs`, `InitialRotationPoseProvider.cs`,
   height).
 - **Sampling.** Times clamp to a channel's first and last key (the keys
   themselves, never a blend). `STEP` holds; `LINEAR` lerps translations
-  and weights and slerps rotations along the shorter arc; `CUBICSPLINE` is
+  and weights (`a + (b − a) · s`, or `a · (1 − s) + b · s` where `b − a`
+  overflows, for keys of opposite signs past half of `f32`'s range; the
+  first keeps a weight the keys put at 0.5 exactly 0.5, so a binary
+  expression is off there; a fade blends expression weights the same
+  way) and slerps rotations along the shorter arc; `CUBICSPLINE` is
   glTF's Hermite spline with tangents scaled by the key interval, a
   rotation normalised (its start key when it degenerates).
 - **Normalized rotations** (`BoneInitialRotation.NormalizedLocalRotation`):
@@ -74,14 +93,17 @@ Ported from `VrmAnimationImporter.cs`, `InitialRotationPoseProvider.cs`,
   rotated (Blender's, VRoid's) lowers an arm instead of twisting it.
 - **Onto the avatar** (`Vrm10ControlBone.ProcessRecursively`): an avatar
   bone resting at local `L₀'` and world `G₀'` takes
-  `local = L₀' · (G₀'⁻¹ · q · G₀')`. A bone the clip does not key rests
-  (`q = 1`); nodes that are not humanoid bones keep the pose's values.
+  `local = L₀' · (G₀'⁻¹ · q · G₀')`. A bone neither the clip nor a track
+  turns rests exactly (`local = L₀'`, not the formula at `q = 1`, which
+  rounds); nodes that are not humanoid bones keep the pose's values.
 - **The hips** (`Vrm10Retarget.Retarget`): with `H₀` the clip's hips at
   rest in its root space and `H₀'` the avatar's,
   `world = H₀' + (raw − H₀) · (H₀'.y / H₀.y)`: the clip's travel from its
   own rest, scaled by the avatar's hips height over the clip's. It is
   written as the hips' local translation under their parent's current
-  world. A clip without hips translation leaves the hips at rest. UniVRM
+  world. A clip without hips translation leaves the hips at rest. Hips
+  already in the avatar's space (no motion, or after the tracks) are
+  passed with no `H₀` and kept as they are. UniVRM
   takes `H₀` from the clip's hierarchy when it is loaded, before it plays
   (`Vrm10AnimationInstance.Initialize`, which expects that hierarchy in
   T-pose), so a clip whose rest hips stand higher or lower than its
@@ -146,7 +168,11 @@ Ported from `VrmAnimationImporter.cs`, `InitialRotationPoseProvider.cs`,
   (`tracks.{bone}.{axis}`): the bone name, `x`/`y`/`z` on the hips only,
   at least one keyframe, a non-zero timescale, keyframes in time order,
   values finite as `f32`, and the eased value finite at the frame's time.
-  A spring step reads the tracks its request checked once.
+  A spring step reads the tracks its request checked once, through
+  composition's `KeyframeCursor` (`TrackCursors`): the steps' times rise,
+  so each axis finds its segment in constant time on average. Values are
+  `evaluate_f64`'s, whose `lerp` keeps a held key's value exactly (so a
+  held `-0.0` stays `-0.0`).
 
 ## Constraints (`constraints.rs`)
 
@@ -302,15 +328,17 @@ refused before any state is looked up:
     for each motion (a step in a fade may sample every motion; its
     expression channels are charged though no step samples them, an
     overcharge the fence can afford), and
-    `32 + ⌈keyframes / 8⌉` for each track axis.
+    `32 + ⌈keyframes / 1024⌉` for each track axis.
   The refusal names the latest time reachable with these motions and
   tracks, the steps, the cost per step, the work, and the budget.
 - A unit measured a few nanoseconds of one laptop core (release build) on
   Seed-san and UniVRM's constraint twist sample, with and without a clip,
   so the worst frame accepted from a cold start (2^33 units) takes under a
   minute. Each data charge (16 a clip channel and one for the motion, 32 a
-  track axis, one per 8 keyframes) is within 2× of what those two samples
-  measured. Seed-san (610 units a step) reaches 65 h alone and 27 h with a
+  track axis) is within 2× of what those two samples measured. The
+  keyframe charge, one per 1,024 keyframes, is within 2× of a synthetic
+  avatar's 18,000-keyframe track read through its cursor (see
+  `2026-12-07-vrm-precision.md`). Seed-san (610 units a step) reaches 65 h alone and 27 h with a
   clip; the twist sample (2,183) 18 h and 13 h; a file of a million empty
   nodes about 2.4 min.
 - **The reach warning.** A model with springs whose own cost per step

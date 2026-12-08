@@ -84,7 +84,7 @@ use crate::humanoid::Humanoid;
 use crate::look_at::LookAt;
 use crate::materials::{materials, texture_cache_dir};
 use crate::meta::usage_notices;
-use crate::motion::{ClipLimits, Sampling, is_clip_name, motion_pose, open_clips};
+use crate::motion::{ClipLimits, Motions, Sampling, is_clip_name, open_clips};
 use crate::mtoon::{self, Mtoon, MtoonOverrides};
 use crate::nodes::{NodeTree, Pose};
 use crate::notices::Warnings;
@@ -92,7 +92,7 @@ use crate::pbr::Pbr;
 use crate::provider::{LookAtData, LookAtKeyword, PerformanceData};
 use crate::springs::{SPRING_BONE_LIMIT, Springs};
 use crate::stepping::{self, SharedSpringCache, Stepper};
-use crate::tracks::{TrackData, apply_checked_tracks, apply_tracks};
+use crate::tracks::{TrackCursors, TrackData, apply_tracks};
 use crate::vrma::{Clip, ClipPose, Retarget};
 use celesta_plugin::{
     AlphaMode, Camera, DrawInfo, DrawState, Geometry, Material, MaterialKind, MaterialOverrides,
@@ -152,10 +152,6 @@ struct SkinSource {
 
 /// An opened VRM avatar.
 pub struct VrmModel {
-    /// The file as read, with its buffers dropped once the scene is made.
-    // Expressions, the lookAt, and the motion plan read its extensions.
-    #[allow(dead_code)]
-    document: Document,
     tree: NodeTree,
     humanoid: Humanoid,
     scene: SceneModel,
@@ -291,9 +287,10 @@ impl VrmModel {
         let mut document = Document::parse(bytes)?;
         let tree = NodeTree::new(&document)?;
         let humanoid = Humanoid::new(&document);
-        let look_at = LookAt::new(&document, &tree, &humanoid)?;
+        let rest = tree.rest_world();
+        let look_at = LookAt::new(&document, &tree, &humanoid, &rest)?;
         let constraints = Constraints::read(&document, &tree)?;
-        let springs = Springs::read(&document, &tree)?;
+        let springs = Springs::read(&document, &tree, &rest)?;
         let mut first_person_notices = Vec::new();
         let hidden = hidden_nodes(&document, &mut first_person_notices)?;
         let mut budget = Budget {
@@ -363,9 +360,9 @@ impl VrmModel {
             &pbr,
             &read.base_transforms,
         );
-        let rest = tree.world(&tree.rest_pose());
-        let retarget = Retarget::new(&tree, &humanoid);
-        let (framing, framing_visits) = framing(&draws, &skins, &rest, &humanoid, framing_visits);
+        let retarget = Retarget::new(&tree, &humanoid, &rest);
+        let (framing, framing_visits) =
+            framing(&draws, &skins, &rest.worlds, &humanoid, framing_visits);
         let scene = SceneModel {
             canvas: CANVAS,
             textures: read.textures,
@@ -380,10 +377,8 @@ impl VrmModel {
             materials: scene_materials,
             draws: draws.infos,
         };
-        // Nothing reads the buffers once the scene is made.
-        document.buffers = Vec::new();
+        // The document drops here: what the frames need was copied out.
         Ok(Self {
-            document,
             tree,
             humanoid,
             scene,
@@ -401,7 +396,7 @@ impl VrmModel {
             stepper: Stepper::default(),
             clips: BTreeMap::new(),
             retarget,
-            rest,
+            rest: rest.worlds,
             framing,
             framing_visits,
             geometries_taken: false,
@@ -727,28 +722,39 @@ impl VrmModel {
         time: f64,
         data: &PerformanceData,
     ) -> Result<(Pose, ClipPose), FrameError> {
-        self.base_pose_with(time, data, Sampling::All, |tracks, time, pose| {
+        let motions = self.motions(data)?;
+        self.base_pose_with(time, data, &motions, Sampling::All, |tracks, time, pose| {
             apply_tracks(tracks, time, pose, self.look_at())
         })
     }
 
-    /// [`Self::base_pose`], its clips read as `sampling` asks (with
-    /// [`Sampling::Motion`], no expression weights or gaze), and the
-    /// tracks applied by `tracks`, with or without validation.
+    /// `data`'s motions, checked and ordered (see [`Motions`]).
+    pub(crate) fn motions<'d>(&self, data: &'d PerformanceData) -> Result<Motions<'d>, FrameError> {
+        Motions::new(&self.clips, &data.motions)
+    }
+
+    /// [`Self::base_pose`] with `data`'s `motions` checked already, its
+    /// clips read as `sampling` asks (with [`Sampling::Motion`], no
+    /// expression weights or gaze), and the tracks applied by `tracks`, with or
+    /// without validation.
     fn base_pose_with(
         &self,
         time: f64,
         data: &PerformanceData,
+        motions: &Motions,
         sampling: Sampling,
         tracks: impl FnOnce(&BTreeMap<String, TrackData>, f64, &mut ClipPose) -> Result<(), FrameError>,
     ) -> Result<(Pose, ClipPose), FrameError> {
         let mut pose = self.tree.rest_pose();
-        let motion = motion_pose(&self.clips, &data.motions, time, sampling)?;
+        let motion = motions.pose(&self.clips, time, sampling);
         if motion.is_none() && data.tracks.is_empty() {
             return Ok((pose, ClipPose::default()));
         }
         let rest = self.retarget.hips_rest();
-        let (mut clip, source) = motion.unwrap_or_else(|| (ClipPose::default(), rest));
+        let (mut clip, source) = match motion {
+            Some((clip, source)) => (clip, Some(source)),
+            None => (ClipPose::default(), None),
+        };
         // The hips in the avatar's space (at rest when no motion moves
         // them), so the tracks move them in its metres.
         clip.hips = Some(
@@ -762,7 +768,7 @@ impl VrmModel {
                 "the hips' position (the motions' with the hips tracks) is not finite: {hips}"
             )));
         }
-        self.retarget.apply(&clip, rest, &self.tree, &mut pose);
+        self.retarget.apply(&clip, None, &mut pose);
         Ok((pose, clip))
     }
 
@@ -777,11 +783,20 @@ impl VrmModel {
     }
 
     /// The pose a spring step at `time` sees: the base pose with its
-    /// constraints, without gaze or expressions (see `stepping`).
-    /// `data`'s tracks are checked (`tracks::check_tracks`).
-    pub(crate) fn step_pose(&self, time: f64, data: &PerformanceData) -> Result<Pose, FrameError> {
+    /// constraints, without gaze or expressions (see `stepping`). `motions` are
+    /// `data`'s ([`Self::motions`]), and `tracks` its tracks, checked
+    /// (`tracks::check_tracks`) and last read no later than `time`.
+    pub(crate) fn step_pose(
+        &self,
+        time: f64,
+        data: &PerformanceData,
+        motions: &Motions,
+        tracks: &mut TrackCursors,
+    ) -> Result<Pose, FrameError> {
         let (mut pose, _) =
-            self.base_pose_with(time, data, Sampling::Motion, apply_checked_tracks)?;
+            self.base_pose_with(time, data, motions, Sampling::Motion, |_, time, pose| {
+                tracks.apply(time, pose)
+            })?;
         self.apply_constraints(&mut pose);
         Ok(pose)
     }
@@ -1189,7 +1204,7 @@ fn read_draws(
     // By mesh, once a node draws it.
     let mut meshes: Vec<Option<MeshDraws>> = (0..gltf.meshes().len()).map(|_| None).collect();
     // By (mesh, skin): the geometry of each primitive its `MeshDraws` has.
-    let mut read: BTreeMap<(usize, Option<usize>), Vec<Option<usize>>> = BTreeMap::new();
+    let mut read: BTreeMap<(usize, Option<usize>), Vec<usize>> = BTreeMap::new();
     let mut not_drawn = Warnings::new("primitives that are not drawn");
     let mut default_tangents = Warnings::new(DEFAULT_TANGENT_WARNINGS);
     let mut draws = Draws {
@@ -1226,7 +1241,7 @@ fn read_draws(
             let mut geometries = Vec::new();
             for drawn in &drawn.primitives {
                 let index = drawn.primitive.index();
-                let Some(geometry) = primitive_geometry(
+                let geometry = primitive_geometry(
                     accessors,
                     mesh.clone(),
                     drawn.primitive.clone(),
@@ -1235,11 +1250,7 @@ fn read_draws(
                     budget.left,
                     &mut default_tangents,
                 )?
-                else {
-                    // Not reached: `draws_triangles` kept only those that do.
-                    geometries.push(None);
-                    continue;
-                };
+                .expect("`draws_triangles` kept only primitives that draw triangles");
                 budget.take(geometry_bytes(&geometry), || {
                     format!("mesh {} primitive {index}", mesh.index())
                 })?;
@@ -1251,7 +1262,7 @@ fn read_draws(
                         None => (position, position),
                     });
                 }
-                geometries.push(Some(draws.geometries.len()));
+                geometries.push(draws.geometries.len());
                 draws.geometries.push(geometry);
             }
             entry.insert(geometries);
@@ -1272,10 +1283,7 @@ fn read_draws(
             .as_ref()
             .and_then(gltf::Skin::skeleton)
             .map_or(index, |skeleton| skeleton.index());
-        for (primitive, geometry) in drawn.primitives.iter().zip(&read[&key]) {
-            let Some(geometry) = *geometry else {
-                continue;
-            };
+        for (primitive, &geometry) in drawn.primitives.iter().zip(&read[&key]) {
             let targets = draws.geometries[geometry].targets.len();
             budget.take(per_draw + 2 * 4 * targets as u64, || {
                 format!(

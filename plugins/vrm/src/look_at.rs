@@ -39,10 +39,10 @@
 //!   file has without one of its values takes that value's default;
 //!   UniVRM's importer throws there.
 
-use crate::document::{Document, LoadError};
+use crate::document::{Document, LoadError, finite_f32};
 use crate::expressions::{ExpressionKey, Preset};
 use crate::humanoid::{HumanBone, Humanoid};
-use crate::nodes::{NodeTree, Pose};
+use crate::nodes::{NodeTree, Pose, RestWorld};
 use glam::{Mat4, Quat, Vec3};
 use std::collections::BTreeMap;
 use vrm_spec::vrmc_vrm_1_0::{LookAtRangeMap, LookAtType};
@@ -107,6 +107,7 @@ impl LookAt {
         document: &Document,
         tree: &NodeTree,
         humanoid: &Humanoid,
+        rest: &RestWorld,
     ) -> Result<Self, LoadError> {
         let spec = document.vrm.look_at.as_ref();
         let offset = match spec.and_then(|spec| spec.offset_from_head_bone.as_deref()) {
@@ -132,14 +133,9 @@ impl LookAt {
                 let Some(value) = value else {
                     return Ok(default);
                 };
-                let narrow = value as f32;
-                if narrow.is_finite() {
-                    Ok(narrow)
-                } else {
-                    Err(LoadError::Invalid(format!(
-                        "lookAt {name} {field} is not finite: {value}"
-                    )))
-                }
+                finite_f32(value).ok_or_else(|| {
+                    LoadError::Invalid(format!("lookAt {name} {field} is not finite: {value}"))
+                })
             };
             let Some(map) = map else {
                 return Ok(RangeMap::DEFAULT);
@@ -167,10 +163,9 @@ impl LookAt {
         )?;
 
         // `Document::parse` checked the head is there, on a node of the file.
-        let rest = tree.world(&tree.rest_pose());
         let Some((head, &head_rest)) = humanoid
             .node(HumanBone::Head)
-            .and_then(|head| Some((head, rest.get(head)?)))
+            .and_then(|head| Some((head, rest.worlds.get(head)?)))
         else {
             return Err(LoadError::Invalid(
                 "the lookAt needs a head bone on a node of the file".into(),

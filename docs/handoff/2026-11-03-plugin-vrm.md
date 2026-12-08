@@ -95,7 +95,10 @@ Files ported from UniVRM carry its MIT notice and name their source.
 - Model space is the default scene's root (`scene`, else scene 0). Nodes
   outside it stay in the tree but are not drawn. A node's `matrix` is
   decomposed into translation, rotation, and scale. Two parents, a cycle,
-  or a transform past `f32` refuse the model.
+  a transform past `f32`, or a rotation whose squared length overflows
+  `f32` (components past about 1.8e19, which would normalize to
+  `(0, 0, 0, 0)` and draw the node and its children as a point) refuse
+  the model.
 - `VRMC_node_constraint` and `VRMC_springBone` are read as
   `2026-11-03-plugin-vrm-motion.md` says.
 
@@ -173,9 +176,18 @@ Files ported from UniVRM carry its MIT notice and name their source.
   `$CELESTA_VRM_TEXTURE_CACHE`, else `celesta-plugin-vrm` in the user's
   cache directory (`%LOCALAPPDATA%`, `~/Library/Caches`, or
   `$XDG_CACHE_HOME` / `~/.cache`), else a directory named for the user in
-  the temporary directory. It is made private (0700 on Unix); a cache that
-  is a link, not a directory, another user's, or writable by others is
-  refused, naming the variable that moves it. So is a relative one, before
+  the temporary directory. It is made private (0700 on Unix), and so are
+  its images (0600); one of the user's that others can read or write
+  (made by hand, or a folder the variable names) is made 0700 when it is
+  opened, since the plugin owns what is in it. If others could write to
+  it, the images and temporary files in it are removed then too
+  (`texture_cache::forget`): another user may have put one there, linked
+  one of theirs there, or still hold one open for writing, and making
+  the folder private takes none of that back. And a cached file is used
+  only if it is the user's, writable by no one else, and has one name;
+  otherwise it is written again. A cache that is a link,
+  not a directory, or another user's is refused, naming the variable
+  that moves it. So is a relative one, before
   anything is made (`the texture cache {path} is not an absolute path`):
   the host starts the plugin in the plugin's own folder, and Celesta
   resolves the paths it is sent against its own working directory.
@@ -271,10 +283,12 @@ mask drop both.
   (`OutlinePass::default()`: front faces culled, Unity's `Offset 1, 1`)
   unless the width mode is `none`, whatever the width, 0 included, as
   UniVRM draws it; `requiresTangents` with a normal texture.
-- **Checked before packing** (`mtoon::invalid`): each slot's texture is
-  one of the model's (`material "Body": shadeMultiplyTexture uses texture
-  {t}, of {n}`), and every number is finite. Celesta sees only bytes, so
-  the plugin checks; Celesta still checks the slots' range itself.
+- **Sound before packing.** Celesta sees only bytes, so what is packed
+  must already hold: each slot's texture is one of the model's (every slot
+  index comes from the materials' reader), and every number is finite
+  (each is refused as it is read, products such as the emissive strength's
+  included). No separate check runs; Celesta still checks the slots' range
+  itself.
 
 ### How it shades
 
@@ -798,13 +812,13 @@ Besides MToon's list above, to check against UniVRM:
   - `materials`: scene textures by image, colour space, and sampler; the
     base colour transform; blend fields; PBR drawn unlit with its notice;
     the emissive strength, else VRM's emissive multiplier;
-    samplers; images written once by content; the cache's privacy checks
-    and a relative cache refused;
+    samplers; images written once by content; the cache made private (one
+    others can read tightened, its images 0600) and a relative cache
+    refused;
     the texture budget; compressed and oversized images leaving the slot
     empty; WebP and `data:` images.
   - `mtoon`: UniVRM's defaults packed, binds in place of the material's
-    values, the scroll's precision and wrapping, the slot and number
-    checks, the shader's nine slots, the outline and tangents.
+    values, the scroll's precision and wrapping, the shader's nine slots, the outline and tangents.
   - `model`: draw order, the rest frame, one `center` per mesh following
     its skeleton, hidden first-person meshes and a node's first annotation
     holding, morph weight defaults,

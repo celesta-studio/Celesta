@@ -168,19 +168,31 @@ fn entry_key(canonical: &Path, identity: &[u64]) -> u64 {
 }
 
 fn default_cache_root() -> PathBuf {
+    cache_root_from(|name| std::env::var_os(name))
+}
+
+/// [`default_cache_root`] with the environment variables `var` gives. A
+/// relative directory is ignored, as the XDG Base Directory spec asks, so
+/// the cache never lands under the working directory.
+fn cache_root_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> PathBuf {
+    let absolute = |name: &str| {
+        var(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
     #[cfg(target_os = "macos")]
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join("Library/Caches/com.natsuneko.celesta/audio-v1");
+    if let Some(home) = absolute("HOME") {
+        return home.join("Library/Caches/com.natsuneko.celesta/audio-v1");
     }
     #[cfg(target_os = "windows")]
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(local).join("Celesta/audio-v1");
+    if let Some(local) = absolute("LOCALAPPDATA") {
+        return local.join("Celesta/audio-v1");
     }
-    if let Some(cache) = std::env::var_os("XDG_CACHE_HOME") {
-        return PathBuf::from(cache).join("celesta/audio-v1");
+    if let Some(cache) = absolute("XDG_CACHE_HOME") {
+        return cache.join("celesta/audio-v1");
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join(".cache/celesta/audio-v1");
+    if let Some(home) = absolute("HOME") {
+        return home.join(".cache/celesta/audio-v1");
     }
     std::env::temp_dir().join("celesta-audio-cache-v1")
 }
@@ -411,5 +423,47 @@ mod tests {
         assert!(!second.exists());
         assert!(cache.entry_path(&sources[2], 48_000, 2).unwrap().exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_relative_cache_directory_is_ignored() {
+        let root = |vars: &[(&str, &str)]| {
+            let vars: Vec<(String, std::ffi::OsString)> = vars
+                .iter()
+                .map(|&(name, value)| (name.to_owned(), value.into()))
+                .collect();
+            cache_root_from(|name| {
+                vars.iter()
+                    .find(|(var, _)| var == name)
+                    .map(|(_, value)| value.clone())
+            })
+        };
+        let relative = root(&[
+            ("XDG_CACHE_HOME", "cache"),
+            ("HOME", "home"),
+            ("LOCALAPPDATA", "local"),
+        ]);
+        assert!(relative.is_absolute(), "{}", relative.display());
+        assert!(
+            relative.starts_with(std::env::temp_dir()),
+            "{}",
+            relative.display()
+        );
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(
+                root(&[("XDG_CACHE_HOME", "cache"), ("HOME", "/home/me")]),
+                PathBuf::from("/home/me/.cache/celesta/audio-v1")
+            );
+            assert_eq!(
+                root(&[("XDG_CACHE_HOME", "/cache"), ("HOME", "/home/me")]),
+                PathBuf::from("/cache/celesta/audio-v1")
+            );
+        }
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            root(&[("HOME", "/Users/me")]),
+            PathBuf::from("/Users/me/Library/Caches/com.natsuneko.celesta/audio-v1")
+        );
     }
 }

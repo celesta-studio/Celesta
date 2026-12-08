@@ -20,13 +20,17 @@
 //!   axes, and each keyframe (a time with a timescale, times in order,
 //!   values finite as `f32`), each refusal naming its key. The spring
 //!   steps a frame runs read the tracks the frame checked, so each step
-//!   costs only the reading.
+//!   costs only the reading, and they read them through cursors
+//!   ([`TrackCursors`]): the steps' times rise, so each axis finds its
+//!   segment in constant time on average, however many keyframes it has.
+//! - **Values** are composition's: an axis reads what
+//!   `celesta_composition::evaluate_f64` gives its keyframes, as `f32`.
 
 use crate::humanoid::HumanBone;
 use crate::look_at::LookAt;
 use crate::model::FrameError;
 use crate::vrma::ClipPose;
-use celesta_composition::{KeyframeAnimation, Time, keyframe_segment};
+use celesta_composition::{KeyframeAnimation, KeyframeCursor, Time};
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -81,7 +85,7 @@ pub(crate) fn apply_tracks(
     look_at: &LookAt,
 ) -> Result<(), FrameError> {
     check_tracks(tracks, look_at)?;
-    apply_checked_tracks(tracks, time, pose)
+    TrackCursors::new(tracks).apply(time, pose)
 }
 
 /// Checks `tracks` whatever the time: bones, axes, and keyframes.
@@ -115,42 +119,63 @@ pub(crate) fn check_tracks(
     Ok(())
 }
 
-/// [`apply_tracks`] for `tracks` that [`check_tracks`] passed: what a
-/// spring step runs, its request having checked them once.
-pub(crate) fn apply_checked_tracks(
-    tracks: &BTreeMap<String, TrackData>,
-    time: f64,
-    pose: &mut ClipPose,
-) -> Result<(), FrameError> {
-    let at = track_time(time);
-    for (name, track) in tracks {
-        let Some(bone) = HumanBone::from_name(name) else {
-            continue;
-        };
-        let mut values = [None; 6];
-        for (slot, (axis, animation)) in values.iter_mut().zip(track.axes()) {
-            if let Some(animation) = animation {
-                *slot = Some(value(&format!("tracks.{name}.{axis}"), animation, at)?);
+/// The axes' names, in [`TrackData::axes`]' order.
+const AXES: [&str; 6] = ["pitch", "yaw", "roll", "x", "y", "z"];
+
+/// Tracks that [`check_tracks`] passed, read by [`apply_tracks`]'s rule at
+/// times that never decrease: what a request's spring steps read, each
+/// axis through a cursor at the segment it reached.
+pub(crate) struct TrackCursors<'a> {
+    /// The tracks of the bones there are, each axis it has a cursor.
+    bones: Vec<(&'a str, HumanBone, [Option<KeyframeCursor<'a>>; 6])>,
+}
+
+impl<'a> TrackCursors<'a> {
+    pub(crate) fn new(tracks: &'a BTreeMap<String, TrackData>) -> Self {
+        let bones = tracks
+            .iter()
+            .filter_map(|(name, track)| {
+                let bone = HumanBone::from_name(name)?;
+                let cursors = track
+                    .axes()
+                    .map(|(_, animation)| animation.as_ref().map(KeyframeCursor::keyframes));
+                Some((name.as_str(), bone, cursors))
+            })
+            .collect();
+        Self { bones }
+    }
+
+    /// Applies the tracks at `time` seconds, no earlier than the last time
+    /// they were applied at, to `pose`, as [`apply_tracks`] does.
+    pub(crate) fn apply(&mut self, time: f64, pose: &mut ClipPose) -> Result<(), FrameError> {
+        let at = track_time(time);
+        for (name, bone, cursors) in &mut self.bones {
+            let mut values = [None; 6];
+            for ((slot, cursor), axis) in values.iter_mut().zip(cursors.iter_mut()).zip(AXES) {
+                if let Some(cursor) = cursor {
+                    *slot = Some(value(name, axis, cursor, at)?);
+                }
+            }
+            let [pitch, yaw, roll, x, y, z] = values;
+            if pitch.is_some() || yaw.is_some() || roll.is_some() {
+                let degrees = |value: Option<f32>| value.unwrap_or(0.0).to_radians();
+                // glTF's +Y and +X turn the face to the avatar's left and
+                // down, so yaw and pitch turn the other way, as the lookAt's
+                // do.
+                let turn = Quat::from_rotation_y(-degrees(yaw))
+                    * Quat::from_rotation_x(-degrees(pitch))
+                    * Quat::from_rotation_z(degrees(roll));
+                let rotation = pose.rotations.entry(*bone).or_insert(Quat::IDENTITY);
+                *rotation *= turn;
+            }
+            if (x.is_some() || y.is_some() || z.is_some())
+                && let Some(hips) = &mut pose.hips
+            {
+                *hips += Vec3::new(x.unwrap_or(0.0), y.unwrap_or(0.0), z.unwrap_or(0.0));
             }
         }
-        let [pitch, yaw, roll, x, y, z] = values;
-        if pitch.is_some() || yaw.is_some() || roll.is_some() {
-            let degrees = |value: Option<f32>| value.unwrap_or(0.0).to_radians();
-            // glTF's +Y and +X turn the face to the avatar's left and down,
-            // so yaw and pitch turn the other way, as the lookAt's do.
-            let turn = Quat::from_rotation_y(-degrees(yaw))
-                * Quat::from_rotation_x(-degrees(pitch))
-                * Quat::from_rotation_z(degrees(roll));
-            let rotation = pose.rotations.entry(bone).or_insert(Quat::IDENTITY);
-            *rotation *= turn;
-        }
-        if (x.is_some() || y.is_some() || z.is_some())
-            && let Some(hips) = &mut pose.hips
-        {
-            *hips += Vec3::new(x.unwrap_or(0.0), y.unwrap_or(0.0), z.unwrap_or(0.0));
-        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// `seconds` as an exact timeline time, to the microsecond, as the Live2D
@@ -197,15 +222,18 @@ fn check_keyframes(key: &str, animation: &KeyframeAnimation<f64>) -> Result<(), 
     Ok(())
 }
 
-/// `animation` (at `key`), its keyframes checked, at `at`.
-fn value(key: &str, animation: &KeyframeAnimation<f64>, at: Time) -> Result<f32, FrameError> {
-    let (from, to, eased) = keyframe_segment(animation, at)
-        .map_err(|error| FrameError(format!("{key} cannot be read at {at:?}: {error}")))?;
-    let value = (from + (to - from) * eased) as f32;
+/// Bone `name`'s `axis`, its keyframes checked, at `at` from `cursor`.
+/// Every step reads it, so the key in an error is made only for one.
+fn value(name: &str, axis: &str, cursor: &mut KeyframeCursor, at: Time) -> Result<f32, FrameError> {
+    let value = cursor.evaluate(at).map_err(|error| {
+        FrameError(format!(
+            "tracks.{name}.{axis} cannot be read at {at:?}: {error}"
+        ))
+    })? as f32;
     // An easing that overshoots can carry a value past `f32`.
     if !value.is_finite() {
         return Err(FrameError(format!(
-            "{key} is not finite at {} s",
+            "tracks.{name}.{axis} is not finite at {} s",
             at.value as f64 / 1e6
         )));
     }
@@ -275,6 +303,27 @@ mod tests {
     /// Where the head's world rotation takes `direction`.
     fn head(model: &VrmModel, time: f64, data: &PerformanceData, direction: Vec3) -> Vec3 {
         worlds(model, time, data)[node::HEAD].transform_vector3(direction)
+    }
+
+    #[test]
+    fn bones_no_track_turns_rest_exactly() {
+        // The synthetic avatar's arms rest under turned parents, so a
+        // rotation taken through their rest worlds would round.
+        let (model, _files) = open();
+        let hips = model.humanoid().required(HumanBone::Hips);
+        let moved = data(json!({ "tracks": { "hips": { "y": keys(&[(0.0, 0.1)]) } } }));
+        let (pose, _) = model.base_pose(0.0, &moved).unwrap();
+        for (bone, &node) in &model.humanoid().bones {
+            assert_eq!(
+                pose.local[node].rotation,
+                model.tree().rest[node].rotation,
+                "{bone:?}"
+            );
+        }
+        assert_ne!(
+            pose.local[hips].translation,
+            model.tree().rest[hips].translation
+        );
     }
 
     #[test]

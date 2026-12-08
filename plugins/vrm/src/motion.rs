@@ -33,7 +33,7 @@
 
 use crate::document::{LoadError, read_file};
 use crate::model::FrameError;
-use crate::vrma::{Clip, ClipPose};
+use crate::vrma::{Clip, ClipPose, lerp};
 use celesta_composition::{Easing, apply_easing};
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -161,65 +161,93 @@ pub(crate) enum Sampling {
 }
 
 /// The pose `motions` give at `time` seconds, as `sampling` reads their
-/// clips, and the rest position of the hips of the rig it is in (to
-/// retarget it from); `None` before the first motion (or with none), when
-/// the avatar rests. Every motion is checked, whatever `time` is.
+/// clips (see [`Motions::pose`]). Every motion is checked, whatever `time`
+/// is.
+#[cfg(test)]
 pub(crate) fn motion_pose(
     clips: &BTreeMap<String, Clip>,
     motions: &[MotionData],
     time: f64,
     sampling: Sampling,
 ) -> Result<Option<(ClipPose, Vec3)>, FrameError> {
-    for (index, motion) in motions.iter().enumerate() {
-        if !clips.contains_key(&motion.clip) {
-            return Err(FrameError(format!(
-                "motion {index} names clip {:?}, which the layer did not open",
-                motion.clip
-            )));
+    Ok(Motions::new(clips, motions)?.pose(clips, time, sampling))
+}
+
+/// A request's motions, checked whatever the time and put in the order
+/// they start, once: a spring step poses them without either.
+pub(crate) struct Motions<'a> {
+    /// By `from`, stable: the later of two equal `from`s runs second.
+    order: Vec<&'a MotionData>,
+}
+
+impl<'a> Motions<'a> {
+    /// Checks `motions` against the layer's `clips`, and orders them.
+    pub(crate) fn new(
+        clips: &BTreeMap<String, Clip>,
+        motions: &'a [MotionData],
+    ) -> Result<Self, FrameError> {
+        for (index, motion) in motions.iter().enumerate() {
+            if !clips.contains_key(&motion.clip) {
+                return Err(FrameError(format!(
+                    "motion {index} names clip {:?}, which the layer did not open",
+                    motion.clip
+                )));
+            }
+            if !motion.from.is_finite() {
+                return Err(FrameError(format!(
+                    "motion {index}'s from is not finite: {}",
+                    motion.from
+                )));
+            }
+            if !(motion.fade_in.is_finite() && motion.fade_in >= 0.0) {
+                return Err(FrameError(format!(
+                    "motion {index}'s fadeIn is {}, not a finite number of seconds, 0 or more",
+                    motion.fade_in
+                )));
+            }
         }
-        if !motion.from.is_finite() {
-            return Err(FrameError(format!(
-                "motion {index}'s from is not finite: {}",
-                motion.from
-            )));
+        let mut order: Vec<&MotionData> = motions.iter().collect();
+        order.sort_by(|a, b| a.from.partial_cmp(&b.from).expect("from is checked finite"));
+        Ok(Self { order })
+    }
+
+    /// The pose at `time` seconds, as `sampling` reads the `clips` they
+    /// were checked against, and the rest position of the hips of the rig
+    /// it is in (to retarget it from); `None` before the first motion (or
+    /// with none), when the avatar rests.
+    pub(crate) fn pose(
+        &self,
+        clips: &BTreeMap<String, Clip>,
+        time: f64,
+        sampling: Sampling,
+    ) -> Option<(ClipPose, Vec3)> {
+        let order = &self.order;
+        let started = order.partition_point(|motion| motion.from <= time);
+        let active = started.checked_sub(1)?;
+        // The motions the active one fades from, down to one that is not
+        // fading (or the first, fading from rest): walked, not recursed, so
+        // many motions cannot exhaust the stack.
+        let mut bottom = active;
+        while bottom > 0 && fading(order[bottom], time) {
+            bottom -= 1;
         }
-        if !(motion.fade_in.is_finite() && motion.fade_in >= 0.0) {
-            return Err(FrameError(format!(
-                "motion {index}'s fadeIn is {}, not a finite number of seconds, 0 or more",
-                motion.fade_in
-            )));
+        let mut pose: Option<ClipPose> = None;
+        for motion in &order[bottom..=active] {
+            let current = local_pose(&clips[&motion.clip], motion, time, sampling);
+            let tau = time - motion.from;
+            pose = Some(if tau < motion.fade_in {
+                let previous = pose.unwrap_or_default();
+                let progress = tau / motion.fade_in;
+                let w = motion
+                    .fade_in_easing
+                    .map_or(progress, |easing| apply_easing(progress, easing));
+                blend(&previous, &current, w as f32)
+            } else {
+                current
+            });
         }
+        pose.map(|pose| (pose, UNIT_HIPS))
     }
-    // By `from`, stable: the later of two equal `from`s runs second.
-    let mut order: Vec<&MotionData> = motions.iter().collect();
-    order.sort_by(|a, b| a.from.partial_cmp(&b.from).expect("from is checked finite"));
-    let started = order.partition_point(|motion| motion.from <= time);
-    let Some(active) = started.checked_sub(1) else {
-        return Ok(None);
-    };
-    // The motions the active one fades from, down to one that is not
-    // fading (or the first, fading from rest): walked, not recursed, so
-    // many motions cannot exhaust the stack.
-    let mut bottom = active;
-    while bottom > 0 && fading(order[bottom], time) {
-        bottom -= 1;
-    }
-    let mut pose: Option<ClipPose> = None;
-    for motion in &order[bottom..=active] {
-        let current = local_pose(&clips[&motion.clip], motion, time, sampling);
-        let tau = time - motion.from;
-        pose = Some(if tau < motion.fade_in {
-            let previous = pose.unwrap_or_default();
-            let progress = tau / motion.fade_in;
-            let w = motion
-                .fade_in_easing
-                .map_or(progress, |easing| apply_easing(progress, easing));
-            blend(&previous, &current, w as f32)
-        } else {
-            current
-        });
-    }
-    Ok(pose.map(|pose| (pose, UNIT_HIPS)))
 }
 
 /// Whether `motion` is still fading in at `time`.
@@ -271,7 +299,7 @@ fn blend(previous: &ClipPose, current: &ClipPose, w: f32) -> ClipPose {
     {
         let weight = |pose: &ClipPose| pose.expressions.get(key).copied().unwrap_or(0.0);
         let (from, to) = (weight(previous), weight(current));
-        expressions.insert(key.clone(), from + (to - from) * w);
+        expressions.insert(key.clone(), lerp(from, to, w));
     }
     ClipPose {
         rotations,
@@ -496,6 +524,30 @@ mod tests {
         let (pose, _) = motion_pose(clips(&model), &motions, 3.5).unwrap().unwrap();
         let expected = Quat::from_rotation_z(-FRAC_PI_2);
         assert!(angle(arm(&pose), expected) < 1e-4, "{}", arm(&pose));
+    }
+
+    #[test]
+    fn fades_blend_expressions_without_overflow() {
+        let happy = crate::expressions::ExpressionKey::parse("happy");
+        let pose = |weight: f32| ClipPose {
+            expressions: [(happy.clone(), weight)].into(),
+            ..ClipPose::default()
+        };
+        let blended = blend(&pose(3e38), &pose(-3e38), 0.5);
+        assert_eq!(blended.expressions[&happy], 0.0);
+    }
+
+    /// A fade 4/9 of the way between weights 0.6875 and 0.265625 is
+    /// exactly 0.5, which a binary expression reads as off.
+    #[test]
+    fn a_fade_halfway_between_weights_stays_half() {
+        let happy = crate::expressions::ExpressionKey::parse("happy");
+        let pose = |weight: f32| ClipPose {
+            expressions: [(happy.clone(), weight)].into(),
+            ..ClipPose::default()
+        };
+        let blended = blend(&pose(0.6875), &pose(0.265625), 4.0 / 9.0);
+        assert_eq!(blended.expressions[&happy], 0.5);
     }
 
     #[test]

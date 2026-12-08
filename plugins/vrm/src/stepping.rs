@@ -20,8 +20,9 @@
 //!   checkpoints**, the states after each step `k` with
 //!   `(k + 1) % (30 × spacing) == 0`. A request resumes from the later of
 //!   its cursor and its latest checkpoint, of those at or before the
-//!   requested step (else from step 0), so sequential frames step only the steps between them and a
-//!   scrub back resumes at most `30 × spacing` steps before its step.
+//!   requested step (else from step 0), so sequential frames step only the
+//!   steps between them and a scrub back resumes at most `30 × spacing`
+//!   steps before its step.
 //!   Performances are keyed by a SHA-256 of their motions and tracks.
 //! - **Memory:** the plugin's process keeps at most [`SPRING_CACHE_BYTES`]
 //!   of states over every model and performance, a ceiling against hostile
@@ -40,15 +41,16 @@
 //!   model's ([`step_cost`], fixed when it opens) plus its data's (its
 //!   motions' clip channels and its tracks' axes and keyframes, charged as
 //!   measured; a step reads every track and every clip's bones and hips,
-//!   never a clip's expressions, which are charged all the same). Both depend on the model, the data, and the time alone, never
-//!   on what is kept, so a frame refused cold is refused warm. A model
+//!   never a clip's expressions, which are charged all the same). Both
+//!   depend on the model, the data, and the time alone, never on what is
+//!   kept, so a frame refused cold is refused warm. A model
 //!   that cannot step four hours this way says how far it can when it
 //!   opens ([`reach_notice`]).
 
 use crate::model::{FrameError, VrmModel};
 use crate::provider::PerformanceData;
 use crate::springs::SpringState;
-use crate::tracks::{TrackData, check_tracks};
+use crate::tracks::{TrackCursors, TrackData, check_tracks};
 use celesta_plugin::{Notice, NoticeLevel};
 use glam::Vec3;
 use sha2::{Digest, Sha256};
@@ -72,8 +74,9 @@ pub const MAX_SPRING_STEPS: u64 = 4 * 3600 * 60;
 ///
 /// A unit measured a few nanoseconds of one laptop core (release build) on
 /// Seed-san and UniVRM's constraint twist sample, with and without a clip,
-/// so the worst frame accepted from a cold start takes under a minute. It is set that high so real avatars keep
-/// [`MAX_SPRING_STEPS`] with room for motions and tracks:
+/// so the worst frame accepted from a cold start takes under a minute. It
+/// is set that high so real avatars keep [`MAX_SPRING_STEPS`] with room for
+/// motions and tracks:
 /// Seed-san (610 units a step) reaches 65 h alone and 27 h with a clip
 /// playing, the twist sample (2,183) 18 h and 13 h, while a file of a
 /// million empty nodes steps about 2.4 min of a layer.
@@ -97,10 +100,14 @@ const MOTION_CHANNEL_COST: u64 = 16;
 /// 32 units covers within 2×.
 const TRACK_AXIS_COST: u64 = 32;
 
-/// How many track keyframes a step pays one unit for. Measured as above:
-/// a thousand keyframes added under half a µs a step, which a unit per 8
-/// keyframes covers within 2×, since reading a track walks its keyframes.
-const KEYFRAMES_PER_UNIT: u64 = 8;
+/// How many track keyframes a step pays one unit for. A request's steps
+/// read a track through a cursor (see `tracks`), so its keyframes are
+/// walked once over the request, not once a step. Measured as above on
+/// the synthetic avatar with a 2-joint spring, a cold frame at 599 s:
+/// 18,000 `head.yaw` keyframes added 3.6 µs a step before the cursor and
+/// about 55 ns after (28 ns more than one keyframe), which a unit per 1,024
+/// keyframes (18 units) covers within 2×.
+const KEYFRAMES_PER_UNIT: u64 = 1024;
 
 /// The most bytes of spring states the plugin's process keeps, over every
 /// model and performance. A ceiling against hostile files, not a size for
@@ -195,7 +202,10 @@ impl SpringCache {
     }
 
     /// Puts `performance` back as `id`'s, the most recently used, then
-    /// gives up states past the ceiling (see the module), `id`'s last.
+    /// gives up states past the ceiling (see the module). `id`'s
+    /// checkpoints thin like any other performance's, its own included when
+    /// it has the most; only the least recently used are evicted, and never
+    /// `id`.
     fn put(&mut self, id: (u64, PerformanceKey), mut performance: Performance) {
         self.clock += 1;
         performance.last_used = self.clock;
@@ -396,12 +406,15 @@ impl Stepper {
         }
         // Checked once here, so the steps only read them.
         check_tracks(&data.tracks, model.look_at())?;
+        let motions = model.motions(data)?;
+        // The steps' times rise, so the tracks are read through cursors.
+        let mut tracks = TrackCursors::new(&data.tracks);
         let id = (self.model, performance_key(data)?);
         let springs = model.springs();
         let tree = model.tree();
-        let pose_at = |step: u64| {
+        let mut pose_at = |step: u64| {
             model
-                .step_pose(step as f64 / SPRING_HZ, data)
+                .step_pose(step as f64 / SPRING_HZ, data, &motions, &mut tracks)
                 .map_err(|error| FrameError(format!("spring bones' step {step}: {}", error.0)))
         };
 
@@ -1151,7 +1164,7 @@ mod tests {
         assert_eq!(model.step_cost(), 300 + 25 + 2);
         assert!(reach_warnings(&model).is_empty());
         // 16 units for each of the clip's channels and the motion; B's
-        // one-keyframe axis 32 and a unit for up to 8 keyframes.
+        // one-keyframe axis 32 and a unit for up to 1,024 keyframes.
         let cost_a = model.step_cost() + data_cost(&model, &a());
         assert_eq!(
             cost_a,
@@ -1169,8 +1182,8 @@ mod tests {
                 ] } },
             } }))
         };
-        assert_eq!(data_cost(&model, &keyframes(8)), 2 * 32 + 1 + 1);
-        assert_eq!(data_cost(&model, &keyframes(9)), 2 * 32 + 2 + 1);
+        assert_eq!(data_cost(&model, &keyframes(1024)), 2 * 32 + 1 + 1);
+        assert_eq!(data_cost(&model, &keyframes(1025)), 2 * 32 + 2 + 1);
 
         // A frame may take steps 0..=120 of A.
         let limit = 121 * cost_a;

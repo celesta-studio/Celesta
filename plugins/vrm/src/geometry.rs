@@ -218,11 +218,10 @@ pub(crate) fn primitive_geometry<'d>(
             triangle_list(mode, &(0..count).collect::<Vec<u32>>(), at)?
         }
     };
-    if triangles.is_empty() {
-        // Cannot happen: `draws_triangles` skipped strips and fans of fewer
-        // than 3 vertices, and a list has at least one index, in threes.
-        return Ok(None);
-    }
+    // `draws_triangles` skipped strips and fans of fewer than 3 vertices, a
+    // list has at least one index, in threes, and an accessor of no
+    // elements was refused.
+    debug_assert!(!triangles.is_empty());
 
     // Keep only the drawn vertices, in their order in the file, so a
     // primitive costs its triangles, not a whole shared accessor.

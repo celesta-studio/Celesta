@@ -654,6 +654,9 @@ pub struct SyntheticVrma {
     /// Every sampler's: `"LINEAR"`, `"STEP"`, or `"CUBICSPLINE"` (with zero
     /// tangents).
     pub interpolation: &'static str,
+    /// The `componentType` of the arm's rotations: 5126 (`FLOAT`), or 5120,
+    /// 5121, 5122, or 5123, written normalized and rounded to the nearest.
+    pub arm_component: u32,
 }
 
 impl SyntheticVrma {
@@ -672,6 +675,7 @@ impl SyntheticVrma {
             happy: vec![(0.0, 0.0), (1.0, 1.0)],
             gaze: Vec::new(),
             interpolation: "LINEAR",
+            arm_component: 5126,
         }
     }
 
@@ -704,7 +708,9 @@ impl SyntheticVrma {
             } else {
                 values
             };
-            let output = if kind == "VEC4" {
+            let output = if kind == "VEC4" && self.arm_component != 5126 {
+                bin.normalized(&values, self.arm_component, kind)
+            } else if kind == "VEC4" {
                 bin.floats(&values, kind, false)
             } else {
                 let values: Vec<[f32; 3]> = values.iter().map(|&[x, y, z, _]| [x, y, z]).collect();
@@ -896,6 +902,32 @@ impl Bin {
             self.accessors[accessor]["min"] = json!(fold(f32::min));
             self.accessors[accessor]["max"] = json!(fold(f32::max));
         }
+        accessor
+    }
+
+    /// Items in −1..1 (0..1 for an unsigned `component`) as normalized
+    /// integers of `component`, rounded to the nearest.
+    fn normalized<const N: usize>(
+        &mut self,
+        items: &[[f32; N]],
+        component: u32,
+        kind: &str,
+    ) -> usize {
+        let values = items.as_flattened().iter();
+        let bytes: Vec<u8> = match component {
+            5120 => values.map(|v| (v * 127.0).round() as i8 as u8).collect(),
+            5121 => values.map(|v| (v * 255.0).round() as u8).collect(),
+            5122 => values
+                .flat_map(|v| ((v * 32767.0).round() as i16).to_le_bytes())
+                .collect(),
+            5123 => values
+                .flat_map(|v| ((v * 65535.0).round() as u16).to_le_bytes())
+                .collect(),
+            _ => panic!("{component} is not a normalized integer type"),
+        };
+        let view = self.view(&bytes);
+        let accessor = self.accessor(view, component, items.len(), kind);
+        self.accessors[accessor]["normalized"] = json!(true);
         accessor
     }
 

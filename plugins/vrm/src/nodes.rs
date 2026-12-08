@@ -38,6 +38,15 @@ pub struct Pose {
     pub local: Vec<Trs>,
 }
 
+/// Every node at rest, in the root's axes: what the lookAt, the springs,
+/// and the retargeting start from, worked out once per model.
+pub(crate) struct RestWorld {
+    /// [`NodeTree::world`] of the rest pose.
+    pub worlds: Vec<Mat4>,
+    /// [`NodeTree::world_rotations`] of the rest pose.
+    pub rotations: Vec<Quat>,
+}
+
 impl NodeTree {
     /// The tree of `document`'s nodes; a node with two parents or a cycle
     /// is refused, as is a transform that is not finite in `f32`.
@@ -54,13 +63,10 @@ impl NodeTree {
         let mut rest = Vec::with_capacity(count);
         for node in gltf.nodes() {
             let index = node.index();
+            // gltf has checked every child is one of the nodes.
             for child in node.children() {
                 let child = child.index();
-                let Some(parent) = parents.get_mut(child) else {
-                    return Err(LoadError::Invalid(format!(
-                        "node {index} names child {child}, but the file has {count} nodes"
-                    )));
-                };
+                let parent = &mut parents[child];
                 if let Some(first) = *parent {
                     return Err(LoadError::Invalid(if first == index {
                         format!("node {index} lists child {child} twice")
@@ -149,6 +155,29 @@ impl NodeTree {
         }
         worlds
     }
+
+    /// Each node's world rotation in `pose`: its parent's times its own,
+    /// scale left out, as Unity's `Transform.rotation` keeps it.
+    pub(crate) fn world_rotations(&self, pose: &Pose) -> Vec<Quat> {
+        let mut rotations = vec![Quat::IDENTITY; self.parents.len()];
+        for &node in &self.pre_order {
+            let local = pose.local[node].rotation;
+            rotations[node] = match self.parents[node] {
+                Some(parent) => rotations[parent] * local,
+                None => local,
+            };
+        }
+        rotations
+    }
+
+    /// Every node at rest.
+    pub(crate) fn rest_world(&self) -> RestWorld {
+        let rest = self.rest_pose();
+        RestWorld {
+            worlds: self.world(&rest),
+            rotations: self.world_rotations(&rest),
+        }
+    }
 }
 
 /// A node's rest transform. A matrix is decomposed as glTF's crate does; one
@@ -172,8 +201,16 @@ fn rest_transform(node: &gltf::Node) -> Result<Trs, LoadError> {
             node.index()
         )));
     }
-    // glTF asks for unit quaternions; files round them.
+    // glTF asks for unit quaternions; files round them. Components past
+    // about 1.8e19 overflow the squared length, which would normalize to
+    // (0, 0, 0, 0) and draw the node and its children as a point.
     let length = trs.rotation.length_squared();
+    if !length.is_finite() {
+        return Err(LoadError::Invalid(format!(
+            "node {}'s rotation is too large to make unit length",
+            node.index()
+        )));
+    }
     let rotation = if length == 0.0 {
         Quat::IDENTITY
     } else if (length - 1.0).abs() > 1e-5 {
@@ -366,5 +403,23 @@ mod tests {
             root["nodes"][node::HAIR0]["translation"] = json!([1e39, 0.0, 0.0]);
         });
         assert!(message.contains("node 8"), "{message}");
+    }
+
+    #[test]
+    fn a_rotation_too_large_to_normalize_is_refused() {
+        let message = refusal(|root| {
+            root["nodes"][node::HAIR0]["rotation"] = json!([1e20, 0.0, 0.0, 1e20]);
+        });
+        assert!(
+            message.contains("node 8's rotation is too large to make unit length"),
+            "{message}"
+        );
+        // Large but within the squared length's range: normalized.
+        let tree = tree(|root| {
+            root["nodes"][node::HAIR0]["rotation"] = json!([1e18, 0.0, 0.0, 1e18]);
+        })
+        .unwrap();
+        let rotation = tree.rest[node::HAIR0].rotation;
+        assert!((rotation.length() - 1.0).abs() < 1e-6, "{rotation}");
     }
 }

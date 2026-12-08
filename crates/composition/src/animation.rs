@@ -74,19 +74,37 @@ fn segment<'k, T>(
 /// constant time on average however many keyframes there are. An earlier
 /// time than the last one evaluated gives a wrong value.
 pub struct KeyframeCursor<'a> {
-    value: &'a Animatable<f64>,
+    /// The keyframes, or the value that never changes.
+    value: Result<&'a KeyframeAnimation<f64>, f64>,
     next: usize,
 }
 
 impl<'a> KeyframeCursor<'a> {
     pub fn new(value: &'a Animatable<f64>) -> Self {
-        Self { value, next: 1 }
+        match value {
+            Animatable::Static(value) => Self {
+                value: Err(*value),
+                next: 1,
+            },
+            Animatable::Keyframes(animation) => Self::keyframes(animation),
+        }
+    }
+
+    /// A cursor over `animation`, as [`Self::new`] makes for
+    /// `Animatable::Keyframes`, for a caller that holds the keyframes
+    /// alone.
+    pub fn keyframes(animation: &'a KeyframeAnimation<f64>) -> Self {
+        Self {
+            value: Ok(animation),
+            next: 1,
+        }
     }
 
     /// The value at `time`, exactly as [`evaluate_f64`] gives it.
     pub fn evaluate(&mut self, time: Time) -> Result<f64, AnimationError> {
-        let Animatable::Keyframes(animation) = self.value else {
-            return evaluate_f64(self.value, time);
+        let animation = match self.value {
+            Ok(animation) => animation,
+            Err(value) => return Ok(value),
         };
         let keys = &animation.keyframes;
         let first = keys.first().ok_or(AnimationError::EmptyKeyframes)?;
@@ -585,12 +603,18 @@ mod tests {
                 key(30, 1.0, Some(Easing::EaseOutCubic)),
             ],
         });
+        let Animatable::Keyframes(keyframes) = &animation else {
+            unreachable!()
+        };
         let mut cursor = KeyframeCursor::new(&animation);
+        let mut of_keyframes = KeyframeCursor::keyframes(keyframes);
         for step in 0..=400 {
             let time = Time::new(step, 100);
+            let expected = evaluate_f64(&animation, time).unwrap();
+            assert_eq!(cursor.evaluate(time).unwrap(), expected, "at {step}/100 s");
             assert_eq!(
-                cursor.evaluate(time).unwrap(),
-                evaluate_f64(&animation, time).unwrap(),
+                of_keyframes.evaluate(time).unwrap(),
+                expected,
                 "at {step}/100 s"
             );
         }
