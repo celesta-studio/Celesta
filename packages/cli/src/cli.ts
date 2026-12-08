@@ -683,6 +683,12 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
     write: false,
     platform: 'node',
     format: 'esm',
+    // An ES module has no `require`, and esbuild's stand-in for it throws
+    // `Dynamic require of "…" is not supported`. CommonJS packages bundled
+    // in (an entry's npm packages, or a plugin module's, such as undici)
+    // `require` Node's modules, so the bundle gets one. esbuild renames an
+    // entry's own top-level `require` out of its way.
+    banner: { js: "import { createRequire as __celestaCreateRequire } from 'node:module'; const require = __celestaCreateRequire(import.meta.url);" },
     jsx: 'automatic',
     // `jsxDEV(type, props, key, isStatic, { fileName, lineNumber, columnNumber })`
     // for every JSX element in the entry's own files.
