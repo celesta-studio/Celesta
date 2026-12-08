@@ -94,12 +94,13 @@ support includes.
 
 ## Not done, noticed
 
-- **Follow-up issues** (to file):
-  - Declarations generated per project, such as a model's expression names
-    as a typed virtual module, which need a hook that runs outside a bundle.
-  - Saying in the registry's index and plugin page that a plugin has hooks:
-    the registry format's `kind` has no field for it, and the index is
-    generated outside this repository.
+- **Follow-up issues:**
+  - #985: declarations generated per project, such as a model's expression
+    names as a typed virtual module, which need a hook that runs outside a
+    bundle.
+  - #986: saying in the registry's index and plugin page that a plugin has
+    hooks: the registry format's `kind` has no field for it, and the index
+    is generated outside this repository.
 - An unlocked plugin in a `plugins.paths` folder reaches the CLI in the
   editor but not in `celesta-exporter` or MCP, which take project folders
   only through the lock, so its hooks follow its module there (see the
