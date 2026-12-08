@@ -74,6 +74,11 @@ inspector, write its keys as literal `{ frame, value, easing? }` objects in
 playhead and edit or delete those keys in the TSX source. Object-valued tracks,
 drift, and custom easing functions still need to be edited in code.
 
+To make a track editable through a component prop, write the call and key
+array inline on that component's JSX attribute, without spreads. Forward the
+prop directly to the primitive, not through another component. The inspector
+writes only that call site if the scene scan finds just one instance for it.
+
 ```tsx
 const { fps } = useVideoConfig();
 const cam = keyframes(useCurrentFrame(), [

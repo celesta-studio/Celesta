@@ -4,7 +4,10 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use celesta_react_bridge::TimingWindow;
+use celesta_react_bridge::{
+    ElementKind, LayerSourceReport, OccurrenceIndex, PrimitivePropertyTable, SourcePos,
+    TimingWindow,
+};
 use celesta_source_edit::{
     EditTarget, EditValue, ElementRef, KEYFRAME_EASINGS, Keyframe, KeyframeChange, KeyframeTrack,
     LockReason, ResolveContext, resolve,
@@ -19,8 +22,13 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Window, div};
 
-use crate::element_edit::{CommitError, PropKey, Resolved, apply_checked, keyframe_timeline_frame};
+use crate::edit_history::Texts;
+use crate::element_edit::{
+    CommitError, ElementTargets, PropKey, Resolved, Target, apply_checked, inner_target,
+    keyframe_timeline_frame, resolve_targets,
+};
 use crate::inspector::InspectorRow;
+use crate::occurrences::OccurrenceState;
 use crate::scope::{Scope, ScopeState};
 use crate::view::EditorView;
 
@@ -34,6 +42,64 @@ struct TrackEdit {
     positive_size: bool,
     context: ResolveContext,
     track: KeyframeTrack,
+    passed: Option<PassedTrack>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PassedTrack {
+    key: PropKey,
+    element_file: PathBuf,
+    report: LayerSourceReport,
+    table: Option<PrimitivePropertyTable>,
+    target: Target,
+    call_name: String,
+}
+
+pub(crate) fn animated_track(target: &EditTarget) -> Option<&KeyframeTrack> {
+    match inner_target(target) {
+        EditTarget::Locked(LockReason::Animated(track)) => Some(track),
+        _ => None,
+    }
+}
+
+fn owns_instance(index: &OccurrenceIndex, report: &LayerSourceReport, site: &SourcePos) -> bool {
+    let Some((_, selected)) = index.instance_for(report) else {
+        return false;
+    };
+    let Some(at) = selected.chain.iter().position(|source| source == site) else {
+        return false;
+    };
+    // Counting the selected layer alone misses copies that render a different layer.
+    let Some(root) = report
+        .chain
+        .iter()
+        .take_while(|source| SourcePos::from(*source) != *site)
+        .filter(|source| source.kind == ElementKind::Primitive)
+        .map(SourcePos::from)
+        .last()
+    else {
+        return false;
+    };
+    let through = &selected.chain[at..];
+    index.elements.iter().any(|element| {
+        element.element == root
+            && element
+                .instances
+                .iter()
+                .any(|instance| instance.chain.ends_with(through))
+    }) && index.elements.iter().all(|element| {
+        element.instances.iter().all(|instance| {
+            instance
+                .chain
+                .iter()
+                .position(|source| source == site)
+                .is_none_or(|at| {
+                    &instance.chain[at..] == through
+                        && instance.chain[..at].contains(&root)
+                        && (element.element != root || instance.max_per_frame == 1)
+                })
+        })
+    })
 }
 
 fn keyframe_jump_clock(playhead: Option<f64>, windows: &[TimingWindow]) -> Option<f64> {
@@ -41,6 +107,60 @@ fn keyframe_jump_clock(playhead: Option<f64>, windows: &[TimingWindow]) -> Optio
 }
 
 impl TrackEdit {
+    fn from_target(
+        layer: String,
+        scope: Option<Scope>,
+        targets: &ElementTargets,
+        report: LayerSourceReport,
+        key: &PropKey,
+    ) -> Option<Self> {
+        let target = targets.entry(key)?;
+        let track = animated_track(&target.target)?;
+        let positive_size = matches!(target.path.as_str(), "width" | "height")
+            && report
+                .chain
+                .first()
+                .is_some_and(|source| matches!(source.name.as_str(), "Image" | "Video"));
+        let context = ResolveContext {
+            primitive: true,
+            component_props: false,
+            candidate_frames: if report.candidate_frames.is_empty() {
+                vec![report.local_frame]
+            } else {
+                report.candidate_frames.clone()
+            },
+            received: Some(EditValue::Number(track.value)),
+            render_count: report.render_count,
+        };
+        let passed = if matches!(target.target, EditTarget::PassThrough { .. }) {
+            let component = targets.component.as_ref()?;
+            if target.call_site.as_ref() != Some(&component.call_site) {
+                return None;
+            }
+            Some(PassedTrack {
+                key: key.clone(),
+                element_file: targets.file.clone(),
+                report,
+                table: targets.table.clone(),
+                target: target.clone(),
+                call_name: component.name.clone(),
+            })
+        } else {
+            None
+        };
+        Some(Self {
+            layer,
+            scope,
+            file: target.file.clone(),
+            element: targets.element,
+            path: target.path.clone(),
+            positive_size,
+            context,
+            track: track.clone(),
+            passed,
+        })
+    }
+
     fn validate_value(&self, value: f64) -> Result<(), String> {
         if self.positive_size && value <= 0.0 {
             return Err(format!(
@@ -51,18 +171,33 @@ impl TrackEdit {
         Ok(())
     }
 
-    fn write(&self, text: &str, change: KeyframeChange) -> Result<String, String> {
+    fn write(&self, texts: &Texts, change: KeyframeChange) -> Result<String, String> {
         if let KeyframeChange::Update { key, .. } = &change {
             self.validate_value(key.value)?;
         }
-        let fresh = resolve(text, &self.element, &self.path, &self.context);
-        let EditTarget::Locked(LockReason::Animated(track)) = fresh else {
-            return Err(CommitError::SourceChanged.to_string());
-        };
-        if track != self.track {
-            return Err(CommitError::SourceChanged.to_string());
+        let stale = || CommitError::SourceChanged.to_string();
+        let text = texts.get(&self.file).ok_or_else(stale)?;
+        if let Some(passed) = &self.passed {
+            let fresh = resolve_targets(
+                |path| texts.get(path).cloned().ok_or_else(stale),
+                &passed.report,
+                passed.table.as_ref(),
+            )
+            .map_err(|_| stale())?;
+            if fresh.element != self.element
+                || fresh.entry(&passed.key) != Some(&passed.target)
+                || fresh.component.as_ref().map(|call| &call.name) != Some(&passed.call_name)
+            {
+                return Err(stale());
+            }
+        } else {
+            let fresh = resolve(text, &self.element, &self.path, &self.context);
+            if animated_track(&fresh) != Some(&self.track) {
+                return Err(stale());
+            }
         }
-        let edits = track
+        let edits = self
+            .track
             .edits(text, change)
             .map_err(|error| error.to_string())?;
         apply_checked(&self.file, text, &edits).map_err(|error| error.to_string())
@@ -79,6 +214,24 @@ impl EditorView {
             return Err("Saving…".to_owned());
         }
         let layer = self.selected_layer.clone().ok_or_else(waiting)?;
+        let (unscoped, report) = self.targets_under(None).ok_or_else(waiting)?;
+        if let Some(target) = unscoped.entry(key)
+            && matches!(target.target, EditTarget::PassThrough { .. })
+            && animated_track(&target.target).is_some()
+        {
+            let site = target.call_site.as_ref().ok_or_else(waiting)?;
+            let Some((_, OccurrenceState::Ready(index))) = self
+                .occurrences
+                .as_ref()
+                .filter(|(generation, _)| *generation == self.react_reload_generation)
+            else {
+                return Err("Wait for the scene scan to confirm this call is used once".to_owned());
+            };
+            if !owns_instance(index, &report, site) {
+                return Err("This component call may affect more than one instance".to_owned());
+            }
+            return TrackEdit::from_target(layer, None, unscoped, report, key).ok_or_else(waiting);
+        }
         let context = self.scope_context().ok_or_else(waiting)?;
         let scope = match &context.state {
             ScopeState::NotShared => None,
@@ -93,34 +246,8 @@ impl EditorView {
             }
         };
         let (targets, report) = self.targets_under(scope).ok_or_else(waiting)?;
-        let target = targets.entry(key).ok_or_else(waiting)?;
-        let EditTarget::Locked(LockReason::Animated(track)) = &target.target else {
-            return Err("These keyframes are not editable here".to_owned());
-        };
-        Ok(TrackEdit {
-            layer,
-            scope,
-            file: target.file.clone(),
-            element: targets.element,
-            path: target.path.clone(),
-            positive_size: matches!(target.path.as_str(), "width" | "height")
-                && report
-                    .chain
-                    .first()
-                    .is_some_and(|source| matches!(source.name.as_str(), "Image" | "Video")),
-            context: ResolveContext {
-                primitive: true,
-                component_props: false,
-                candidate_frames: if report.candidate_frames.is_empty() {
-                    vec![report.local_frame]
-                } else {
-                    report.candidate_frames
-                },
-                received: Some(EditValue::Number(track.value)),
-                render_count: report.render_count,
-            },
-            track: track.clone(),
-        })
+        TrackEdit::from_target(layer, scope, targets, report, key)
+            .ok_or_else(|| "These keyframes are not editable here".to_owned())
     }
 
     fn write_keyframes(
@@ -142,13 +269,16 @@ impl EditorView {
         }
         let edit = edit.clone();
         self.element_edit.set_error(layer.as_deref(), None);
+        let mut paths = vec![edit.file.clone()];
+        if let Some(passed) = &edit.passed
+            && passed.element_file != edit.file
+        {
+            paths.push(passed.element_file.clone());
+        }
         self.record_own_writes(
-            vec![edit.file.clone()],
+            paths,
             move |texts| {
-                let text = texts
-                    .get(&edit.file)
-                    .ok_or_else(|| CommitError::SourceChanged.to_string())?;
-                let written = edit.write(text, change)?;
+                let written = edit.write(texts, change)?;
                 Ok(vec![(edit.file, written)])
             },
             move |this, result, _| this.element_edit.set_error(layer.as_deref(), result.err()),
@@ -210,6 +340,8 @@ impl EditorView {
         );
         if let Some(message) = add_blocked {
             header = header.sub_line(note(message));
+        } else if editable.as_ref().is_ok_and(|edit| edit.passed.is_some()) {
+            header = header.sub_line(note("Writes this component call only"));
         }
         let jump_clock = current
             .then(|| keyframe_jump_clock(track.playhead, &resolved.report.windows))
@@ -419,7 +551,154 @@ impl EditorView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use celesta_react_bridge::{
+        ElementOccurrences, InstanceOccurrences, LayerSource, ReceivedProps,
+    };
     use celesta_source_edit::element_at;
+
+    const CARD: &str = "export const Card = ({ left }) => <Rect x={left} />;";
+    const SCENE: &str = r#"import { Card } from "./card";
+import { keyframes, useCurrentFrame } from "@celesta.studio/react";
+export const Scene = () => <>
+  <Card left={keyframes(useCurrentFrame(), [{ frame: 0, value: 9 }])} />
+  <Card left={keyframes(useCurrentFrame(), [{ frame: 0, value: 3 }, { frame: 8, value: 11 }])} />
+</>;"#;
+
+    fn card_report() -> LayerSourceReport {
+        LayerSourceReport {
+            chain: vec![
+                LayerSource {
+                    name: "Rect".to_owned(),
+                    file: "card.tsx".into(),
+                    line: 1,
+                    column: u32::try_from(CARD.find('<').unwrap() + 1).unwrap(),
+                    kind: ElementKind::Primitive,
+                    layer_id: Some("rect".to_owned()),
+                },
+                LayerSource {
+                    name: "Card".to_owned(),
+                    file: "scene.tsx".into(),
+                    line: 5,
+                    column: 3,
+                    kind: ElementKind::Component,
+                    layer_id: Some("rect".to_owned()),
+                },
+            ],
+            local_frame: 4.0,
+            candidate_frames: vec![4.0],
+            props: ReceivedProps {
+                x: Some(7.0),
+                ..ReceivedProps::default()
+            },
+            render_count: 2,
+            windows: Vec::new(),
+            span: None,
+        }
+    }
+
+    #[test]
+    fn a_passed_track_writes_only_the_selected_call_and_rechecks_the_forwarding() {
+        let report = card_report();
+        let call = report.chain[1].file.clone();
+        let mut texts = Texts::from([
+            (report.chain[0].file.clone(), CARD.to_owned()),
+            (call.clone(), SCENE.to_owned()),
+        ]);
+        let targets = resolve_targets(|path| Ok(texts[path].clone()), &report, None).unwrap();
+        let key = PropKey::Prop("x".to_owned());
+        let edit = TrackEdit::from_target("rect".to_owned(), None, &targets, report, &key).unwrap();
+        assert_eq!(edit.file, call);
+        assert_eq!(edit.track.playhead, Some(4.0));
+        assert_eq!(
+            edit.write(&texts, KeyframeChange::Add).unwrap(),
+            SCENE.replace("value: 3 },", "value: 3 }, { frame: 4, value: 7 },")
+        );
+        assert_eq!(
+            edit.write(
+                &texts,
+                KeyframeChange::Update {
+                    index: 1,
+                    key: Keyframe {
+                        frame: 7.0,
+                        value: 12.0,
+                        easing: "ease-in".to_owned(),
+                    },
+                },
+            )
+            .unwrap(),
+            SCENE.replace(
+                "frame: 8, value: 11",
+                "easing: \"ease-in\", frame: 7, value: 12"
+            )
+        );
+        assert_eq!(
+            edit.write(&texts, KeyframeChange::Delete { index: 1 })
+                .unwrap(),
+            SCENE.replace(", { frame: 8, value: 11 }", " ")
+        );
+        texts.insert(call.clone(), SCENE.replace("value: 3", "value: 4"));
+        assert_eq!(
+            edit.write(&texts, KeyframeChange::Add),
+            Err(CommitError::SourceChanged.to_string())
+        );
+        texts.insert(call.clone(), SCENE.replace("<Card left", "<Tile left"));
+        assert_eq!(
+            edit.write(&texts, KeyframeChange::Add),
+            Err(CommitError::SourceChanged.to_string())
+        );
+        texts.insert(call, SCENE.to_owned());
+        texts.insert("card.tsx".into(), CARD.replace("x={left}", "x={7}"));
+        assert_eq!(
+            edit.write(&texts, KeyframeChange::Add),
+            Err(CommitError::SourceChanged.to_string())
+        );
+    }
+
+    #[test]
+    fn another_call_is_independent_but_reusing_the_selected_call_is_not() {
+        let report = card_report();
+        let chain = report.chain.iter().map(SourcePos::from).collect::<Vec<_>>();
+        let (element, site) = (chain[0].clone(), chain[1].clone());
+        let mut sibling = site.clone();
+        sibling.line -= 1;
+        let selected = InstanceOccurrences {
+            chain,
+            ranges: vec![(0, 20)],
+            max_per_frame: 1,
+            wrappers: Vec::new(),
+        };
+        let mut index = OccurrenceIndex {
+            elements: vec![ElementOccurrences {
+                element: element.clone(),
+                instances: vec![
+                    selected.clone(),
+                    InstanceOccurrences {
+                        chain: vec![element, sibling.clone()],
+                        ..selected.clone()
+                    },
+                ],
+            }],
+        };
+        assert!(owns_instance(&index, &report, &site));
+        index.elements[0].instances[0].max_per_frame = 2;
+        assert!(!owns_instance(&index, &report, &site));
+        index.elements[0].instances[0].max_per_frame = 1;
+        let mut shared = selected.clone();
+        shared.chain.push(sibling);
+        index.elements[0].instances.push(shared);
+        assert!(!owns_instance(&index, &report, &site));
+        index.elements[0].instances.pop();
+        let mut other_root = selected.chain[0].clone();
+        other_root.line += 1;
+        index.elements.push(ElementOccurrences {
+            element: other_root.clone(),
+            instances: vec![InstanceOccurrences {
+                chain: vec![other_root, site.clone()],
+                ..selected
+            }],
+        });
+        assert!(!owns_instance(&index, &report, &site));
+    }
 
     #[test]
     fn keyframe_jumps_require_an_unremapped_clock() {
@@ -468,14 +747,19 @@ const Scene = () => <Rect x={keyframes(useCurrentFrame(), [{ frame: 0, value: 3 
             positive_size: false,
             context,
             track,
+            passed: None,
         };
+        let texts = Texts::from([(edit.file.clone(), text.to_owned())]);
         assert_eq!(
-            edit.write(text, KeyframeChange::Add).unwrap(),
+            edit.write(&texts, KeyframeChange::Add).unwrap(),
             text.replace("value: 3 }]", "value: 3 }, { frame: 12, value: 3 }]")
         );
         let externally_edited = text.replace("frame: 0", "frame: 1");
         assert_eq!(
-            edit.write(&externally_edited, KeyframeChange::Add),
+            edit.write(
+                &Texts::from([(edit.file.clone(), externally_edited)]),
+                KeyframeChange::Add
+            ),
             Err(CommitError::SourceChanged.to_string())
         );
     }
@@ -506,7 +790,9 @@ const Scene = () => <Video width={keyframes(useCurrentFrame(), [{ frame: 0, valu
             positive_size: true,
             context,
             track,
+            passed: None,
         };
+        let texts = Texts::from([(edit.file.clone(), text.to_owned())]);
         let update = |value| KeyframeChange::Update {
             index: 0,
             key: Keyframe {
@@ -516,9 +802,9 @@ const Scene = () => <Video width={keyframes(useCurrentFrame(), [{ frame: 0, valu
             },
         };
         assert_eq!(
-            edit.write(text, update(0.0)),
+            edit.write(&texts, update(0.0)),
             Err("Width must be positive".to_owned())
         );
-        assert!(edit.write(text, update(1.0)).is_ok());
+        assert!(edit.write(&texts, update(1.0)).is_ok());
     }
 }

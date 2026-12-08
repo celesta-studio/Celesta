@@ -440,6 +440,19 @@ pub(crate) fn read_written(
         },
         _ => resolve_shape(shape, gather, text, ctx, checked),
     };
+    if checked
+        && ctx.component_props
+        && matches!(target, EditTarget::Locked(LockReason::Animated(_)))
+    {
+        if gather.has_spread {
+            return Ok(EditTarget::Locked(LockReason::Spread));
+        }
+        if !matches!(shape, Shape::Keyframes(call) if call.has_literal_keys()) {
+            return Ok(EditTarget::Locked(LockReason::UnsupportedCall {
+                callee: "keyframes".to_owned(),
+            }));
+        }
+    }
     Ok(check(target))
 }
 

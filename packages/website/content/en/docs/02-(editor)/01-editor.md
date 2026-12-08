@@ -225,7 +225,7 @@ When the element is written inside one of your components and Celesta finds the 
 
 Select a layer in interactive mode and open **Properties**. A property driven by a supported `keyframes()` call lists its keys with their local frame, value, and easing. When available, use **Go to** to move the timeline playhead to a key. With playback paused, move to a frame without a key and select **Add at playhead** to insert one at the current value.
 
-Select **Edit** beside a key to change its local frame, value, or the easing of the segment that ends there. **Save** writes the change into the TSX file, reordering keys by frame if needed. You can also **Delete keyframe**, except when it is the last key. These source edits can be undone. If the layer is shared across scenes, choose **Shared value**; editing its keys changes the shared animation.
+Select **Edit** beside a key to change its local frame, value, or the easing of the segment that ends there. **Save** writes the change into the TSX file, reordering keys by frame if needed. You can also **Delete keyframe**, except when it is the last key. These source edits can be undone. For an animation written on a layer shared across scenes, choose **Shared value** to edit the shared animation.
 
 The inspector supports numeric keys written as literal `{ frame, value, easing? }` objects, with an optional named easing, in a direct `keyframes(useCurrentFrame(), [...])` call or a single-use local `const`. For example, with `keyframes` and `useCurrentFrame` imported from `@celesta.studio/react`:
 
@@ -238,6 +238,8 @@ return <Rect x={x} y={220} width={120} height={120} fill="#3d8fe8" />;
 ```
 
 Object-valued keys, drift, custom easing functions, and key lists shared across multiple calls remain source-only. If Celesta cannot identify the animation's local clock, it shows the keys but cannot add at the playhead or jump to a key.
+
+You can also edit an animation passed through a component prop. For example, if `Card` passes its `left` prop directly to a `<Rect>` as `x`, write `<Card left={keyframes(useCurrentFrame(), [{ frame: 0, value: 160 }])} />` and select the resulting layer. Celesta edits the keys on that `<Card>` call, regardless of the selected edit scope; other calls to `Card` keep their own values. The scene scan must confirm that the call belongs to one instance. For a passed track, write both the call and its key list inline, without prop spreads. Calls that render multiple instances or pass the value through another component stay source-only.
 
 ## Edit text on the canvas
 

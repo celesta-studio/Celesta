@@ -1,7 +1,7 @@
 use celesta_source_edit::{
     Edit, EditTarget, EditValue, ElementRef, Keyframe, KeyframeChange, KeyframeError,
     KeyframeTrack, LiteralForm, LockReason, ResolveContext, Span, apply, element_at, has_attribute,
-    parses, resolve, resolve_call_site_prop,
+    parses, resolve, resolve_call_site_prop, resolve_through,
 };
 
 fn ctx() -> ResolveContext {
@@ -54,6 +54,47 @@ fn span_text(text: &str, span: Span) -> &str {
 
 fn locked(reason: LockReason) -> EditTarget {
     EditTarget::Locked(reason)
+}
+
+#[test]
+fn passed_keyframes_require_an_inline_call_and_keys_without_spreads() {
+    let inner = "const Card = ({ left }) => <Rect x={left} />;";
+    let element = element_at(inner, 1, inner.find('<').unwrap() as u32 + 1).unwrap();
+    let expression = "keyframes(useCurrentFrame(), [{ frame: 0, value: 3 }])";
+    let imports = r#"import { keyframes, useCurrentFrame } from "@celesta.studio/react";"#;
+    let resolve = |body: &str| {
+        let source = format!("{imports}\nconst Scene = () => {{\n{body}\n}};");
+        let line = 3 + body.matches('\n').count() as u32;
+        let column = body.lines().last().unwrap().find('<').unwrap() as u32 + 1;
+        let call = element_at(&source, line, column).unwrap();
+        resolve_through(
+            inner,
+            &element,
+            "x",
+            &with_received(3.0),
+            Some((&source, &call)),
+        )
+    };
+    let EditTarget::PassThrough { target, .. } =
+        resolve(&format!("return <Card left={{{expression}}} />;"))
+    else {
+        panic!("expected a pass-through");
+    };
+    assert!(matches!(
+        *target,
+        EditTarget::Locked(LockReason::Animated(_))
+    ));
+    for body in [
+        format!("const x = {expression};\nreturn <Card left={{x}} />;"),
+        "const keys = [{ frame: 0, value: 3 }];\nreturn <Card left={keyframes(useCurrentFrame(), keys)} />;".to_owned(),
+        format!("return <Card {{...props}} left={{{expression}}} />;"),
+        format!("return <Card left={{{expression}}} {{...props}} />;"),
+    ] {
+        let EditTarget::PassThrough { target, .. } = resolve(&body) else {
+            panic!("expected a locked pass-through for {body}");
+        };
+        assert!(matches!(*target, EditTarget::Locked(ref reason) if !matches!(reason, LockReason::Animated(_))));
+    }
 }
 
 const KEYFRAME_SOURCE: &str = r#"import { keyframes, useCurrentFrame, Easings } from "@celesta.studio/react";
