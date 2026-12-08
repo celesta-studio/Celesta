@@ -6,7 +6,7 @@ import { test } from 'vitest';
 import { jsx, jsxs } from 'react/jsx-runtime';
 import type { ElementType } from 'react';
 
-import { sourceOfProps } from '../src/internal.js';
+import { setUnusableSourceFile, sourceOfProps } from '../src/internal.js';
 import type { SourcePosition } from '../src/internal.js';
 import { jsxDEV } from '../src/jsx-dev-runtime.js';
 
@@ -16,6 +16,25 @@ const group = 'group' as ElementType;
 const source: SourcePosition = { fileName: 'a.tsx', lineNumber: 3, columnNumber: 7 };
 
 test('records the source for the element props', () => {
+  const el = jsxDEV('rect', { width: 1 }, undefined, false, source);
+  assert.deepEqual(sourceOfProps(el.props), source);
+});
+
+test('records no position for a file the test rejects', () => {
+  setUnusableSourceFile((fileName) => fileName === 'a.tsx');
+  try {
+    const el = jsxDEV('rect', { width: 1 }, undefined, false, source);
+    assert.equal(sourceOfProps(el.props), undefined);
+    const other = jsxDEV('rect', { width: 1 }, undefined, false, { ...source, fileName: 'b.tsx' });
+    assert.equal(sourceOfProps(other.props)?.fileName, 'b.tsx');
+  } finally {
+    setUnusableSourceFile(undefined);
+  }
+});
+
+test('clearing the test records positions again', () => {
+  setUnusableSourceFile(() => true);
+  setUnusableSourceFile(undefined);
   const el = jsxDEV('rect', { width: 1 }, undefined, false, source);
   assert.deepEqual(sourceOfProps(el.props), source);
 });

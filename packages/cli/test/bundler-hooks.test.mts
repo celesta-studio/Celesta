@@ -394,6 +394,42 @@ test('nondeterministic calls are still reported with a hook plugin present', () 
   assert.deepEqual(ready.nondeterministic, ['Math.random()']);
 });
 
+const REWRITE_TITLE =
+  "import { readFileSync } from 'node:fs';\n" +
+  "export default { bundler: (o) => ({ ...o, plugins: [...o.plugins, { name: 'rewrite', setup(b) {\n" +
+  "  b.onLoad({ filter: /title\\.tsx$/ }, (args) => ({ contents: '// a line the hook added\\n' + readFileSync(args.path, 'utf8'), loader: 'tsx' }));\n" +
+  '} }] }) };\n';
+
+for (const [name, real] of [['a real temporary folder', true], ['a temporary folder through a link', false]] as const) {
+  test(`a layer from a file a hook transformed points at its call site in the entry, in ${name}`, () => {
+    const plugins = folder();
+    hookPlugin(plugins, 'rewrite', REWRITE_TITLE);
+    const made = mkdtempSync(join(tmpdir(), 'celesta-hook-positions-'));
+    scratch.push(made);
+    const root = real ? realpathSync(made) : made;
+    writeFileSync(join(root, 'celesta.config.json'), JSON.stringify({ plugins: { dependencies: { rewrite: '0' } } }));
+    writeFileSync(
+      join(root, 'title.tsx'),
+      "import { Rect } from '@celesta.studio/react';\nexport function Title() {\n  return <Rect id=\"title-rect\" width={4} height={4} fill=\"#ffffff\" />;\n}\n",
+    );
+    const entry = join(root, 'entry.tsx');
+    writeFileSync(
+      entry,
+      "import { Composition } from '@celesta.studio/react';\nimport { Title } from './title';\n" +
+        'export default function Film() {\n  return <Composition width={64} height={64} fps={30} durationInFrames={3}>\n    <Title />\n  </Composition>;\n}\n',
+    );
+    const result = runCli(entry, { CELESTA_PLUGIN_PATH: plugins }, [{ layerSource: 'title-rect', time: { value: 0, timescale: 30 }, preview: true }], [
+      '--source-locations',
+    ]);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    const [, answer] = lines(result.stdout) as [unknown, { layerSource: { chain: { name: string; file: string; line: number }[] | null } }];
+    const chain = answer.layerSource.chain;
+    assert.ok(chain, JSON.stringify(answer));
+    assert.deepEqual({ name: chain[0]?.name, file: chain[0]?.file, line: chain[0]?.line }, { name: 'Title', file: entry, line: 5 });
+    assert.ok(chain.every((link) => !link.file.endsWith('title.tsx')), JSON.stringify(chain));
+  });
+}
+
 test('a waiting declared plugin with hooks is named when the bundle fails', () => {
   const waiting = folder();
   hookPlugin(waiting, 'greeting', TEXT_LOADER);

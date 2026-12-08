@@ -30,6 +30,7 @@ import {
   setNondeterminismSource,
   setProjectPropertyValues,
   setTextMeasurer,
+  setUnusableSourceFile,
   takeNondeterministicCalls,
 } from '@celesta.studio/react/internal';
 import type {
@@ -826,6 +827,24 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
     );
   }
   const [output] = outputs;
+  if (hooked.transformed.size > 0) {
+    // A JSX position in a file a hook's esbuild plugin rewrote need not match
+    // the file on disk, so the editor must not pick or edit by it. Asked once
+    // per file: jsxDEV asks for every element it creates.
+    const answers = new Map<string, boolean>();
+    setUnusableSourceFile((fileName) => {
+      let unusable = answers.get(fileName);
+      if (unusable === undefined) {
+        try {
+          unusable = hooked.transformed.has(fs.realpathSync(path.resolve(path.dirname(entryPath), fileName)));
+        } catch {
+          unusable = false;
+        }
+        answers.set(fileName, unusable);
+      }
+      return unusable;
+    });
+  }
 
   // Runtime imports are absolute file URLs, so installed packages stay read-only.
   const bundleDirectory = fs.mkdtempSync(path.join(tmpdir(), 'celesta-entry-'));
