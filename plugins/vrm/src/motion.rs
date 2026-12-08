@@ -13,7 +13,9 @@
 //!   next motion.
 //! - **Fades.** While `τ < fadeIn`, the pose blends from the motion before
 //!   it (evaluated at `t` by these same rules, or the rest pose when there
-//!   is none) with `w = τ / fadeIn`: each bone `slerp(q_prev, q_cur, w)`
+//!   is none) with `w = τ / fadeIn`, or `fadeInEasing` of it when set (the
+//!   keyframes' curves, so `w` overshoots 0..1 with the back and elastic
+//!   ones): each bone `slerp(q_prev, q_cur, w)`
 //!   (identity where one lacks the bone), the hips `lerp` (rest where one
 //!   lacks them), expressions `lerp` (0 where one lacks them).
 //! - **Spring steps** (see `stepping`) read the bones and the hips alone:
@@ -24,12 +26,14 @@
 //!   pose's hips are in a rig whose hips rest at (0, 1, 0), which the
 //!   retarget scales to the avatar's.
 //! - **Data** is checked every frame, whatever its time: each motion names
-//!   a clip the layer opened, its `from` is finite, and its `fadeIn` is
-//!   finite and not negative.
+//!   a clip the layer opened, its `from` is finite, its `fadeIn` is finite
+//!   and not negative, and its `fadeInEasing` (read with the data) names a
+//!   curve.
 
 use crate::document::{LoadError, read_file};
 use crate::model::FrameError;
 use crate::vrma::{Clip, ClipPose};
+use celesta_composition::{Easing, apply_easing};
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -65,6 +69,9 @@ pub struct MotionData {
     /// The seconds over which it blends in from the motion before it.
     #[serde(default)]
     pub fade_in: f64,
+    /// The curve the fade follows; linear when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_in_easing: Option<Easing>,
 }
 
 /// Whether `name` is a clip's asset name: `motion` and a decimal without
@@ -202,7 +209,11 @@ pub(crate) fn motion_pose(
         let tau = time - motion.from;
         pose = Some(if tau < motion.fade_in {
             let previous = pose.unwrap_or_default();
-            blend(&previous, &current, (tau / motion.fade_in) as f32)
+            let progress = tau / motion.fade_in;
+            let w = motion
+                .fade_in_easing
+                .map_or(progress, |easing| apply_easing(progress, easing));
+            blend(&previous, &current, w as f32)
         } else {
             current
         });
@@ -392,6 +403,7 @@ mod tests {
             from: 0.0,
             looped: true,
             fade_in: 0.0,
+            fade_in_easing: None,
         }];
         let (pose, _) = motion_pose(clips(&model), &motions, 3.5).unwrap().unwrap();
         let expected = Quat::from_rotation_z(-FRAC_PI_2);
@@ -407,12 +419,14 @@ mod tests {
                 from: 0.0,
                 looped: false,
                 fade_in: 0.0,
+                fade_in_easing: None,
             },
             MotionData {
                 clip: "motion0".into(),
                 from: 1.0,
                 looped: false,
                 fade_in: 0.5,
+                fade_in_easing: None,
             },
         ];
         // The previous holds Rz(−90°); the new is at Rz(−22.5°); w = 0.5.
@@ -431,6 +445,7 @@ mod tests {
         // The first motion fades in from rest.
         let from_rest = [MotionData {
             fade_in: 1.0,
+            fade_in_easing: None,
             ..motions[0].clone()
         }];
         let (pose, _) = motion_pose(clips(&model), &from_rest, 0.5)
@@ -441,6 +456,60 @@ mod tests {
     }
 
     #[test]
+    fn an_eased_fade_follows_its_curve() {
+        let (model, _files) = reference();
+        let motion = |from: f64, fade_in: f64, fade_in_easing: Option<Easing>| MotionData {
+            clip: "motion0".into(),
+            from,
+            looped: false,
+            fade_in,
+            fade_in_easing,
+        };
+        let eased = [
+            motion(0.0, 0.0, None),
+            motion(1.0, 0.5, Some(Easing::EaseIn)),
+        ];
+        // Half way through the fade, `ease-in` gives w = 0.5² = 0.25: from
+        // Rz(−90°) a quarter of the way to Rz(−22.5°).
+        let (pose, _) = motion_pose(clips(&model), &eased, 1.25).unwrap().unwrap();
+        let expected = Quat::from_rotation_z(-73.125_f32.to_radians());
+        assert!(angle(arm(&pose), expected) < 1e-4, "{}", arm(&pose));
+        let happy = pose.expressions[&crate::expressions::ExpressionKey::parse("happy")];
+        assert!((happy - 0.8125).abs() < 1e-6, "{happy}");
+        // `linear`, and no easing at all, are the same pose bit for bit,
+        // and the curve changes nothing once the fade is over.
+        let plain = [motion(0.0, 0.0, None), motion(1.0, 0.5, None)];
+        let linear = [
+            motion(0.0, 0.0, None),
+            motion(1.0, 0.5, Some(Easing::Linear)),
+        ];
+        for time in [0.5, 1.0, 1.1, 1.25, 1.4, 1.5, 2.0] {
+            let plain = motion_pose(clips(&model), &plain, time).unwrap();
+            assert_eq!(motion_pose(clips(&model), &linear, time).unwrap(), plain);
+            if !(1.0..1.5).contains(&time) {
+                assert_eq!(motion_pose(clips(&model), &eased, time).unwrap(), plain);
+            }
+        }
+        // An overshooting curve carries the pose past the new motion's.
+        let back = [
+            motion(0.0, 0.0, None),
+            motion(1.0, 0.5, Some(Easing::EaseOutBack)),
+        ];
+        let (pose, _) = motion_pose(clips(&model), &back, 1.4).unwrap().unwrap();
+        let (target, _) = motion_pose(clips(&model), &back[1..], 1.4)
+            .unwrap()
+            .unwrap();
+        let (start, _) = motion_pose(clips(&model), &back[..1], 1.4)
+            .unwrap()
+            .unwrap();
+        assert!(
+            angle(arm(&pose), arm(&start)) > angle(arm(&target), arm(&start)),
+            "{}",
+            arm(&pose)
+        );
+    }
+
+    #[test]
     fn fades_chain_through_motions_that_are_still_fading() {
         let (model, _files) = reference();
         let motion = |from: f64, fade_in: f64| MotionData {
@@ -448,6 +517,7 @@ mod tests {
             from,
             looped: false,
             fade_in,
+            fade_in_easing: None,
         };
         // At 1 s: the first fades in from rest (w 0.5, at Rz(−90°)) →
         // Rz(−45°); the second fades from that (w 0.5, at Rz(−22.5°)) →
@@ -466,6 +536,7 @@ mod tests {
             from,
             looped: true,
             fade_in,
+            fade_in_easing: None,
         };
         let motions = [motion(0.0, 0.0), motion(0.3, 1.0), motion(0.6, 1.0)];
         for time in [0.1, 0.45, 0.8, 1.2, 2.0] {
@@ -521,6 +592,7 @@ mod tests {
             from,
             looped: false,
             fade_in: 0.0,
+            fade_in_easing: None,
         };
         // Sorted by `from`: the later of two equal `from`s is active.
         let motions = [motion("motion1", 0.0), motion("motion0", 0.0)];
@@ -628,6 +700,7 @@ mod tests {
                 from,
                 looped: false,
                 fade_in,
+                fade_in_easing: None,
             }]
         };
         let message_of = |motions: Vec<MotionData>| match motion_pose(clips(&model), &motions, 0.0)
@@ -650,11 +723,11 @@ mod tests {
 
     #[test]
     fn data_reads_what_the_component_sends() {
-        // As `<Vrm>`'s `vrmData` writes motions: `loop` and `fadeIn` only
-        // when set.
+        // As `<Vrm>`'s `vrmData` writes motions: `loop`, `fadeIn`, and
+        // `fadeInEasing` only when set.
         let data = data(json!({ "motions": [
             { "clip": "motion0", "from": 1 },
-            { "clip": "motion2", "from": 2.5, "loop": true, "fadeIn": 0.5 },
+            { "clip": "motion2", "from": 2.5, "loop": true, "fadeIn": 0.5, "fadeInEasing": "ease-in-out" },
         ] }));
         assert_eq!(
             data.motions,
@@ -664,12 +737,14 @@ mod tests {
                     from: 1.0,
                     looped: false,
                     fade_in: 0.0,
+                    fade_in_easing: None,
                 },
                 MotionData {
                     clip: "motion2".into(),
                     from: 2.5,
                     looped: true,
                     fade_in: 0.5,
+                    fade_in_easing: Some(Easing::EaseInOut),
                 },
             ]
         );

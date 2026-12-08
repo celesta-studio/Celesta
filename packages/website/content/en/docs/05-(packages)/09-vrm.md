@@ -44,7 +44,7 @@ export default function Root() {
 | `camera` | `'full'` (the default: the whole avatar), `'bust'` (from the waist up, starting at the humanoid's spine bone), `'face'`, or `{ position, target, fov?, near?, far? }` in the avatar's space (`fov` in degrees, 30 by default). |
 | `lights` | `{ directional: [{ direction, color, intensity }], ambient }`, up to four lights (a fifth throws), colors as `#rgb` or `#rrggbb`. It replaces the reference light, so without `ambient` the ambient light is black. Without `lights`, the plugin's reference light: Unity's default directional light from the upper front and its default ambient color. A light's `intensity`, and its color times that intensity, must stay finite as 32-bit floats; otherwise the frame fails with an error naming `lights.directional[i].intensity`. |
 | `motion` | One `.vrma` clip, played once from frame 0 of the enclosing sequence, then held at its last pose. Do not combine with `motions`. |
-| `motions` | VRM animations (`.vrma`) on the timeline: `[{ src, from?, loop?, fadeIn? }]`. `from` is the frame of the enclosing sequence the motion starts on (0 by default), and `fadeIn` the frames over which it blends in from the motion before it (0 by default). A non-finite `from`, or a negative or non-finite `fadeIn`, throws. |
+| `motions` | VRM animations (`.vrma`) on the timeline: `[{ src, from?, loop?, fadeIn?, fadeInEasing? }]`. `from` is the frame of the enclosing sequence the motion starts on (0 by default), `fadeIn` the frames over which it blends in from the motion before it (0 by default), and `fadeInEasing` the curve of that blend, any keyframe `easing` (`'linear'` by default). A non-finite `from`, a negative or non-finite `fadeIn`, or a `fadeInEasing` that is not an easing name throws. |
 | `tracks` | Keyframed turns of humanoid bones on top of the motions: `{ head: { yaw: [{ frame, value, easing? }, …] }, … }`, with `pitch`, `yaw`, and `roll` in degrees, and `x`, `y`, and `z` in metres for `hips` only. Eye bones cannot be tracked if the avatar's lookAt turns them. |
 
 The avatar's space is the file's: metres, +Y up, the avatar facing +Z with its left at +X, its feet near 0. The presets frame the avatar as it stands at rest, on the layer's shape; `full` fits its whole width too, so a prop held far out to one side moves the avatar off center.
@@ -90,6 +90,12 @@ Use `motions` instead to loop an idle clip, fade into a wave at frame 90, then f
     { src: './idle.vrma', from: 180, loop: true, fadeIn: 12 },
   ]}
 />
+```
+
+A fade is linear unless you give it a `fadeInEasing`. The blend then follows that curve, and the motion before fades out along the same curve, so with `'ease-in-out'` the wave starts slowly, takes over through the middle of the 12 frames, and settles in at the end. An overshooting easing such as `'ease-out-back'` carries the pose briefly past the new motion's.
+
+```tsx
+{ src: './wave.vrma', from: 90, fadeIn: 12, fadeInEasing: 'ease-in-out' }
 ```
 
 `tracks` adds keyframed turns after the motions, in the bone's own frame from rest: the angles turn as `lookAt`'s do (as in UniVRM): `yaw` turns it to the avatar's right, `pitch` lifts it to look up, and `roll` tilts its top toward the avatar's right. Negative values turn the other way: a negative `yaw` turns to the left, a negative `pitch` nods down. `x`, `y`, and `z` on `hips` move the whole avatar, in metres. A keyframe's `frame` is a frame of the enclosing sequence; a fractional one is rounded to the nearest frame. Eye tracks are rejected if the avatar's lookAt turns the eye bones, even when the `lookAt` prop is omitted. Tracks still work with expression-based lookAt. You can also use `tracks` on its own to make the avatar nod without a VRMA clip:

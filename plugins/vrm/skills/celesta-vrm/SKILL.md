@@ -91,7 +91,7 @@ import { Vrm } from '@celesta-plugin/vrm';
   src="./avatar.vrm"
   motions={[
     { src: './walk.vrma', loop: true },
-    { src: './idle.vrma', from: 90, loop: true, fadeIn: 15 },
+    { src: './idle.vrma', from: 90, loop: true, fadeIn: 15, fadeInEasing: 'ease-in-out' },
   ]}
   // Look over the avatar's left shoulder and back.
   tracks={{
@@ -111,16 +111,19 @@ import { Vrm } from '@celesta-plugin/vrm';
   shorthand for `motions={[{ src: './wave.vrma' }]}` and holds the ending
   pose. Giving both props throws. Set `blink={false}` to let a clip's blink
   track play instead of the automatic blink.
-- `motions`: `[{ src, from?, loop?, fadeIn? }]`, `src` a `.vrma`
+- `motions`: `[{ src, from?, loop?, fadeIn?, fadeInEasing? }]`, `src` a `.vrma`
   (`VRMC_vrm_animation` 1.0); `from` and `fadeIn` in frames of the
   enclosing sequence (default 0). Retargeted as UniVRM does: each bone's
   turn from rest, and the hips' travel scaled by the avatar's hips height
   over the clip's. Motions run in `from` order, each until the next
   starts; before the first the avatar rests; `loop` repeats, otherwise the
-  last pose holds; `fadeIn` blends from the motion before. A clip's
+  last pose holds; `fadeIn` blends from the motion before, along
+  `fadeInEasing` (any keyframe `easing`, default `'linear'`; the motion
+  before fades out along the same curve). A clip's
   expression weights apply, but `expressions` wins key by key, and
   `mouth` or `lipSync` sets every vowel over the clip's. A
-  non-finite `from`, or a negative or non-finite `fadeIn`, throws.
+  non-finite `from`, a negative or non-finite `fadeIn`, or a
+  `fadeInEasing` that is not an easing name, throws.
 - `tracks`: `{ bone: { pitch?, yaw?, roll?, x?, y?, z? } }`, each a list
   of `{ frame, value, easing? }` (a fractional frame is rounded to the
   nearest), on top of the motions in the bone's frame from rest: degrees,

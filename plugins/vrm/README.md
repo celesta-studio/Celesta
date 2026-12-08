@@ -67,7 +67,8 @@ as the exporter's `--plugin-dir`.
 
 `<Vrm src="./avatar.vrm" motion="./wave.vrma" />` plays one VRMA clip
 (`VRMC_vrm_animation` 1.0) once from frame 0 of its sequence, then holds
-the last pose. Use `motions` instead for loops and timed transitions;
+the last pose. Use `motions` instead for loops and timed transitions
+(`fadeIn`, linear unless `fadeInEasing` names a keyframe easing);
 giving both props throws. No clips are in the repository, and none may
 be committed: keep them in `plugins/vrm/assets/` (ignored by Git) or next
 to your composition. Two
