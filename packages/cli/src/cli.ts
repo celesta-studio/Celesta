@@ -70,6 +70,13 @@ import {
   undeclaredRunHints,
 } from './plugins';
 import type { StandIn } from './plugins';
+import {
+  NODE_REQUIRE_NAMESPACE,
+  packageDirectory,
+  packageFileFormat,
+  requireSource,
+  shareRuntimeModules,
+} from './node-packages';
 import { resolvePropertyInputs } from './property-inputs';
 import type { PropertyInputLayer, PropertyIssue } from './property-inputs';
 
@@ -720,6 +727,20 @@ function trackHookReads(metafile: import('esbuild').Metafile | undefined, watche
 /** The esbuild namespace of the modules standing in for waiting plugins. */
 const STAND_IN_NAMESPACE = 'celesta-waiting-plugin';
 
+/** React and the Celesta packages, which every entry shares with this CLI (see `loadEntry`). */
+const SHARED_RUNTIME = /^(react(?:\/jsx(?:-dev)?-runtime)?|@celesta(?:\.studio)?\/[^/]+(?:\/internal)?)$/;
+
+/**
+ * This CLI's file for a shared `specifier`, as `require.resolve` throws it.
+ * React's dev runtime would need development React; Celesta's records the
+ * positions on top of the production runtime.
+ */
+function resolveSharedRuntime(specifier: string, devRuntime: boolean): string {
+  return require.resolve(
+    devRuntime && specifier === 'react/jsx-dev-runtime' ? '@celesta.studio/react/jsx-dev-runtime' : currentPackageName(specifier),
+  );
+}
+
 async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<LoadedEntry> {
   const contents = path.resolve(__dirname, '../../..');
   if (process.platform === 'darwin' && path.basename(contents) === 'Contents') {
@@ -729,6 +750,20 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
   // eslint-disable-next-line global-require -- optional, only needed by this CLI
   const esbuild = require('esbuild') as typeof import('esbuild');
   const legacyImports: LegacyImport[] = [];
+  // An installed package's imports of the shared modules come back to this
+  // CLI's copies. A package's dev build is the one place outside the entry
+  // that names `react/jsx-dev-runtime`, and it gets Celesta's.
+  const nativePackages = shareRuntimeModules((specifier) => {
+    if (!SHARED_RUNTIME.test(specifier)) return undefined;
+    try {
+      return resolveSharedRuntime(specifier, true);
+    } catch {
+      return undefined;
+    }
+  });
+  // The folders of the installed packages the entry loads, as paths
+  // (CommonJS stack frames) and file URLs (ES modules').
+  const packageFrames = new Set<string>();
   // esbuild names importers by their real paths.
   const entryDirectory = fs.realpathSync(path.dirname(entryPath));
   // `@celesta.studio/shader` sources and subtitle files, imported as their text.
@@ -742,11 +777,15 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
     platform: 'node',
     format: 'esm',
     // An ES module has no `require`, and esbuild's stand-in for it throws
-    // `Dynamic require of "…" is not supported`. CommonJS packages bundled
-    // in (an entry's npm packages, or a plugin module's, such as undici)
-    // `require` Node's modules, so the bundle gets one. esbuild renames an
-    // entry's own top-level `require` out of its way.
-    banner: { js: "import { createRequire as __celestaCreateRequire } from 'node:module'; const require = __celestaCreateRequire(import.meta.url);" },
+    // `Dynamic require of "…" is not supported`. CommonJS code bundled in
+    // (the entry's own, or a plugin module's packages, such as undici)
+    // `require`s Node's modules, and the bundle `require`s the installed
+    // packages, so it gets one. It resolves from the entry's folder, as the
+    // entry's own `require` would. esbuild renames an entry's own top-level
+    // `require` out of its way.
+    banner: {
+      js: `import { createRequire as __celestaCreateRequire } from 'node:module'; const require = __celestaCreateRequire(${JSON.stringify(pathToFileURL(entryPath).href)});`,
+    },
     jsx: 'automatic',
     // `jsxDEV(type, props, key, isStatic, { fileName, lineNumber, columnNumber })`
     // for every JSX element in the entry's own files.
@@ -765,6 +804,7 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
     define: {
       'import.meta.dirname': JSON.stringify(path.dirname(entryPath)),
       'import.meta.filename': JSON.stringify(entryPath),
+      'import.meta.url': JSON.stringify(pathToFileURL(entryPath).href),
     },
     plugins: [],
   };
@@ -794,14 +834,10 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
   const sharedRuntime: import('esbuild').Plugin = {
       name: 'shared-runtime',
       setup(build) {
-        build.onResolve({ filter: /^(react(?:\/jsx(?:-dev)?-runtime)?|@celesta(?:\.studio)?\/[^/]+(?:\/internal)?)$/ }, (args) => {
+        build.onResolve({ filter: SHARED_RUNTIME }, (args) => {
           let resolved: string;
           try {
-            // React's dev runtime would need development React; Celesta's
-            // records the positions on top of the production runtime.
-            resolved = require.resolve(
-              sourceLocations && args.path === 'react/jsx-dev-runtime' ? '@celesta.studio/react/jsx-dev-runtime' : currentPackageName(args.path),
-            );
+            resolved = resolveSharedRuntime(args.path, sourceLocations);
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw error;
             return { errors: [{ text: `${args.path} is not a Celesta package` }] };
@@ -819,7 +855,9 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
               );
             }
           }
-          return { path: pathToFileURL(resolved).href, external: true };
+          // `require` takes the path; `import` the URL, which Windows' paths are not.
+          const required = args.kind === 'require-call' || args.kind === 'require-resolve';
+          return { path: required ? resolved : pathToFileURL(resolved).href, external: true };
         });
         // A plugin's module is bundled into the entry, so its own `react`
         // and `@celesta.studio/*` imports come back here and share the runtime's.
@@ -855,6 +893,43 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
           const names = Object.values(read.metafile.outputs).flatMap((output) => output.exports);
           return { contents: standInSource(standIn.id, names), loader: 'js', resolveDir: path.dirname(standIn.module) };
         });
+        if (!nativePackages) return;
+        // Every other import that resolves to an installed package's
+        // JavaScript or native addon is left for Node.js to load, from the
+        // package's folder (see `node-packages.ts`). An ES module is imported
+        // by its URL. A CommonJS module or addon is `require`d by a module
+        // esbuild bundles, so the entry's imports of it keep esbuild's
+        // interop: named imports of `module.exports`' properties work as they
+        // did when the package was bundled.
+        const resolving = Symbol('resolving');
+        build.onResolve({ filter: /.*/ }, async (args) => {
+          if (args.pluginData === resolving || args.kind === 'entry-point' || args.kind === 'require-resolve') return undefined;
+          if (args.namespace === NODE_REQUIRE_NAMESPACE) return { path: args.path, external: true };
+          if (args.namespace !== 'file') return undefined;
+          const result = await build.resolve(args.path, {
+            kind: args.kind,
+            importer: args.importer,
+            resolveDir: args.resolveDir,
+            namespace: args.namespace,
+            with: args.with,
+            pluginData: resolving,
+          });
+          // An import esbuild cannot resolve reports its own error.
+          if (result.errors.length > 0 || result.external || result.namespace !== 'file') return undefined;
+          const format = packageFileFormat(result.path);
+          if (format === undefined) return undefined;
+          const directory = packageDirectory(result.path);
+          packageFrames.add(`${directory}${path.sep}`);
+          packageFrames.add(`${pathToFileURL(directory).href}/`);
+          if (format === 'module' && args.kind !== 'require-call') {
+            return { path: pathToFileURL(result.path).href, external: true };
+          }
+          return { path: result.path, namespace: NODE_REQUIRE_NAMESPACE };
+        });
+        build.onLoad({ filter: /.*/, namespace: NODE_REQUIRE_NAMESPACE }, (args) => ({
+          contents: requireSource(args.path),
+          loader: 'js',
+        }));
       },
   };
   let result: import('esbuild').BuildResult;
@@ -909,10 +984,10 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
     // Node names an ES module by its real path (`/private/var/…` for macOS's
     // `/var/…` temporary folder), and so do its stack traces.
     const bundleUrl = pathToFileURL(fs.realpathSync(bundlePath)).href;
-    // The entry's own code, the npm packages it uses and the plugin modules
-    // are all in the bundle; React and the Celesta packages are not, so
-    // their own clock reads are not reported.
-    setNondeterminismSource((frame) => frame.includes(bundleUrl));
+    // The entry's own code and the plugin modules are in the bundle, and
+    // the npm packages it imports in their folders; React and the Celesta
+    // packages are not, so their own clock reads are not reported.
+    setNondeterminismSource((frame) => frame.includes(bundleUrl) || [...packageFrames].some((folder) => frame.includes(folder)));
     mod = await import(bundleUrl);
   } catch (error) {
     throw misplacedImportError(error) ?? error;

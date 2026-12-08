@@ -76,6 +76,8 @@ pnpm add ag-psd
 
 プレビューと書き出しでは、読み込み元のプロジェクトの `node_modules` から外部パッケージを解決します。すべての `@celesta.studio/*` パッケージと React はランタイムに含まれているため、外部プロジェクトに追加する必要はありません。
 
+インストールしたパッケージは、Node.js が読み込むとおりに、それぞれのフォルダから実行されます。パッケージは `__dirname` や `import.meta.url` で自身のファイルを読み、ほかのパッケージを `require` し、ワーカーを起動し、`sharp` のようなネイティブアドオン (`.node`) を読み込めます。パッケージが React や `@celesta.studio/*` パッケージをインポートするとランタイムのものが使われるため、そのフックはコンポジションの中で動きます。コンポジション自身のファイルはバンドルされ、その中の `import.meta.url`、`import.meta.dirname`、`require` はエントリーファイルのフォルダを指します。
+
 Node の素材準備スクリプトも同じ依存関係を使います。以下を `package.json` と同じフォルダに `prepare-assets.mjs` として保存し、同じフォルダに `portrait.psd` を置きます。
 
 ```tsx title="prepare-assets.mjs"

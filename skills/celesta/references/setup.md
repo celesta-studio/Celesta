@@ -80,7 +80,8 @@ celesta init my-video --template slideshow   # slideshow | ranking | dialogue
 
 - `react` and all `@celesta.studio/*` packages are supplied by Celesta's runtime. **Never add them to `package.json` or install them from npm.**
 - Content plugins (`@celesta-plugin/<id>`) are managed via `celesta plugin add <id>`, never npm.
-- Any other third-party npm library (`d3-scale`, `zod`, etc.) is installed normally in the project directory (`pnpm add <pkg>` or `npm install <pkg>`) and bundled automatically by esbuild.
+- Any other third-party npm library (`d3-scale`, `zod`, etc.) is installed normally in the project directory (`pnpm add <pkg>` or `npm install <pkg>`). Preview and export load it with Node.js from its installed folder, so packages that use `__dirname`, `import.meta.url`, dynamic `require`, workers, or native addons (`sharp`) work; its imports of `react` and `@celesta.studio/*` get the runtime's copies.
+- The composition's own files are bundled: in them, `import.meta.url`, `import.meta.dirname`, and `require` refer to the entry file's folder, not to each file's.
 - Inside the Celesta monorepo, `examples/<name>/` directories are workspace packages: use `pnpm --dir examples/<name> add <pkg>`.
 
 ## Type-check

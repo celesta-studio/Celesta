@@ -76,6 +76,8 @@ pnpm add ag-psd
 
 Preview and export resolve external imports from the importing file’s project `node_modules`. Celesta supplies every `@celesta.studio/*` package and React from its runtime; you do not need to install them in an external project.
 
+Installed packages run as Node.js loads them, from their own folders: a package can read its files through `__dirname` or `import.meta.url`, `require` other packages, start workers, and load native addons (`.node`) such as `sharp`'s. When a package imports React or a `@celesta.studio/*` package, it gets the runtime's, so its hooks work in your composition. Your composition's own files are bundled; in them, `import.meta.url`, `import.meta.dirname`, and `require` refer to the entry file's folder.
+
 Node asset preparation scripts use the same dependencies. Save this as `prepare-assets.mjs` beside `package.json`, with `portrait.psd` in the same folder:
 
 ```tsx title="prepare-assets.mjs"
