@@ -6,6 +6,18 @@ import type * as esbuild from 'esbuild';
 /** The esbuild options the CLI bundles an entry with. */
 export type BuildOptions = esbuild.BuildOptions;
 
+// What an esbuild plugin a hook adds is written with, from the esbuild the
+// CLI uses, so a plugin needs no esbuild of its own for the types.
+export type {
+  Loader,
+  OnLoadArgs,
+  OnLoadResult,
+  OnResolveArgs,
+  OnResolveResult,
+  Plugin as EsbuildPlugin,
+  PluginBuild,
+} from 'esbuild';
+
 /** What a `bundler` hook is told about the bundle it changes. */
 export interface BundlerContext {
   /** The entry's absolute path. */

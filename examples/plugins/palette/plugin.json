@@ -1,0 +1,6 @@
+{
+  "id": "palette",
+  "version": "0.1.0",
+  "hooks": "js/hooks.ts",
+  "ambientTypes": "types/ambient.d.ts"
+}

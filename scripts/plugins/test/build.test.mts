@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -572,6 +573,44 @@ describe('build.mts with hooks and ambient declarations', () => {
       `${join(plugin, 'plugin.json')}: the output ${join(plugin, 'types')} overlaps the ambientTypes folder ${join(plugin, 'types')}; pass another --out`,
     );
     expect(existsSync(join(plugin, 'js', 'hooks.mjs'))).toBe(false);
+  });
+
+  describe('the palette sample in a project', () => {
+    const sample = join(repository, 'examples', 'plugins', 'palette');
+    const projectTypes = join(repository, 'packages', 'cli', 'dist', 'project-types');
+    const tsc = join(repository, 'packages', 'cli', 'node_modules', 'typescript', 'bin', 'tsc');
+
+    /** A project whose `.celesta/` holds the sample's ambient declarations as Celesta installs them, importing ./brand.palette in `source`. */
+    function projectWith(source: string): string {
+      const built = spawnSync(process.execPath, [script, sample, '--out', join(tree, 'built')], { encoding: 'utf8' });
+      expect(built.status, built.stderr + built.stdout).toBe(0);
+      const project = join(tree, 'project');
+      const support = join(project, '.celesta');
+      mkdirSync(project, { recursive: true });
+      cpSync(projectTypes, support, { recursive: true });
+      cpSync(join(tree, 'built', 'palette', 'types'), join(support, 'plugins', 'palette', 'ambient'), { recursive: true });
+      writeFileSync(
+        join(support, 'node_modules', '@types', 'celesta-plugins', 'index.d.ts'),
+        '/// <reference path="../../../plugins/palette/ambient/ambient.d.ts" />\n',
+      );
+      writeFileSync(join(project, 'tsconfig.json'), JSON.stringify({ extends: './.celesta/tsconfig.json' }));
+      writeFileSync(join(project, 'brand.palette'), 'accent #ff8800\n');
+      writeFileSync(join(project, 'entry.ts'), source);
+      return project;
+    }
+
+    it('a project declaring the palette sample typechecks its .palette import', () => {
+      const project = projectWith("import colors from './brand.palette';\nexport const accent: string | undefined = colors.accent;\n");
+      const checked = spawnSync(process.execPath, [tsc, '--noEmit', '-p', project], { encoding: 'utf8' });
+      expect(checked.status, checked.stdout).toBe(0);
+    }, 60_000);
+
+    it('and reports a wrong use of it', () => {
+      const project = projectWith("import colors from './brand.palette';\nexport const accent: number | undefined = colors.accent;\n");
+      const checked = spawnSync(process.execPath, [tsc, '--noEmit', '-p', project], { encoding: 'utf8' });
+      expect(checked.status).not.toBe(0);
+      expect(checked.stdout).toMatch(/entry\.ts.*TS2322/);
+    }, 60_000);
   });
 
   describe('with --skip-js', () => {

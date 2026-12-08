@@ -1,12 +1,13 @@
 # Sample content plugins
 
-Three plugins to start a plugin of your own from:
+Four plugins to start a plugin of your own from:
 
 | Plugin | Kind | What it does |
 | --- | --- | --- |
 | [`flag`](flag/) | A program and components | `<Flag>` draws an image waving like a flag. The plugin's program (Rust) returns textured meshes for each time, and Celesta draws them. |
 | [`turntable`](turntable/) | A program and components | `<Turntable>` draws a checkered cube turning on a turntable. The plugin's program (Rust) returns a 3D scene, with a camera, a light, a cube toon-shaded and outlined by its own WGSL material, and cut-out and see-through unlit materials, and Celesta draws it with depth. |
 | [`beep-voice`](beep-voice/) | Components only | `prepareBeepNarration()` voices dialogue lines with game-style beeps, in place of a speech engine such as VOICEVOX, with lip sync. |
+| [`palette`](palette/) | Hooks only | Its `bundler` hook lets an entry `import colors from './brand.palette'`, a file format of its own, typed by the ambient declarations it ships. Hooks run for a project that declares the plugin, so its demo is a project folder; see its README. |
 
 The manifest, the protocol, and how Celesta draws meshes are described in
 [`docs/handoff/2026-11-01-plugin-system.md`](../../docs/handoff/2026-11-01-plugin-system.md).
@@ -55,6 +56,9 @@ flag's and turntable's also name the Cargo package that builds the program,
 whose version must be the same: bump both together, since the build refuses
 a plugin whose versions differ. flag's also lists the `components` the
 app's Add menu offers, which the build copies into the manifest.
+palette's names `hooks` and `ambientTypes` instead of a module: the build
+writes `js/hooks.mjs` and copies its declarations into `types/`; see its
+README for building it into its demo project.
 
 ## Moving a sample out of this repository
 

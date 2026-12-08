@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
-import { afterEach, test, vi } from 'vitest';
+import { afterAll, afterEach, test, vi } from 'vitest';
 
 import type { Layer, Scene } from '@celesta.studio/react';
 import { applyBundlerHooks, changedProtectedOption, reportSlowHooks, unsupportedOutput } from '../src/hooks.js';
@@ -467,6 +467,45 @@ for (const [name, real] of [['a real temporary folder', true], ['a temporary fol
     assert.ok(chain.every((link) => !link.file.endsWith('title.tsx')), JSON.stringify(chain));
   });
 }
+
+// The sample plugin examples/plugins/palette, built once with
+// scripts/plugins/build.mts.
+let paletteBuild: string | undefined;
+afterAll(() => {
+  if (paletteBuild !== undefined) rmSync(paletteBuild, { recursive: true, force: true });
+});
+function paletteSample(): string {
+  if (paletteBuild !== undefined) return paletteBuild;
+  const out = folder('celesta-palette-build-');
+  const script = fileURLToPath(new URL('../../../scripts/plugins/build.mts', import.meta.url));
+  const sample = fileURLToPath(new URL('../../../examples/plugins/palette', import.meta.url));
+  const built = spawnSync(process.execPath, [script, sample, '--out', out], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr + built.stdout);
+  scratch.splice(scratch.indexOf(out), 1);
+  paletteBuild = out;
+  return out;
+}
+
+const PALETTE_ENTRY =
+  "import { Composition, Text } from '@celesta.studio/react';\nimport colors from './brand.palette';\n" +
+  'export default () => <Composition width={8} height={8} fps={30} durationInFrames={9}><Text>{colors.accent}</Text></Composition>;\n';
+
+test('the palette sample lets an entry import a .palette file', () => {
+  const root = project(['palette'], { 'entry.tsx': PALETTE_ENTRY, 'brand.palette': '# Brand colors\n\naccent #FF8800\ntext #222222\n' });
+  const result = runCli(join(root, 'entry.tsx'), { CELESTA_PLUGIN_PATH: paletteSample() });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const [ready, frame] = lines(result.stdout) as [Ready, { scene: Scene }];
+  assert.deepEqual(texts(frame.scene.layers), ['#ff8800']);
+  // Editing the palette reloads the preview.
+  assert.ok((ready.dependencies ?? []).some((dependency) => dependency.path === join(root, 'brand.palette')), JSON.stringify(ready));
+});
+
+test('a malformed .palette line fails the bundle naming the file and line', () => {
+  const root = project(['palette'], { 'entry.tsx': PALETTE_ENTRY, 'brand.palette': 'accent #ff8800\ntext 222222\n' });
+  const result = runCli(join(root, 'entry.tsx'), { CELESTA_PLUGIN_PATH: paletteSample() });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /brand\.palette:2:\d+: ERROR: \[plugin: palette\] a palette line is \\?"name #rrggbb\\?", not \\?"text 222222\\?"/);
+});
 
 test('a waiting declared plugin with hooks is named when the bundle fails', () => {
   const waiting = folder();
