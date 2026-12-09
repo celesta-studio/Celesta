@@ -319,7 +319,8 @@ impl CpuRenderer {
                     layer: layer.id.clone(),
                 });
             }
-            LayerContent::Plugin { .. } => {
+            // A space is plugin content drawn together.
+            LayerContent::Plugin { .. } | LayerContent::Space { .. } => {
                 return Err(RenderError::UnsupportedPlugin {
                     layer: layer.id.clone(),
                 });

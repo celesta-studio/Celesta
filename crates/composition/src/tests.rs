@@ -1585,3 +1585,125 @@ fn clips_without_ducking_serialize_as_before() {
     assert!(text.contains(r#""duckGroup":"sfx""#) && text.contains(r#""duck":{"under":["voice"]"#));
     assert_eq!(serde_json::from_str::<AudioClip>(&text).unwrap(), both);
 }
+
+fn space(members: serde_json::Value) -> Result<LayerContent, serde_json::Error> {
+    serde_json::from_value(serde_json::json!({
+        "type": "space",
+        "canvas": [1920, 1080],
+        "members": members,
+    }))
+}
+
+fn member(id: &str) -> serde_json::Value {
+    serde_json::json!({ "id": id, "content": { "type": "plugin", "plugin": "p", "time": 0 } })
+}
+
+#[test]
+fn a_space_round_trips_with_defaults() {
+    let content = space(serde_json::json!([member("a")])).unwrap();
+    let LayerContent::Space {
+        canvas,
+        camera,
+        lights,
+        members,
+    } = &content
+    else {
+        panic!("expected a space, got {content:?}");
+    };
+    assert_eq!(*canvas, [1920.0, 1080.0]);
+    assert!(camera.is_none() && lights.is_none());
+    let [only] = &members[..] else {
+        panic!("expected one member, got {members:?}");
+    };
+    assert_eq!(only.id, "a");
+    assert_eq!(only.position, [0.0; 3]);
+    assert_eq!(only.rotation, [0.0, 0.0, 0.0, 1.0]);
+    assert_eq!(only.scale, 1.0);
+    assert_eq!(only.draw_order, 0);
+    assert!(only.offers.is_empty());
+    // The defaults are left out again.
+    assert_eq!(
+        serde_json::to_value(&content).unwrap(),
+        serde_json::json!({
+            "type": "space",
+            "canvas": [1920.0, 1080.0],
+            "members": [{ "id": "a", "content": { "type": "plugin", "plugin": "p", "time": 0.0 } }],
+        })
+    );
+}
+
+#[test]
+fn a_space_round_trips_with_every_field() {
+    let json = serde_json::json!({
+        "type": "space",
+        "canvas": [640.0, 360.0],
+        "camera": {
+            "position": [0.0, 1.0, 5.0],
+            "target": [0.0, 1.0, 0.0],
+            "projection": { "type": "perspective", "fov": 30.0, "near": 0.125, "far": 100.0 },
+        },
+        "lights": {
+            "directional": [{ "direction": [0.0, -1.0, 0.0], "color": [1.0, 0.5, 0.25], "intensity": 2.0 }],
+            "ambient": [0.25, 0.25, 0.25],
+        },
+        "members": [{
+            "id": "dancer",
+            "content": {
+                "type": "plugin",
+                "plugin": "p",
+                "assets": { "model": { "id": "a.vrm", "location": { "type": "file", "path": "a.vrm" } } },
+                "time": 1.5,
+                "data": { "pose": 1 },
+            },
+            "position": [1.0, 0.0, -2.0],
+            "rotation": [0.0, 1.0, 0.0, 0.0],
+            "scale": 2.0,
+            "drawOrder": -1,
+            "offers": ["camera", "lights"],
+        }],
+    });
+    let content: LayerContent = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&content).unwrap(), json);
+    let LayerContent::Space { camera, .. } = &content else {
+        panic!("expected a space");
+    };
+    assert_eq!(camera.as_ref().unwrap().up, [0.0, 1.0, 0.0]);
+}
+
+#[test]
+fn a_space_refuses_what_cannot_be_drawn() {
+    #[track_caller]
+    fn refused(members: serde_json::Value, naming: &str) {
+        let error = space(members).unwrap_err().to_string();
+        assert!(error.contains(naming), "{error}");
+    }
+    let with = |key: &str, value: serde_json::Value| {
+        let mut member = member("m1");
+        member[key] = value;
+        serde_json::json!([member])
+    };
+    refused(
+        serde_json::Value::Array((0..17).map(|index| member(&format!("m{index}"))).collect()),
+        "16",
+    );
+    refused(with("scale", serde_json::json!(0.0)), "m1");
+    refused(with("scale", serde_json::json!(-1.0)), "m1");
+    refused(with("position", serde_json::json!([0.0, 1e39, 0.0])), "m1");
+    refused(
+        with("rotation", serde_json::json!([0.0, 0.0, 0.0, 0.0])),
+        "m1",
+    );
+    refused(serde_json::json!([member("twin"), member("twin")]), "twin");
+    let small: Result<LayerContent, _> = serde_json::from_value(serde_json::json!({
+        "type": "space",
+        "canvas": [0.5, 1080],
+        "members": [],
+    }));
+    assert!(small.unwrap_err().to_string().contains("canvas"));
+    // Sixteen members, and none, are fine.
+    space(serde_json::Value::Array(
+        (0..16).map(|index| member(&format!("m{index}"))).collect(),
+    ))
+    .unwrap();
+    space(serde_json::json!([])).unwrap();
+}

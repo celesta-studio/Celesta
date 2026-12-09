@@ -1098,6 +1098,12 @@ impl GpuRenderer {
                     blend_mode,
                 )));
             }
+            LayerContent::Space { .. } => {
+                return Err(GpuRenderError::UnsupportedContent {
+                    layer: layer.id.clone(),
+                    content: "space",
+                });
+            }
             LayerContent::MissingComponent { .. } => {
                 return Err(GpuRenderError::UnsupportedContent {
                     layer: layer.id.clone(),

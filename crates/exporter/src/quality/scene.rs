@@ -621,6 +621,7 @@ impl Walk {
             }
             LayerContent::Psd { .. }
             | LayerContent::Plugin { .. }
+            | LayerContent::Space { .. }
             | LayerContent::StaticRef { .. }
             | LayerContent::MissingComponent { .. } => {
                 self.content = true;
