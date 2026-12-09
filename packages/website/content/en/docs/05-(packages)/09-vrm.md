@@ -98,6 +98,8 @@ export default function Root() {
 | `width`, `height` | The layer's size in pixels. |
 | `camera` | `{ position, target, up?, fov?, height?, near?, far? }` in the space: metres, +Y up. `fov` is the vertical field of view in degrees (30 by default); give `height` instead, in metres, for an orthographic camera. `near` and `far` default to 0.01 and 100. |
 | `lights` | `{ directional: [{ direction, color?, intensity? }], ambient? }`, up to four lights, colors as `#rgb` or `#rrggbb`. |
+| `shadows` | `true`, or `{ size }` for the shadow map's side in texels (2048 by default, up to 4096): the members shadow each other under the main light (the first directional light). Off by default. |
+| `blendSpace` | `'linear'` or `'encoded'`: the values the space blends see-through parts and antialiased edges in. Without it, what all its members are made for (VRM: linear), or linear when they differ. Opaque colors are the same in both. |
 
 Inside a space, `<Vrm>` takes a placement in place of the layer props:
 
@@ -114,6 +116,7 @@ Inside a space, `<Vrm>` takes a placement in place of the layer props:
 - **What a member does not take:** `width`, `height`, and `aspect` (the space sets the canvas), and the layer props such as `x`, `opacity`, or effects. Put those on `<Scene3D>`.
 - **Timing:** `<Sequence>`, `<Loop>`, and `<FreezeFrame>` may wrap a member to give it its own clock or range. Nothing else may stand between the space and its members.
 - **Physics stays with the avatar:** spring bones run in the avatar's own coordinates. Animating `position` moves the avatar without swinging its hair; to make hair and clothes follow, move the avatar with a motion or with `tracks`.
+- **Shadows:** with `shadows` on the space, every VRM material casts into the shadow map, and MToon materials receive it: where another member (or the avatar itself) stands between a surface and the main light, the surface shows its shade color. Celesta fits the map around the members. Without `shadows`, and for a `<Vrm>` on its own, nothing is shadowed, as before.
 - A space holds up to 16 members, and only 3D plugin content: other layers inside it are an error.
 
 [`plugins/vrm/demo-space.tsx`](https://github.com/celesta-studio/Celesta/blob/main/plugins/vrm/demo-space.tsx) is a demo of two avatars, one walking a circle around the other.

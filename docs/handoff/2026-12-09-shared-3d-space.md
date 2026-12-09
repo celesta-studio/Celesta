@@ -67,6 +67,56 @@ does.
 - `SceneFrame::camera` and `SceneFrame::lights` are `Option`s. On the wire
   the keys are left out when absent; protocol 1 still.
 
+## The blend space
+
+- A scene model states `colorOutput` (`celesta_plugin::ColorOutput`):
+  `linear`, the default, or `encoded` when its materials return
+  sRGB-encoded colour, as a renderer that never leaves gamma space does.
+  An encoded model's `srgb` textures are uploaded as `Rgba8Unorm`, so a
+  sampler returns their bytes; their mipmaps are still built as colour
+  textures' are.
+- A space blends in `BlendSpace::Linear` or `Encoded`: its own
+  `blendSpace`, else what all its members return, else linear
+  (`space::blend_space`). A scene drawn alone blends in its model's.
+- When a member's output differs from the space's, Celesta's entry points
+  convert the material's colour (`draw.celesta_convert`: 1 encodes, 2
+  decodes; `celesta_output` in `scene_material_entry.wgsl`), so opaque
+  colours are the same in either space and a plugin writes one shader. In
+  an encoded space the final conversion to the layer texture skips its
+  encoding (`fs_convert_encoded`).
+
+## Shadows
+
+- **Materials** state `castShadow` and `receiveShadow`, both off by
+  default.
+- **The map.** With a `ShadowProjection` (a matrix from the space to the
+  light's clip space, depth 0 nearest the light, and a size up to 4096),
+  the draws of casting materials are drawn depth-only into a
+  `Depth32Float` map after skinning and before the colour pass
+  (`scene_shadow.wgsl`): every face, no depth bias, the whole triangles of
+  a cut-out material.
+- **The material interface** gains `shadow_exists()`,
+  `shadow_visibility(position)` (a comparison over four texels, 0.002 of
+  the depth range nearer the light counting as lit), and
+  `shadow_depths(position)` (the point's depth and the map's). Without a
+  map, and outside it, everything is lit. The map, its projection, and
+  the comparison sampler are bindings 1 to 3 of group 0.
+- **Who turns it on.** A scene drawn alone has a map exactly when its
+  frame gives `shadow`. In a space, `shadows` turns it on when the space
+  has a main light, with the space's size (2048 by default); the
+  projection is the space's own, else the offer of the first member that
+  declares `shadow` and gives one that frame (moved by its placement), else
+  `space::fit_shadow`: an orthographic box along the main light around
+  the members' bounds, padded by 1%.
+- **Bounds.** A member's box is its frame's `bounds`, else the box of its
+  visible draws' geometry at rest under their `world`
+  (`LoadedScene::frame_bounds`), which a skinned pose may reach out of.
+  The VRM plugin answers with the box of its nodes grown by how far its
+  meshes reach past them at rest.
+- **MToon** multiplies the main light's step by the visibility (UniVRM's
+  `atten`); every VRM material casts, and MToon materials receive. Without
+  a map nothing changes.
+
 ## Where it lives
 
 | Piece | Where |
@@ -138,8 +188,19 @@ the layer tree, so the editor and the MCP server needed no change.
 - A React entry with two `<Turntable>` members, and `demo-space.tsx` with
   the synthetic avatar, rendered through the exporter and looked at.
 
+- `crates/gpu-renderer/src/tests/shadow.rs`: a caster shadowing a
+  receiver, the raw depths, no map, a refused projection, and, in a
+  space, one member shadowing another through the fit, an offer, and the
+  space's own projection. The blend space's tests are in `tests/space.rs`.
+- `plugins/vrm/tests/mtoon.rs`: MToon shows its shade in a caster's shadow.
+
 ## Not done
 
 - The buffer budget's refusal for a space has no rendering test (it needs
   over 1 GiB of models); `space_buffer_bytes` is unit-tested.
 - Offered ambient light loses its directional terms under a turned member.
+- A cut-out material casts its whole triangles, not its alpha.
+- The shadow comparison's bias is a constant of the map's depth range, not
+  fitted to the projection.
+- An encoded model's mipmaps are averaged in linear light.
+- glTF PBR materials in the VRM plugin cast but do not receive.

@@ -26,6 +26,8 @@ function Stage() {
       height={1080}
       camera={{ position: [0, 1.2, 4.5], target: [0, 0.9, 0], fov: 30 }}
       lights={{ directional: [{ direction: [-0.4, -0.8, -0.5], color: '#fff4d6' }], ambient: '#3a3f4a' }}
+      // The avatars shadow each other under the main light.
+      shadows
     >
       <Vrm src={AVATAR} expressions={{ happy: 0.4 }} lookAt="camera" />
       <Vrm
