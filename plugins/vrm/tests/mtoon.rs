@@ -115,8 +115,10 @@ impl Scenes {
         model.materials = materials
             .iter()
             .map(|material| celesta_plugin::Material {
-                cast_shadow: false,
-                receive_shadow: false,
+                // As the plugin flags its own: everything casts, and MToon
+                // reads the map.
+                cast_shadow: true,
+                receive_shadow: matches!(material.kind, Kind::Mtoon(_)),
                 alpha_mode: material.alpha_mode,
                 double_sided: material.double_sided,
                 kind: match &material.kind {
@@ -1968,4 +1970,87 @@ fn override_replaces_mtoon_colors() {
         let actual = pixel(&frame, x, y);
         assert!(near(actual, GREEN), "{name}: {actual:?}");
     }
+}
+
+// The main light's shadow map, which a shared 3D space's `shadows` turns
+// on: MToon's `atten`.
+
+/// A light travelling along (−1, 0, −1) as a shadow projection: seen from
+/// (3, 0, 3) through an orthographic box 6 m across, 0.1 to 10 m deep.
+fn shadow_from_the_right() -> celesta_plugin::ShadowProjection {
+    use glam::{Mat4, Vec3};
+    let view = glam::camera::rh::view::look_to_mat4(
+        Vec3::new(3.0, 0.0, 3.0),
+        Vec3::new(-1.0, 0.0, -1.0).normalize(),
+        Vec3::Y,
+    );
+    // Right-handed, depth 0 at `near` and 1 at `far`.
+    let (half, near, far) = (3.0, 0.1, 10.0);
+    let projection = Mat4::from_cols_array(&[
+        1.0 / half,
+        0.0,
+        0.0,
+        0.0, //
+        0.0,
+        1.0 / half,
+        0.0,
+        0.0, //
+        0.0,
+        0.0,
+        -1.0 / (far - near),
+        0.0, //
+        0.0,
+        0.0,
+        -near / (far - near),
+        1.0,
+    ]);
+    celesta_plugin::ShadowProjection {
+        view_projection: (projection * view).to_cols_array(),
+        size: 1024,
+    }
+}
+
+#[test]
+fn shadow_the_main_light_does_not_reach_shows_the_shade() {
+    // A red-lit, blue-shaded square 4 m wide, under a light from the right
+    // and in front; a small square 1 m in front of it casts onto it 1 m to
+    // the left of itself, at the canvas's left edge.
+    let towards = [
+        -std::f32::consts::FRAC_1_SQRT_2,
+        0.0,
+        -std::f32::consts::FRAC_1_SQRT_2,
+    ];
+    let scenes = |shadow| {
+        let mut scenes = toon_square(red_and_blue(0.0, 0.0), vec![light(towards, [1.0; 3], 1.0)]);
+        scenes.materials.push(plain([0.0, 1.0, 0.0, 1.0]));
+        scenes.model.draws.push(DrawInfo {
+            geometry: 0,
+            material: 1,
+            skin: None,
+        });
+        scenes.frame.draws[0].world = scaling(4.0, 4.0, 1.0);
+        let mut caster = scenes.frame.draws[0].clone();
+        caster.index = 1;
+        caster.world = IDENTITY;
+        caster.world[0] = 0.5;
+        caster.world[5] = 0.5;
+        caster.world[14] = 1.0;
+        scenes.frame.draws.push(caster);
+        scenes.frame.shadow = shadow;
+        scenes
+    };
+    // `dot(N, L)` is 0.7071: 0.8536 of the way from shade to lit, linear
+    // (0.8536, 0, 0.1464).
+    let lit = [238, 0, 107, 255];
+    let Some(frame) = render_scenes(scenes(Some(shadow_from_the_right()))) else {
+        return;
+    };
+    assert_pixel(&frame, 32, 32, GREEN);
+    assert_pixel(&frame, 48, 32, lit);
+    // In the caster's shadow the step is taken to nothing: the shade.
+    assert_pixel(&frame, 4, 32, BLUE);
+    assert_pixel(&frame, 4, 8, lit);
+    // Without a map, as every scene had it before, nothing is shadowed.
+    let frame = render_scenes(scenes(None)).unwrap();
+    assert_pixel(&frame, 4, 32, lit);
 }

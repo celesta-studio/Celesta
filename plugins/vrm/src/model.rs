@@ -95,8 +95,9 @@ use crate::stepping::{self, SharedSpringCache, Stepper};
 use crate::tracks::{TrackCursors, TrackData, apply_tracks};
 use crate::vrma::{Clip, ClipPose, Retarget};
 use celesta_plugin::{
-    AlphaMode, Camera, DrawInfo, DrawState, Geometry, Material, MaterialKind, MaterialOverrides,
-    Notice, NoticeLevel, SceneFrame, SceneModel, Skin, SpaceInputs, UnlitMaterial,
+    AlphaMode, Bounds, Camera, DrawInfo, DrawState, Geometry, Material, MaterialKind,
+    MaterialOverrides, Notice, NoticeLevel, SceneFrame, SceneModel, Skin, SpaceInputs,
+    UnlitMaterial,
 };
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use gltf::mesh::Mode;
@@ -182,6 +183,9 @@ pub struct VrmModel {
     rest: Vec<Mat4>,
     /// What the camera presets frame.
     framing: Framing,
+    /// How far the drawn meshes reach past the nodes at rest: what a
+    /// frame's box of its nodes is grown by (see `pose_bounds`).
+    bounds_margin: f32,
     /// The vertices `framing` transformed.
     #[cfg_attr(not(test), allow(dead_code))]
     framing_visits: u64,
@@ -317,7 +321,7 @@ impl VrmModel {
             mtoon.push(None);
             pbr.push(None);
             scene_materials.push(Material {
-                cast_shadow: false,
+                cast_shadow: true,
                 receive_shadow: false,
                 alpha_mode: AlphaMode::Opaque,
                 double_sided: false,
@@ -400,6 +404,7 @@ impl VrmModel {
             stepper: Stepper::default(),
             clips: BTreeMap::new(),
             retarget,
+            bounds_margin: bounds_margin(&rest.worlds, &framing),
             rest: rest.worlds,
             framing,
             framing_visits,
@@ -572,8 +577,9 @@ impl VrmModel {
         }
 
         let frame = SceneFrame {
+            // A space fits its shadow map around its members with this.
             shadow: None,
-            bounds: None,
+            bounds: Some(pose_bounds(&worlds, self.bounds_margin)),
             camera,
             lights,
             time,
@@ -1053,6 +1059,38 @@ fn read_skins(
         .collect()
 }
 
+/// The box a pose is in, for a shared 3D space to fit its shadow map
+/// around: the box of every node's position in `worlds`, grown by `margin`.
+/// Skinning every vertex each frame would give the exact box; the nodes
+/// follow the pose as closely as the map needs.
+fn pose_bounds(worlds: &[Mat4], margin: f32) -> Bounds {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for world in worlds {
+        let at = world.w_axis.truncate();
+        min = min.min(at);
+        max = max.max(at);
+    }
+    if worlds.is_empty() {
+        (min, max) = (Vec3::ZERO, Vec3::ZERO);
+    }
+    Bounds {
+        min: (min - margin).to_array(),
+        max: (max + margin).to_array(),
+    }
+}
+
+/// How far `framing`, the drawn meshes' bounds at rest, reaches past the
+/// box of the nodes at rest (`rest`, their world matrices): the most over
+/// the six faces, at least 0.
+fn bounds_margin(rest: &[Mat4], framing: &Framing) -> f32 {
+    let nodes = pose_bounds(rest, 0.0);
+    let past_min = Vec3::from(nodes.min) - framing.bounds_min;
+    let past_max = framing.bounds_max - Vec3::from(nodes.max);
+    let margin = past_min.max(past_max).max_element().max(0.0);
+    if margin.is_finite() { margin } else { 0.0 }
+}
+
 /// What the camera presets frame: the bounds of every vertex of every
 /// visible draw at rest, skinned by the skins' joints at `rest` (world
 /// matrices by node) without morphs, else placed by its node. Without a
@@ -1464,6 +1502,51 @@ mod tests {
             .iter()
             .map(|draw| (draw.node, draw.primitive, draw.skin))
             .collect()
+    }
+
+    #[test]
+    fn every_material_casts_and_mtoon_receives_the_shadow_map() {
+        let model = avatar();
+        assert!(!model.scene.materials.is_empty());
+        for (material, mtoon) in model.scene.materials.iter().zip(&model.mtoon) {
+            assert!(material.cast_shadow);
+            assert_eq!(material.receive_shadow, mtoon.is_some());
+        }
+        assert!(model.mtoon.iter().any(Option::is_some));
+    }
+
+    #[test]
+    fn a_frame_gives_the_box_its_pose_is_in() {
+        // The box of the nodes, grown by how far the meshes reach past
+        // them at rest.
+        let nodes = [
+            Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0)),
+            Mat4::from_translation(Vec3::new(-1.0, 0.0, 0.0)),
+        ];
+        let bounds = pose_bounds(&nodes, 0.5);
+        assert_eq!(bounds.min, [-1.5, -0.5, -0.5]);
+        assert_eq!(bounds.max, [1.5, 2.5, 3.5]);
+        let framing = Framing {
+            bounds_min: Vec3::new(-1.2, 0.0, -0.1),
+            bounds_max: Vec3::new(1.0, 2.6, 3.0),
+        };
+        // 0.2 past the nodes in −x, 0.6 in +y; inside them elsewhere.
+        assert!((bounds_margin(&nodes, &framing) - 0.6).abs() < 1e-6);
+
+        // At rest it holds the avatar as the presets frame it.
+        let mut model = avatar();
+        let (min, max) = (model.framing.bounds_min, model.framing.bounds_max);
+        let bounds = rest(&mut model).bounds.unwrap();
+        for axis in 0..3 {
+            assert!(
+                bounds.min[axis] <= min[axis] + 1e-5,
+                "{bounds:?} holds {min}"
+            );
+            assert!(
+                bounds.max[axis] >= max[axis] - 1e-5,
+                "{bounds:?} holds {max}"
+            );
+        }
     }
 
     #[test]

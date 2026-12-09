@@ -340,8 +340,10 @@ pub(crate) fn materials(document: &Document, cache: &Path) -> Result<Materials, 
             ),
         };
         materials.push(Material {
-            cast_shadow: false,
-            receive_shadow: false,
+            // Everything casts into a shared 3D space's shadow map; MToon
+            // reads it, as its `atten`.
+            cast_shadow: true,
+            receive_shadow: mtoon.is_some(),
             alpha_mode,
             double_sided,
             kind,

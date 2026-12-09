@@ -191,9 +191,13 @@ fn mtoon_color(surface: Surface, main_only: bool) -> vec3f {
     let rim = (matcap + parametric) * rim_multiply;
     let rim_mix = params.rim.w;
 
-    // Black when the frame has no lights.
+    // Black when the frame has no lights. The step is taken down where the
+    // main light does not reach (UniVRM's `atten`): 1 without a shadow
+    // map, which a shared 3D space's `shadows` turns on.
     let main_light = frame.lights[0];
-    var color = mix(shade, lit, toon_step(n, main_light, shift, toony)) * main_light.color.rgb;
+    let atten = shadow_visibility(surface.position);
+    var color = mix(shade, lit, toon_step(n, main_light, shift, toony) * atten)
+        * main_light.color.rgb;
     let vertical = 0.5 * (ambient_light(vec3f(0.0, 1.0, 0.0)) + ambient_light(vec3f(0.0, -1.0, 0.0)));
     color += lit * mix(ambient_light(n), vertical, params.rim_shape.z);
     color += emission;
