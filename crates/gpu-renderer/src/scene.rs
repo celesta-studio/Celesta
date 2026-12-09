@@ -2586,7 +2586,7 @@ impl LoadedScene {
 }
 
 /// `a × b`, both column-major.
-fn multiply(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
+pub(crate) fn multiply(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
     std::array::from_fn(|index| {
         let (column, row) = (index / 4, index % 4);
         (0..4).map(|k| a[k * 4 + row] * b[column * 4 + k]).sum()
@@ -2712,7 +2712,7 @@ fn normal_matrix(world: &[f32; 16]) -> [[f32; 4]; 3] {
 /// 3×3 `M` and translation `t`, that is `−M⁻¹t`, which the view takes to
 /// the origin, whatever scale the view has. `view` is affine and
 /// invertible, as `invalid_camera` checks, so `M` has an inverse.
-fn camera_position(view: &[f32; 16]) -> [f64; 3] {
+pub(crate) fn camera_position(view: &[f32; 16]) -> [f64; 3] {
     let (cofactor, determinant) = cofactor(view);
     let t = [view[12], view[13], view[14]].map(f64::from);
     // `M⁻¹t`'s entry `k` is cofactor column `k` dotted with `t`.
@@ -2758,7 +2758,7 @@ fn frame_uniform(camera: &Camera, lights: &Lights, time: f64, aspect: f32) -> Fr
 }
 
 /// `matrix × (point, 1)`, `matrix` column-major.
-fn transform_point(matrix: &[f32; 16], point: [f32; 3]) -> [f32; 3] {
+pub(crate) fn transform_point(matrix: &[f32; 16], point: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|row| {
         (0..3)
             .map(|column| matrix[column * 4 + row] * point[column])
