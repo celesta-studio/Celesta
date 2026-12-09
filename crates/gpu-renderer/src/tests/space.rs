@@ -3,18 +3,19 @@
 //! model, and the member's `data` its frame.
 
 use super::scene::{
-    CLEAR, IDENTITY, WHITE, assert_pixel, bytes, custom, custom_square, layer_on, one_square,
-    pixel, see_through, shader, skinned_square, translation, transparent,
+    CLEAR, IDENTITY, WHITE, assert_pixel, bytes, custom, custom_of, custom_square, layer_on,
+    one_square, pixel, see_through, shader, skinned_square, translation, transparent,
 };
 use super::*;
 use crate::scene::camera_position;
 use celesta_composition::{
-    SpaceCamera, SpaceLight, SpaceLights, SpaceMember, SpaceMemberContent, SpaceOffer,
+    BlendSpace, SpaceCamera, SpaceLight, SpaceLights, SpaceMember, SpaceMemberContent, SpaceOffer,
     SpaceProjection,
 };
 use celesta_plugin::{
-    Camera, ContentFrame, ContentModel, ContentProvider, DirectionalLight, Lights, MeshFrame,
-    MeshModel, ModelId, Opened, PluginError, Projection, SceneFrame, SceneModel, SpaceInputs,
+    Camera, ColorOutput, ColorSpace, ContentFrame, ContentModel, ContentProvider, DirectionalLight,
+    EmptyTexel, Filter, Lights, MeshFrame, MeshModel, ModelId, Opened, PluginError, Projection,
+    Sampler, SceneFrame, SceneModel, SceneTexture, SpaceInputs, TextureSource,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -61,20 +62,53 @@ impl Members {
     }
 }
 
+/// Returns its first texture's colour doubled, which shows what the
+/// material read of the texel.
+const TEXEL: &str = "struct Params { unused: vec4f };
+fn material_fragment(fragment: Fragment) -> vec4f {
+    let texel = textureSample(texture_0, sampler_0, fragment.uv);
+    return vec4f(texel.rgb * 2.0, 1.0);
+}";
+
+/// `plugin`'s model. A name ending in `-encoded` is the same model whose
+/// materials return sRGB-encoded colour.
 fn model_of(plugin: &str) -> Option<ContentModel> {
-    let scene = |model: SceneModel| Some(ContentModel::from(model));
-    match plugin {
-        "square" => scene(one_square().model),
+    let (name, color_output) = match plugin.strip_suffix("-encoded") {
+        Some(name) => (name, ColorOutput::Encoded),
+        None => (plugin, ColorOutput::Linear),
+    };
+    let model = match name {
+        "square" => one_square().model,
         "blend" => {
             let mut model = one_square().model;
             model.materials = vec![see_through([1.0; 3], 1.0, true, 0)];
-            scene(model)
+            model
         }
-        "skinned" => scene(skinned_square().model),
-        "lit" => {
-            scene(custom_square(vec![shader(MAIN_LIGHT, &[])], custom(0, bytes(&[0.0; 4]))).model)
+        "skinned" => skinned_square().model,
+        "lit" => custom_square(vec![shader(MAIN_LIGHT, &[])], custom(0, bytes(&[0.0; 4]))).model,
+        "texel" => {
+            let mut material = custom(0, bytes(&[0.0; 4]));
+            custom_of(&mut material).textures = vec![Some(0)];
+            let mut model =
+                custom_square(vec![shader(TEXEL, &[EmptyTexel::White])], material).model;
+            // One sRGB texel of 64.
+            model.textures = vec![SceneTexture {
+                source: TextureSource::Rgba {
+                    width: 1,
+                    height: 1,
+                    pixels: Arc::new(vec![64, 64, 64, 255]),
+                },
+                color_space: ColorSpace::Srgb,
+                sampler: Sampler {
+                    mag_filter: Filter::Nearest,
+                    min_filter: Filter::Nearest,
+                    mipmaps: false,
+                    ..Sampler::default()
+                },
+            }];
+            model
         }
-        "nothing" => scene(SceneModel {
+        "nothing" => SceneModel {
             canvas: [64.0, 64.0],
             textures: vec![],
             geometries: vec![],
@@ -82,18 +116,28 @@ fn model_of(plugin: &str) -> Option<ContentModel> {
             shaders: vec![],
             materials: vec![],
             draws: vec![],
-        }),
-        "meshes" => Some(
-            MeshModel {
-                canvas: [64.0, 64.0],
-                textures: vec![],
-                meshes: vec![],
-                groups: vec![],
-            }
-            .into(),
-        ),
-        _ => None,
-    }
+            color_output: ColorOutput::Linear,
+        },
+        "meshes" => {
+            return Some(
+                MeshModel {
+                    canvas: [64.0, 64.0],
+                    textures: vec![],
+                    meshes: vec![],
+                    groups: vec![],
+                }
+                .into(),
+            );
+        }
+        _ => return None,
+    };
+    Some(
+        SceneModel {
+            color_output,
+            ..model
+        }
+        .into(),
+    )
 }
 
 fn floats<const N: usize>(value: &Value) -> Option<[f32; N]> {
@@ -226,6 +270,7 @@ fn space(camera: Option<SpaceCamera>, members: Vec<SpaceMember>) -> LayerContent
         canvas: [64.0, 64.0],
         camera,
         lights: None,
+        blend_space: None,
         members,
     }
 }
@@ -491,6 +536,7 @@ fn the_spaces_lights_outrank_an_offer_and_an_offer_the_default() {
             canvas: [64.0, 64.0],
             camera: Some(camera_at(FRONT)),
             lights,
+            blend_space: None,
             members: vec![offering(member("m", "lit", data), offers)],
         })?;
         Some(pixel(&frame, 32, 32)[0])
@@ -699,4 +745,128 @@ fn the_same_member_in_two_spaces_is_asked_for_each() {
     scene.layers.push(second);
     renderer.render(&scene).unwrap();
     assert_eq!(asked.lock().unwrap().len(), 2);
+}
+
+// The blend space: linear or sRGB-encoded values.
+
+/// What `blend` draws at the canvas's centre for `members` seen from
+/// `FRONT`: red, as every channel is the same in these tests.
+fn centre(blend: Option<BlendSpace>, members: Vec<SpaceMember>) -> Option<u8> {
+    let (frame, _) = drawn(LayerContent::Space {
+        canvas: [64.0, 64.0],
+        camera: Some(camera_at(FRONT)),
+        lights: None,
+        blend_space: blend,
+        members,
+    })?;
+    let [red, green, blue, alpha] = pixel(&frame, 32, 32);
+    assert_eq!(
+        (red, alpha),
+        (green, 255),
+        "{:?}",
+        [red, green, blue, alpha]
+    );
+    assert_eq!(red, blue);
+    Some(red)
+}
+
+#[track_caller]
+fn assert_grey(actual: u8, expected: u8) {
+    assert!(actual.abs_diff(expected) <= 1, "{actual}, not {expected}");
+}
+
+/// Half-clear white 1 m in front of opaque black, both of plugins whose
+/// names end in `suffix`.
+fn white_over_black(suffix: &str) -> Vec<SpaceMember> {
+    vec![
+        member(
+            "black",
+            &format!("square{suffix}"),
+            json!({ "color": [0, 0, 0, 1] }),
+        ),
+        at(
+            member(
+                "white",
+                &format!("blend{suffix}"),
+                json!({ "color": [1, 1, 1, 0.5] }),
+            ),
+            [0.0, 0.0, 1.0],
+        ),
+    ]
+}
+
+#[test]
+fn a_space_blends_in_its_members_colour_space_or_its_own() {
+    // Half white over black is half grey: 0.5 as a linear value is 188
+    // encoded; as an encoded value it is 128.
+    let Some(linear) = centre(None, white_over_black("")) else {
+        return;
+    };
+    assert_grey(linear, 188);
+    assert_grey(centre(None, white_over_black("-encoded")).unwrap(), 128);
+    // The space's own choice outranks its members'.
+    let encoded = Some(BlendSpace::Encoded);
+    assert_grey(centre(encoded, white_over_black("")).unwrap(), 128);
+    let linear = Some(BlendSpace::Linear);
+    assert_grey(centre(linear, white_over_black("-encoded")).unwrap(), 188);
+    // Members that disagree blend linear values.
+    let mixed = vec![
+        member("black", "square", json!({ "color": [0, 0, 0, 1] })),
+        at(
+            member("white", "blend-encoded", json!({ "color": [1, 1, 1, 0.5] })),
+            [0.0, 0.0, 1.0],
+        ),
+    ];
+    assert_grey(centre(None, mixed).unwrap(), 188);
+}
+
+#[test]
+fn opaque_colours_are_the_same_in_either_space() {
+    // A linear model's 0.5 is 188 encoded, and an encoded model's 0.5 is
+    // 128, whichever space they are drawn in.
+    let grey = json!({ "color": [0.5, 0.5, 0.5, 1] });
+    for blend in [None, Some(BlendSpace::Linear), Some(BlendSpace::Encoded)] {
+        let Some(linear) = centre(blend, vec![member("m", "square", grey.clone())]) else {
+            return;
+        };
+        assert_grey(linear, 188);
+        let encoded = centre(blend, vec![member("m", "square-encoded", grey.clone())]);
+        assert_grey(encoded.unwrap(), 128);
+    }
+}
+
+#[test]
+fn an_encoded_model_reads_its_srgb_texture_bytes() {
+    // The material returns its texel doubled, which shows what it read of
+    // an sRGB texture of 64: an encoded model the byte itself (64 doubled
+    // is 128), a linear one the decoded 0.0513 (doubled, 90 encoded).
+    let Some(encoded) = centre(None, vec![member("m", "texel-encoded", Value::Null)]) else {
+        return;
+    };
+    assert_grey(encoded, 128);
+    assert_grey(
+        centre(None, vec![member("m", "texel", Value::Null)]).unwrap(),
+        90,
+    );
+}
+
+#[test]
+fn a_scene_alone_blends_in_its_own_colour_space() {
+    let Some(mut renderer) = renderer(transparent()) else {
+        return;
+    };
+    let (members, _) = Members::new();
+    renderer.renderer = renderer.renderer.with_content_provider(members);
+    // Half-clear white over nothing: its colour is what the model returned.
+    let mut alone = |plugin: &str| {
+        let scene = scene_of(LayerContent::Plugin {
+            plugin: plugin.into(),
+            assets: BTreeMap::new(),
+            time: 0.0,
+            data: json!({ "camera": [0, 0, 5], "color": [0.5, 0.5, 0.5, 1] }),
+        });
+        pixel(&renderer.render(&scene).unwrap(), 32, 32)[0]
+    };
+    assert_grey(alone("square"), 188);
+    assert_grey(alone("square-encoded"), 128);
 }

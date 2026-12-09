@@ -30,3 +30,16 @@ fn fs_convert(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> 
     let straight = clamp(color.rgb / alpha, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(encode_srgb(straight) * alpha, alpha);
 }
+
+// The same for a canvas whose values are sRGB-encoded already: a scene
+// blended in encoded values (`BlendSpace::Encoded`).
+@fragment
+fn fs_convert_encoded(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let color = textureLoad(resolved, vec2<i32>(floor(position.xy)), 0);
+    let alpha = clamp(color.a, 0.0, 1.0);
+    if alpha <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let straight = clamp(color.rgb / alpha, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(straight * alpha, alpha);
+}

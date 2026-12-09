@@ -17,7 +17,7 @@ use crate::mesh::{
 use crate::mesh::{MaskMode, MaskSource, MaskTarget, MeshAlphaBlend, MeshColorBlend};
 use crate::provider::{ContentFrame, ContentModel, ContentProvider, ModelId, Notice, Opened};
 use crate::scene::{
-    Camera, ColorSpace, DrawInfo, DrawState, Geometry, Lights, Material, MaterialKind,
+    Camera, ColorOutput, ColorSpace, DrawInfo, DrawState, Geometry, Lights, Material, MaterialKind,
     MaterialOverrides, MorphTarget, Sampler, SceneFrame, SceneModel, SceneShader, SceneTexture,
     Skin, SpaceInputs,
 };
@@ -526,6 +526,14 @@ struct SceneOpenedHeader {
     #[serde(default)]
     material_params: Vec<u32>,
     draws: Vec<DrawInfo>,
+    /// Left out for linear colour, which every model returned before a
+    /// model could say.
+    #[serde(default, skip_serializing_if = "is_linear")]
+    color_output: ColorOutput,
+}
+
+fn is_linear(output: &ColorOutput) -> bool {
+    *output == ColorOutput::Linear
 }
 
 #[derive(Serialize, Deserialize)]
@@ -958,6 +966,7 @@ fn encode_scene_model(id: ModelId, model: &SceneModel) -> Message {
                 .collect()
         },
         draws: model.draws.clone(),
+        color_output: model.color_output,
     };
     let mut payload = Vec::new();
     for (geometry, info) in model.geometries.iter().zip(&header.geometries) {
@@ -1115,6 +1124,7 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
             shaders: header.shaders,
             materials,
             draws: header.draws,
+            color_output: header.color_output,
         },
     ))
 }
@@ -2072,6 +2082,7 @@ mod tests {
 
     fn scene_model() -> SceneModel {
         SceneModel {
+            color_output: Default::default(),
             canvas: [640.0, 360.0],
             textures: vec![
                 SceneTexture {
@@ -2247,6 +2258,20 @@ mod tests {
         push_u32(&mut indices, &[0, 1, 2, 1, 0, 1]);
         assert!(rest.ends_with(&indices));
         assert_eq!(decode_opened(&message).unwrap(), scene_opened());
+    }
+
+    #[test]
+    fn a_scene_models_colour_output_round_trips_and_linear_is_left_out() {
+        let message = encode_opened(&scene_opened());
+        assert!(message.header.get("colorOutput").is_none());
+        let mut opened = scene_opened();
+        let ContentModel::Scene(model) = &mut opened.content else {
+            panic!("a scene");
+        };
+        model.color_output = ColorOutput::Encoded;
+        let message = encode_opened(&opened);
+        assert_eq!(message.header["colorOutput"], "encoded");
+        assert_eq!(decode_opened(&message).unwrap(), opened);
     }
 
     #[test]

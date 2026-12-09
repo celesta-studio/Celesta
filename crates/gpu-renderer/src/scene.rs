@@ -36,11 +36,12 @@ use crate::scene_material::{
 };
 use crate::texture::LayerTexture;
 use crate::wgsl;
+use celesta_composition::BlendSpace;
 use celesta_plugin::scene::{MAX_DIRECTIONAL_LIGHTS, MAX_SCENE_CANVAS_SIDE, MAX_SCENE_SHADERS};
 use celesta_plugin::{
-    AlphaMode, Camera, ColorSpace, CullFace, DrawState, EmptyTexel, Filter, Lights, Material,
-    MaterialKind, MaterialOverrides, ModelId, Projection, SceneFrame, SceneModel, SceneShader,
-    UnlitMaterial, Wrap,
+    AlphaMode, Camera, ColorOutput, ColorSpace, CullFace, DrawState, EmptyTexel, Filter, Lights,
+    Material, MaterialKind, MaterialOverrides, ModelId, Projection, SceneFrame, SceneModel,
+    SceneShader, UnlitMaterial, Wrap,
 };
 use celesta_renderer::resample::Coverage;
 use sha2::{Digest, Sha256};
@@ -772,7 +773,9 @@ struct DrawUniform {
     alpha_cutoff: f32,
     /// The time of the frame the draw is from, in seconds: its member's.
     time: f32,
-    reserved: f32,
+    /// `CONVERT_NONE`, `CONVERT_ENCODE`, or `CONVERT_DECODE`: how the entry
+    /// points take the material's colour to the canvas's values.
+    convert: f32,
 }
 
 // The sizes of the material interface's `Frame` and `Draw`.
@@ -885,6 +888,8 @@ pub(crate) struct ScenePipelines {
     refused: HashMap<Stages, String>,
     convert_layout: wgpu::BindGroupLayout,
     convert: wgpu::RenderPipeline,
+    /// The same for a canvas of sRGB-encoded values.
+    convert_encoded: wgpu::RenderPipeline,
     /// Zeros, bound in place of a stream a geometry lacks.
     empty: wgpu::Buffer,
     /// 1x1 `Rgba8Unorm` texels, bound in place of a texture a material
@@ -1023,37 +1028,41 @@ impl ScenePipelines {
                 count: None,
             }],
         });
-        let convert = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Celesta scene convert"),
-            layout: Some(
-                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("Celesta scene convert layout"),
-                    bind_group_layouts: &[Some(&convert_layout)],
-                    immediate_size: 0,
+        let convert_pipeline = |fragment: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Celesta scene convert"),
+                layout: Some(
+                    &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("Celesta scene convert layout"),
+                        bind_group_layouts: &[Some(&convert_layout)],
+                        immediate_size: 0,
+                    }),
+                ),
+                vertex: wgpu::VertexState {
+                    module: &convert_shader,
+                    entry_point: Some("vs_full"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &convert_shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: OUTPUT_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
                 }),
-            ),
-            vertex: wgpu::VertexState {
-                module: &convert_shader,
-                entry_point: Some("vs_full"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &convert_shader,
-                entry_point: Some("fs_convert"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: OUTPUT_FORMAT,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let convert = convert_pipeline("fs_convert");
+        let convert_encoded = convert_pipeline("fs_convert_encoded");
 
         let empty = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Celesta scene empty stream"),
@@ -1107,6 +1116,7 @@ impl ScenePipelines {
             refused: HashMap::new(),
             convert_layout,
             convert,
+            convert_encoded,
             empty,
             white: texel("Celesta scene white texel", [255; 4]),
             black: texel("Celesta scene black texel", [0, 0, 0, 255]),
@@ -2514,6 +2524,10 @@ impl LoadedScene {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: match texture.color_space {
+                        // An encoded model reads the bytes as they are.
+                        ColorSpace::Srgb if model.color_output == ColorOutput::Encoded => {
+                            wgpu::TextureFormat::Rgba8Unorm
+                        }
                         ColorSpace::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
                         ColorSpace::Linear => wgpu::TextureFormat::Rgba8Unorm,
                     },
@@ -2834,6 +2848,13 @@ pub(crate) fn transform_point(matrix: &[f32; 16], point: [f32; 3]) -> [f32; 3] {
     })
 }
 
+/// `DrawUniform::convert`: the material returns the canvas's values.
+const CONVERT_NONE: f32 = 0.0;
+/// `DrawUniform::convert`: linear colour onto a canvas of encoded values.
+const CONVERT_ENCODE: f32 = 1.0;
+/// `DrawUniform::convert`: encoded colour onto a canvas of linear values.
+const CONVERT_DECODE: f32 = 2.0;
+
 /// A matrix that moves nothing, column-major.
 pub(crate) const IDENTITY: [f32; 16] = [
     1.0, 0.0, 0.0, 0.0, //
@@ -3011,6 +3032,7 @@ fn draw_uniform(
     state: &DrawState,
     placement: &[f32; 16],
     time: f64,
+    convert: f32,
 ) -> DrawUniform {
     // The member's placement after the draw's own world.
     let world = multiply(placement, &state.world);
@@ -3023,7 +3045,7 @@ fn draw_uniform(
             AlphaMode::Opaque | AlphaMode::Blend { .. } => 0.0,
         },
         time: time as f32,
-        reserved: 0.0,
+        convert,
     }
 }
 
@@ -3078,6 +3100,7 @@ impl GpuRenderer {
         camera: &Camera,
         lights: &Lights,
         canvas: [f32; 2],
+        blend: BlendSpace,
         width: u32,
         height: u32,
         resources: &mut SceneFrameResources,
@@ -3161,7 +3184,18 @@ impl GpuRenderer {
                 ],
             });
             let material = &scene.model.materials[info.material];
-            let uniform = draw_uniform(material, state, &member.placement, member.frame.time);
+            let convert = match (scene.model.color_output, blend) {
+                (ColorOutput::Linear, BlendSpace::Encoded) => CONVERT_ENCODE,
+                (ColorOutput::Encoded, BlendSpace::Linear) => CONVERT_DECODE,
+                _ => CONVERT_NONE,
+            };
+            let uniform = draw_uniform(
+                material,
+                state,
+                &member.placement,
+                member.frame.time,
+                convert,
+            );
             let params = material_params(material, state);
             debug_assert!(
                 params[scene.shaders[info.material].params_size as usize..]
@@ -3493,7 +3527,10 @@ impl GpuRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&pipelines.convert);
+            pass.set_pipeline(match blend {
+                BlendSpace::Linear => &pipelines.convert,
+                BlendSpace::Encoded => &pipelines.convert_encoded,
+            });
             pass.set_bind_group(0, convert_group, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -3616,9 +3653,10 @@ mod tests {
             params: None,
         };
         let placed = crate::space::placement([1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], 1.0);
-        let uniform = draw_uniform(&material, &state, &placed, 1.5);
+        let uniform = draw_uniform(&material, &state, &placed, 1.5, CONVERT_DECODE);
         assert_eq!(uniform.world[12..], [1.0, 2.0, 0.0, 1.0]);
         assert_eq!(uniform.time, 1.5);
+        assert_eq!(uniform.convert, 2.0);
         assert_eq!(uniform.alpha_cutoff, 0.25);
         assert_eq!(uniform.handedness, 1.0);
     }
@@ -3816,6 +3854,7 @@ mod tests {
     /// triangles, drawn `draws` times.
     fn bare_model(vertices: usize, draws: usize) -> SceneModel {
         SceneModel {
+            color_output: Default::default(),
             canvas: [1.0, 1.0],
             textures: vec![],
             geometries: vec![celesta_plugin::Geometry {
@@ -4119,6 +4158,7 @@ mod tests {
         assert_eq!(layouter[draw].size, 128);
         assert_eq!(offset(draw_type, "alpha_cutoff"), 116);
         assert_eq!(offset(draw_type, "time"), 120);
+        assert_eq!(offset(draw_type, "celesta_convert"), 124);
 
         assert_eq!(std::mem::size_of::<FrameUniform>(), 512);
         assert_eq!(std::mem::offset_of!(FrameUniform, light_count), 232);
@@ -4127,6 +4167,7 @@ mod tests {
         assert_eq!(std::mem::offset_of!(DrawUniform, handedness), 112);
         assert_eq!(std::mem::offset_of!(DrawUniform, alpha_cutoff), 116);
         assert_eq!(std::mem::offset_of!(DrawUniform, time), 120);
+        assert_eq!(std::mem::offset_of!(DrawUniform, convert), 124);
     }
 
     #[test]

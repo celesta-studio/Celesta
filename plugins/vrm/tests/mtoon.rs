@@ -197,6 +197,7 @@ fn plain(color: [f32; 4]) -> Material {
 fn one_square() -> Scenes {
     Scenes {
         model: SceneModel {
+            color_output: Default::default(),
             canvas: [64.0, 64.0],
             textures: vec![],
             geometries: vec![square()],

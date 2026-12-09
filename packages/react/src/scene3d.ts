@@ -63,6 +63,15 @@ export interface Scene3DProps extends CommonProps {
    * first member that offers them, or else one default light.
    */
   lights?: Scene3DLights;
+  /**
+   * The values the space blends its members' colours in: `'linear'`, as
+   * light adds up, or `'encoded'`, sRGB-encoded as a renderer that never
+   * leaves gamma space blends (MMD does). Opaque colours are the same in
+   * both; see-through parts and antialiased edges differ a little. Without
+   * it, what all the members' models are made for, or linear when they
+   * differ.
+   */
+  blendSpace?: 'linear' | 'encoded';
   /** The members: plugin layers that return 3D scenes. */
   children?: React.ReactNode;
 }
@@ -343,7 +352,10 @@ function collect(
 }
 
 function scene3dContent(node: HostNode, walk: HostWalk): LayerContent {
-  const { width, height, camera, lights } = node.props as unknown as Scene3DProps;
+  const { width, height, camera, lights, blendSpace } = node.props as unknown as Scene3DProps;
+  if (blendSpace !== undefined && blendSpace !== 'linear' && blendSpace !== 'encoded') {
+    throw new Error('<Scene3D> blendSpace is "linear" or "encoded"');
+  }
   const members: SpaceMember[] = [];
   collect(node.children, walk.id, walk, members);
   if (members.length > MAX_MEMBERS) {
@@ -359,6 +371,7 @@ function scene3dContent(node: HostNode, walk: HostWalk): LayerContent {
     canvas: [width, height],
     ...(camera !== undefined ? { camera: spaceCamera(camera) } : {}),
     ...(lights !== undefined ? { lights: spaceLights(lights) } : {}),
+    ...(blendSpace !== undefined ? { blendSpace } : {}),
     members,
   };
 }

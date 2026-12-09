@@ -92,6 +92,34 @@ fn celesta_coverage(alpha: f32) -> u32 {
     return (1u << samples) - 1u;
 }
 
+fn celesta_encode(linear: vec3f) -> vec3f {
+    let value = max(linear, vec3f(0.0));
+    let low = value * 12.92;
+    let high = 1.055 * pow(value, vec3f(1.0 / 2.4)) - 0.055;
+    return select(high, low, value <= vec3f(0.0031308));
+}
+
+fn celesta_decode(encoded: vec3f) -> vec3f {
+    let value = max(encoded, vec3f(0.0));
+    let low = value / 12.92;
+    let high = pow((value + 0.055) / 1.055, vec3f(2.4));
+    return select(high, low, value <= vec3f(0.04045));
+}
+
+// A material's colour in the values the canvas blends: as it is when the
+// model returns those, else encoded to sRGB for a canvas of encoded values
+// or decoded for a linear one (`draw.celesta_convert`). The alpha is the
+// same either way.
+fn celesta_output(color: vec4f) -> vec4f {
+    if draw.celesta_convert == 1.0 {
+        return vec4f(celesta_encode(color.rgb), color.a);
+    }
+    if draw.celesta_convert == 2.0 {
+        return vec4f(celesta_decode(color.rgb), color.a);
+    }
+    return color;
+}
+
 @vertex
 fn celesta_surface_vertex(input: CelestaVertexInput) -> CelestaVarying {
     let vertex = celesta_vertex(input);
@@ -105,7 +133,7 @@ fn celesta_surface_opaque(
     input: CelestaVarying,
     @builtin(front_facing) front_facing: bool,
 ) -> @location(0) vec4f {
-    let color: vec4f = material_fragment(celesta_fragment(input, front_facing));
+    let color: vec4f = celesta_output(material_fragment(celesta_fragment(input, front_facing)));
     return vec4f(color.rgb, 1.0);
 }
 
@@ -116,7 +144,7 @@ fn celesta_surface_mask(
     input: CelestaVarying,
     @builtin(front_facing) front_facing: bool,
 ) -> CelestaCovered {
-    let color: vec4f = material_fragment(celesta_fragment(input, front_facing));
+    let color: vec4f = celesta_output(material_fragment(celesta_fragment(input, front_facing)));
     return CelestaCovered(vec4f(color.rgb, 1.0), celesta_coverage(color.a));
 }
 
@@ -130,7 +158,7 @@ fn celesta_surface_blend(
     input: CelestaVarying,
     @builtin(front_facing) front_facing: bool,
 ) -> @location(0) vec4f {
-    let color: vec4f = material_fragment(celesta_fragment(input, front_facing));
+    let color: vec4f = celesta_output(material_fragment(celesta_fragment(input, front_facing)));
     let alpha = clamp(color.a, 0.0, 1.0);
     if alpha < 0.0009765625 {
         discard;

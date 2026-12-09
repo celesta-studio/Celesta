@@ -7,9 +7,9 @@
 
 use crate::scene::multiply;
 use celesta_composition::{
-    SpaceCamera, SpaceLight, SpaceLights, SpaceMember, SpaceOffer, SpaceProjection,
+    BlendSpace, SpaceCamera, SpaceLight, SpaceLights, SpaceMember, SpaceOffer, SpaceProjection,
 };
-use celesta_plugin::{Camera, DirectionalLight, Lights, Projection};
+use celesta_plugin::{Camera, ColorOutput, DirectionalLight, Lights, Projection};
 
 type Vec3 = [f64; 3];
 
@@ -310,6 +310,21 @@ pub(crate) fn default_lights() -> Lights {
         }],
         ambient,
     }
+}
+
+/// The values a space blends its members' colours in: its own choice;
+/// else the one all its members' materials return; else, when they differ
+/// or there are none, linear.
+pub(crate) fn blend_space(prop: Option<BlendSpace>, members: &[ColorOutput]) -> BlendSpace {
+    prop.unwrap_or_else(|| {
+        let encoded =
+            !members.is_empty() && members.iter().all(|output| *output == ColorOutput::Encoded);
+        if encoded {
+            BlendSpace::Encoded
+        } else {
+            BlendSpace::Linear
+        }
+    })
 }
 
 /// Where a space's camera or lights come from.
@@ -630,6 +645,19 @@ mod tests {
             far: 10.0,
         };
         assert!(refused(given([0.0, 0.0, 1.0], [0.0; 3], flat)).contains("height"));
+    }
+
+    #[test]
+    fn blend_space_follows_the_prop_then_the_members() {
+        use BlendSpace::{Encoded, Linear};
+        let linear = ColorOutput::Linear;
+        let encoded = ColorOutput::Encoded;
+        assert_eq!(blend_space(None, &[encoded, encoded]), Encoded);
+        assert_eq!(blend_space(None, &[encoded, linear]), Linear);
+        assert_eq!(blend_space(None, &[linear]), Linear);
+        assert_eq!(blend_space(None, &[]), Linear);
+        assert_eq!(blend_space(Some(Encoded), &[linear]), Encoded);
+        assert_eq!(blend_space(Some(Linear), &[encoded]), Linear);
     }
 
     #[test]

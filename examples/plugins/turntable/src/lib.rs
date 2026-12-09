@@ -354,6 +354,7 @@ fn model() -> SceneModel {
         skin: None,
     };
     SceneModel {
+        color_output: Default::default(),
         canvas: CANVAS,
         textures: vec![checker(), leaf()],
         geometries: vec![cube(), square()],

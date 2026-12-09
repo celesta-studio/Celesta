@@ -15,7 +15,7 @@ fn celesta_outline_opaque(
     input: CelestaVarying,
     @builtin(front_facing) front_facing: bool,
 ) -> @location(0) vec4f {
-    let color: vec4f = material_outline_fragment(celesta_fragment(input, front_facing));
+    let color: vec4f = celesta_output(material_outline_fragment(celesta_fragment(input, front_facing)));
     return vec4f(color.rgb, 1.0);
 }
 
@@ -24,7 +24,7 @@ fn celesta_outline_mask(
     input: CelestaVarying,
     @builtin(front_facing) front_facing: bool,
 ) -> CelestaCovered {
-    let color: vec4f = material_outline_fragment(celesta_fragment(input, front_facing));
+    let color: vec4f = celesta_output(material_outline_fragment(celesta_fragment(input, front_facing)));
     return CelestaCovered(vec4f(color.rgb, 1.0), celesta_coverage(color.a));
 }
 
@@ -33,7 +33,7 @@ fn celesta_outline_blend(
     input: CelestaVarying,
     @builtin(front_facing) front_facing: bool,
 ) -> @location(0) vec4f {
-    let color: vec4f = material_outline_fragment(celesta_fragment(input, front_facing));
+    let color: vec4f = celesta_output(material_outline_fragment(celesta_fragment(input, front_facing)));
     let alpha = clamp(color.a, 0.0, 1.0);
     if alpha < 0.0009765625 {
         discard;

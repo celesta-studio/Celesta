@@ -278,3 +278,14 @@ test('timing elements inside a space may have an id', () => {
   );
   assert.equal(members(body).length, 1);
 });
+
+test('a space names the values it blends in', () => {
+  const body = (blendSpace?: 'linear' | 'encoded') => space(h(PluginLayer, { plugin: 'p' }), { blendSpace });
+  assert.equal(rendered(body()).content.blendSpace, undefined);
+  assert.equal(rendered(body('encoded')).content.blendSpace, 'encoded');
+  assert.equal(rendered(body('linear')).content.blendSpace, 'linear');
+  assert.throws(
+    () => rendered(space(null, { blendSpace: 'gamma' as never })),
+    /<Scene3D> blendSpace is "linear" or "encoded"/,
+  );
+});

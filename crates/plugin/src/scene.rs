@@ -67,6 +67,28 @@ pub struct SceneModel {
     /// What can be drawn, each a geometry with a material: the units frames
     /// place and Celesta sorts transparent draws by.
     pub draws: Vec<DrawInfo>,
+    /// Which values the model's materials return.
+    pub color_output: ColorOutput,
+}
+
+/// The values a model's materials return and read from its `srgb`
+/// textures, for a model whose shading was made for one or the other.
+///
+/// A scene is blended in one of the two. Drawn alone it is blended in its
+/// own; in a shared 3D space, in the space's, and Celesta converts what a
+/// material returns when the two differ, so that an opaque colour is the
+/// same either way and only what is blended can differ.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ColorOutput {
+    /// Linear colour: `srgb` textures are decoded when sampled, and what
+    /// the materials return is blended as light adds up.
+    #[default]
+    Linear,
+    /// sRGB-encoded colour, as a renderer that never leaves gamma space
+    /// works in: `srgb` textures are sampled as their bytes are, and what
+    /// the materials return is blended as those bytes are.
+    Encoded,
 }
 
 /// A texture's pixels, straight alpha, and how materials sample it.

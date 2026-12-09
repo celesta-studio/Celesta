@@ -180,6 +180,7 @@ fn two_turntables_share_a_space() {
             },
         }),
         lights: None,
+        blend_space: None,
         members: vec![member("left", -1.5), member("right", 1.5)],
     };
     let frame = renderer.render(&space).unwrap();

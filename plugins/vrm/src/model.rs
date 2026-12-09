@@ -365,6 +365,7 @@ impl VrmModel {
         let (framing, framing_visits) =
             framing(&draws, &skins, &rest.worlds, &humanoid, framing_visits);
         let scene = SceneModel {
+            color_output: Default::default(),
             canvas: CANVAS,
             textures: read.textures,
             geometries: draws.geometries,

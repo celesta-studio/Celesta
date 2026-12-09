@@ -110,6 +110,7 @@ fn valid() -> Scenes {
     view[14] = -2.0;
     Scenes {
         model: SceneModel {
+            color_output: Default::default(),
             canvas: [64.0, 64.0],
             textures: vec![SceneTexture {
                 source: TextureSource::Rgba {
@@ -233,6 +234,7 @@ fn plain(color: [f32; 4]) -> Material {
 pub(super) fn one_square() -> Scenes {
     Scenes {
         model: SceneModel {
+            color_output: Default::default(),
             canvas: [64.0, 64.0],
             textures: vec![],
             geometries: vec![square(false)],
@@ -519,6 +521,7 @@ fn scene_with_joint_out_of_range_is_invalid() {
 fn a_scene_with_no_draws_is_valid_and_draws_nothing() {
     let mut scenes = valid();
     scenes.model = SceneModel {
+        color_output: Default::default(),
         canvas: scenes.model.canvas,
         textures: vec![],
         geometries: vec![],
@@ -2244,7 +2247,7 @@ pub(super) fn custom_square(shaders: Vec<SceneShader>, material: Material) -> Sc
 }
 
 /// `custom`'s `CustomMaterial`, to change.
-fn custom_of(material: &mut Material) -> &mut CustomMaterial {
+pub(super) fn custom_of(material: &mut Material) -> &mut CustomMaterial {
     match &mut material.kind {
         MaterialKind::Custom(custom) => custom,
         _ => panic!("not a custom material"),

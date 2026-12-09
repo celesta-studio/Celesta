@@ -53,6 +53,10 @@ struct Draw {
     alpha_cutoff: f32,
     // The time of the draw's frame, in seconds.
     time: f32,
+    // How Celesta takes the material's colour to the canvas's values: 0 as
+    // it is, 1 encoded to sRGB, 2 decoded from it. Celesta's entry points
+    // read it; a material returns its model's `colorOutput` whatever it is.
+    celesta_convert: f32,
 };
 
 // One skinned vertex, in world space.

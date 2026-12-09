@@ -14,17 +14,18 @@ use crate::scene::{
     scene_buffer_bytes, scene_canvas_size, skinned_bytes, space_buffer_bytes,
 };
 use crate::space::{
-    Source, camera_of, camera_to_member, camera_to_space, default_lights, lights_of,
+    Source, blend_space, camera_of, camera_to_member, camera_to_space, default_lights, lights_of,
     lights_to_member, lights_to_space, placement, sources,
 };
 use crate::texture::{LayerTexture, TextureData};
 use celesta_composition::{
-    MAX_SPACE_MEMBERS, ResolvedAsset, SpaceCamera, SpaceLights, SpaceMember, SpaceMemberContent,
+    BlendSpace, MAX_SPACE_MEMBERS, ResolvedAsset, SpaceCamera, SpaceLights, SpaceMember,
+    SpaceMemberContent,
 };
 use celesta_plugin::{
-    ContentFrame, ContentModel, ContentProvider, GroupState, MaskMode, MaskTarget, MeshAlphaBlend,
-    MeshBlend, MeshColorBlend, MeshInfo, MeshMask, MeshModel, ModelId, Notice, NoticeLevel,
-    PluginError, SceneFrame, SpaceInputs, TextureOutside, TextureSource,
+    ColorOutput, ContentFrame, ContentModel, ContentProvider, GroupState, MaskMode, MaskTarget,
+    MeshAlphaBlend, MeshBlend, MeshColorBlend, MeshInfo, MeshMask, MeshModel, ModelId, Notice,
+    NoticeLevel, PluginError, SceneFrame, SpaceInputs, TextureOutside, TextureSource,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -2074,6 +2075,8 @@ impl GpuRenderer {
                     &camera,
                     &lights,
                     canvas,
+                    // In its own colour space.
+                    blend_space(None, &[scene.model.color_output]),
                     width,
                     height,
                     &mut resources,
@@ -2542,6 +2545,7 @@ impl GpuRenderer {
         canvas: [f32; 2],
         camera: Option<&SpaceCamera>,
         lights: Option<&SpaceLights>,
+        blend: Option<BlendSpace>,
         members: &[SpaceMember],
         density: f64,
     ) -> Result<(LayerTexture, [f32; 2]), GpuRenderError> {
@@ -2665,6 +2669,14 @@ impl GpuRenderer {
             .into_iter()
             .map(|answer| answer.expect("every member was asked"))
             .collect();
+        let outputs: Vec<ColorOutput> = answers
+            .iter()
+            .map(|(key, _)| match &self.meshes.models[key].loaded {
+                LoadedModel::Scene(scene) => scene.model.color_output,
+                LoadedModel::Meshes(_) => unreachable!("checked when the member was opened"),
+            })
+            .collect();
+        let blend = blend_space(blend, &outputs);
         let camera = settled_camera.expect("its source answered");
         let lights = settled_lights.expect("their source answered");
 
@@ -2737,6 +2749,7 @@ impl GpuRenderer {
             &camera,
             &lights,
             canvas,
+            blend,
             width,
             height,
             &mut resources,

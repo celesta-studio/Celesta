@@ -1606,6 +1606,7 @@ fn a_space_round_trips_with_defaults() {
         camera,
         lights,
         members,
+        ..
     } = &content
     else {
         panic!("expected a space, got {content:?}");
@@ -1706,4 +1707,27 @@ fn a_space_refuses_what_cannot_be_drawn() {
     ))
     .unwrap();
     space(serde_json::json!([])).unwrap();
+}
+
+#[test]
+fn a_space_names_its_blend_space() {
+    let json = serde_json::json!({
+        "type": "space",
+        "canvas": [640.0, 360.0],
+        "blendSpace": "encoded",
+        "members": [],
+    });
+    let content: LayerContent = serde_json::from_value(json.clone()).unwrap();
+    let LayerContent::Space { blend_space, .. } = &content else {
+        panic!("expected a space");
+    };
+    assert_eq!(*blend_space, Some(crate::BlendSpace::Encoded));
+    assert_eq!(serde_json::to_value(&content).unwrap(), json);
+    let unknown: Result<LayerContent, _> = serde_json::from_value(serde_json::json!({
+        "type": "space",
+        "canvas": [640.0, 360.0],
+        "blendSpace": "gamma",
+        "members": [],
+    }));
+    assert!(unknown.is_err());
 }

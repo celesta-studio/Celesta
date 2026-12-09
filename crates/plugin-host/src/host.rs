@@ -688,6 +688,7 @@ mod texture_tests {
         assert!(message.contains("absolute"), "{message}");
 
         let scene = ContentModel::Scene(SceneModel {
+            color_output: Default::default(),
             canvas: [1.0, 1.0],
             textures: vec![SceneTexture {
                 source: relative,
@@ -886,6 +887,7 @@ mod failure_tests {
 
     fn scene() -> ContentModel {
         SceneModel {
+            color_output: Default::default(),
             canvas: [1.0, 1.0],
             textures: Vec::new(),
             geometries: Vec::new(),

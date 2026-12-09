@@ -635,6 +635,11 @@ pub enum LayerContent {
         camera: Option<SpaceCamera>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lights: Option<SpaceLights>,
+        /// The values the space blends its members' colours in. Without it,
+        /// the one all its members' materials return, or linear when they
+        /// differ.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blend_space: Option<BlendSpace>,
         /// At most [`MAX_SPACE_MEMBERS`], in drawing order where depth does
         /// not decide.
         members: Vec<SpaceMember>,
@@ -733,6 +738,18 @@ pub struct SpaceLight {
     pub direction: [f32; 3],
     pub color: [f32; 3],
     pub intensity: f32,
+}
+
+/// The values a shared 3D space blends colours in: linear, as light adds
+/// up, or sRGB-encoded, as a renderer that never leaves gamma space blends.
+/// Opaque colours are the same in both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "codegen", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub enum BlendSpace {
+    Linear,
+    Encoded,
 }
 
 /// One of a shared 3D space's members and where it stands.
@@ -1042,6 +1059,8 @@ enum LayerContentDef {
         camera: Option<SpaceCamera>,
         #[serde(default)]
         lights: Option<SpaceLights>,
+        #[serde(default)]
+        blend_space: Option<BlendSpace>,
         members: Vec<SpaceMember>,
     },
     StaticRef {
