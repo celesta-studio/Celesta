@@ -354,10 +354,10 @@ pub(crate) fn sources(
     };
     let mut order = Vec::with_capacity(members.len());
     for source in [sources.camera, Some(sources.lights)] {
-        if let Some(Source::Member(index)) = source {
-            if !order.contains(&index) {
-                order.push(index);
-            }
+        if let Some(Source::Member(index)) = source
+            && !order.contains(&index)
+        {
+            order.push(index);
         }
     }
     for index in 0..members.len() {
