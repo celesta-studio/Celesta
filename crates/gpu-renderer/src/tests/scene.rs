@@ -88,8 +88,10 @@ fn square(skinned: bool) -> Geometry {
         targets: vec![MorphTarget {
             positions: vec![[0.5, 0.0, 0.0]; 4],
             normals: vec![],
+            ..Default::default()
         }],
         indices: vec![0, 1, 2, 0, 2, 3],
+        ..Default::default()
     }
 }
 
@@ -1776,6 +1778,7 @@ fn scene_too_large_for_the_gpu_budget_is_invalid() {
         weights: None,
         targets: vec![],
         indices: vec![],
+        ..Default::default()
     }];
     scenes.model.draws = vec![scenes.model.draws[0]; 230];
     let Some(message) = invalid(scenes) else {
@@ -2189,6 +2192,7 @@ fn shell() -> Geometry {
     geometry.targets = vec![MorphTarget {
         positions: vec![[0.0; 3]; 8],
         normals: vec![],
+        ..Default::default()
     }];
     geometry.indices = vec![0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6];
     geometry
@@ -2223,6 +2227,7 @@ pub(super) fn shader(wgsl: &str, textures: &[EmptyTexel]) -> SceneShader {
             .iter()
             .map(|&empty| ShaderTexture { name: None, empty })
             .collect(),
+        ..Default::default()
     }
 }
 

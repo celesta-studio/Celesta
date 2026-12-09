@@ -4257,6 +4257,7 @@ mod tests {
                 weights: None,
                 targets: vec![],
                 indices: vec![],
+                ..Default::default()
             }],
             skins: vec![],
             shaders: vec![],
@@ -4331,6 +4332,7 @@ mod tests {
             celesta_plugin::MorphTarget {
                 positions: vec![[0.0; 3]; 100],
                 normals: vec![[0.0; 3]; 100],
+                ..Default::default()
             };
             2
         ];
@@ -4373,6 +4375,7 @@ mod tests {
         geometry.targets.push(celesta_plugin::MorphTarget {
             positions: vec![[0.0; 3]; 3],
             normals: vec![[0.0; 3]; 3],
+            ..Default::default()
         });
         assert_eq!(invalid_scene(&model), None);
 

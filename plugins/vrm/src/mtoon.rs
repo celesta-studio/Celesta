@@ -244,6 +244,7 @@ pub fn shader() -> SceneShader {
                 empty: slot.empty,
             })
             .collect(),
+        ..Default::default()
     }
 }
 

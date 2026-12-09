@@ -43,6 +43,7 @@ pub(crate) fn shader() -> SceneShader {
                 empty: Default::default(),
             })
             .collect(),
+        ..Default::default()
     }
 }
 

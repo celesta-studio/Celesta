@@ -22,6 +22,9 @@ pub const MAX_MATERIAL_TEXTURES: usize = 12;
 /// The most bytes a scene shader's `Params` takes.
 pub const MAX_MATERIAL_PARAMS: usize = 512;
 
+/// The most attribute streams one geometry has, and one scene shader reads.
+pub const MAX_VERTEX_ATTRIBUTES: usize = 8;
+
 /// The longest side, in pixels, of a scene's canvas: the model's, or the
 /// one a frame sets. Each side is also at least 1.
 pub const MAX_SCENE_CANVAS_SIDE: f32 = 16_384.0;
@@ -188,7 +191,7 @@ pub enum Filter {
 ///
 /// Every number in its streams and morph targets is finite: Celesta
 /// refuses a model with a NaN or an infinity there.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Geometry {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -201,6 +204,10 @@ pub struct Geometry {
     /// much each does. A skinned geometry has both.
     pub joints: Option<Vec<[u16; 4]>>,
     pub weights: Option<Vec<[f32; 4]>>,
+    /// Up to `MAX_VERTEX_ATTRIBUTES` streams of four numbers a vertex, with
+    /// no meaning to Celesta: a custom material reads stream `k` as
+    /// `attributes[k]`, in both its stages.
+    pub attributes: Vec<Vec<[f32; 4]>>,
     /// Morph targets, which a frame's morph weights blend in.
     pub targets: Vec<MorphTarget>,
     /// Triangles, three vertex indices each, counter-clockwise when they
@@ -210,7 +217,7 @@ pub struct Geometry {
 
 /// A morph target's offsets from the rest pose, one per vertex. `normals`
 /// is empty when the target leaves the normals as they are.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MorphTarget {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -312,7 +319,7 @@ pub enum MaterialKind {
 /// Celesta's `frame`, `draw`, and `params` and binds nothing of its own,
 /// and names starting with `celesta` are Celesta's. At most
 /// `MAX_SHADER_BYTES` of WGSL and `MAX_MATERIAL_TEXTURES` slots.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SceneShader {
     /// What Celesta's messages call the shader.
@@ -322,6 +329,15 @@ pub struct SceneShader {
     /// The shader's texture slots: slot `k` is `texture_k` and `sampler_k`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub textures: Vec<ShaderTexture>,
+    /// How many of a geometry's attribute streams the shader reads, as
+    /// `attributes[0]` up to this. A geometry drawn with it has at least as
+    /// many. At most `MAX_VERTEX_ATTRIBUTES`.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub attributes: u32,
+}
+
+pub(crate) fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 /// A shader's texture slot.
@@ -846,12 +862,14 @@ mod tests {
                         empty: EmptyTexel::White,
                     },
                 ],
+                ..Default::default()
             }
         );
         let named = SceneShader {
             name: Some("toon".into()),
             wgsl: "x".into(),
             textures: Vec::new(),
+            ..Default::default()
         };
         let json = serde_json::to_string(&named).unwrap();
         assert_eq!(json, r#"{"name":"toon","wgsl":"x"}"#);

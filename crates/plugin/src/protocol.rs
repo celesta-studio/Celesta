@@ -17,9 +17,9 @@ use crate::mesh::{
 use crate::mesh::{MaskMode, MaskSource, MaskTarget, MeshAlphaBlend, MeshColorBlend};
 use crate::provider::{ContentFrame, ContentModel, ContentProvider, ModelId, Notice, Opened};
 use crate::scene::{
-    Bounds, Camera, ColorOutput, ColorSpace, DrawInfo, DrawState, Geometry, Lights, Material,
-    MaterialKind, MaterialOverrides, MorphTarget, Sampler, SceneFrame, SceneModel, SceneShader,
-    SceneTexture, ShadowProjection, Skin, SpaceInputs,
+    Bounds, Camera, ColorOutput, ColorSpace, DrawInfo, DrawState, Geometry, Lights,
+    MAX_VERTEX_ATTRIBUTES, Material, MaterialKind, MaterialOverrides, MorphTarget, Sampler,
+    SceneFrame, SceneModel, SceneShader, SceneTexture, ShadowProjection, Skin, SpaceInputs,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -556,6 +556,10 @@ struct GeometryHeader {
     /// Joints and weights follow the tangents.
     #[serde(default)]
     skinned: bool,
+    /// How many attribute streams follow the weights, four numbers a
+    /// vertex each.
+    #[serde(default, skip_serializing_if = "crate::scene::is_zero_u32")]
+    attributes: u32,
     #[serde(default)]
     targets: u32,
     /// Every target has normals after its positions. When only some of a
@@ -946,6 +950,7 @@ fn encode_scene_model(id: ModelId, model: &SceneModel) -> Message {
                 indices: geometry.indices.len() as u32,
                 tangents: geometry.tangents.is_some(),
                 skinned: geometry.joints.is_some() && geometry.weights.is_some(),
+                attributes: geometry.attributes.len() as u32,
                 targets: geometry.targets.len() as u32,
                 target_normals: geometry
                     .targets
@@ -985,6 +990,9 @@ fn encode_scene_model(id: ModelId, model: &SceneModel) -> Message {
                 payload.extend_from_slice(&value.to_le_bytes());
             }
             push_f32(&mut payload, weights.iter().flatten().copied());
+        }
+        for stream in &geometry.attributes {
+            push_f32(&mut payload, stream.iter().flatten().copied());
         }
         for target in &geometry.targets {
             push_f32(&mut payload, target.positions.iter().flatten().copied());
@@ -1061,6 +1069,15 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
         } else {
             (None, None)
         };
+        if info.attributes as usize > MAX_VERTEX_ATTRIBUTES {
+            return Err(malformed(format!(
+                "{} attribute streams, more than {MAX_VERTEX_ATTRIBUTES}",
+                info.attributes
+            )));
+        }
+        let attributes = (0..info.attributes)
+            .map(|_| cursor.quads(count))
+            .collect::<Result<_, ProtocolError>>()?;
         // A target's size, not the header's count, bounds how many are made:
         // targets without bytes, or more than the payload holds, are refused.
         let target_bytes = count as usize * 12 * if info.target_normals { 2 } else { 1 };
@@ -1084,6 +1101,7 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
                     } else {
                         Vec::new()
                     },
+                    ..Default::default()
                 })
             })
             .collect::<Result<_, ProtocolError>>()?;
@@ -1094,8 +1112,10 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
             tangents,
             joints,
             weights,
+            attributes,
             targets,
             indices: Vec::new(),
+            ..Default::default()
         });
     }
     for (geometry, info) in geometries.iter_mut().zip(&header.geometries) {
@@ -2132,13 +2152,16 @@ mod tests {
                         MorphTarget {
                             positions: vec![[0.0, 0.1, 0.0]; 3],
                             normals: vec![[0.0, 0.0, -0.1]; 3],
+                            ..Default::default()
                         },
                         MorphTarget {
                             positions: vec![[0.2, 0.0, 0.0]; 3],
                             normals: vec![[0.1, 0.0, 0.0]; 3],
+                            ..Default::default()
                         },
                     ],
                     indices: vec![0, 1, 2],
+                    ..Default::default()
                 },
                 Geometry {
                     positions: vec![[0.0, 0.0, 1.0], [1.0, 1.0, 1.0]],
@@ -2149,6 +2172,7 @@ mod tests {
                     weights: None,
                     targets: vec![],
                     indices: vec![1, 0, 1],
+                    ..Default::default()
                 },
             ],
             skins: vec![Skin { joints: 3 }],
@@ -2357,11 +2381,13 @@ mod tests {
                         empty: EmptyTexel::Black,
                     },
                 ],
+                ..Default::default()
             },
             SceneShader {
                 name: None,
                 wgsl: "struct Params { a: vec4f, b: vec4f }".into(),
                 textures: Vec::new(),
+                ..Default::default()
             },
         ];
         model.materials = vec![
@@ -2490,6 +2516,85 @@ mod tests {
         frame.payload.pop();
         assert!(matches!(
             decode_content_frame(&frame, ContentKind::Scene),
+            Err(ProtocolError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn attributes_round_trip() {
+        let mut opened = scene_opened();
+        let ContentModel::Scene(model) = &mut opened.content else {
+            panic!("a scene");
+        };
+        model.geometries[0].attributes = vec![
+            vec![
+                [1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0, 1.0],
+            ],
+            vec![[0.5, 0.25, 0.0, 0.0]; 3],
+        ];
+        model.shaders = vec![SceneShader {
+            wgsl: "struct Params { color: vec4f }".into(),
+            attributes: 2,
+            ..Default::default()
+        }];
+        let message = encode_opened(&opened);
+        assert_eq!(message.header["geometries"][0]["attributes"], 2);
+        assert_eq!(message.header["shaders"][0]["attributes"], 2);
+        assert_eq!(decode_opened(&message).unwrap(), opened);
+    }
+
+    #[test]
+    fn a_model_without_attributes_encodes_as_before() {
+        let mut opened = scene_opened();
+        let ContentModel::Scene(model) = &mut opened.content else {
+            panic!("a scene");
+        };
+        model.shaders = vec![SceneShader {
+            wgsl: "struct Params { color: vec4f }".into(),
+            ..Default::default()
+        }];
+        let message = encode_opened(&opened);
+        assert!(message.header["geometries"][0].get("attributes").is_none());
+        assert!(message.header["shaders"][0].get("attributes").is_none());
+    }
+
+    #[test]
+    fn attributes_the_payload_does_not_hold_are_malformed() {
+        let geometry = |attributes: u32| {
+            Message::new(json!({
+                "type": "opened",
+                "kind": "scene",
+                "model": 1,
+                "canvas": [1.0, 1.0],
+                "textures": [],
+                "geometries": [{ "vertices": 0, "indices": 0, "attributes": attributes }],
+                "skins": [],
+                "materials": [],
+                "draws": [],
+            }))
+        };
+        // More streams than a geometry may have, whatever the payload.
+        for attributes in [9, u32::MAX] {
+            assert!(
+                matches!(
+                    decode_opened(&geometry(attributes)),
+                    Err(ProtocolError::Malformed(_))
+                ),
+                "{attributes} attributes"
+            );
+        }
+        // Three streams said, two sent.
+        let mut opened = scene_opened();
+        let ContentModel::Scene(model) = &mut opened.content else {
+            panic!("a scene");
+        };
+        model.geometries[1].attributes = vec![vec![[0.0; 4]; 2]; 2];
+        let mut message = encode_opened(&opened);
+        message.header["geometries"][1]["attributes"] = json!(3);
+        assert!(matches!(
+            decode_opened(&message),
             Err(ProtocolError::Malformed(_))
         ));
     }

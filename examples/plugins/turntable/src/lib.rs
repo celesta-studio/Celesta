@@ -154,6 +154,7 @@ fn cube() -> Geometry {
         weights: None,
         targets: Vec::new(),
         indices: Vec::new(),
+        ..Default::default()
     };
     for (face, (normal, right, up)) in faces.into_iter().enumerate() {
         // Bottom-left, bottom-right, top-right, top-left; `v` counts down.
@@ -193,6 +194,7 @@ fn square() -> Geometry {
         weights: None,
         targets: Vec::new(),
         indices: vec![0, 1, 2, 0, 2, 3],
+        ..Default::default()
     }
 }
 
@@ -277,6 +279,7 @@ fn toon_shader() -> SceneShader {
             name: Some("checker".into()),
             empty: EmptyTexel::White,
         }],
+        ..Default::default()
     }
 }
 

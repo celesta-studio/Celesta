@@ -367,6 +367,7 @@ pub(crate) fn primitive_geometry<'d>(
         weights,
         targets,
         indices,
+        ..Default::default()
     };
     debug_assert_eq!(geometry_bytes(&geometry), bytes);
     Ok(Some(geometry))
