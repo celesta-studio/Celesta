@@ -9,7 +9,11 @@
 //! - no assets;
 //! - `time`: seconds on the layer's clock;
 //! - `data`: `{ speed }`, optional: turns of the cube each second, default
-//!   0.5.
+//!   0.5; and, for a member of a shared 3D space, `{ camera, lights }`:
+//!   `true` to answer with the scene's own camera or light, which the
+//!   component also declares as offers;
+//! - `space`: the shared 3D space the layer is a member of, when it is one.
+//!   Its camera and lights draw the scene then, not the scene's own.
 //!
 //! A frame depends on nothing else, as Celesta requires: the cube's turn is
 //! a function of the time.
@@ -23,7 +27,7 @@ use celesta_plugin::{
     AlphaMode, Camera, ColorSpace, ContentFrame, ContentProvider, CustomMaterial, DirectionalLight,
     DrawInfo, DrawState, EmptyTexel, Filter, Geometry, Lights, Material, MaterialKind, ModelId,
     Opened, OutlinePass, PluginError, Projection, Sampler, SceneFrame, SceneModel, SceneShader,
-    SceneTexture, ShaderTexture, TextureRef, TextureSource, UnlitMaterial,
+    SceneTexture, ShaderTexture, SpaceInputs, TextureRef, TextureSource, UnlitMaterial,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -406,12 +410,18 @@ impl ContentProvider for TurntableProvider {
         model: ModelId,
         time: f64,
         data: &Value,
-        _space: Option<&celesta_plugin::SpaceInputs>,
+        space: Option<&SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         if !self.models.contains(&model) {
             return Err(failed(format!("no model {}", model.0)));
         }
         let speed = data["speed"].as_f64().unwrap_or(SPEED);
+        // Drawn alone, the scene is seen through its own camera under its
+        // own light. As a member of a shared 3D space it is drawn with the
+        // space's, and answers with its own only where the component
+        // declared the offer, which `data` repeats.
+        let alone = space.is_none();
+        let offers = |what: &str| alone || data[what] == true;
         let draw = |index, world| DrawState {
             index,
             visible: true,
@@ -434,7 +444,7 @@ impl ContentProvider for TurntableProvider {
         .fold(IDENTITY, |world, step| multiply(&world, step));
         Ok(SceneFrame {
             canvas: None,
-            camera: Some(Camera {
+            camera: offers("camera").then(|| Camera {
                 view: look_at_origin(EYE),
                 projection: Projection::Perspective {
                     yfov: YFOV,
@@ -442,7 +452,7 @@ impl ContentProvider for TurntableProvider {
                     far: 100.0,
                 },
             }),
-            lights: Some(lights()),
+            lights: offers("lights").then(lights),
             time,
             draws: vec![
                 draw(CUBE, rotation_y(TAU * speed * time)),
@@ -535,6 +545,33 @@ mod tests {
         assert!(near(transform(&quarter, [1.0, 0.0, 0.0]), [0.0, 0.0, -1.0]));
         let leaning = multiply(&translation([1.0, 0.0, 0.0]), &rotation_z(TAU as f32 / 4.0));
         assert!(near(transform(&leaning, [1.0, 0.0, 0.0]), [1.0, 1.0, 0.0]));
+    }
+
+    #[test]
+    fn a_member_of_a_space_offers_only_what_its_data_asks_for() {
+        let mut provider = TurntableProvider::default();
+        let (id, _) = opened(&mut provider);
+        let space = SpaceInputs {
+            canvas: [1280.0, 720.0],
+            camera: None,
+            lights: None,
+        };
+        let mut frame = |data: Value, space: Option<&SpaceInputs>| {
+            scene(provider.frame(id, 0.0, &data, space).unwrap())
+        };
+        // Alone, the scene brings its own camera and light.
+        let alone = frame(Value::Null, None);
+        assert!(alone.camera.is_some() && alone.lights.is_some());
+        // In a space, the space's are used unless the member offers its own.
+        let member = frame(Value::Null, Some(&space));
+        assert!(member.camera.is_none() && member.lights.is_none());
+        assert_eq!(member.draws, alone.draws);
+        let offering = frame(serde_json::json!({ "camera": true }), Some(&space));
+        assert_eq!(offering.camera, alone.camera);
+        assert!(offering.lights.is_none());
+        let lit = frame(serde_json::json!({ "lights": true }), Some(&space));
+        assert_eq!(lit.lights, alone.lights);
+        assert!(lit.camera.is_none());
     }
 
     #[test]

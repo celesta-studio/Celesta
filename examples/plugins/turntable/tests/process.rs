@@ -3,7 +3,8 @@
 //! scene it answers.
 
 use celesta_composition::{
-    BlendMode, EvaluatedTransform, Layer, LayerContent, Point, Rational, Scene, Time,
+    BlendMode, EvaluatedTransform, Layer, LayerContent, Point, Rational, Scene, SpaceCamera,
+    SpaceMember, SpaceMemberContent, SpaceProjection, Time,
 };
 use celesta_gpu_renderer::{Color, GpuFrame, GpuRenderError, GpuRenderOptions, GpuRenderer};
 use celesta_plugin::{ContentFrame, ContentModel, ContentProvider};
@@ -121,4 +122,71 @@ fn the_renderer_draws_the_process_scene() {
         assert_eq!(pixel(&frame, 320, 180)[3], 255, "at {time} s");
         assert_eq!(pixel(&frame, 2, 2), [0; 4], "at {time} s");
     }
+}
+
+/// A member of a space: the turntable, `x` metres to the side.
+fn member(id: &str, x: f32) -> SpaceMember {
+    SpaceMember {
+        id: id.into(),
+        content: SpaceMemberContent::Plugin {
+            plugin: PLUGIN.into(),
+            assets: BTreeMap::new(),
+            time: 0.0,
+            data: serde_json::Value::Null,
+        },
+        position: [x, 0.0, 0.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: 1.0,
+        draw_order: 0,
+        offers: vec![],
+    }
+}
+
+#[test]
+fn two_turntables_share_a_space() {
+    let directory = plugin_directory();
+    let renderer = match GpuRenderer::new(GpuRenderOptions {
+        background: Color::rgba(0, 0, 0, 0),
+        ..GpuRenderOptions::default()
+    }) {
+        Ok(renderer) => renderer,
+        Err(GpuRenderError::RequestAdapter(error)) => {
+            assert!(
+                std::env::var("CELESTA_REQUIRE_GPU").as_deref() != Ok("1"),
+                "GPU tests require an adapter: {error}"
+            );
+            eprintln!("skipping GPU test because no adapter is available: {error}");
+            return;
+        }
+        Err(error) => panic!("could not initialize GPU renderer: {error}"),
+    };
+    let mut renderer =
+        renderer.with_content_provider(PluginHost::discover(&[directory.path().to_path_buf()]));
+
+    // One process, one model, two members 1.5 m to either side, through the
+    // space's own camera: a cube a third of the way in from each edge, and
+    // nothing between them.
+    let mut space = scene(0.0);
+    space.layers[0].content = LayerContent::Space {
+        canvas: [640.0, 360.0],
+        camera: Some(SpaceCamera {
+            position: [0.0, 0.0, 6.0],
+            target: [0.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            projection: SpaceProjection::Perspective {
+                fov: 45.0,
+                near: 0.1,
+                far: 100.0,
+            },
+        }),
+        lights: None,
+        members: vec![member("left", -1.5), member("right", 1.5)],
+    };
+    let frame = renderer.render(&space).unwrap();
+    // 6 m away through 45°, the canvas's height shows 4.97 m: 72 pixels a
+    // metre, so the cubes' centres are 109 pixels to either side.
+    assert_eq!(pixel(&frame, 211, 180)[3], 255);
+    assert_eq!(pixel(&frame, 429, 180)[3], 255);
+    assert_eq!(pixel(&frame, 320, 300), [0; 4]);
+    assert_eq!(pixel(&frame, 2, 2), [0; 4]);
 }
