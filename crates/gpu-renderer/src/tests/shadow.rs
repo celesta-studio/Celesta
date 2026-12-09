@@ -294,9 +294,14 @@ fn member(id: &str, position: [f32; 3], scale: f32, shadow: Option<bool>) -> Spa
 /// projection when `offer` says, and gives one in its frame when it is
 /// `Some(true)`. `None` without a GPU.
 fn space_frame(shadows: Option<SpaceShadows>, offer: Option<bool>) -> Option<GpuFrame> {
-    let shadows = shadows.map(Box::new);
     let mut renderer = renderer(transparent())?;
     renderer.renderer = renderer.renderer.with_content_provider(Pair::default());
+    Some(renderer.render(&space_scene(shadows, offer)).unwrap())
+}
+
+/// `space_frame`'s scene.
+fn space_scene(shadows: Option<SpaceShadows>, offer: Option<bool>) -> Scene {
+    let shadows = shadows.map(Box::new);
     let mut scene = layer_on(empty_scene(64, 64), 0.0, 1.0);
     scene.layers[0].content = LayerContent::Space {
         canvas: [64.0, 64.0],
@@ -325,7 +330,7 @@ fn space_frame(shadows: Option<SpaceShadows>, offer: Option<bool>) -> Option<Gpu
             member("caster", [0.0, 0.0, 1.0], 0.5, offer),
         ],
     };
-    Some(renderer.render(&scene).unwrap())
+    scene
 }
 
 fn on() -> Option<SpaceShadows> {
@@ -412,4 +417,32 @@ fn a_spaces_bad_shadow_projection_is_its_own_error() {
         }
         other => panic!("expected an invalid space, got {:?}", other.map(|_| ())),
     }
+}
+
+#[test]
+fn shadow_maps_of_sizes_no_longer_drawn_are_released() {
+    let Some(mut renderer) = renderer(transparent()) else {
+        return;
+    };
+    renderer.renderer = renderer.renderer.with_content_provider(Pair::default());
+    let sized = |size| {
+        space_scene(
+            Some(SpaceShadows {
+                size: Some(size),
+                projection: None,
+            }),
+            None,
+        )
+    };
+    let sizes = |renderer: &TestRenderer| renderer.meshes.scene_frames.cached_shadow_sizes();
+    renderer.render(&sized(512)).unwrap();
+    assert_eq!(sizes(&renderer), [512]);
+    // The frame after the one that last drew a size lets go of it.
+    renderer.render(&sized(1024)).unwrap();
+    renderer.render(&sized(1024)).unwrap();
+    assert_eq!(sizes(&renderer), [1024]);
+    // So does a space whose shadows were turned off.
+    renderer.render(&space_scene(None, None)).unwrap();
+    renderer.render(&space_scene(None, None)).unwrap();
+    assert_eq!(sizes(&renderer), Vec::<u32>::new());
 }

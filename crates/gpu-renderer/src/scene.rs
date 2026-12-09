@@ -267,9 +267,11 @@ pub(crate) struct SceneFrameResources {
     view: GrowingBuffer,
     /// What binds the buffers above, made again when one of them is.
     groups: Option<FrameGroups>,
-    /// The main light's shadow maps, by side in texels, kept as the
-    /// buffers are.
+    /// The main light's shadow maps, by side in texels: those the last
+    /// frame drew into.
     shadow_maps: HashMap<u32, wgpu::TextureView>,
+    /// The sides of the shadow maps this frame drew into.
+    used_shadow_maps: HashSet<u32>,
     /// The textures and buffers created, ever.
     pub(crate) allocations: u64,
 }
@@ -286,14 +288,16 @@ impl Default for SceneFrameResources {
             view: GrowingBuffer::default(),
             groups: None,
             shadow_maps: HashMap::new(),
+            used_shadow_maps: HashSet::new(),
             allocations: 0,
         }
     }
 }
 
 impl SceneFrameResources {
-    /// Starts a frame: the canvases of sizes the last frame did not draw
-    /// are dropped, and everything else too when it drew no scene.
+    /// Starts a frame: the canvases and shadow maps of sizes the last frame
+    /// did not draw are dropped, and everything else too when it drew no
+    /// scene.
     pub(crate) fn begin_frame(&mut self) {
         if self.used.is_empty() {
             *self = Self {
@@ -305,6 +309,9 @@ impl SceneFrameResources {
         }
         self.targets.retain(|size, _| self.used.contains(size));
         self.used.clear();
+        self.shadow_maps
+            .retain(|size, _| self.used_shadow_maps.contains(size));
+        self.used_shadow_maps.clear();
     }
 
     /// Keeps the canvas of `size`, and the buffers, past the next
@@ -314,6 +321,14 @@ impl SceneFrameResources {
     /// and the size of its frame's canvas once the frame says it.
     pub(crate) fn mark_used(&mut self, size: (u32, u32)) {
         self.used.insert(size);
+    }
+
+    /// The sides of the shadow maps kept, smallest first.
+    #[cfg(test)]
+    pub(crate) fn cached_shadow_sizes(&self) -> Vec<u32> {
+        let mut sizes: Vec<_> = self.shadow_maps.keys().copied().collect();
+        sizes.sort_unstable();
+        sizes
     }
 
     /// The canvas sizes kept, smallest first.
@@ -3453,6 +3468,7 @@ impl GpuRenderer {
             view: view_buffer,
             groups,
             shadow_maps,
+            used_shadow_maps,
             allocations,
         } = resources;
         let (device, gpu_queue) = (&self.device, &self.queue);
@@ -3537,6 +3553,7 @@ impl GpuRenderer {
         let shadow_view = match shadow {
             Some(shadow) => {
                 let size = shadow_map_size(shadow, limits.max_texture_dimension_2d);
+                used_shadow_maps.insert(size);
                 &*shadow_maps.entry(size).or_insert_with(|| {
                     *allocations += 1;
                     shadow_map(device, size)
