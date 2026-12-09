@@ -833,7 +833,8 @@ fn a_stray_stdout_write_is_a_protocol_error() {
     std::fs::write(
         &entry,
         "import { Composition } from '@celesta.studio/react';\n\
-         process.stdout.write('hello\\n');\n\
+         import { writeSync } from 'node:fs';\n\
+         writeSync(1, 'hello\\n');\n\
          export default () => <Composition width={8} height={8} fps={1} durationInFrames={1} />;\n",
     )
     .unwrap();
