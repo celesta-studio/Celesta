@@ -2707,16 +2707,18 @@ impl GpuRenderer {
                     }
                     Source::Member(index) => match &answers[index].1.shadow {
                         Some(offer) => {
-                            if let Some(message) = invalid_shadow(offer) {
+                            // The map's size is the space's: the offer's
+                            // own is not checked, since it is not used.
+                            let offer = ShadowProjection { size, ..*offer };
+                            if let Some(message) = invalid_shadow(&offer) {
                                 return Err(GpuRenderError::InvalidPluginContent {
                                     layer: members[index].id.clone(),
                                     message,
                                 });
                             }
-                            // The map's size is the space's.
                             Some(ShadowProjection {
                                 size,
-                                ..shadow_to_space(offer, &placements[index])
+                                ..shadow_to_space(&offer, &placements[index])
                             })
                         }
                         None => None,

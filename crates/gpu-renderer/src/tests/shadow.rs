@@ -261,6 +261,10 @@ impl ContentProvider for Pair {
         frame.camera = None;
         frame.lights = None;
         frame.shadow = (data["shadow"] == true).then(straight_down);
+        // A size the space replaces with its own.
+        if let (Some(shadow), Some(size)) = (frame.shadow.as_mut(), data["size"].as_u64()) {
+            shadow.size = size as u32;
+        }
         Ok(frame.into())
     }
 }
@@ -556,4 +560,25 @@ fn bad_bounds_are_refused() {
     // A box whose least corner is past its greatest holds nothing.
     let message = refused([2.0, 0.0, 0.0], [1.0; 3]).unwrap();
     assert!(message.contains("bounds"), "{message}");
+}
+
+#[test]
+fn an_offered_projection_is_not_refused_for_a_size_the_space_replaces() {
+    let Some(mut renderer) = renderer(transparent()) else {
+        return;
+    };
+    renderer.renderer = renderer.renderer.with_content_provider(Pair::default());
+    let mut scene = space_scene(on(), Some(true));
+    let LayerContent::Space { members, .. } = &mut scene.layers[0].content else {
+        unreachable!()
+    };
+    let SpaceMemberContent::Plugin { data, .. } = &mut members[1].content;
+    *data = serde_json::json!({ "shadow": true, "size": 0 });
+    let frame = renderer.render(&scene).unwrap();
+    // The offer, a light straight down, is used at the space's size.
+    assert_pixel(&frame, 16, 32, LIT);
+    assert_eq!(
+        renderer.meshes.scene_frames.cached_shadow_sizes(),
+        [celesta_plugin::scene::DEFAULT_SHADOW_MAP_SIZE]
+    );
 }
