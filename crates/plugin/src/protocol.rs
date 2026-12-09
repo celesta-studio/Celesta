@@ -2687,6 +2687,40 @@ mod tests {
     }
 
     #[test]
+    fn target_streams_the_payload_does_not_match_are_malformed() {
+        let moved = || {
+            let mut opened = scene_opened();
+            let ContentModel::Scene(model) = &mut opened.content else {
+                panic!("a scene");
+            };
+            model.geometries[0].attributes = vec![vec![[0.0; 4]; 3]];
+            model.geometries[0].targets[0].uvs = vec![[0.5, 0.0]; 3];
+            encode_opened(&opened)
+        };
+        let refused = |edit: fn(&mut Message)| {
+            let mut message = moved();
+            edit(&mut message);
+            matches!(decode_opened(&message), Err(ProtocolError::Malformed(_)))
+        };
+        assert!(decode_opened(&moved()).is_ok());
+        // A mask for one of the two targets.
+        assert!(refused(|message| {
+            message.header["geometries"][0]["targetStreams"] = json!([1]);
+        }));
+        // A stream past the last a geometry can have.
+        assert!(refused(|message| {
+            message.header["geometries"][0]["targetStreams"] = json!([1, 1 << 7]);
+        }));
+        // Offsets said and not sent: the second target's UVs.
+        assert!(refused(|message| {
+            message.header["geometries"][0]["targetStreams"] = json!([1, 1]);
+        }));
+        assert!(refused(|message| {
+            message.payload.truncate(message.payload.len() - 4);
+        }));
+    }
+
+    #[test]
     fn a_model_without_stream_deltas_encodes_as_before() {
         let message = encode_opened(&scene_opened());
         let header = &message.header["geometries"][0];

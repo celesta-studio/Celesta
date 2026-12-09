@@ -426,3 +426,41 @@ fn two_members_of_one_model_morph_their_own_uvs() {
     assert_pixel(&frame, 30, 48, DRAWN_RED);
     assert_pixel(&frame, 26, 48, BLACK);
 }
+
+#[test]
+fn a_later_stream_morphs_by_several_targets_beside_one_left_alone() {
+    // Red where stream 1's first number is at least 0.4 and stream 0, which
+    // no target moves, still reads 9.
+    let both = SceneShader {
+        attributes: 2,
+        ..shader(
+            "struct Params { unused: vec4f };
+fn material_fragment(fragment: Fragment) -> vec4f {
+    let kept = step(8.5, fragment.attributes[0].r);
+    return vec4f(kept * step(0.4, fragment.attributes[1].r), 0.0, 0.0, 1.0);
+}",
+            &[],
+        )
+    };
+    let morphed = |up: f32, down: f32| {
+        let mut scenes = with_streams(both.clone(), vec![vec![[9.0; 4]; 4], vec![[0.0; 4]; 4]]);
+        // Two targets move stream 1, each a row of its own.
+        for delta in [1.0, -0.5] {
+            scenes.model.geometries[0].targets.push(MorphTarget {
+                attributes: vec![vec![], vec![[delta, 0.0, 0.0, 0.0]; 4]],
+                ..still()
+            });
+        }
+        scenes.frame.draws[0].morph_weights = vec![0.0, up, down];
+        scenes
+    };
+    // 0.5 − 0.5 × 0.1 is 0.45; 0.5 − 0.5 × 0.4 is 0.3.
+    let Some(frame) = render_scenes(morphed(0.5, 0.1)) else {
+        return;
+    };
+    assert_pixel(&frame, 32, 32, DRAWN_RED);
+    let frame = render_scenes(morphed(0.5, 0.4)).unwrap();
+    assert_pixel(&frame, 32, 32, BLACK);
+    let frame = render_scenes(morphed(0.0, 0.0)).unwrap();
+    assert_pixel(&frame, 32, 32, BLACK);
+}
