@@ -234,6 +234,7 @@ impl ContentProvider for Pair {
             other => return Err(PluginError::UnknownPlugin(other.into())),
         };
         let model = SceneModel {
+            deformers: Vec::new(),
             materials: vec![pair.materials[material].clone()],
             draws: vec![DrawInfo {
                 geometry: 0,

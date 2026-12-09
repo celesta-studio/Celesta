@@ -361,6 +361,7 @@ fn model() -> SceneModel {
         skin: None,
     };
     SceneModel {
+        deformers: Vec::new(),
         color_output: Default::default(),
         canvas: CANVAS,
         textures: vec![checker(), leaf()],

@@ -4659,6 +4659,7 @@ mod tests {
     /// triangles, drawn `draws` times.
     fn bare_model(vertices: usize, draws: usize) -> SceneModel {
         SceneModel {
+            deformers: Vec::new(),
             color_output: Default::default(),
             canvas: [1.0, 1.0],
             textures: vec![],

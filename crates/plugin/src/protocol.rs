@@ -18,8 +18,9 @@ use crate::mesh::{MaskMode, MaskSource, MaskTarget, MeshAlphaBlend, MeshColorBle
 use crate::provider::{ContentFrame, ContentModel, ContentProvider, ModelId, Notice, Opened};
 use crate::scene::{
     Bounds, Camera, ColorOutput, ColorSpace, DrawInfo, DrawState, Geometry, Lights,
-    MAX_VERTEX_ATTRIBUTES, Material, MaterialKind, MaterialOverrides, MorphTarget, Sampler,
-    SceneFrame, SceneModel, SceneShader, SceneTexture, ShadowProjection, Skin, SpaceInputs,
+    MAX_DEFORMER_STREAMS, MAX_VERTEX_ATTRIBUTES, Material, MaterialKind, MaterialOverrides,
+    MorphTarget, Sampler, SceneDeformer, SceneFrame, SceneModel, SceneShader, SceneTexture,
+    ShadowProjection, Skin, SpaceInputs,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -530,6 +531,8 @@ struct SceneOpenedHeader {
     /// model could say.
     #[serde(default, skip_serializing_if = "is_linear")]
     color_output: ColorOutput,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deformers: Vec<SceneDeformer>,
 }
 
 fn is_linear(output: &ColorOutput) -> bool {
@@ -560,6 +563,13 @@ struct GeometryHeader {
     /// vertex each.
     #[serde(default, skip_serializing_if = "crate::scene::is_zero_u32")]
     attributes: u32,
+    /// The model's deformer that skins the geometry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deformer: Option<u32>,
+    /// How many deformer streams follow the attribute streams, four
+    /// numbers a vertex each.
+    #[serde(default, skip_serializing_if = "crate::scene::is_zero_u32")]
+    deformer_streams: u32,
     #[serde(default)]
     targets: u32,
     /// Every target has normals after its positions. When only some of a
@@ -968,6 +978,8 @@ fn encode_scene_model(id: ModelId, model: &SceneModel) -> Message {
                 tangents: geometry.tangents.is_some(),
                 skinned: geometry.joints.is_some() && geometry.weights.is_some(),
                 attributes: geometry.attributes.len() as u32,
+                deformer: geometry.deformer,
+                deformer_streams: geometry.deformer_streams.len() as u32,
                 targets: geometry.targets.len() as u32,
                 target_normals: geometry
                     .targets
@@ -1002,6 +1014,7 @@ fn encode_scene_model(id: ModelId, model: &SceneModel) -> Message {
         },
         draws: model.draws.clone(),
         color_output: model.color_output,
+        deformers: model.deformers.clone(),
     };
     let mut payload = Vec::new();
     for (geometry, info) in model.geometries.iter().zip(&header.geometries) {
@@ -1017,7 +1030,7 @@ fn encode_scene_model(id: ModelId, model: &SceneModel) -> Message {
             }
             push_f32(&mut payload, weights.iter().flatten().copied());
         }
-        for stream in &geometry.attributes {
+        for stream in geometry.attributes.iter().chain(&geometry.deformer_streams) {
             push_f32(&mut payload, stream.iter().flatten().copied());
         }
         for target in &geometry.targets {
@@ -1108,6 +1121,15 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
         let attributes = (0..info.attributes)
             .map(|_| cursor.quads(count))
             .collect::<Result<_, ProtocolError>>()?;
+        if info.deformer_streams as usize > MAX_DEFORMER_STREAMS {
+            return Err(malformed(format!(
+                "{} deformer streams, more than {MAX_DEFORMER_STREAMS}",
+                info.deformer_streams
+            )));
+        }
+        let deformer_streams = (0..info.deformer_streams)
+            .map(|_| cursor.quads(count))
+            .collect::<Result<_, ProtocolError>>()?;
         // A target's size, not the header's count, bounds how many are made:
         // targets without bytes, or more than the payload holds, are refused.
         let target_bytes = count as usize * 12 * if info.target_normals { 2 } else { 1 };
@@ -1176,6 +1198,8 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
             joints,
             weights,
             attributes,
+            deformer: info.deformer,
+            deformer_streams,
             targets,
             indices: Vec::new(),
         });
@@ -1203,6 +1227,7 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
     Ok((
         ModelId(header.model),
         SceneModel {
+            deformers: header.deformers,
             canvas: header.canvas,
             textures,
             geometries,
@@ -2174,6 +2199,7 @@ mod tests {
 
     fn scene_model() -> SceneModel {
         SceneModel {
+            deformers: Vec::new(),
             color_output: Default::default(),
             canvas: [640.0, 360.0],
             textures: vec![
@@ -2725,6 +2751,59 @@ mod tests {
         let message = encode_opened(&scene_opened());
         let header = &message.header["geometries"][0];
         assert!(header.get("targetStreams").is_none());
+    }
+
+    #[test]
+    fn deformers_round_trip() {
+        let mut opened = scene_opened();
+        let ContentModel::Scene(model) = &mut opened.content else {
+            panic!("a scene");
+        };
+        model.deformers = vec![SceneDeformer {
+            name: Some("twist".into()),
+            wgsl: "fn deform(vertex: DeformVertex) -> Deformed { return linear_blend(vertex); }"
+                .into(),
+            streams: 2,
+        }];
+        model.geometries[0].deformer = Some(0);
+        model.geometries[0].deformer_streams = vec![
+            vec![[0.0, 1.0, 0.0, 0.0]; 3],
+            vec![[0.5, 0.5, 0.5, 1.0], [1.0; 4], [0.0; 4]],
+        ];
+        let message = encode_opened(&opened);
+        assert_eq!(message.header["deformers"][0]["name"], "twist");
+        assert_eq!(message.header["deformers"][0]["streams"], 2);
+        assert_eq!(message.header["geometries"][0]["deformer"], 0);
+        assert_eq!(message.header["geometries"][0]["deformerStreams"], 2);
+        assert_eq!(decode_opened(&message).unwrap(), opened);
+    }
+
+    #[test]
+    fn a_model_without_deformers_encodes_as_before() {
+        let message = encode_opened(&scene_opened());
+        assert!(message.header.get("deformers").is_none());
+        let header = &message.header["geometries"][0];
+        assert!(header.get("deformer").is_none());
+        assert!(header.get("deformerStreams").is_none());
+    }
+
+    #[test]
+    fn deformer_streams_past_the_limit_are_malformed() {
+        let message = Message::new(json!({
+            "type": "opened",
+            "kind": "scene",
+            "model": 1,
+            "canvas": [1.0, 1.0],
+            "textures": [],
+            "geometries": [{ "vertices": 0, "indices": 0, "deformerStreams": 5 }],
+            "skins": [],
+            "materials": [],
+            "draws": [],
+        }));
+        assert!(matches!(
+            decode_opened(&message),
+            Err(ProtocolError::Malformed(_))
+        ));
     }
 
     #[test]

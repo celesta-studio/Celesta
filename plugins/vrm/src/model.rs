@@ -371,6 +371,7 @@ impl VrmModel {
         let (framing, framing_visits) =
             framing(&draws, &skins, &rest.worlds, &humanoid, framing_visits);
         let scene = SceneModel {
+            deformers: Vec::new(),
             color_output: Default::default(),
             canvas: CANVAS,
             textures: read.textures,

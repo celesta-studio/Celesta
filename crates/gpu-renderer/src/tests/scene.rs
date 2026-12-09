@@ -112,6 +112,7 @@ fn valid() -> Scenes {
     view[14] = -2.0;
     Scenes {
         model: SceneModel {
+            deformers: Vec::new(),
             color_output: Default::default(),
             canvas: [64.0, 64.0],
             textures: vec![SceneTexture {
@@ -242,6 +243,7 @@ pub(super) fn plain(color: [f32; 4]) -> Material {
 pub(super) fn one_square() -> Scenes {
     Scenes {
         model: SceneModel {
+            deformers: Vec::new(),
             color_output: Default::default(),
             canvas: [64.0, 64.0],
             textures: vec![],
@@ -531,6 +533,7 @@ fn scene_with_joint_out_of_range_is_invalid() {
 fn a_scene_with_no_draws_is_valid_and_draws_nothing() {
     let mut scenes = valid();
     scenes.model = SceneModel {
+        deformers: Vec::new(),
         color_output: Default::default(),
         canvas: scenes.model.canvas,
         textures: vec![],

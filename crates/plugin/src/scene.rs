@@ -22,6 +22,12 @@ pub const MAX_MATERIAL_TEXTURES: usize = 12;
 /// The most bytes a scene shader's `Params` takes.
 pub const MAX_MATERIAL_PARAMS: usize = 512;
 
+/// The most deformers one scene model has.
+pub const MAX_SCENE_DEFORMERS: usize = 8;
+
+/// The most streams one deformer reads, and one geometry has for it.
+pub const MAX_DEFORMER_STREAMS: usize = 4;
+
 /// The most attribute streams one geometry has, and one scene shader
 /// reads: each is a vertex buffer, of WebGPU's default 8, beside the two
 /// Celesta draws with.
@@ -106,6 +112,29 @@ pub struct SceneModel {
     pub draws: Vec<DrawInfo>,
     /// Which values the model's materials return.
     pub color_output: ColorOutput,
+    /// WGSL that skins the geometries that name one, in place of Celesta's
+    /// four-joint linear blend. At most `MAX_SCENE_DEFORMERS`.
+    pub deformers: Vec<SceneDeformer>,
+}
+
+/// WGSL that takes a geometry's morphed vertices to their skinned places,
+/// in place of Celesta's four-joint linear blend. It defines
+/// `fn deform(vertex: DeformVertex) -> Deformed`, reads the skin's matrices
+/// with `joint_matrix(joint)`, may call `linear_blend(vertex)`, and binds
+/// nothing of its own; names starting with `celesta` are Celesta's. At most
+/// `MAX_SHADER_BYTES` of WGSL.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneDeformer {
+    /// What Celesta's messages call the deformer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub wgsl: String,
+    /// How many deformer streams it reads, as `vertex.streams[0]` up to
+    /// this: a geometry that names it has exactly as many. At most
+    /// `MAX_DEFORMER_STREAMS`.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub streams: u32,
 }
 
 /// The values a model's materials return and read from its `srgb`
@@ -210,6 +239,13 @@ pub struct Geometry {
     /// no meaning to Celesta: a custom material reads stream `k` as
     /// `attributes[k]`, in both its stages.
     pub attributes: Vec<Vec<[f32; 4]>>,
+    /// The model's deformer that skins the geometry, in place of the
+    /// four-joint linear blend.
+    pub deformer: Option<u32>,
+    /// Streams of four numbers a vertex for the geometry's deformer, with
+    /// no meaning to Celesta: as many as the deformer reads, and none
+    /// without one.
+    pub deformer_streams: Vec<Vec<[f32; 4]>>,
     /// Morph targets, which a frame's morph weights blend in.
     pub targets: Vec<MorphTarget>,
     /// Triangles, three vertex indices each, counter-clockwise when they

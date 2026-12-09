@@ -109,6 +109,7 @@ fn model_of(plugin: &str) -> Option<ContentModel> {
             model
         }
         "nothing" => SceneModel {
+            deformers: Vec::new(),
             canvas: [64.0, 64.0],
             textures: vec![],
             geometries: vec![],
@@ -133,6 +134,7 @@ fn model_of(plugin: &str) -> Option<ContentModel> {
     };
     Some(
         SceneModel {
+            deformers: Vec::new(),
             color_output,
             ..model
         }
