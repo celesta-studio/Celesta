@@ -627,7 +627,7 @@ pub enum LayerContent {
     /// The layer is the canvas's size. Without a `camera` or `lights` of its
     /// own, the space takes them from the first member that offers them.
     /// Only the GPU renderer draws it. See
-    /// `docs/handoff/2026-12-09-shared-3d-space.md`.
+    /// `docs/superpowers/specs/2026-12-09-shared-3d-space-design.md`.
     Space {
         /// The layer's size in pixels, each side at least 1.
         canvas: [f32; 2],

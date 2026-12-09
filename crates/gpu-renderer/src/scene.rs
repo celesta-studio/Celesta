@@ -1974,13 +1974,6 @@ fn determinant(m: &[f32; 16]) -> f64 {
         + low(0, 2, 3) * low(2, 0, 1)
 }
 
-/// Why `frame` does not fit `model` (which `invalid_scene` passed), whose
-/// materials are drawn with `shaders`, one each: a canvas of its own that
-/// `invalid_frame_canvas` refuses, a draw it lacks or lists twice, morph
-/// weights or skinning matrices that do not match, parameters for a
-/// built-in material or of a length its shader's `Params` is not,
-/// overrides for a custom material, a number that is not finite, or a
-/// camera that sees nothing.
 /// What is wrong with `lights`, if anything: a number that is not finite,
 /// too many directional lights, or one without a direction.
 pub(crate) fn invalid_lights(lights: &Lights) -> Option<String> {
@@ -2006,6 +1999,13 @@ pub(crate) fn invalid_lights(lights: &Lights) -> Option<String> {
     None
 }
 
+/// Why `frame` does not fit `model` (which `invalid_scene` passed), whose
+/// materials are drawn with `shaders`, one each: a canvas of its own that
+/// `invalid_frame_canvas` refuses, a draw it lacks or lists twice, morph
+/// weights or skinning matrices that do not match, parameters for a
+/// built-in material or of a length its shader's `Params` is not,
+/// overrides for a custom material, a number that is not finite, or a
+/// camera that sees nothing.
 pub(crate) fn invalid_scene_frame(
     model: &SceneModel,
     shaders: &[Arc<CompiledShader>],
