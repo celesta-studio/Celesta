@@ -66,6 +66,11 @@ The last one was the shared-runtime plugin returning a file URL for a
 - `process.stdout.write` goes to stderr. A worker's `console` writes to
   the worker's stdout, which Node.js pipes into the parent's
   `process.stdout`; the protocol writes to file descriptor 1 directly.
+  `process.stdout` is replaced by a getter returning `process.stderr`
+  rather than patched: creating the real stream puts a pipe's descriptor 1
+  in non-blocking mode, and `writeLine`'s synchronous writes of a message
+  over the pipe's 64 KiB buffer then fail with EAGAIN. A stray write to
+  descriptor 1 itself (`fs.writeSync(1, …)`) is still a protocol error.
 - `packaging/macos/node-entitlements.plist` adds
   `com.apple.security.cs.disable-library-validation` to the bundled
   Node.js. A Developer ID build signs it with the Hardened Runtime, whose

@@ -97,7 +97,10 @@ globalThis.console = Object.assign(
 // `console` (a package's worker, say) writes to the worker's stdout, which
 // Node.js pipes into this process's `process.stdout`. The protocol writes
 // to file descriptor 1 directly (`writeLine`), so it is unaffected.
-process.stdout.write = process.stderr.write.bind(process.stderr) as typeof process.stdout.write;
+// `process.stdout` itself is replaced, not just its `write`: creating the
+// stream would put a pipe's descriptor 1 in non-blocking mode, and
+// `writeLine`'s synchronous writes of a large message would fail with EAGAIN.
+Object.defineProperty(process, 'stdout', { configurable: true, get: () => process.stderr });
 
 // The protocol's messages are exported for the tests that drive the built CLI.
 
