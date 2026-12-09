@@ -30,6 +30,12 @@ export interface HostWalk extends HostVisit {
   resolveAsset(src: unknown): ResolvedAsset;
   /** The layers `node` renders as here, with `path` as its id unless it has an authored one. */
   layers(node: HostNode, path: string): Layer[];
+  /**
+   * The layer id `node` has at `path`, for an element that builds `node`
+   * into its own content instead of into a layer: its authored `id`, else
+   * `path`. The node is recorded under it, as a layer's is.
+   */
+  memberId(node: HostNode, path: string): string;
   /** Plays `props` (`src`, `startFrom`, `playbackRate`, `volume`, `muted`) as `<Audio>` would here. */
   collectAudio(props: Record<string, unknown>): void;
   /**
