@@ -570,7 +570,7 @@ fn two_members_of_one_model_show_their_own_poses() {
 }
 
 #[test]
-fn a_model_keeps_no_more_instances_than_its_last_space_drew() {
+fn a_model_keeps_no_more_instances_than_its_last_render_drew() {
     let Some(mut renderer) = renderer(transparent()) else {
         return;
     };
@@ -597,6 +597,42 @@ fn a_model_keeps_no_more_instances_than_its_last_space_drew() {
     assert_eq!(renderer.meshes.scene_frames.allocations, after_three);
     let frame = renderer.render(&twins(1)).unwrap();
     assert_pixel(&frame, 32, 32, WHITE);
+}
+
+#[test]
+fn a_model_in_two_spaces_keeps_the_most_instances_either_drew() {
+    let Some(mut renderer) = renderer(transparent()) else {
+        return;
+    };
+    let (members, _) = Members::new();
+    renderer.renderer = renderer.renderer.with_content_provider(members);
+    let twins = |count: usize| -> Vec<SpaceMember> {
+        (0..count)
+            .map(|index| {
+                member(
+                    &format!("m{index}"),
+                    "skinned",
+                    json!({ "joint": index as f64 * 0.1 }),
+                )
+            })
+            .collect()
+    };
+    // One space of three members and one of one, in each render: the
+    // second does not shrink what the first made, so nothing is made again.
+    let mut scene = scene_of(space(Some(camera_at(FRONT)), twins(3)));
+    let mut second = scene.layers[0].clone();
+    second.id = "second".into();
+    second.content = space(Some(camera_at(FRONT)), twins(1));
+    scene.layers.push(second);
+    renderer.render(&scene).unwrap();
+    assert_eq!(renderer.meshes.instance_counts(), [3]);
+    renderer.render(&scene).unwrap();
+    assert_eq!(renderer.meshes.instance_counts(), [3]);
+    // A render that draws it alone lets the other two go.
+    renderer
+        .render(&scene_of(space(Some(camera_at(FRONT)), twins(1))))
+        .unwrap();
+    assert_eq!(renderer.meshes.instance_counts(), [1]);
 }
 
 #[test]

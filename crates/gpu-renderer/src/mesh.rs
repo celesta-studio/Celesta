@@ -246,14 +246,35 @@ impl MeshState {
     }
 
     /// Closes the models no layer drew in the last [`MODEL_IDLE_RENDERS`]
-    /// renders and drops what Celesta held for them, as a render ends, also
+    /// renders and drops what Celesta held for them, and the instances of
+    /// buffers the open ones hold that this render did not draw (see
+    /// `LoadedScene::trim_instances`), as a render ends, also
     /// one that failed part way: their textures and buffers, and the draw
     /// pipelines no model still loaded uses. Compiled shaders stay in
     /// `ScenePipelines`' cache, so a model opened again is not compiled
     /// again; that cache drops the shaders no loaded model holds once it
     /// reaches `MAX_CACHED_SHADERS`, a soft threshold. A model is opened
     /// again when a layer draws it later.
+    /// How many instances of its buffers each open scene model holds, in
+    /// no particular order.
+    #[cfg(test)]
+    pub(crate) fn instance_counts(&self) -> Vec<usize> {
+        self.models
+            .values()
+            .filter_map(|open| match &open.loaded {
+                LoadedModel::Scene(scene) => Some(scene.instances.len()),
+                LoadedModel::Meshes(_) => None,
+            })
+            .collect()
+    }
+
     pub(crate) fn close_idle_models(&mut self) {
+        // The models kept hold only the instances this render drew.
+        for open in self.models.values_mut() {
+            if let LoadedModel::Scene(scene) = &mut open.loaded {
+                scene.trim_instances();
+            }
+        }
         let renders = self.renders;
         let provider = &mut self.provider;
         let mut closed_scene = false;
@@ -2612,8 +2633,10 @@ impl GpuRenderer {
                 return Err(invalid(not_a_scene));
             };
             // An offer the space does not take, declared or not, is not
-            // read: a plugin written before spaces always answers with a
-            // camera and lights.
+            // used: a plugin written before spaces always answers with a
+            // camera and lights. It is still checked with the rest of the
+            // frame (`invalid_scene_frame`): a camera or lights that are
+            // not valid are a fault of the plugin's, whoever uses them.
             if sources.camera == Some(Source::Member(index)) {
                 let Some(offered) = &frame.camera else {
                     return Err(invalid(

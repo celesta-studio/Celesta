@@ -186,6 +186,9 @@ pub(crate) struct LoadedScene {
     /// several members of one space has an instance for each, and always
     /// at least one.
     pub(crate) instances: Vec<Vec<DrawBuffers>>,
+    /// The most instances a space drew it with in this render, which
+    /// `trim_instances` keeps as the render ends.
+    instances_drawn: usize,
 }
 
 /// A geometry's vertex streams and triangles, laid out to be read as
@@ -2556,12 +2559,16 @@ impl LoadedScene {
             shaders: prepared.shaders,
             _pipelines: prepared.pipelines,
             instances,
+            instances_drawn: 0,
         })
     }
 
-    /// Makes the model's per-draw buffers exist for exactly the instances
+    /// Makes the model's per-draw buffers exist for at least the instances
     /// `0..count` (at least one): as many as the members of one space that
-    /// draw the model, each of which skins its own pose.
+    /// draw the model, each of which skins its own pose. Nothing is let go
+    /// here, so that two spaces drawing the model with different numbers of
+    /// members in one render do not make buffers again each time:
+    /// `trim_instances` does that as the render ends.
     pub(crate) fn ensure_instances(
         &mut self,
         device: &wgpu::Device,
@@ -2569,7 +2576,7 @@ impl LoadedScene {
         count: usize,
     ) {
         let count = count.max(1);
-        self.instances.truncate(count);
+        self.instances_drawn = self.instances_drawn.max(count);
         while self.instances.len() < count {
             self.instances.push(draw_buffers(
                 device,
@@ -2578,6 +2585,13 @@ impl LoadedScene {
                 &self.geometries,
             ));
         }
+    }
+
+    /// Lets go of the instances no space of this render drew, keeping at
+    /// least one, and starts counting for the next render.
+    pub(crate) fn trim_instances(&mut self) {
+        self.instances.truncate(self.instances_drawn.max(1));
+        self.instances_drawn = 0;
     }
 }
 
