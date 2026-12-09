@@ -30,7 +30,9 @@ import {
   setNondeterminismSource,
   setProjectPropertyValues,
   setTextMeasurer,
+  setUnusableSourceFile,
   takeNondeterministicCalls,
+  trackPrepareDependency,
 } from '@celesta.studio/react/internal';
 import type {
   AudioClipDescriptor,
@@ -54,16 +56,20 @@ import type {
 } from '@celesta.studio/react/internal';
 
 import { ProtocolLines, requestQueue } from './channel';
+import { applyBundlerHooks, reportSlowHooks } from './hooks';
+import type { HookResult } from './hooks';
 import {
   PLUGIN_SPECIFIER,
   WAITING_IMPORTS_ENV,
   WAITING_PLUGIN_PATH_ENV,
   findPlugins,
+  hookPlugins,
   readProjectPlugins,
   resolvePluginImport,
   standInSource,
+  undeclaredRunHints,
 } from './plugins';
-import type { Plugins, ProjectPlugins, StandIn } from './plugins';
+import type { StandIn } from './plugins';
 import { resolvePropertyInputs } from './property-inputs';
 import type { PropertyInputLayer, PropertyIssue } from './property-inputs';
 
@@ -661,6 +667,56 @@ interface LoadedEntry {
   legacyImports: LegacyImport[];
 }
 
+/**
+ * The extensions of the entry's own sources the editor watches already
+ * (crates/editor/src/source.rs, `walk_sources`), and the folders it skips.
+ */
+const WATCHED_SOURCES = new Set(['.tsx', '.ts', '.mts', '.cts', '.jsx', '.js', '.mjs', '.cjs', '.json', '.css', '.wgsl', '.srt', '.vtt']);
+const UNWATCHED_FOLDERS = new Set(['node_modules', 'dist', '.tmp', '.git']);
+
+/** `file` with symbolic links resolved, or as it is when it cannot be. */
+function realOrSelf(file: string): string {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return file;
+  }
+}
+
+/**
+ * Lists, among the ready message's dependencies, every file and folder hooks'
+ * esbuild plugins asked to be watched (`watched`), wherever it is, and the
+ * files the bundle read (`metafile`'s inputs) that the editor would not
+ * reload for on its own: those under `root` (the project's folder), outside
+ * `node_modules`, and outside the entry's folder or of a kind its source
+ * watch skips, such as a plugin's own file format.
+ */
+function trackHookReads(metafile: import('esbuild').Metafile | undefined, watched: Set<string>, entryPath: string, root: string): void {
+  for (const file of watched) trackPrepareDependency(file);
+  const entryFolder = realOrSelf(path.dirname(entryPath));
+  const realRoot = realOrSelf(root);
+  const inside = (file: string, folder: string) => {
+    const relative = path.relative(folder, file);
+    return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  };
+  const inputs = Object.keys(metafile?.inputs ?? {})
+    // Other namespaces (`v:names`) have no file to watch.
+    .filter((input) => path.isAbsolute(input) || !/^[\w-]+:/.test(input))
+    .map((input) => path.resolve(path.dirname(entryPath), input));
+  for (const file of inputs) {
+    if (watched.has(file)) continue;
+    const real = realOrSelf(file);
+    if (!inside(real, realRoot)) continue;
+    const parts = path.relative(realRoot, real).split(path.sep);
+    if (parts.includes('node_modules')) continue;
+    const watchedAlready =
+      inside(real, entryFolder) &&
+      WATCHED_SOURCES.has(path.extname(real)) &&
+      !path.relative(entryFolder, real).split(path.sep).some((part) => UNWATCHED_FOLDERS.has(part));
+    if (!watchedAlready) trackPrepareDependency(file);
+  }
+}
+
 /** The esbuild namespace of the modules standing in for waiting plugins. */
 const STAND_IN_NAMESPACE = 'celesta-waiting-plugin';
 
@@ -676,8 +732,10 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
   // esbuild names importers by their real paths.
   const entryDirectory = fs.realpathSync(path.dirname(entryPath));
   // `@celesta.studio/shader` sources and subtitle files, imported as their text.
-  const loader: Record<string, import('esbuild').Loader> = { '.wgsl': 'text', '.srt': 'text', '.vtt': 'text' };
-  const result = await esbuild.build({
+  const baseLoader: Record<string, import('esbuild').Loader> = { '.wgsl': 'text', '.srt': 'text', '.vtt': 'text' };
+  // What the plugins the entry's project declares get to change; Celesta's own
+  // esbuild plugin is put before theirs once they have.
+  const options: import('esbuild').BuildOptions = {
     entryPoints: [entryPath],
     bundle: true,
     write: false,
@@ -701,14 +759,28 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
     // Its sources are relative to the working directory, not to the
     // temporary directory the bundle is imported from.
     sourceRoot: pathToFileURL(`${path.dirname(entryPath)}${path.sep}`).href,
-    loader,
+    loader: baseLoader,
     absWorkingDir: path.dirname(entryPath),
     logLevel: 'silent',
     define: {
       'import.meta.dirname': JSON.stringify(path.dirname(entryPath)),
       'import.meta.filename': JSON.stringify(entryPath),
     },
-    // `react` must resolve to the exact module instance this process's own
+    plugins: [],
+  };
+  // The plugin directories and the project are read once per bundle, so a
+  // reload sees plugins installed since.
+  const plugins = findPlugins();
+  const waiting = findPlugins(process.env[WAITING_PLUGIN_PATH_ENV] ?? '');
+  const project = readProjectPlugins(entryDirectory);
+  const hooked: HookResult = await applyBundlerHooks(options, await hookPlugins(await plugins, await project), {
+    entry: entryPath,
+    projectRoot: (await project)?.root ?? entryDirectory,
+    sourceLocations,
+    esbuild,
+  });
+  const loader = hooked.options.loader ?? {};
+  // `react` must resolve to the exact module instance this process's own
     // reconciler is driving, or hooks fail with "Invalid hook call"
     // (the entry's own copy of React would look for a dispatcher the
     // reconciler never set on it). The Celesta packages' React Context
@@ -718,8 +790,8 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
     // renderer reads. So every `@celesta.studio/*` import stays external and resolves
     // from this CLI, which depends on all of them, through Node's own module
     // cache instead of being duplicated into the bundle or needing a project
-    // install.
-    plugins: [{
+  // install.
+  const sharedRuntime: import('esbuild').Plugin = {
       name: 'shared-runtime',
       setup(build) {
         build.onResolve({ filter: /^(react(?:\/jsx(?:-dev)?-runtime)?|@celesta(?:\.studio)?\/[^/]+(?:\/internal)?)$/ }, (args) => {
@@ -751,20 +823,11 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
         });
         // A plugin's module is bundled into the entry, so its own `react`
         // and `@celesta.studio/*` imports come back here and share the runtime's.
-        // The plugin directories are read once per bundle, so a reload sees
-        // plugins installed since.
-        let plugins: Promise<Plugins> | undefined;
-        let waiting: Promise<Plugins> | undefined;
-        let project: Promise<ProjectPlugins | undefined> | undefined;
         build.onResolve({ filter: PLUGIN_SPECIFIER }, async (args) => {
-          plugins ??= findPlugins();
-          waiting ??= findPlugins(process.env[WAITING_PLUGIN_PATH_ENV] ?? '');
           const standIns = process.env[WAITING_IMPORTS_ENV] === 'stand-in';
           let resolved = resolvePluginImport(args.path, await plugins, await waiting, standIns);
           if ('error' in resolved) {
-            // The entry's project, read only for an import that fails, says
-            // what would install a plugin it declares.
-            project ??= readProjectPlugins(entryDirectory);
+            // The entry's project says what would install a plugin it declares.
             resolved = resolvePluginImport(args.path, await plugins, await waiting, standIns, await project);
           }
           if ('error' in resolved) return { errors: [{ text: resolved.error }] };
@@ -793,9 +856,49 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
           return { contents: standInSource(standIn.id, names), loader: 'js', resolveDir: path.dirname(standIn.module) };
         });
       },
-    }],
-  });
-  const [output] = result.outputFiles;
+  };
+  let result: import('esbuild').BuildResult;
+  try {
+    result = await esbuild.build({
+      ...hooked.options,
+      metafile: true,
+      plugins: [sharedRuntime, ...(hooked.options.plugins ?? [])],
+    });
+  } catch (error) {
+    // Declared plugins that did not run may be why: a format no hook loads.
+    const hints = await undeclaredRunHints(await plugins, await waiting, await project);
+    if (hints.length > 0) throw new Error(`${describeError(error)}\n${hints.join('\n')}`);
+    throw error;
+  }
+  reportSlowHooks(hooked.timings);
+  const outputs = result.outputFiles ?? [];
+  if (outputs.length !== 1) {
+    // Which esbuild plugin wrote them is not known, but only hooks' could.
+    const ids = [...hooked.timings.keys()];
+    throw new Error(
+      `the bundle has ${outputs.length} output files; an esbuild plugin added by the hooks of ${ids.join(', ') || 'a plugin'} wrote files of its own, which the bundle cannot hold`,
+    );
+  }
+  const [output] = outputs;
+  trackHookReads(result.metafile, hooked.watched, entryPath, (await project)?.root ?? entryDirectory);
+  if (hooked.transformed.size > 0) {
+    // A JSX position in a file a hook's esbuild plugin rewrote need not match
+    // the file on disk, so the editor must not pick or edit by it. Asked once
+    // per file: jsxDEV asks for every element it creates.
+    const answers = new Map<string, boolean>();
+    setUnusableSourceFile((fileName) => {
+      let unusable = answers.get(fileName);
+      if (unusable === undefined) {
+        try {
+          unusable = hooked.transformed.has(fs.realpathSync(path.resolve(path.dirname(entryPath), fileName)));
+        } catch {
+          unusable = false;
+        }
+        answers.set(fileName, unusable);
+      }
+      return unusable;
+    });
+  }
 
   // Runtime imports are absolute file URLs, so installed packages stay read-only.
   const bundleDirectory = fs.mkdtempSync(path.join(tmpdir(), 'celesta-entry-'));

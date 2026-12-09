@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,8 +11,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -475,5 +476,232 @@ describe('build.mts with a module that depends on another plugin', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('dependencies.dep is "workspace"');
     expect(existsSync(join(out, 'js'))).toBe(false);
+  });
+});
+
+// Real builds of hooks modules and ambient declarations, which need the
+// runtime built first, as above: the hooks are checked against the project
+// types' `@celesta.studio/plugin-kit`.
+describe('build.mts with hooks and ambient declarations', () => {
+  const HOOKS =
+    "import { definePlugin } from '@celesta.studio/plugin-kit';\n" +
+    "import { extension } from './extension';\n" +
+    'export default definePlugin({\n' +
+    '  bundler: (options) => ({ ...options, loader: { ...options.loader, [extension]: "text" } }),\n' +
+    '});\n';
+
+  beforeEach(() => {
+    rmSync(join(tree, 'dist'), { recursive: true, force: true });
+    rmSync(join(plugin, 'Cargo.toml'));
+    writeSource({ id: 'demo', version: '0.1.0', hooks: 'js/hooks.ts', ambientTypes: 'types/ambient.d.ts' });
+    mkdirSync(join(plugin, 'js'));
+    writeFileSync(join(plugin, 'js', 'hooks.ts'), HOOKS);
+    writeFileSync(join(plugin, 'js', 'extension.ts'), "export const extension: string = '.palette';\n");
+    mkdirSync(join(plugin, 'types'));
+    writeFileSync(
+      join(plugin, 'types', 'ambient.d.ts'),
+      '/// <reference path="./colors.d.ts" />\n' +
+        "declare module '*.palette' {\n  const colors: PaletteColors;\n  export default colors;\n}\n",
+    );
+    writeFileSync(join(plugin, 'types', 'colors.d.ts'), 'type PaletteColors = Readonly<Record<string, string>>;\n');
+    writeFileSync(join(plugin, 'types', 'README.md'), 'not a declaration\n');
+  });
+
+  function writeSource(source: object) {
+    writeFileSync(join(plugin, 'plugin.json'), JSON.stringify(source));
+  }
+
+  function buildHooks(extra: string[] = [], outFolder = 'dist') {
+    return spawnSync(process.execPath, [script, 'demo', '--out', outFolder, ...extra], { cwd: tree, encoding: 'utf8' });
+  }
+
+  it('builds hooks into js/hooks.mjs that Node imports', async () => {
+    const result = buildHooks();
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+    const mod = await import(pathToFileURL(join(out, 'js', 'hooks.mjs')).href);
+    expect(typeof mod.default.bundler).toBe('function');
+    expect(mod.default.bundler({ loader: {} }).loader).toEqual({ '.palette': 'text' });
+    expect(manifest().hooks).toBe('js/hooks.mjs');
+    expect(manifest().module).toBeUndefined();
+  }, 60_000);
+
+  it("bundles the hooks module's own imports", () => {
+    const result = buildHooks();
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+    const bundle = readFileSync(join(out, 'js', 'hooks.mjs'), 'utf8');
+    expect(bundle).toContain('.palette');
+    expect(bundle).not.toMatch(/\bfrom\s*["'](?!node:)/);
+    expect(bundle).not.toMatch(/\bimport\s*\(\s*["'](?!node:)/);
+  }, 60_000);
+
+  it('builds hooks whose CommonJS dependency requires a Node module', () => {
+    // A CommonJS package in the plugin's own node_modules, bundled in.
+    const legacy = join(plugin, 'node_modules', 'legacy');
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, 'package.json'), JSON.stringify({ name: 'legacy', main: 'index.js', types: 'index.d.ts' }));
+    writeFileSync(join(legacy, 'index.js'), "module.exports = function separator() { return require('node:path').sep; };\n");
+    writeFileSync(join(legacy, 'index.d.ts'), 'declare function separator(): string;\nexport = separator;\n');
+    writeFileSync(
+      join(plugin, 'js', 'hooks.ts'),
+      "import { definePlugin } from '@celesta.studio/plugin-kit';\nimport separator from 'legacy';\n" +
+        'export default definePlugin({ bundler: (options) => ({ ...options, define: { ...options.define, SEP: JSON.stringify(separator()) } }) });\n',
+    );
+    const result = buildHooks();
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+    // Imported from a module of its own, where Node gives no `require`.
+    const runner = join(tree, 'run-hooks.mjs');
+    writeFileSync(
+      runner,
+      `const { default: hooks } = await import(${JSON.stringify(pathToFileURL(join(out, 'js', 'hooks.mjs')).href)});\n` +
+        'process.stdout.write(hooks.bundler({ define: {} }).define.SEP);\n',
+    );
+    const ran = spawnSync(process.execPath, [runner], { encoding: 'utf8' });
+    expect(ran.status, ran.stderr).toBe(0);
+    expect(ran.stdout).toBe(JSON.stringify(sep));
+  }, 60_000);
+
+  it('builds hooks whose CommonJS dependency reads __dirname and __filename', () => {
+    const legacy = join(plugin, 'node_modules', 'legacy-where');
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, 'package.json'), JSON.stringify({ name: 'legacy-where', main: 'index.js', types: 'index.d.ts' }));
+    writeFileSync(
+      join(legacy, 'index.js'),
+      "const { basename } = require('node:path');\nmodule.exports = function where() { return basename(__dirname) + '/' + basename(__filename); };\n",
+    );
+    writeFileSync(join(legacy, 'index.d.ts'), 'declare function where(): string;\nexport = where;\n');
+    writeFileSync(
+      join(plugin, 'js', 'hooks.ts'),
+      "import { definePlugin } from '@celesta.studio/plugin-kit';\nimport where from 'legacy-where';\n" +
+        'export default definePlugin({ bundler: (options) => ({ ...options, define: { ...options.define, WHERE: JSON.stringify(where()) } }) });\n',
+    );
+    const result = buildHooks();
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+    const runner = join(tree, 'run-where.mjs');
+    writeFileSync(
+      runner,
+      `const { default: hooks } = await import(${JSON.stringify(pathToFileURL(join(out, 'js', 'hooks.mjs')).href)});\n` +
+        'process.stdout.write(hooks.bundler({ define: {} }).define.WHERE);\n',
+    );
+    const ran = spawnSync(process.execPath, [runner], { encoding: 'utf8' });
+    expect(ran.status, ran.stderr).toBe(0);
+    // The bundled module's own folder and file: the dependency's are gone once it is bundled.
+    expect(ran.stdout).toBe(JSON.stringify('js/hooks.mjs'));
+  }, 60_000);
+
+  it('keeps js/hooks.mjs when the module is built too', () => {
+    writeSource({ id: 'demo', version: '0.1.0', module: 'js/index.ts', hooks: 'js/hooks.ts', ambientTypes: 'types/ambient.d.ts' });
+    writeFileSync(join(plugin, 'js', 'index.ts'), 'export const answer: number = 42;\n');
+    const result = buildHooks();
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+    expect(existsSync(join(out, 'js', 'index.js'))).toBe(true);
+    expect(existsSync(join(out, 'js', 'hooks.mjs'))).toBe(true);
+    expect(manifest()).toMatchObject({ module: 'js/index.js', types: 'js/index.d.ts', hooks: 'js/hooks.mjs' });
+  }, 60_000);
+
+  it('fails on a type error in the hooks', () => {
+    writeFileSync(join(plugin, 'js', 'extension.ts'), "export const extension: number = '.palette';\n");
+    const result = buildHooks();
+    expect(result.status).toBe(1);
+    expect(result.stdout).toMatch(/extension\.ts.*TS2322/);
+    expect(existsSync(join(out, 'js', 'hooks.mjs'))).toBe(false);
+  }, 60_000);
+
+  it("copies the ambientTypes folder's .d.ts files to types/ with their names", () => {
+    const result = buildHooks();
+    expect(result.status, result.stderr + result.stdout).toBe(0);
+    expect(readdirSync(join(out, 'types')).sort()).toEqual(['ambient.d.ts', 'colors.d.ts']);
+    expect(manifest().ambientTypes).toBe('types/ambient.d.ts');
+  }, 60_000);
+
+  it('fails on a type error in the ambient declarations', () => {
+    writeFileSync(join(plugin, 'types', 'colors.d.ts'), 'type PaletteColors = Readonly<Record<string, Missing>>;\n');
+    const result = buildHooks();
+    expect(result.status).toBe(1);
+    expect(result.stdout).toMatch(/colors\.d\.ts.*Cannot find name 'Missing'/);
+  }, 60_000);
+
+  it('fails before building when the output types/ overlaps the ambientTypes folder', () => {
+    const result = buildHooks([], '.');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      `${join(plugin, 'plugin.json')}: the output ${join(plugin, 'types')} overlaps the ambientTypes folder ${join(plugin, 'types')}; pass another --out`,
+    );
+    expect(existsSync(join(plugin, 'js', 'hooks.mjs'))).toBe(false);
+  });
+
+  describe('the palette sample in a project', () => {
+    const sample = join(repository, 'examples', 'plugins', 'palette');
+    const projectTypes = join(repository, 'packages', 'cli', 'dist', 'project-types');
+    const tsc = join(repository, 'packages', 'cli', 'node_modules', 'typescript', 'bin', 'tsc');
+
+    /** A project whose `.celesta/` holds the sample's ambient declarations as Celesta installs them, importing ./brand.palette in `source`. */
+    function projectWith(source: string): string {
+      const built = spawnSync(process.execPath, [script, sample, '--out', join(tree, 'built')], { encoding: 'utf8' });
+      expect(built.status, built.stderr + built.stdout).toBe(0);
+      const project = join(tree, 'project');
+      const support = join(project, '.celesta');
+      mkdirSync(project, { recursive: true });
+      cpSync(projectTypes, support, { recursive: true });
+      cpSync(join(tree, 'built', 'palette', 'types'), join(support, 'plugins', 'palette', 'ambient'), { recursive: true });
+      writeFileSync(
+        join(support, 'node_modules', '@types', 'celesta-plugins', 'index.d.ts'),
+        '/// <reference path="../../../plugins/palette/ambient/ambient.d.ts" />\n',
+      );
+      writeFileSync(join(project, 'tsconfig.json'), JSON.stringify({ extends: './.celesta/tsconfig.json' }));
+      writeFileSync(join(project, 'brand.palette'), 'accent #ff8800\n');
+      writeFileSync(join(project, 'entry.ts'), source);
+      return project;
+    }
+
+    it('a project declaring the palette sample typechecks its .palette import', () => {
+      const project = projectWith("import colors from './brand.palette';\nexport const accent: string | undefined = colors.accent;\n");
+      const checked = spawnSync(process.execPath, [tsc, '--noEmit', '-p', project], { encoding: 'utf8' });
+      expect(checked.status, checked.stdout).toBe(0);
+    }, 60_000);
+
+    it('and reports a wrong use of it', () => {
+      const project = projectWith("import colors from './brand.palette';\nexport const accent: number | undefined = colors.accent;\n");
+      const checked = spawnSync(process.execPath, [tsc, '--noEmit', '-p', project], { encoding: 'utf8' });
+      expect(checked.status).not.toBe(0);
+      expect(checked.stdout).toMatch(/entry\.ts.*TS2322/);
+    }, 60_000);
+  });
+
+  describe('with --skip-js', () => {
+    function built(files: string[], celesta = range) {
+      for (const file of files) {
+        mkdirSync(dirname(join(out, file)), { recursive: true });
+        writeFileSync(join(out, file), 'export {};\n');
+      }
+      writeFileSync(join(out, 'celesta-plugin.json'), JSON.stringify({ celesta }));
+    }
+
+    it('reuses the hooks and ambient declarations an earlier run built', () => {
+      built(['js/hooks.mjs', 'types/ambient.d.ts']);
+      const result = buildHooks(['--skip-js']);
+      expect(result.status, result.stderr).toBe(0);
+      expect(manifest()).toMatchObject({ hooks: 'js/hooks.mjs', ambientTypes: 'types/ambient.d.ts' });
+    });
+
+    it('refuses --skip-js when js/hooks.mjs is missing', () => {
+      built(['types/ambient.d.ts']);
+      const result = buildHooks(['--skip-js']);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${join(out, 'js', 'hooks.mjs')} is missing; build ${plugin} once without --skip-js`);
+    });
+
+    it('refuses --skip-js when the ambient declarations are missing', () => {
+      built(['js/hooks.mjs']);
+      const result = buildHooks(['--skip-js']);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${join(out, 'types', 'ambient.d.ts')} is missing; build ${plugin} once without --skip-js`);
+    });
+
+    it('refuses --skip-js for a hooks-only plugin built for another range', () => {
+      built(['js/hooks.mjs', 'types/ambient.d.ts'], '>=0.1.0, <0.2.0');
+      const result = buildHooks(['--skip-js']);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('was built for Celesta >=0.1.0, <0.2.0');
+    });
   });
 });

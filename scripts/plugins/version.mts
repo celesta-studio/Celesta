@@ -28,6 +28,13 @@ export const FOLLOWS_CELESTA = [
 ];
 
 /**
+ * The package folders, relative to the repository root, published to npm
+ * with Celesta's releases (scripts/plugins/publish-npm.mts): their
+ * package.json gives Celesta's version, and bump-version.mts bumps it.
+ */
+export const NPM_PACKAGES = ['packages/plugin-kit'];
+
+/**
  * The ids of the plugins in {@link FOLLOWS_CELESTA}, from their plugin.json
  * under `root` (the repository's folder): those that may give `"workspace"`
  * for a dependency on one another.

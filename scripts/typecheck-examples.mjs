@@ -14,10 +14,10 @@
 //
 //   node scripts/typecheck-examples.mjs [name...]
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -39,6 +39,11 @@ const targets = names.length
   : readdirSync(examples)
       .filter((name) => existsSync(join(examples, name, 'tsconfig.json')))
       .sort();
+
+/** The JSON in the file at `path`. */
+function readJson(path) {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
 
 /** The registry plugins `project`'s celesta.config.json declares, by id. */
 function declaredPlugins(project) {
@@ -145,6 +150,29 @@ for (const name of targets) {
   // does, for a render, but not for its types).
   for (const id of sampleImports(project, firstPartyPlugins(project))) {
     cpSync(join(samples, id, 'js'), join(support, 'plugins', id), { recursive: true });
+  }
+  // Ambient declarations (`ambientTypes`) of the plugins the example declares
+  // or imports, referenced from @types/celesta-plugins as Celesta does: a
+  // first-party plugin's from its build, a sample's from its source folder.
+  const references = [];
+  const ambient = [
+    ...firstPartyPlugins(project).map((id) => [id, join(built, id), readJson(join(built, id, 'celesta-plugin.json')).ambientTypes]),
+    ...[...new Set([...declaredPlugins(project).filter(isSample), ...sampleImports(project, [])])].map((id) => [
+      id,
+      join(samples, id),
+      readJson(join(samples, id, 'plugin.json')).ambientTypes,
+    ]),
+  ];
+  for (const [id, directory, file] of ambient.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (typeof file !== 'string') continue;
+    const folder = dirname(join(directory, file));
+    const into = join(support, 'plugins', id, 'ambient');
+    mkdirSync(into, { recursive: true });
+    for (const name of readdirSync(folder).filter((name) => name.endsWith('.d.ts'))) cpSync(join(folder, name), join(into, name));
+    references.push(`/// <reference path="../../../plugins/${id}/ambient/${basename(file)}" />\n`);
+  }
+  if (references.length > 0) {
+    writeFileSync(join(support, 'node_modules', '@types', 'celesta-plugins', 'index.d.ts'), references.join(''));
   }
 
   console.log(`examples/${name}`);

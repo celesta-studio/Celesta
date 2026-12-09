@@ -109,6 +109,27 @@ describe('pluginManifest', () => {
     expect(Object.keys(manifest)).toEqual(['id', 'version', 'protocol', 'celesta', 'module', 'types']);
   });
 
+  it('writes hooks and ambientTypes after types', () => {
+    const manifest = pluginManifest(
+      { id: 'palette', version: '0.1.0', module: 'js/index.ts', hooks: 'js/hooks.ts', ambientTypes: 'types/ambient.d.ts' },
+      { celestaVersion },
+      sourcePath,
+    );
+    expect(manifest.hooks).toBe('js/hooks.mjs');
+    expect(manifest.ambientTypes).toBe('types/ambient.d.ts');
+    expect(Object.keys(manifest)).toEqual(['id', 'version', 'protocol', 'celesta', 'module', 'types', 'hooks', 'ambientTypes']);
+  });
+
+  it('names the built ambientTypes after the source file', () => {
+    const manifest = pluginManifest(
+      { id: 'palette', version: '0.1.0', hooks: 'js/hooks.ts', ambientTypes: 'declarations/formats.d.ts' },
+      { celestaVersion },
+      sourcePath,
+    );
+    expect(manifest.ambientTypes).toBe('types/formats.d.ts');
+    expect(Object.keys(manifest)).toEqual(['id', 'version', 'protocol', 'celesta', 'hooks', 'ambientTypes']);
+  });
+
   it("refuses a version in plugin.json that differs from the Cargo package's", () => {
     expect(() =>
       pluginManifest(
@@ -230,8 +251,26 @@ describe('checkPluginSource', () => {
 
   it('refuses a plugin with nothing to build', () => {
     expect(() => checkPluginSource({ id: 'x', version: '0.1.0' }, sourcePath)).toThrow(
-      `${sourcePath}: it has neither a module nor a cargoPackage to build`,
+      `${sourcePath}: it has neither a module, hooks, nor a cargoPackage to build`,
     );
+  });
+
+  it('accepts a plugin with hooks and nothing else', () => {
+    expect(() => checkPluginSource({ id: 'x', version: '0.1.0', hooks: 'js/hooks.ts' }, sourcePath)).not.toThrow();
+  });
+
+  it("refuses ambientTypes in the plugin's own folder", () => {
+    for (const ambientTypes of ['ambient.d.ts', './ambient.d.ts']) {
+      expect(() => checkPluginSource({ id: 'x', version: '0.1.0', hooks: 'js/hooks.ts', ambientTypes }, sourcePath)).toThrow(
+        `${sourcePath}: ambientTypes must be a .d.ts file in a folder of its own below the plugin's folder, such as types/ambient.d.ts`,
+      );
+    }
+  });
+
+  it('refuses ambientTypes that is not a .d.ts file', () => {
+    expect(() =>
+      checkPluginSource({ id: 'x', version: '0.1.0', hooks: 'js/hooks.ts', ambientTypes: 'types/ambient.ts' }, sourcePath),
+    ).toThrow(`${sourcePath}: ambientTypes must be a .d.ts file in a folder of its own below the plugin's folder, such as types/ambient.d.ts`);
   });
 
   it('accepts every key plugin.json may have', () => {
@@ -247,6 +286,8 @@ describe('checkPluginSource', () => {
           licenses: ['LICENSE'],
           components: [component],
           dependencies: { voicevox: '0.12' },
+          hooks: 'js/hooks.ts',
+          ambientTypes: 'types/ambient.d.ts',
         },
         sourcePath,
       ),

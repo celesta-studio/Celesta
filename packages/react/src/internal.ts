@@ -101,7 +101,7 @@ export { COLOR_FILTERS, FILTER_PROPS, builtinFilter, colorFilter, shaderEffect, 
 export type { ShaderSourceHandle } from './shader';
 export { entryRelativePath, isRemoteUrl, prepareDependencies, trackPrepareDependency } from './entry-dir';
 export type { PrepareDependency } from './entry-dir';
-export { sourceOfProps } from './jsx-dev-runtime';
+export { setUnusableSourceFile, sourceOfProps } from './jsx-dev-runtime';
 export type { PropOverride, SourcePosition } from './jsx-dev-runtime';
 
 // Rust types of the project document (`celesta-project`), which

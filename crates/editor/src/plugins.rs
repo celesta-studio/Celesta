@@ -779,6 +779,9 @@ impl EditorView {
                 if pending.from_the_internet {
                     notes.push("Downloaded from the internet.");
                 }
+                if manifest.hooks.is_some() {
+                    notes.push("Runs code while bundling, in every project that declares it.");
+                }
                 v_flex()
                     .gap_1()
                     .child(div().child(format!(
@@ -943,6 +946,8 @@ mod tests {
                 executable: [(format!("{os}-{arch}"), "bin/p".to_owned())].into(),
                 module: None,
                 types: None,
+                hooks: None,
+                ambient_types: None,
                 components: Vec::new(),
                 roles: vec![PluginRole::Media],
                 media: None,
@@ -1168,6 +1173,8 @@ mod tests {
                 executable: [(format!("{os}-{arch}"), "bin/p".to_owned())].into(),
                 module: None,
                 types: None,
+                hooks: None,
+                ambient_types: None,
                 components: Vec::new(),
                 roles: vec![role],
                 media: None,

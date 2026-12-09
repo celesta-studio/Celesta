@@ -16,6 +16,9 @@ rmSync(destination, { recursive: true, force: true });
 
 const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
 const celesta = Object.keys(manifest.dependencies).filter((name) => name.startsWith('@celesta.studio/'));
+// Packages added after the move to `@celesta.studio`, which never had an
+// `@celesta/` name to map.
+const BORN_SCOPED = new Set(['@celesta.studio/plugin-kit']);
 
 // Declarations and license notices only; the runtime ships the JavaScript.
 function copyTypes(name, parent) {
@@ -46,6 +49,13 @@ for (const name of celesta) {
 }
 copyTypes('@types/react', source);
 copyTypes('@types/node', source);
+// The esbuild types `@celesta.studio/plugin-kit` takes as a peer dependency:
+// this runtime's, which plugins' hooks get.
+copyTypes('esbuild', source);
+// The ambient declarations of the plugins a project declares: Celesta
+// rewrites this file with a reference to each (crates/react-bridge/src/project_types.rs).
+mkdirSync(join(modules, '@types', 'celesta-plugins'), { recursive: true });
+writeFileSync(join(modules, '@types', 'celesta-plugins', 'index.d.ts'), 'export {};\n');
 
 writeJson(join(destination, 'tsconfig.json'), {
   compilerOptions: {
@@ -63,12 +73,16 @@ writeJson(join(destination, 'tsconfig.json'), {
     // Only the bundled declarations, so a project's own `@types/node` or
     // `@types/react` of another version cannot collide with them.
     typeRoots: ['./node_modules/@types'],
-    types: ['node'],
+    types: ['node', 'celesta-plugins'],
     paths: {
       ...Object.fromEntries(celesta.map((name) => [name, [`./node_modules/${name}`]])),
       // The names before the `@celesta.studio` scope, which the runtime
-      // still resolves (packages/cli/src/cli.ts).
-      ...Object.fromEntries(celesta.map((name) => [name.replace('@celesta.studio/', '@celesta/'), [`./node_modules/${name}`]])),
+      // still resolves (packages/cli/src/cli.ts), for the packages that had one.
+      ...Object.fromEntries(
+        celesta
+          .filter((name) => !BORN_SCOPED.has(name))
+          .map((name) => [name.replace('@celesta.studio/', '@celesta/'), [`./node_modules/${name}`]]),
+      ),
       // Other packages' declarations import the core runtime's internals.
       '@celesta.studio/react/internal': ['./node_modules/@celesta.studio/react/dist/internal.d.ts'],
       // Installed content plugins' modules; Celesta copies their declarations

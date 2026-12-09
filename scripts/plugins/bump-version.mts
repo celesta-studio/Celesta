@@ -22,15 +22,17 @@
 // (0.10.0-alpha.1), as release tags allow (package.yml, plugin-release.yml);
 // build metadata is refused, since the registry refuses it.
 //
-// packages/*/package.json and templates/package.json are not bumped; edit
-// them by hand.
+// The package.json of each package published to npm with Celesta's releases
+// (NPM_PACKAGES in version.mts) is bumped too. The other
+// packages/*/package.json and templates/package.json are not; edit them by
+// hand.
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { FOLLOWS_CELESTA, bumpCargoToml, bumpPluginJson, workspaceVersion } from './version.mts';
+import { FOLLOWS_CELESTA, NPM_PACKAGES, bumpCargoToml, bumpPluginJson, workspaceVersion } from './version.mts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -107,6 +109,11 @@ function bumped(from: string, to: string): [string, string][] {
         ...(existsSync(join(root, cargoToml)) ? [[cargoToml, bumpedCargoToml(cargoToml, from, to)] as [string, string]] : []),
         [pluginJson, bumpPluginJson(read(pluginJson), from, to, pluginJson)],
       ];
+    }),
+    // package.json has one "version", as plugin.json does.
+    ...NPM_PACKAGES.map((folder): [string, string] => {
+      const packageJson = `${folder}/package.json`;
+      return [packageJson, bumpPluginJson(read(packageJson), from, to, packageJson)];
     }),
   ];
 }
@@ -232,4 +239,4 @@ for (const args of [
 
 console.log(`\nBumped Celesta from ${from} to ${to}:`);
 for (const path of [...changes.map(([path]) => path), ...LOCKFILES]) console.log(`  ${path}`);
-console.log('Bump packages/*/package.json and templates/package.json by hand.');
+console.log('Bump the other packages/*/package.json and templates/package.json by hand.');

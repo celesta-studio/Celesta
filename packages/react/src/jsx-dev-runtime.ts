@@ -116,6 +116,20 @@ function atWithin(type: unknown, source: SourcePosition): type is object {
   return files !== undefined && files.has(resolved(source.fileName));
 }
 
+/** Whether a JSX position's file cannot be edited by position; see {@link setUnusableSourceFile}. */
+let unusableSourceFile: ((fileName: string) => boolean) | undefined;
+
+/**
+ * Leaves out the positions of elements written in files `test` accepts (by
+ * the `fileName` jsxDEV is given), or none when `test` is undefined: the
+ * CLI's files whose contents a plugin hook's esbuild plugin returned, whose
+ * positions need not match the file on disk. Such elements get no position,
+ * so picking and editing land on the nearest element written elsewhere.
+ */
+export function setUnusableSourceFile(test: ((fileName: string) => boolean) | undefined): void {
+  unusableSourceFile = test;
+}
+
 export { Fragment };
 
 export function jsxDEV(
@@ -123,9 +137,10 @@ export function jsxDEV(
   props: Record<string, unknown>,
   key: Key | undefined,
   isStaticChildren: boolean,
-  source?: SourcePosition,
+  written?: SourcePosition,
   _self?: unknown,
 ): ReactElement {
+  const source = written && unusableSourceFile?.(written.fileName) ? undefined : written;
   const atPosition = overrides !== null && source ? overridden(props, source) : undefined;
   const created = overrides !== null && source && atWithin(type, source) ? boundary(type) : type;
   const element = (isStaticChildren ? jsxs : jsx)(created as never, atPosition ?? props, key);

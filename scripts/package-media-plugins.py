@@ -324,8 +324,8 @@ def package_component(plugin_id, output, args):
         run("node", ROOT / "scripts/plugins/build.mts", ROOT / "plugins" / plugin_id, "--out", stage)
         plugin = stage / plugin_id
         manifest = json.loads((plugin / "celesta-plugin.json").read_text(encoding="utf-8"))
-        if "executable" in manifest or "module" not in manifest:
-            raise RuntimeError(f"build.mts gave {plugin_id} a manifest that is not a module alone: {manifest}")
+        if "executable" in manifest or ("module" not in manifest and "hooks" not in manifest):
+            raise RuntimeError(f"build.mts gave {plugin_id} a manifest that is not JavaScript alone: {manifest}")
         archive = stage / destination.name
         write_archive(plugin, archive, contents_at_root=True)
         os.link(archive, destination)

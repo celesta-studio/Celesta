@@ -20,16 +20,16 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 
 2 つ目の `--plugin-dir` で、エクスポーターにメディアプラグインを渡します。メディアプラグインのビルドには FFmpeg の開発ライブラリが必要です（[ソースからのビルド](/ja/docs/build-from-source/)をご覧ください）。
 
-プラグインは、独自のリポジトリに置くこともできます。プログラムは crates.io の `celesta-plugin` クレートに依存します（`celesta-plugin = "0.10"`）。このクレートは Celesta 本体を何もリンクしません。一方、モジュールのビルドには、クローンした Celesta のリポジトリが必要です。`@celesta.studio/*` のパッケージが npm にないためで、クローンしたリポジトリの `node scripts/plugins/build.mts <プラグインのフォルダ>` でビルドします。このスクリプトがプラグインに求めることは、サンプルの [`README.md`](https://github.com/celesta-studio/Celesta/blob/main/examples/plugins/README.md) にあります。
+プラグインは、独自のリポジトリに置くこともできます。プログラムは crates.io の `celesta-plugin` クレートに依存します（`celesta-plugin = "0.10"`）。このクレートは Celesta 本体を何もリンクしません。一方、モジュールのビルドには、クローンした Celesta のリポジトリが必要です。モジュールがインポートする `@celesta.studio/*` のパッケージが（[`@celesta.studio/plugin-kit`](#フック) を除いて）npm にないためで、クローンしたリポジトリの `node scripts/plugins/build.mts <プラグインのフォルダ>` でビルドします。このスクリプトがプラグインに求めることは、サンプルの [`README.md`](https://github.com/celesta-studio/Celesta/blob/main/examples/plugins/README.md) にあります。
 
 ## プラグインの構成とマニフェスト
 
-プラグインは最大 2 つの部分から構成されます（プログラム部分は言語を問いません）。
+プラグインは最大 2 つの部分から構成されます（プログラム部分は言語を問いません）。これに[フック](#フック)を加えることもできます。
 
 - **コンポーネント**（マニフェストの `module` と `types`）：ES モジュールとその型定義です。Celesta はモジュールをエントリにバンドルし、その中の `react` と `@celesta.studio/*` のインポートはアプリ自身のものを使います。プログラムが描くレイヤーは、`@celesta.studio/react` の `<PluginLayer>` で置きます。`plugin` はプラグインの `id`、`assets` はプログラムが名前で読むファイル、`data` はフレームとともに渡す JSON、`time` は描く時刻（省略時は親シーケンスの時刻）です。ほかの props は、ほかのレイヤーと同じくレイヤーを配置します。音声合成チャンネルはこれだけで作れます。`@celesta-plugin/voicevox` と同じく `prepare()` の中で動き、`audio` と `lipSync` を付けた台詞を返します。
 - **プログラム**（`executable`、プラットフォームごと）：標準入力でリクエストを読み、標準出力で答えます。レイヤーについては、指定された時刻の 2D のテクスチャ付き三角形メッシュとその色・マスク・合成方法か、3D のシーンを返し、Celesta が描きます。メッシュは、下のキャンバスと 20 種類の描画モード（レイヤーの `blendMode` と同じもの、加えて add glow・linear burn・linear light）で混ぜられ、それぞれ下にあるものの上に重ねる（over）、下にあるところだけに描く（atop）、下から抜く（out）、conjoint・disjoint で重ねる、のいずれかで描けます。メッシュはグループ（8 段まで入れ子にできます）にまとめられ、グループは専用のキャンバスに描かれてから、グループ自身の不透明度・色・マスク・描画モードでひとまとまりとして合成されます。テクスチャは、端のテクセルを繰り返す代わりに、端より外を透明として読ませることもできます。マスクはメッシュを順に並べたもので、それぞれがマスクに足すか、マスクから抜きます。そのアルファがしきい値を超えるところだけを使うこともできます。これらを使うプラグインは、それを導入した Celesta のリリースから始まる `celesta` の範囲を宣言してください（ビルドスクリプトは、ビルドに使った Celesta から範囲を書き込みます）。古い Celesta はエラーを出さずにメッシュを誤って描いてしまいます。シーンは、スキニングとモーフィングをする三角形のジオメトリーにマテリアルを付けたもので、プログラムが置いたカメラから見て描かれます。Celesta はシーンを奥行きとアンチエイリアス付きで描き、不透明・切り抜き・半透明のマテリアルを扱います。マテリアルは Celesta のライティングなし（unlit）のマテリアルか、プログラムが持ち込むマテリアルです。持ち込むマテリアルは Celesta のマテリアルインターフェースに沿って WGSL で書き、プログラムが送る平行光源と環境光で陰影を付けたり、アウトラインを足したりできます。Celesta はこの WGSL をコンパイルする前に検査します。独自のリソースをバインドすることはできず、エントリポイント、ワークグループ変数（`var<workgroup>`。コンピュートシェーダー専用です）、パイプラインで値を上書きする定数（`override`）、WGSL があらかじめ宣言している名前（`clamp` や `vec4f` など）、および `celesta` で始まる名前（大文字・小文字を問いません）を宣言することもできません。フレームごとに、モデルのマテリアルアニメーションのようにマテリアルのパラメータを変えることもできます。そのフレームのレイヤーのキャンバスの大きさを、モデルのものの代わりに指定することもできます（各辺 1〜16384 ピクセル）。これで、コンポーネントは欲しい解像度をレイヤーのデータで渡せます。テクスチャは、メッシュ用でもシーン用でも、各辺 1〜8192 ピクセル（GPU の上限）です。Celesta は画像ファイルをデコードする前にサイズを確認し、上限を超えるテクスチャや空のテクスチャはレイヤーのエラーとして拒否します。画像ファイルは絶対パスで渡します。プラグインのプログラムはプラグイン自身のフォルダで動作しますが、Celesta は Celesta 側の作業フォルダからファイルを開くため、相対パスはそのテクスチャ名を示して拒否します。モデルの頂点データの数値（位置・法線・テクスチャ座標・接線・ジョイントのウェイトと、モーフターゲットのオフセット）はすべて有限でなければなりません。NaN や無限大を含むモデルは、Celesta が開くときに拒否します。メッセージは `geometry 0's normals are not finite at vertex 12` のように、ジオメトリー（またはメッシュ）・ストリーム・頂点を示します。フレームはモデル・時刻・レイヤーのデータだけで決まるようにしてください。Celesta は、描き直しや書き出しのときなどに、同じフレームをもう一度求めることがあります。Celesta が各応答を待つ時間には上限があります。プログラムの起動とフレームは 30 秒、モデルを開くのは 2 分、閉じるのは 5 秒です。どのレイヤーも 300 回続けて描かなかったモデル（60 fps の再生や書き出しで約 5 秒）は Celesta が閉じ、後でレイヤーが描くときにまた開きます。時間内に応答しないプログラムは止められ、標準エラー出力に最後に書いた行とともに報告されます。次に必要になったときにもう一度起動されます。書き出しを中止すると、その書き出しが動かしているプログラムはフレームの途中でもすぐに止められます。**File → Reload Plugins** を選んだり別のファイルを開いたりすると、プレビューが動かしていたプログラムも止められます。モデルを開いたときには、モデルの利用条件のようなお知らせも返せます。お知らせは、[コンポーネントを使う](/ja/docs/plugins/#コンポーネントを使う)で説明したように表示されます。Rust なら `celesta-plugin` クレートを使えます。その `serve` は、Windows・macOS・Linux で標準出力を応答だけに使います。プログラムや、プログラムが読み込むライブラリがほかに標準出力へ書いたものは、標準エラー出力に出ます。プロトコル自体はシンプルな長さプレフィックス付き JSON です。
 
-マニフェストのパス（`module`、`types`、各 `executable`）はプラグインのフォルダからの相対パスで、フォルダの外を指すことはできません。区切りは `/` で書いてください。`\` もどのプラットフォームでも区切りとして読むので、`js\index.js` は Windows・macOS・Linux のどれでも同じファイルを指します。
+マニフェストのパス（`module`、`types`、`hooks`、`ambientTypes`、各 `executable`）はプラグインのフォルダからの相対パスで、フォルダの外を指すことはできません。区切りは `/` で書いてください。`\` もどのプラットフォームでも区切りとして読むので、`js\index.js` は Windows・macOS・Linux のどれでも同じファイルを指します。
 
 デスクトップアプリの Add メニューにコンポーネントを出すには、マニフェストの `components` に書きます。
 
@@ -67,6 +67,46 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 各フォルダは `plugin.json` からの相対パスで、`SKILL.md` を置きます。`SKILL.md` は、`name` と `description` を書いたフロントマターで始めます。どちらも 1 行で書き、`>-` や `|` のブロックは使えません。`name` は半角小文字の英字・数字・`-` で 64 文字以内にし、フォルダ名と同じにします。ファーストパーティのプラグインは `celesta-<id>` を使います。フォルダ内のほかのファイル（`references/*.md` など）も一緒にコピーされます。`scripts/plugins/build.mts` はこれらを検査し、シンボリックリンクやプラグインの外に出るフォルダを拒否して、ビルド結果の `skills/<name>/` にフォルダを書き出し、`celesta-plugin.json` に `"skills": ["skills/<name>", …]` を書きます。手で書くマニフェストでも同じ形で列挙できます。マニフェストに列挙したスキルのフォルダが見つからないか、プラグインのフォルダの外に出ているときは、Celesta はそのスキルだけを理由つきでスキップし、プラグイン自体はスキップしません。`"skills": "skills/acme-charts"` のように `skills` がリストでないときも同じように知らせ、そのプラグインのスキルはないものとして扱います。`SKILL.md` がシンボリックリンクのスキルは、同期も MCP サーバからの提供もせず、同期がその理由を知らせます。プロジェクトへの届き方は[エージェントスキル](/ja/docs/plugin-registry/#エージェントスキル)を参照してください。
 
 両方の部分の作り方はサンプルの README で説明しています。マニフェストとプロトコルはリポジトリの `docs/handoff/2026-11-01-plugin-system.md` で、その後の変更（`components` など）は `docs/handoff/2026-11-02-plugin-*.md` で、3D のシーンとお知らせは `docs/handoff/2026-11-03-plugin-scene-content.md` で、プラグインが持ち込むマテリアル（WGSL）・ライト・描画順・アウトラインは `docs/handoff/2026-11-03-plugin-scene-materials.md` で、VRM プラグインとモデルファイルを受け取るコンポーネントは `docs/handoff/2026-11-03-plugin-vrm.md` で説明しています。
+
+## フック
+
+Celesta はエントリを動かす前に、エントリと、そこからインポートされる npm パッケージやプラグインのモジュールを、[esbuild](https://esbuild.github.io/) で 1 つの ES モジュールにバンドルします。プラグインのフックは、このバンドルに関われます。フックを使うと、エントリからプラグイン独自のファイル形式や、プラグインが生成する仮想モジュールをインポートできます。ローダー、`define`、バナー、独自の esbuild プラグインを足すこともできます。[`palette` サンプル](https://github.com/celesta-studio/Celesta/blob/main/examples/plugins/palette/)では、エントリで `import colors from './brand.palette'` と書けます。
+
+リポジトリで作るプラグインでは、`plugin.json` でフックのモジュールを指定します。
+
+```json
+{ "id": "palette", "version": "0.1.0", "hooks": "js/hooks.ts", "ambientTypes": "types/ambient.d.ts" }
+```
+
+このモジュールのデフォルトエクスポートは、`@celesta.studio/plugin-kit` の `definePlugin` で作るフックのオブジェクトです。`@celesta.studio/plugin-kit` は Celesta と同じバージョンで npm に公開しています。エディタで型を使うには、ビルドの対象にする Celesta のバージョンを指定して入れてください。たとえば Celesta 0.12 なら `npm install --save-dev @celesta.studio/plugin-kit@~0.12.0` です（プレリリースは `next` タグにあります）。peer dependency の `esbuild`（型のためだけに使います）は、npm が指定の範囲で入れます。`esbuild` を範囲なしで自分で入れると、範囲外の新しい版が入り、以後のインストールが失敗することがあります。`bundler` フックは、Celesta がこれからバンドルに使う esbuild のオプションを受け取り、使うオプションを返します。
+
+```ts
+import { definePlugin } from '@celesta.studio/plugin-kit';
+import type { EsbuildPlugin } from '@celesta.studio/plugin-kit';
+
+const palettes: EsbuildPlugin = {
+  name: 'palette',
+  setup(build) {
+    build.onLoad({ filter: /\.palette$/ }, async (args) => ({ contents: '…', loader: 'js' }));
+  },
+};
+
+export default definePlugin({
+  bundler: (options, context) => ({ ...options, plugins: [...(options.plugins ?? []), palettes] }),
+});
+```
+
+`context` には、エントリのパス（`entry`）、プロジェクトのフォルダ（`projectRoot`）、プラグイン自身のフォルダ（`pluginDirectory`）、エディタのプレビュー用のバンドルかどうか（`sourceLocations`）、Celesta の `esbuild` が入っています。esbuild の API が必要なフックは、esbuild に依存しなくても、この `esbuild` で同じバージョンを使えます。フックは非同期でもかまいません。フックだけを持つプラグインも作れます。`scripts/plugins/build.mts` は、フックのモジュールを Celesta の型で検査し、Node の組み込みモジュール以外のインポートをすべて含めて `js/hooks.mjs` にビルドします。CommonJS の依存には Node の `require` と、`js/hooks.mjs` 自身の `__filename` と `__dirname` を渡します。そのため、自分のソースの隣にあるファイルを読む依存は、そのファイルを見つけられません。この Celesta が知らない名前のフックは、警告を出して無視します。
+
+- **どのプラグインのフックが動くか**：エントリのプロジェクトが宣言したプラグインのフックだけが動きます。宣言とは、`celesta.config.json` の `plugins.dependencies` に書くか、`plugins.paths` のフォルダに置くことです。宣言したプラグインが依存するプラグインのフックも動きます。プロジェクトに属さないエントリでは、どのフックも動きません。ユーザーのプラグインフォルダに入れただけのプラグインは、それを宣言していないプロジェクトには影響しません。承認待ちのプラグインのフックは動かず、そのせいでバンドルに失敗したときは、エラーがそのプラグインを示します。
+- **順番**：プラグインが依存するプラグインを先に、それ以外は id の順に呼びます。各フックは前のフックが返したオプションを受け取るので、そのうち何を残すかを自分で決められます。
+- **変えてはいけないオプション**：Celesta が必要とするオプションです。`entryPoints`、`bundle`、`write`、`format`、`platform`、`absWorkingDir`、`outfile`、`outdir`、`splitting`、`packages`、`sourcemap`、`sourceRoot`、`sourcesContent`、`jsx`、`jsxDev`、`jsxImportSource`、`jsxFactory`、`jsxFragment`、`tsconfig`、`tsconfigRaw`、`inject`、それに `define` の `import.meta.dirname` と `import.meta.filename` がこれに当たります。フックがこれらを変えるか、フックが足した esbuild プラグインが `setup` の中で変えると、そのプラグインの id を示してバンドルは失敗します。Celesta 自身の esbuild プラグインはフックが足したものより先に動くので、`react` と `@celesta.studio/*` は必ず Celesta のものを指します。
+- **バンドルに含められるもの**：Celesta はバンドルを一時フォルダから読み込むので、バンドルに含められるのはインライン化できるものだけです。`file` と `copy` のローダーと `packages: 'external'` は使えません。`external` に指定できるのは、Node の組み込みモジュール、`file:` URL、絶対パスです。ただし Windows では絶対パスは使えず、`file:` URL で指定します。独自形式のデータは `text`、`json`、`binary`、`base64` のローダーで読み込むか、`onLoad` が返すコードにします。
+- **アプリでの編集**：バンドルが読んだファイル（プラグイン独自の形式を含む）や、フックが足した esbuild プラグインが `watchFiles` や `watchDirs` に挙げたファイルが変わると、プレビューを読み込み直します。フックの esbuild プラグインが `onLoad` で中身を返したプロジェクトのファイルについては、アプリは JSX の位置を使いません。そのファイルに書かれたレイヤーを選ぶと、ほかのファイルに書かれたいちばん近い要素（たいていはエントリでそのコンポーネントを使っている箇所）が選ばれます。
+- **速さ**：プレビューは変更のたびにバンドルし直すので、フックもそのたびに動きます。あるプラグインのフックと、それが足した esbuild プラグインのコールバックに合わせて 250 ms 以上かかると、Celesta は標準エラー出力にそう書きます。
+- **esbuild のバージョン**：`bundler` フックは、Celesta に同梱の esbuild のオプションとプラグイン API をそのまま扱います。Celesta が esbuild のマイナーバージョンを上げるのは Celesta 自身のマイナーリリースのときだけなので、プラグインの `celesta` の範囲が、使われる esbuild のバージョンも決めます。どのバージョンかは `context.esbuild.version` でわかります。
+
+`ambientTypes` には、フックでインポートできるようになるものの型定義（`declare module '*.palette'` など）を指定します。プラグインのフォルダの下にある専用のフォルダに置いた `.d.ts` ファイルでなければなりません。ビルドはこれを検査し、そのフォルダの `.d.ts` ファイルを `types/` にコピーします。Celesta は、このプラグインを宣言したすべてのプロジェクトの TypeScript サポート（`.celesta/`）にこれを入れます。そのため、エントリがプラグインのモジュールをインポートしているかどうかにかかわらず、プロジェクトのインポートに型が付きます。
 
 ## メディアプラグインのマニフェスト
 

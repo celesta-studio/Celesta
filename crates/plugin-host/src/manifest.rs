@@ -116,6 +116,15 @@ pub struct Manifest {
     /// Its declarations, for project TypeScript support.
     #[serde(default)]
     pub types: Option<String>,
+    /// The hooks module the React runtime imports while it bundles an entry
+    /// of a project that declares the plugin.
+    #[serde(default)]
+    pub hooks: Option<String>,
+    /// Ambient declarations for what the hooks make importable, which a
+    /// project's TypeScript support includes when the project declares the
+    /// plugin.
+    #[serde(default)]
+    pub ambient_types: Option<String>,
     /// Components of `module` the editor's Add menu offers.
     #[serde(default)]
     pub components: Vec<ComponentInfo>,
@@ -434,6 +443,17 @@ impl PluginEntry {
 
     pub fn types(&self) -> Option<PathBuf> {
         self.manifest.types.as_ref().map(|types| self.file(types))
+    }
+
+    pub fn hooks(&self) -> Option<PathBuf> {
+        self.manifest.hooks.as_ref().map(|hooks| self.file(hooks))
+    }
+
+    pub fn ambient_types(&self) -> Option<PathBuf> {
+        self.manifest
+            .ambient_types
+            .as_ref()
+            .map(|ambient| self.file(ambient))
     }
 
     /// The file a path in the manifest names (see [`manifest_path`]).
@@ -757,7 +777,9 @@ fn invalid_reason(manifest: &Manifest, directory: &Path) -> Option<String> {
         .executable
         .values()
         .chain(&manifest.module)
-        .chain(&manifest.types);
+        .chain(&manifest.types)
+        .chain(&manifest.hooks)
+        .chain(&manifest.ambient_types);
     // Without the folder's own resolved path, links out of it could not be
     // told apart, so such a folder is refused rather than trusted.
     let root = match std::fs::canonicalize(directory) {
@@ -1725,6 +1747,8 @@ pub(crate) mod tests {
                     .collect(),
                 module: None,
                 types: None,
+                hooks: None,
+                ambient_types: None,
                 components: Vec::new(),
                 roles: content_roles(),
                 media: None,
@@ -1938,12 +1962,18 @@ pub(crate) mod tests {
             serde_json::json!({
                 "id": "p", "version": "1", "protocol": 1, "celesta": COMPATIBLE,
                 "module": "js\\index.js", "types": "./js//index.d.ts",
+                "hooks": "js\\hooks.mjs", "ambientTypes": "./types//ambient.d.ts",
                 "executable": { os: "bin/windows-x86_64/p.exe" },
             }),
         );
         let (found, errors) = discover(std::slice::from_ref(&directory));
         assert!(errors.is_empty(), "{errors:?}");
         let entry = &found[0];
+        assert_eq!(entry.hooks(), Some(directory.join("js").join("hooks.mjs")));
+        assert_eq!(
+            entry.ambient_types(),
+            Some(directory.join("types").join("ambient.d.ts"))
+        );
         // Written with `\` or with `/`, the file is the one on disk.
         let module = entry.module().unwrap();
         assert_eq!(module, directory.join("js").join("index.js"));
@@ -2243,6 +2273,16 @@ pub(crate) mod tests {
                     manifest["module"] = "js/index.js".into();
                     manifest["types"] = "js/index.d.ts".into();
                 }
+                if plugin.get("hooks").is_some() {
+                    manifest["hooks"] = "js/hooks.mjs".into();
+                }
+                if let Some(ambient) = plugin
+                    .get("ambientTypes")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    let name = ambient.rsplit(['/', '\\']).next().unwrap();
+                    manifest["ambientTypes"] = format!("types/{name}").into();
+                }
                 if let Some(components) = plugin.get("components") {
                     manifest["components"] = components.clone();
                 }
@@ -2344,6 +2384,14 @@ pub(crate) mod tests {
             &collection.join("e"),
             manifest("e", "module", "js/index.js"),
         );
+        write_manifest(
+            &collection.join("f"),
+            manifest("f", "hooks", "../hooks.mjs"),
+        );
+        write_manifest(
+            &collection.join("g"),
+            manifest("g", "ambientTypes", "/types/ambient.d.ts"),
+        );
 
         let (found, errors) = discover(&[PathBuf::from("relative"), collection]);
         let ids: Vec<_> = found
@@ -2355,7 +2403,7 @@ pub(crate) mod tests {
             matches!(errors[0], DiscoveryError::RelativePath { .. }),
             "{errors:?}"
         );
-        assert_eq!(errors.len(), 5, "{errors:?}");
+        assert_eq!(errors.len(), 7, "{errors:?}");
         assert!(
             errors[1..]
                 .iter()
@@ -2383,6 +2431,8 @@ pub(crate) mod tests {
         );
         manifest("d", "types", "types/.DS_Store".into());
         manifest("e", "module", "js/desktop.ini.js".into());
+        manifest("f", "hooks", "js/.DS_Store".into());
+        manifest("g", "ambientTypes", "types/Thumbs.db".into());
 
         let (found, errors) = discover(&[root.path().to_path_buf()]);
         let ids: Vec<_> = found
@@ -2390,7 +2440,7 @@ pub(crate) mod tests {
             .map(|entry| entry.manifest.id.as_str())
             .collect();
         assert_eq!(ids, ["e"]);
-        assert_eq!(errors.len(), 4, "{errors:?}");
+        assert_eq!(errors.len(), 6, "{errors:?}");
         for error in &errors {
             assert!(
                 matches!(error, DiscoveryError::Invalid { reason, .. }
@@ -2687,6 +2737,8 @@ pub(crate) mod tests {
             executable: BTreeMap::new(),
             module: None,
             types: None,
+            hooks: None,
+            ambient_types: None,
             components: Vec::new(),
             roles: content_roles(),
             media: None,
@@ -2710,6 +2762,8 @@ pub(crate) mod tests {
                 executable: BTreeMap::new(),
                 module: None,
                 types: None,
+                hooks: None,
+                ambient_types: None,
                 components: Vec::new(),
                 roles: content_roles(),
                 media: None,
