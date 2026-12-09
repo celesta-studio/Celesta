@@ -513,6 +513,28 @@ fn scene_with_joint_out_of_range_is_invalid() {
     assert!(message.contains("joint"), "{message}");
 }
 
+/// A model that only offers a camera or lights to a space has nothing to
+/// draw.
+#[test]
+fn a_scene_with_no_draws_is_valid_and_draws_nothing() {
+    let mut scenes = valid();
+    scenes.model = SceneModel {
+        canvas: scenes.model.canvas,
+        textures: vec![],
+        geometries: vec![],
+        skins: vec![],
+        shaders: vec![],
+        materials: vec![],
+        draws: vec![],
+    };
+    scenes.frame.draws = vec![];
+    scenes.frame.skins = vec![];
+    let Some(frame) = render_scenes(scenes) else {
+        return;
+    };
+    assert!(frame.pixels.iter().all(|&value| value == 0));
+}
+
 #[test]
 fn a_scene_used_alone_needs_a_camera_but_no_lights() {
     let mut scenes = valid();
