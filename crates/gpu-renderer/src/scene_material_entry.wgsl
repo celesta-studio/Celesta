@@ -4,22 +4,10 @@
 // material's `material_vertex`, and a fragment entry point for each alpha
 // mode, which calls its `material_fragment`.
 
-// The skinned vertex (buffer 0) and the geometry's first texture
-// coordinates (buffer 1).
-struct CelestaVertexInput {
-    @location(0) position: vec4f,
-    @location(1) normal: vec4f,
-    @location(2) tangent: vec4f,
-    @location(3) uv: vec2f,
-};
-
-struct CelestaVarying {
-    @builtin(position) clip: vec4f,
-    @location(0) position: vec3f,
-    @location(1) normal: vec3f,
-    @location(2) tangent: vec4f,
-    @location(3) uv: vec2f,
-};
+// `CelestaVertexInput`, `CelestaVarying`, and what reads and makes their
+// attribute streams are written for each material before this
+// (`scene_material.rs`'s `entry_streams`): how many streams there are is
+// the material's.
 
 // A mask material's color and the samples it covers.
 struct CelestaCovered {
@@ -43,6 +31,7 @@ fn celesta_vertex(input: CelestaVertexInput) -> Vertex {
         vec4f(safe_normalize(world * input.tangent.xyz), sign(input.tangent.w) * draw.handedness),
         input.uv,
         frame.view_projection * position,
+        celesta_input_attributes(input),
     );
 }
 
@@ -53,12 +42,13 @@ fn celesta_place(vertex: Vertex, offset: VertexOffset) -> CelestaVarying {
     let position = vertex.position + offset.world;
     let moved = frame.view_projection * vec4f(position, 1.0);
     let clip = select(moved, vertex.clip, all(offset.world == vec3f(0.0)));
-    return CelestaVarying(
+    return celesta_varying(
         vec4f(clip.xy + offset.clip, clip.zw),
         position,
         vertex.normal,
         vertex.tangent,
         vertex.uv,
+        vertex.attributes,
     );
 }
 
@@ -79,6 +69,7 @@ fn celesta_fragment(input: CelestaVarying, front_facing: bool) -> Fragment {
         view,
         front_facing,
         input.clip.xy,
+        celesta_varying_attributes(input),
     );
 }
 

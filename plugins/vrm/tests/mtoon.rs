@@ -165,7 +165,6 @@ fn square() -> Geometry {
         targets: vec![MorphTarget {
             positions: vec![[0.5, 0.0, 0.0]; 4],
             normals: vec![],
-            ..Default::default()
         }],
         indices: vec![0, 1, 2, 0, 2, 3],
         ..Default::default()
@@ -1358,7 +1357,6 @@ fn shell() -> Geometry {
     geometry.targets = vec![MorphTarget {
         positions: vec![[0.0; 3]; 8],
         normals: vec![],
-        ..Default::default()
     }];
     geometry.indices = vec![0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6];
     geometry

@@ -225,12 +225,10 @@ pub(crate) struct GeometryBuffers {
     /// Normal offsets laid out as `morph_positions`, zero for a target that
     /// leaves the normals as they are; absent when every target does.
     pub(crate) morph_normals: Option<wgpu::Buffer>,
-    /// The custom attribute streams, interleaved: vertex `v`'s stream `k`
-    /// is the `vec4<f32>` at element `v × attribute_count + k`. Absent
+    /// The custom attribute streams, one after another: stream `k`'s
+    /// `vec4<f32>` for vertex `v` is element `k × vertices + v`. Absent
     /// without streams.
     pub(crate) attributes: Option<wgpu::Buffer>,
-    /// How many attribute streams the geometry has.
-    pub(crate) attribute_count: u8,
     /// `u32`, three per triangle.
     pub(crate) indices: wgpu::Buffer,
     pub(crate) index_count: u32,
@@ -453,6 +451,8 @@ pub(crate) struct CompiledShader {
     textures: usize,
     /// Whether it has the outline pass's entry points.
     outline: bool,
+    /// How many attribute streams it reads: a vertex buffer each.
+    attributes: u32,
 }
 
 /// A plugin's material shader as the shader cache knows it: its WGSL's
@@ -463,6 +463,7 @@ struct ShaderKey {
     digest: [u8; 32],
     len: usize,
     textures: usize,
+    attributes: u32,
 }
 
 impl ShaderKey {
@@ -471,6 +472,7 @@ impl ShaderKey {
             digest: Sha256::digest(shader.wgsl.as_bytes()).into(),
             len: shader.wgsl.len(),
             textures: shader.textures.len(),
+            attributes: shader.attributes,
         }
     }
 }
@@ -493,9 +495,10 @@ impl CompiledShader {
         id: ShaderId,
         wgsl: &str,
         textures: usize,
+        attributes: u32,
         label: &str,
     ) -> Result<Self, ShaderFailure> {
-        let checked = check_material(wgsl, textures).map_err(ShaderFailure::Refused)?;
+        let checked = check_material(wgsl, textures, attributes).map_err(ShaderFailure::Refused)?;
         let module = wgsl::scoped(device, || {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -512,6 +515,7 @@ impl CompiledShader {
             params_size: checked.params_size,
             textures,
             outline: checked.outline,
+            attributes,
         })
     }
 }
@@ -829,6 +833,14 @@ struct ShadowUniform {
 
 const _: () = assert!(std::mem::size_of::<ShadowUniform>() == 80);
 
+/// The bytes of one vertex of an attribute stream: a `vec4<f32>`.
+const ATTRIBUTE_STRIDE: u64 = 16;
+
+/// The vertex location of attribute stream 0, after the skinned vertex's
+/// three and the texture coordinates; the streams' varyings start there
+/// too (`scene_material.rs`).
+const FIRST_ATTRIBUTE_LOCATION: u32 = 4;
+
 /// How much nearer the light a point must be than the map holds to count
 /// as lit, in the map's texels: the depth a surface facing the light at 45°
 /// crosses over this many of them.
@@ -1088,6 +1100,7 @@ impl ScenePipelines {
                 ShaderId(0),
                 UNLIT_SHADER,
                 1,
+                0,
                 "Celesta scene unlit material",
             )
             .expect("the built-in material passes the material checks"),
@@ -1472,6 +1485,7 @@ impl ScenePipelines {
             ShaderId(self.next_shader),
             &shader.wgsl,
             shader.textures.len(),
+            shader.attributes,
             shader
                 .name
                 .as_deref()
@@ -1639,11 +1653,21 @@ impl ScenePipelines {
         target: SceneTarget,
     ) -> wgpu::RenderPipeline {
         debug_assert_eq!(key.shader, shader.id);
-        // The skinned vertices, then the geometry's texture coordinates.
+        // The skinned vertices, then the geometry's texture coordinates,
+        // then each attribute stream the shader reads.
         let skinned_attributes =
             wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
         let uv_attributes = wgpu::vertex_attr_array![3 => Float32x2];
-        let vertex_buffers = [
+        let stream_attributes: Vec<[wgpu::VertexAttribute; 1]> = (0..shader.attributes)
+            .map(|stream| {
+                [wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 0,
+                    shader_location: FIRST_ATTRIBUTE_LOCATION + stream,
+                }]
+            })
+            .collect();
+        let mut vertex_buffers = vec![
             Some(wgpu::VertexBufferLayout {
                 array_stride: SKINNED_STRIDE,
                 step_mode: wgpu::VertexStepMode::Vertex,
@@ -1655,6 +1679,13 @@ impl ScenePipelines {
                 attributes: &uv_attributes,
             }),
         ];
+        vertex_buffers.extend(stream_attributes.iter().map(|attributes| {
+            Some(wgpu::VertexBufferLayout {
+                array_stride: ATTRIBUTE_STRIDE,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes,
+            })
+        }));
         let (vertex_entry, fragment_entry) = key.entry_points();
         // A mask covers as many samples as there are
         // (`scene_material_entry.wgsl`).
@@ -2752,15 +2783,15 @@ impl LoadedScene {
                     vertices as u64 * SKINNED_STRIDE
                 )));
             }
-            let attributes: Vec<f32> = (0..vertices)
-                .flat_map(|vertex| geometry.attributes.iter().map(move |stream| stream[vertex]))
-                .flatten()
+            let attributes: Vec<f32> = geometry
+                .attributes
+                .iter()
+                .flat_map(|stream| stream.as_flattened().iter().copied())
                 .collect();
             geometries.push(GeometryBuffers {
                 attributes: (!geometry.attributes.is_empty())
                     .then(|| buffer("attributes", bytemuck::cast_slice(&attributes), stream))
                     .transpose()?,
-                attribute_count: geometry.attributes.len() as u8,
                 vertices: vertices as u32,
                 center: bounds_center(&geometry.positions),
                 bounds: bounds_of(&geometry.positions),
@@ -3950,6 +3981,17 @@ impl GpuRenderer {
                         .slice(..),
                 );
                 pass.set_vertex_buffer(1, geometry.uvs.slice(..));
+                // `invalid_scene` checked that the geometry has every
+                // stream the shader reads.
+                if let Some(attributes) = &geometry.attributes {
+                    let stream = u64::from(geometry.vertices) * ATTRIBUTE_STRIDE;
+                    for slot in 0..u64::from(shader.attributes) {
+                        pass.set_vertex_buffer(
+                            2 + slot as u32,
+                            attributes.slice(slot * stream..(slot + 1) * stream),
+                        );
+                    }
+                }
                 pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..geometry.index_count, 0, 0..1);
                 // The outline follows in the same queue slot, from the same
@@ -4394,7 +4436,6 @@ mod tests {
             celesta_plugin::MorphTarget {
                 positions: vec![[0.0; 3]; 100],
                 normals: vec![[0.0; 3]; 100],
-                ..Default::default()
             };
             2
         ];
@@ -4437,7 +4478,6 @@ mod tests {
         geometry.targets.push(celesta_plugin::MorphTarget {
             positions: vec![[0.0; 3]; 3],
             normals: vec![[0.0; 3]; 3],
-            ..Default::default()
         });
         assert_eq!(invalid_scene(&model), None);
 
@@ -4587,7 +4627,7 @@ mod tests {
 
     #[test]
     fn frame_and_draw_uniforms_match_the_prelude() {
-        let checked = check_material(UNLIT_SHADER, 1).unwrap();
+        let checked = check_material(UNLIT_SHADER, 1, 0).unwrap();
         let module = &checked.module;
         let mut layouter = naga::proc::Layouter::default();
         layouter.update(module.to_ctx()).unwrap();
@@ -4632,7 +4672,7 @@ mod tests {
 
     #[test]
     fn built_in_materials_pass_the_material_checks() {
-        let unlit = check_material(UNLIT_SHADER, 1).unwrap();
+        let unlit = check_material(UNLIT_SHADER, 1, 0).unwrap();
         assert_eq!((unlit.params_size, unlit.outline), (48, false));
         assert_eq!(unlit.params_size as usize, UNLIT_PARAMS);
     }

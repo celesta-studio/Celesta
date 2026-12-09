@@ -22,8 +22,10 @@ pub const MAX_MATERIAL_TEXTURES: usize = 12;
 /// The most bytes a scene shader's `Params` takes.
 pub const MAX_MATERIAL_PARAMS: usize = 512;
 
-/// The most attribute streams one geometry has, and one scene shader reads.
-pub const MAX_VERTEX_ATTRIBUTES: usize = 8;
+/// The most attribute streams one geometry has, and one scene shader
+/// reads: each is a vertex buffer, of WebGPU's default 8, beside the two
+/// Celesta draws with.
+pub const MAX_VERTEX_ATTRIBUTES: usize = 6;
 
 /// The longest side, in pixels, of a scene's canvas: the model's, or the
 /// one a frame sets. Each side is also at least 1.

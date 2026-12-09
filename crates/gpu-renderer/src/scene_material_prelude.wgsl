@@ -75,6 +75,9 @@ struct Vertex {
     uv: vec2f,
     // `view_projection × position`.
     clip: vec4f,
+    // The geometry's attribute streams the shader says it reads, in order;
+    // zero past those.
+    attributes: array<vec4f, 6>,
 };
 
 // How a vertex hook moves its vertex: `world` is added to the position
@@ -100,6 +103,9 @@ struct Fragment {
     front_facing: bool,
     // The fragment's position on the canvas, in pixels.
     pixel: vec2f,
+    // The vertices' attribute streams, interpolated; zero past those the
+    // shader says it reads.
+    attributes: array<vec4f, 6>,
 };
 
 @group(0) @binding(0)

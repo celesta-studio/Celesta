@@ -1101,7 +1101,6 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
                     } else {
                         Vec::new()
                     },
-                    ..Default::default()
                 })
             })
             .collect::<Result<_, ProtocolError>>()?;
@@ -1115,7 +1114,6 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
             attributes,
             targets,
             indices: Vec::new(),
-            ..Default::default()
         });
     }
     for (geometry, info) in geometries.iter_mut().zip(&header.geometries) {
@@ -2152,12 +2150,10 @@ mod tests {
                         MorphTarget {
                             positions: vec![[0.0, 0.1, 0.0]; 3],
                             normals: vec![[0.0, 0.0, -0.1]; 3],
-                            ..Default::default()
                         },
                         MorphTarget {
                             positions: vec![[0.2, 0.0, 0.0]; 3],
                             normals: vec![[0.1, 0.0, 0.0]; 3],
-                            ..Default::default()
                         },
                     ],
                     indices: vec![0, 1, 2],

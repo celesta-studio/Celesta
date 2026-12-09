@@ -9,7 +9,7 @@
 
 use crate::wgsl;
 pub(crate) use celesta_plugin::scene::{
-    MAX_MATERIAL_PARAMS, MAX_MATERIAL_TEXTURES, MAX_SHADER_BYTES,
+    MAX_MATERIAL_PARAMS, MAX_MATERIAL_TEXTURES, MAX_SHADER_BYTES, MAX_VERTEX_ATTRIBUTES,
 };
 use std::fmt::Write as _;
 
@@ -44,7 +44,11 @@ pub(crate) struct CheckedMaterial {
 
 /// Assembles and checks a material's `wgsl` with `textures` slots, or says
 /// why it breaks the interface. CPU only.
-pub(crate) fn check_material(wgsl: &str, textures: usize) -> Result<CheckedMaterial, String> {
+pub(crate) fn check_material(
+    wgsl: &str,
+    textures: usize,
+    attributes: u32,
+) -> Result<CheckedMaterial, String> {
     if wgsl.len() > MAX_SHADER_BYTES {
         return Err(format!(
             "is {} bytes of WGSL, more than {MAX_SHADER_BYTES}",
@@ -54,6 +58,11 @@ pub(crate) fn check_material(wgsl: &str, textures: usize) -> Result<CheckedMater
     if textures > MAX_MATERIAL_TEXTURES {
         return Err(format!(
             "has {textures} texture slots, more than {MAX_MATERIAL_TEXTURES}"
+        ));
+    }
+    if attributes as usize > MAX_VERTEX_ATTRIBUTES {
+        return Err(format!(
+            "reads {attributes} attributes, more than {MAX_VERTEX_ATTRIBUTES}"
         ));
     }
     let mut code = String::from(PRELUDE);
@@ -152,6 +161,7 @@ pub(crate) fn check_material(wgsl: &str, textures: usize) -> Result<CheckedMater
     if outline && !defines("material_outline_vertex") {
         assembled.push_str(DEFAULT_OUTLINE_VERTEX);
     }
+    assembled.push_str(&entry_streams(attributes));
     assembled.push_str(ENTRY);
     if outline {
         assembled.push('\n');
@@ -208,6 +218,78 @@ pub(crate) fn check_material(wgsl: &str, textures: usize) -> Result<CheckedMater
     })
 }
 
+/// What the entry points read a vertex from and pass to the fragment
+/// stage, for a material that reads `attributes` streams: each stream is a
+/// vertex input and a varying of its own, at locations 4 and up, and the
+/// rest of the prelude's `attributes` are zero.
+fn entry_streams(attributes: u32) -> String {
+    let fields = |prefix: &str| -> String {
+        (0..attributes)
+            .map(|stream| format!("    @location({}) {prefix}{stream}: vec4f,\n", 4 + stream))
+            .collect()
+    };
+    let list = |from: &str| -> String {
+        (0..MAX_VERTEX_ATTRIBUTES as u32)
+            .map(|stream| {
+                if stream < attributes {
+                    format!("{from}{stream}")
+                } else {
+                    "vec4f(0.0)".to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let passed: String = (0..attributes)
+        .map(|stream| format!(", attributes[{stream}]"))
+        .collect();
+    format!(
+        "// The skinned vertex (buffer 0), the geometry's first texture
+// coordinates (buffer 1), and the attribute streams the material reads
+// (a buffer each).
+struct CelestaVertexInput {{
+    @location(0) position: vec4f,
+    @location(1) normal: vec4f,
+    @location(2) tangent: vec4f,
+    @location(3) uv: vec2f,
+{inputs}}};
+
+struct CelestaVarying {{
+    @builtin(position) clip: vec4f,
+    @location(0) position: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) tangent: vec4f,
+    @location(3) uv: vec2f,
+{varyings}}};
+
+fn celesta_input_attributes(input: CelestaVertexInput) -> array<vec4f, {max}> {{
+    return array<vec4f, {max}>({from_input});
+}}
+
+fn celesta_varying_attributes(input: CelestaVarying) -> array<vec4f, {max}> {{
+    return array<vec4f, {max}>({from_varying});
+}}
+
+fn celesta_varying(
+    clip: vec4f,
+    position: vec3f,
+    normal: vec3f,
+    tangent: vec4f,
+    uv: vec2f,
+    attributes: array<vec4f, {max}>,
+) -> CelestaVarying {{
+    return CelestaVarying(clip, position, normal, tangent, uv{passed});
+}}
+
+",
+        inputs = fields("attribute"),
+        varyings = fields("attribute"),
+        max = MAX_VERTEX_ATTRIBUTES,
+        from_input = list("input.attribute"),
+        from_varying = list("input.attribute"),
+    )
+}
+
 /// Whether the prelude or the slots of a material with `textures` slots
 /// declare the resource `name`.
 fn prelude_resource(name: &str, textures: usize) -> bool {
@@ -250,7 +332,12 @@ fn params_size(module: &naga::Module) -> Result<u32, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::check_material;
+    use super::CheckedMaterial;
+
+    /// A material that reads no attribute streams.
+    fn check_material(wgsl: &str, textures: usize) -> Result<CheckedMaterial, String> {
+        super::check_material(wgsl, textures, 0)
+    }
 
     const FRAGMENT: &str =
         "fn material_fragment(fragment: Fragment) -> vec4f {\n    return params.color;\n}\n";
