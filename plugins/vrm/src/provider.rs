@@ -134,14 +134,14 @@ impl ContentProvider for VrmProvider {
         model: ModelId,
         time: f64,
         data: &Value,
-        _space: Option<&celesta_plugin::SpaceInputs>,
+        space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         let vrm = self
             .models
             .get_mut(&model)
             .ok_or_else(|| failed(format!("no model {}", model.0)))?;
         let data = performance_data(data)?;
-        vrm.frame(time, &data)
+        vrm.frame_in(time, &data, space)
             .map(ContentFrame::from)
             .map_err(|error| failed(error.to_string()))
     }

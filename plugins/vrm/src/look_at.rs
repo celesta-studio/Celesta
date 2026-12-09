@@ -552,6 +552,70 @@ mod tests {
     }
 
     #[test]
+    fn a_member_looks_at_the_spaces_camera() {
+        use celesta_plugin::{Camera, Projection, SpaceInputs};
+        let mut model = load(&with_look_at(|look_at| {
+            look_at["type"] = json!("expression")
+        }));
+        let eye = [2.0, 1.46, 2.0];
+        let space = |camera: bool| SpaceInputs {
+            canvas: [640.0, 640.0],
+            camera: camera.then(|| Camera {
+                // Turned and moved: the eye is where the view takes the
+                // origin from, whatever the camera's direction.
+                view: glam::camera::rh::view::look_to_mat4(
+                    Vec3::from(eye),
+                    (Vec3::new(0.0, 1.4, 0.0) - Vec3::from(eye)).normalize(),
+                    Vec3::Y,
+                )
+                .to_cols_array(),
+                projection: Projection::Perspective {
+                    yfov: 0.5,
+                    near: 0.1,
+                    far: 100.0,
+                },
+            }),
+            lights: None,
+        };
+        let at_camera = Some(LookAtData::Keyword(LookAtKeyword::Camera));
+        let told = space(true);
+        let looking = model
+            .frame_in(0.0, &data(at_camera.clone(), &[]), Some(&told))
+            .unwrap();
+        // As at the point the space's camera is at, and not as ahead.
+        let at_point = model
+            .frame_in(0.0, &data(Some(LookAtData::Point(eye)), &[]), Some(&told))
+            .unwrap();
+        assert_eq!(looking.draws, at_point.draws);
+        let ahead = model.frame_in(0.0, &data(None, &[]), Some(&told)).unwrap();
+        assert_ne!(looking.draws, ahead.draws);
+
+        // The camera's supplier is asked before the space has one: it looks
+        // at its own. A member with no camera to look at says so.
+        let untold = space(false);
+        let own = PerformanceData {
+            camera: Some(CameraData::Explicit(ExplicitCamera {
+                position: eye,
+                target: [0.0, 1.4, 0.0],
+                fov: None,
+                near: None,
+                far: None,
+            })),
+            ..data(at_camera.clone(), &[])
+        };
+        let supplier = model.frame_in(0.0, &own, Some(&untold)).unwrap();
+        assert_eq!(supplier.draws, looking.draws);
+        let error = model
+            .frame_in(0.0, &data(at_camera, &[]), Some(&untold))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("lookAt \"camera\" needs a camera: the space has none yet"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn expression_type_sets_look_weights() {
         let vrm = with_look_at(|look_at| {
             look_at["type"] = json!("expression");

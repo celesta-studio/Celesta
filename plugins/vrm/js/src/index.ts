@@ -14,8 +14,8 @@ import * as React from 'react';
 
 import { blinkPhase } from '@celesta.studio/character';
 import type { BlinkTiming, LipSyncTrack, MouthShape } from '@celesta.studio/character';
-import { PluginLayer, useCurrentFrame, useVideoConfig } from '@celesta.studio/react';
-import type { AssetInput, CommonProps, Easing, JsonValue, KeyframeAnimation, PluginLayerProps } from '@celesta.studio/react';
+import { PluginLayer, useCurrentFrame, useScene3D, useVideoConfig } from '@celesta.studio/react';
+import type { AssetInput, Easing, JsonValue, KeyframeAnimation, PluginLayerProps } from '@celesta.studio/react';
 
 /** VRM 1.0's mouth expressions, from the vowels a, i, u, e, o. */
 export type Vowel = 'aa' | 'ih' | 'ou' | 'ee' | 'oh';
@@ -91,7 +91,12 @@ export interface VrmTrack {
   z?: VrmKeyframe[];
 }
 
-export interface VrmProps extends CommonProps {
+/**
+ * The avatar's props. As a layer it takes the common layer props; inside a
+ * `<Scene3D>` it is a member of that space and takes a placement instead
+ * (`position`, `rotation`, `scale`, `visible`, `drawOrder`).
+ */
+export interface VrmProps extends Omit<PluginLayerProps, 'plugin' | 'assets' | 'time' | 'data' | 'offers'> {
   /** The `.vrm` (VRM 1.0). */
   src: AssetInput;
   /** The layer's width in pixels, from 1 to 16384. Default 1920, or from `height` and `aspect`. */
@@ -154,8 +159,8 @@ export interface VrmDirectionalLight {
 
 /** What the layer sends the plugin each frame (the plugin's `PerformanceData`). */
 export interface VrmData {
-  /** The layer's size in pixels. */
-  canvas: [number, number];
+  /** The layer's size in pixels. Left out inside a `<Scene3D>`, whose canvas the avatar is drawn on. */
+  canvas?: [number, number];
   expressions?: Record<string, number>;
   lookAt?: VrmProps['lookAt'];
   camera?: VrmProps['camera'];
@@ -269,25 +274,38 @@ const TRACK_AXES = ['pitch', 'yaw', 'roll', 'x', 'y', 'z'] as const;
 export function Vrm(props: VrmProps): React.ReactElement {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  return React.createElement(PluginLayer, vrmElementProps(props, frame, fps));
+  const member = useScene3D() !== null;
+  return React.createElement(PluginLayer, vrmElementProps(props, frame, fps, member));
 }
 
 /**
  * The `<PluginLayer>` it renders: the common props, plugin `vrm`, the `.vrm`
  * as asset `model` and each motion's `.vrma` as asset `motion<i>`, the time,
  * and `vrmData` (JSON, though its interfaces do not say so).
+ *
+ * As a `member` of a `<Scene3D>` the avatar is drawn on the space's canvas
+ * through the space's camera and under its lights: its data has no canvas,
+ * and it offers the space a camera or lights of its own only when the
+ * `camera` or `lights` prop is given.
  */
-export function vrmElementProps(props: VrmProps, frame: number, fps: number): PluginLayerProps {
+export function vrmElementProps(props: VrmProps, frame: number, fps: number, member = false): PluginLayerProps {
   const rest: Record<string, unknown> = { ...props };
   for (const key of DATA_PROPS) delete rest[key];
   delete rest.src;
   const motions = normalizeMotions(props);
+  const data = frameData(props, frame, fps, motions, member);
+  const offers = [
+    ...(props.camera !== undefined ? (['camera'] as const) : []),
+    ...(props.lights !== undefined ? (['lights'] as const) : []),
+  ];
   return {
-    ...(rest as CommonProps),
+    ...(rest as Omit<PluginLayerProps, 'plugin'>),
     plugin: 'vrm',
     assets: { model: props.src, ...motionClips(motions) },
     time: frame / fps,
-    data: frameData(props, frame, fps, motions) as unknown as JsonValue,
+    // A member with nothing to say sends no data, as a layer always sends its canvas.
+    ...(member && Object.keys(data).length === 0 ? {} : { data: data as unknown as JsonValue }),
+    ...(member && offers.length ? { offers } : {}),
   };
 }
 
@@ -315,8 +333,11 @@ export function vrmData(props: VrmProps, frame: number, fps: number): VrmData {
   return frameData(props, frame, fps, normalizeMotions(props));
 }
 
-function frameData(props: VrmProps, frame: number, fps: number, motionList: VrmMotion[]): VrmData {
+function frameData(props: VrmProps, frame: number, fps: number, motionList: VrmMotion[], member = false): VrmData {
   const { mouthSmoothing } = props;
+  if (member && (props.width !== undefined || props.height !== undefined || props.aspect !== undefined)) {
+    throw new Error('Vrm width, height, and aspect do not apply inside <Scene3D>: the space sets the canvas');
+  }
   if (mouthSmoothing !== undefined && !(Number.isFinite(mouthSmoothing) && mouthSmoothing >= 0)) {
     throw new Error('Vrm mouthSmoothing is a number of frames, 0 or more');
   }
@@ -328,7 +349,8 @@ function frameData(props: VrmProps, frame: number, fps: number, motionList: VrmM
   const motions = motionData(motionList, fps);
   const tracks = trackData(props.tracks ?? {}, fps);
   return {
-    canvas: canvas(props),
+    // A member is drawn on its space's canvas, which the plugin is told.
+    ...(member ? {} : { canvas: canvas(props) }),
     ...(Object.keys(expressions).length ? { expressions } : {}),
     ...(props.lookAt !== undefined ? { lookAt: props.lookAt } : {}),
     ...(props.camera !== undefined ? { camera: props.camera } : {}),

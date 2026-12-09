@@ -96,7 +96,7 @@ use crate::tracks::{TrackCursors, TrackData, apply_tracks};
 use crate::vrma::{Clip, ClipPose, Retarget};
 use celesta_plugin::{
     AlphaMode, Camera, DrawInfo, DrawState, Geometry, Material, MaterialKind, MaterialOverrides,
-    Notice, NoticeLevel, SceneFrame, SceneModel, Skin, UnlitMaterial,
+    Notice, NoticeLevel, SceneFrame, SceneModel, Skin, SpaceInputs, UnlitMaterial,
 };
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use gltf::mesh::Mode;
@@ -442,7 +442,22 @@ impl VrmModel {
     /// The scene at `time` seconds, as `data` asks for it. The same model,
     /// time, and data always give the same frame.
     pub fn frame(&mut self, time: f64, data: &PerformanceData) -> Result<SceneFrame, FrameError> {
-        self.render(time, data).map(|(frame, _)| frame)
+        self.frame_in(time, data, None)
+    }
+
+    /// [`Self::frame`] for an avatar that is a member of the shared 3D
+    /// space `space`, when it is one. A member is drawn with the space's
+    /// camera and lights: it frames its presets for the space's canvas,
+    /// answers with a camera or lights of its own only where `data` asks
+    /// for them (which its component declares as offers), and a `"camera"`
+    /// gaze looks at the space's camera.
+    pub fn frame_in(
+        &mut self,
+        time: f64,
+        data: &PerformanceData,
+        space: Option<&SpaceInputs>,
+    ) -> Result<SceneFrame, FrameError> {
+        self.render_in(time, data, space).map(|(frame, _)| frame)
     }
 
     /// [`Self::frame`], with every node's world matrix in it.
@@ -451,12 +466,23 @@ impl VrmModel {
         time: f64,
         data: &PerformanceData,
     ) -> Result<(SceneFrame, Vec<Mat4>), FrameError> {
+        self.render_in(time, data, None)
+    }
+
+    fn render_in(
+        &mut self,
+        time: f64,
+        data: &PerformanceData,
+        space: Option<&SpaceInputs>,
+    ) -> Result<(SceneFrame, Vec<Mat4>), FrameError> {
         // The camera, and the eye a `"camera"` gaze looks at.
-        let (canvas, camera, eye) = self.camera(data)?;
+        let (canvas, camera, eye) = self.camera(data, space)?;
         if let Some(lights) = &data.lights {
             check_lights(lights)?;
         }
-        let lights = camera::lights(data.lights.as_ref());
+        // Alone, the reference lights when `data` names none.
+        let lights = (space.is_none() || data.lights.is_some())
+            .then(|| camera::lights(data.lights.as_ref()));
         let (mut pose, applied) = self.pose_and_weights(time, data, eye)?;
         let mut morph: Vec<Vec<f32>> = self
             .draws
@@ -542,8 +568,8 @@ impl VrmModel {
         }
 
         let frame = SceneFrame {
-            camera: Some(camera),
-            lights: Some(lights),
+            camera,
+            lights,
             time,
             draws,
             skins,
@@ -552,18 +578,62 @@ impl VrmModel {
         Ok((frame, worlds))
     }
 
-    /// The frame's canvas, its camera, and the camera's eye, as `data`
-    /// asks for them.
-    fn camera(&self, data: &PerformanceData) -> Result<([f32; 2], Camera, Vec3), FrameError> {
-        let canvas = frame_canvas(data.canvas)?;
-        let (camera, eye) = camera::camera(
-            data.camera.as_ref(),
-            &self.framing,
-            &self.humanoid,
-            &self.rest,
-            canvas[0] / canvas[1],
-        )?;
-        Ok((canvas, camera, eye))
+    /// The frame's canvas, the camera it answers with, and the eye a
+    /// `"camera"` gaze looks at.
+    ///
+    /// Alone, the camera is the one `data` asks for (the `full` preset by
+    /// default), on `data`'s canvas. In a space the canvas is the space's,
+    /// and the avatar answers with a camera only when `data` asks for one,
+    /// its presets reaching [`camera::SPACE_FAR`] so that the space's other
+    /// members are not cut off. The eye is the space's camera's when the
+    /// space has told one, else the avatar's own.
+    fn camera(
+        &self,
+        data: &PerformanceData,
+        space: Option<&SpaceInputs>,
+    ) -> Result<([f32; 2], Option<Camera>, Vec3), FrameError> {
+        let canvas = frame_canvas(space.map(|space| space.canvas).or(data.canvas))?;
+        let own = if space.is_none() || data.camera.is_some() {
+            Some(camera::camera(
+                data.camera.as_ref(),
+                &self.framing,
+                &self.humanoid,
+                &self.rest,
+                canvas[0] / canvas[1],
+                if space.is_some() {
+                    camera::SPACE_FAR
+                } else {
+                    camera::FAR
+                },
+            )?)
+        } else {
+            None
+        };
+        let told = space.and_then(|space| space.camera.as_ref()).map(|camera| {
+            Mat4::from_cols_array(&camera.view)
+                .inverse()
+                .w_axis
+                .truncate()
+        });
+        let eye = match (told, &own) {
+            (Some(eye), _) => eye,
+            (None, Some((_, eye))) => *eye,
+            (None, None) => {
+                if matches!(
+                    data.look_at,
+                    Some(LookAtData::Keyword(LookAtKeyword::Camera))
+                ) {
+                    return Err(FrameError(
+                        "lookAt \"camera\" needs a camera: the space has none yet (give the \
+                         space a camera, or this avatar one of its own)"
+                            .into(),
+                    ));
+                }
+                // Nothing looks at it.
+                Vec3::ZERO
+            }
+        };
+        Ok((canvas, own.map(|(camera, _)| camera), eye))
     }
 
     #[cfg(test)]
@@ -636,7 +706,7 @@ impl VrmModel {
         time: f64,
         data: &PerformanceData,
     ) -> Result<Vec<MtoonOverrides>, FrameError> {
-        let (_, _, eye) = self.camera(data)?;
+        let (_, _, eye) = self.camera(data, None)?;
         let (_, applied) = self.pose_and_weights(time, data, eye)?;
         let mut morph: Vec<Vec<f32>> = self
             .draws
