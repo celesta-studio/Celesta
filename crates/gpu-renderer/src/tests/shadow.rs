@@ -446,3 +446,81 @@ fn shadow_maps_of_sizes_no_longer_drawn_are_released() {
     renderer.render(&space_scene(None, None)).unwrap();
     assert_eq!(sizes(&renderer), Vec::<u32>::new());
 }
+
+#[test]
+fn a_small_caster_shadows_a_vast_ground() {
+    let Some(mut renderer) = renderer(transparent()) else {
+        return;
+    };
+    renderer.renderer = renderer.renderer.with_content_provider(Pair::default());
+    // The ground is 2 km a side. The map is fitted around what casts, so
+    // the half-metre square's shadow is as sharp as on a small ground.
+    let mut scene = space_scene(on(), None);
+    let LayerContent::Space { members, .. } = &mut scene.layers[0].content else {
+        unreachable!()
+    };
+    members[0].scale = 2000.0;
+    let frame = renderer.render(&scene).unwrap();
+    assert_pixel(&frame, 32, 32, RED);
+    assert_pixel(&frame, 16, 32, SHADOWED);
+    assert_pixel(&frame, 14, 30, SHADOWED);
+    assert_pixel(&frame, 18, 34, SHADOWED);
+    for (x, y) in [(48, 32), (16, 16), (16, 48), (6, 32), (26, 32)] {
+        assert_pixel(&frame, x, y, LIT);
+    }
+}
+
+#[test]
+fn a_space_where_nothing_casts_has_no_map() {
+    let Some(mut renderer) = renderer(transparent()) else {
+        return;
+    };
+    renderer.renderer = renderer.renderer.with_content_provider(Pair::default());
+    let mut scene = space_scene(on(), None);
+    let LayerContent::Space { members, .. } = &mut scene.layers[0].content else {
+        unreachable!()
+    };
+    members.truncate(1);
+    let frame = renderer.render(&scene).unwrap();
+    assert_pixel(&frame, 16, 32, LIT);
+    assert_eq!(
+        renderer.meshes.scene_frames.cached_shadow_sizes(),
+        Vec::<u32>::new()
+    );
+}
+
+#[test]
+fn a_face_that_casts_does_not_shadow_itself_under_a_steep_light() {
+    // The light grazes the ground, which casts too, at a third of a
+    // metre down for each metre across, into a coarse map.
+    let camera = camera_of(&SpaceCamera {
+        position: [9.0, 0.0, 3.0],
+        target: [0.0, 0.0, 0.0],
+        up: [0.0, 1.0, 0.0],
+        projection: SpaceProjection::Orthographic {
+            height: 6.0,
+            near: 7.0,
+            far: 12.0,
+        },
+    })
+    .unwrap();
+    let steep = ShadowProjection {
+        view_projection: multiply(&projection_matrix(&camera.projection, 1.0), &camera.view),
+        size: 512,
+    };
+    let mut scenes = caster_over(VISIBILITY, Some(steep));
+    scenes.model.materials[1].cast_shadow = true;
+    scenes.frame.lights.as_mut().unwrap().directional[0].direction = [-3.0, 0.0, -1.0];
+    let Some(frame) = render_scenes(scenes) else {
+        return;
+    };
+    // The square's shadow falls 3 m to its left, off the ground.
+    for y in (4..64).step_by(8) {
+        for x in (4..64).step_by(4) {
+            if (26..38).contains(&x) && (26..38).contains(&y) {
+                continue;
+            }
+            assert_pixel(&frame, x, y, LIT);
+        }
+    }
+}

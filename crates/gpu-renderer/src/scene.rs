@@ -811,22 +811,48 @@ const _: () = assert!(std::mem::size_of::<DrawUniform>() == 128);
 struct ShadowUniform {
     /// The scene to the light's clip space.
     view_projection: [f32; 16],
-    /// `x`: 1 when the frame has a map, else 0. `y`: `SHADOW_BIAS`.
+    /// `x`: 1 when the frame has a map, else 0. `y`: `shadow_bias`.
     params: [f32; 4],
 }
 
 const _: () = assert!(std::mem::size_of::<ShadowUniform>() == 80);
 
-/// How much nearer the light, of the map's depth range, a point must be
-/// than the map holds to count as lit: what keeps a surface that casts from
-/// shadowing itself where the map's texels are coarser than its slope.
-const SHADOW_BIAS: f32 = 0.002;
+/// How much nearer the light a point must be than the map holds to count
+/// as lit, in the map's texels: the depth a surface facing the light at 45°
+/// crosses over this many of them.
+const SHADOW_BIAS_TEXELS: f32 = 1.5;
 
-fn shadow_uniform(shadow: Option<&ShadowProjection>) -> ShadowUniform {
+/// How much farther from the light a caster is drawn into the map, for
+/// each texel's worth of depth its slope crosses: what keeps a face turned
+/// far from the light from shadowing itself.
+const SHADOW_SLOPE_BIAS: f32 = 2.0;
+
+/// The most `shadow_bias` gives, of the map's depth range.
+const MAX_SHADOW_BIAS: f32 = 0.01;
+
+/// `SHADOW_BIAS_TEXELS` as depth in `shadow`'s map, `size` texels a side:
+/// a texel's width in the scene, by the depth a unit of the scene is. Rows
+/// 0 and 2 of the matrix say both for an orthographic projection; a
+/// perspective one's are what it has at `w` = 1.
+fn shadow_bias(shadow: &ShadowProjection, size: u32) -> f32 {
+    let row = |row: usize| {
+        let m = &shadow.view_projection;
+        (m[row].powi(2) + m[4 + row].powi(2) + m[8 + row].powi(2)).sqrt()
+    };
+    let texel = 2.0 / (size as f32 * row(0));
+    let bias = SHADOW_BIAS_TEXELS * texel * row(2);
+    if bias.is_finite() {
+        bias.min(MAX_SHADOW_BIAS)
+    } else {
+        MAX_SHADOW_BIAS
+    }
+}
+
+fn shadow_uniform(shadow: Option<(&ShadowProjection, u32)>) -> ShadowUniform {
     match shadow {
-        Some(shadow) => ShadowUniform {
+        Some((shadow, size)) => ShadowUniform {
             view_projection: shadow.view_projection,
-            params: [1.0, SHADOW_BIAS, 0.0, 0.0],
+            params: [1.0, shadow_bias(shadow, size), 0.0, 0.0],
         },
         None => ShadowUniform {
             view_projection: IDENTITY,
@@ -1233,7 +1259,11 @@ impl ScenePipelines {
                 depth_write_enabled: Some(true),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),
-                bias: Default::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: 0,
+                    slope_scale: SHADOW_SLOPE_BIAS,
+                    clamp: 0.0,
+                },
             }),
             multisample: Default::default(),
             multiview_mask: None,
@@ -2499,16 +2529,22 @@ fn bounds_of(positions: &[[f32; 3]]) -> Option<([f32; 3], [f32; 3])> {
 }
 
 impl LoadedScene {
-    /// The box that holds what `frame` draws of the model, in the model's
-    /// own coordinates: the frame's `bounds`, or else the box of each
-    /// visible draw's geometry at rest moved by its `world`, which a
-    /// skinned pose may reach out of. `None` when it draws nothing.
-    pub(crate) fn frame_bounds(&self, frame: &SceneFrame) -> Option<Bounds> {
+    /// The box that holds what `frame` draws of the model into a shadow
+    /// map, in the model's own coordinates: the frame's `bounds`, or else
+    /// the box of each casting draw's geometry at rest moved by its
+    /// `world`, which a skinned pose may reach out of. `None` when no
+    /// visible draw's material casts: what only receives does not widen
+    /// the map.
+    pub(crate) fn caster_bounds(&self, frame: &SceneFrame) -> Option<Bounds> {
+        let mut casters = frame.draws.iter().filter(|state| {
+            state.visible
+                && self.model.materials[self.model.draws[state.index].material].cast_shadow
+        });
         if let Some(bounds) = frame.bounds {
-            return Some(bounds);
+            return casters.next().map(|_| bounds);
         }
         let mut held: Option<Bounds> = None;
-        for state in frame.draws.iter().filter(|state| state.visible) {
+        for state in casters {
             let geometry = &self.geometries[self.model.draws[state.index].geometry];
             let Some((min, max)) = geometry.bounds else {
                 continue;
@@ -3455,7 +3491,13 @@ impl GpuRenderer {
         let mut view_bytes = vec![0; shadow_at + std::mem::size_of::<ShadowUniform>()];
         view_bytes[..std::mem::size_of::<FrameUniform>()]
             .copy_from_slice(bytemuck::bytes_of(&frame_uniform));
-        view_bytes[shadow_at..].copy_from_slice(bytemuck::bytes_of(&shadow_uniform(shadow)));
+        let sized = shadow.map(|shadow| {
+            (
+                shadow,
+                shadow_map_size(shadow, limits.max_texture_dimension_2d),
+            )
+        });
+        view_bytes[shadow_at..].copy_from_slice(bytemuck::bytes_of(&shadow_uniform(sized)));
         // Each queue write lands before this layer's commands, which are
         // submitted below, and after any earlier layer's.
         let SceneFrameResources {

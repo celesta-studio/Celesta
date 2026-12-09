@@ -161,8 +161,10 @@ fn shadow_exists() -> bool {
 }
 
 // `position` (world space) in the shadow map: `xy` its texture coordinates,
-// `z` its depth from the light, 0 nearest to 1 farthest, and `w` 1 when it
-// is inside the map, else 0: without a map, nothing is.
+// `z` its depth from the light, 0 at the map's near side and 1 at its far
+// one, and `w` 1 when the map covers it, else 0: without a map, nothing is
+// covered. A point past the far side is covered, at more than 1: what the
+// map holds is between it and the light. One before the near side is not.
 fn celesta_shadow_point(position: vec3f) -> vec4f {
     let clip = celesta_shadow.view_projection * vec4f(position, 1.0);
     let w = select(1.0, clip.w, clip.w != 0.0);
@@ -170,28 +172,31 @@ fn celesta_shadow_point(position: vec3f) -> vec4f {
     let uv = point.xy * vec2f(0.5, -0.5) + 0.5;
     let inside = shadow_exists() && clip.w > 0.0
         && all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0))
-        && point.z >= 0.0 && point.z <= 1.0;
+        && point.z >= 0.0;
     return vec4f(uv, point.z, select(0.0, 1.0, inside));
 }
 
 // How much of the main light reaches `position` (world space): 1 lit, 0
 // where a caster is nearer the light, between at a shadow's edge (four
-// texels filtered). 1 without a map, and outside it.
+// texels filtered). 1 without a map, and where the map does not cover: to
+// its sides, and nearer the light than it starts. A point farther from the
+// light than the map ends is shadowed by what the map holds.
 fn shadow_visibility(position: vec3f) -> f32 {
     let point = celesta_shadow_point(position);
     let lit = textureSampleCompareLevel(
         celesta_shadow_map,
         celesta_shadow_sampler,
         point.xy,
-        point.z - celesta_shadow.params.y,
+        min(point.z, 1.0) - celesta_shadow.params.y,
     );
     return select(1.0, lit, point.w == 1.0);
 }
 
 // For a material with a shadow formula of its own: `x` the depth of
 // `position` (world space) from the light, and `y` the depth the map holds
-// there, both from 0 nearest the light to 1 farthest; a caster is nearer
-// the light by their difference. `(0, 1)` without a map, and outside it.
+// there, both 0 at the map's near side and 1 at its far one (`x` is more
+// than 1 past the far side); a caster is nearer the light by their
+// difference. `(0, 1)` without a map, and where the map does not cover.
 fn shadow_depths(position: vec3f) -> vec2f {
     let point = celesta_shadow_point(position);
     let size = vec2f(textureDimensions(celesta_shadow_map));

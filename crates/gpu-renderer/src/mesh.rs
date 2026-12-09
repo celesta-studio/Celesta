@@ -2689,7 +2689,8 @@ impl GpuRenderer {
         // The main light's shadow map: on when the space says so and has a
         // main light. Its projection is the space's own; else the offer of
         // the first member that declared one, when it gives one this
-        // frame; else fitted around what the members draw.
+        // frame; else fitted around what the members cast. A space where
+        // nothing casts has no map.
         let shadow = match (shadows, lights.directional.first()) {
             (Some(shadows), Some(main)) => {
                 let size = shadows.size.unwrap_or(DEFAULT_SHADOW_MAP_SIZE);
@@ -2730,7 +2731,7 @@ impl GpuRenderer {
                             let LoadedModel::Scene(scene) = &self.meshes.models[key].loaded else {
                                 return None;
                             };
-                            let bounds = scene.frame_bounds(frame)?;
+                            let bounds = scene.caster_bounds(frame)?;
                             Some(bounds_to_space(&bounds, placement))
                         })
                         .collect();
