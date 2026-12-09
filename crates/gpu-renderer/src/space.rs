@@ -172,7 +172,12 @@ fn lights_turned(lights: &Lights, columns: &[Vec3; 3], identity: bool) -> Lights
     let mut ambient = lights.ambient;
     if !identity {
         // Only the flat term is the same from every side: the others would
-        // have to be turned as spherical harmonics are.
+        // have to be turned as spherical harmonics are. What they add on
+        // average over every direction stays: a third of the z² term
+        // (`ambient_light`'s basis); the rest average to 0.
+        for channel in 0..3 {
+            ambient[3][channel] += ambient[6][channel] / 3.0;
+        }
         for (index, coefficient) in ambient.iter_mut().enumerate() {
             if index != 3 {
                 *coefficient = [0.0; 3];
@@ -199,7 +204,7 @@ fn is_identity(columns: &[Vec3; 3]) -> bool {
 /// Lights given in a member's coordinates, in the space's: their
 /// directions turned by the member's `rotation`. The ambient is kept whole
 /// when the rotation is the identity; otherwise only its flat term
-/// (`ambient[3]`) is kept.
+/// (`ambient[3]`) is kept, with the others' mean over every direction.
 pub(crate) fn lights_to_space(lights: &Lights, rotation: [f32; 4]) -> Lights {
     let columns = rotation_columns(rotation);
     lights_turned(lights, &columns, is_identity(&columns))
@@ -484,6 +489,21 @@ mod tests {
         let mut flat = [[0.0; 3]; 9];
         flat[3] = [0.25; 3];
         assert_eq!(turned.ambient, flat);
+        // The z² term's mean over every direction, a third of it, stays in
+        // the flat term; x² − y²'s mean is 0.
+        let mut squares = [[0.0; 3]; 9];
+        squares[6] = [0.75; 3];
+        squares[8] = [0.5; 3];
+        let turned_squares = lights_to_space(
+            &Lights {
+                directional: vec![],
+                ambient: squares,
+            },
+            quarter_turn(),
+        );
+        let mut mean = [[0.0; 3]; 9];
+        mean[3] = [0.25; 3];
+        assert_eq!(turned_squares.ambient, mean);
         // Unturned, the ambient is whole.
         assert_eq!(lights_to_space(&lights, NO_TURN), lights);
         // And back.
