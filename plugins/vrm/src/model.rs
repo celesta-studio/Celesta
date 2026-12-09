@@ -1505,14 +1505,19 @@ mod tests {
     }
 
     #[test]
-    fn every_material_casts_and_mtoon_receives_the_shadow_map() {
+    fn what_is_not_blended_casts_and_mtoon_receives_the_shadow_map() {
         let model = avatar();
         assert!(!model.scene.materials.is_empty());
         for (material, mtoon) in model.scene.materials.iter().zip(&model.mtoon) {
-            assert!(material.cast_shadow);
+            // A blended material (a lens, a blush) would cast as if solid.
+            let blended = matches!(material.alpha_mode, AlphaMode::Blend { .. });
+            assert_eq!(material.cast_shadow, !blended);
             assert_eq!(material.receive_shadow, mtoon.is_some());
         }
         assert!(model.mtoon.iter().any(Option::is_some));
+        let blended = |material: &&Material| matches!(material.alpha_mode, AlphaMode::Blend { .. });
+        assert!(model.scene.materials.iter().any(|m| blended(&m)));
+        assert!(model.scene.materials.iter().any(|m| !blended(&m)));
     }
 
     #[test]

@@ -340,9 +340,10 @@ pub(crate) fn materials(document: &Document, cache: &Path) -> Result<Materials, 
             ),
         };
         materials.push(Material {
-            // Everything casts into a shared 3D space's shadow map; MToon
-            // reads it, as its `atten`.
-            cast_shadow: true,
+            // What is not blended casts into a shared 3D space's shadow
+            // map: a blended material (a lens, a blush) would cast as if
+            // solid. MToon reads the map, as its `atten`.
+            cast_shadow: !matches!(alpha_mode, AlphaMode::Blend { .. }),
             receive_shadow: mtoon.is_some(),
             alpha_mode,
             double_sided,
