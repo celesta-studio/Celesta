@@ -61,3 +61,38 @@ them is drawn through the pipelines and passes it was.
 - **Checks.** Lengths, finiteness, and that a target moves no stream the
   geometry lacks (`invalid_scene`); `scene_buffer_bytes` counts the rows,
   and `skinned_bytes` each draw's copies.
+
+## Deformers
+
+- **Protocol.** `SceneModel.deformers` (`SceneDeformer { name, wgsl,
+  streams }`, at most `MAX_SCENE_DEFORMERS`, 8); `Geometry.deformer` names
+  one, and `Geometry.deformer_streams` are its streams (at most
+  `MAX_DEFORMER_STREAMS`, 4, and exactly as many as the deformer states).
+  The streams follow the attribute streams in the payload.
+- **Checking** (`scene_deformer.rs`'s `check_deformer`), as a material is:
+  the skin vertex struct written for the stream count, the prelude
+  (`scene_deform_prelude.wgsl`), the author's code, the entry point
+  (`scene_deform_entry.wgsl`); naga before any pipeline; no entry point,
+  binding, override, `celesta` name, or redeclared built-in; errors as
+  `deformer {i} ({name}): {line}:{column}: …`. Everything the prelude
+  declares for itself is `celesta_`-prefixed; the interface is
+  `DeformVertex`, `Deformed`, `joint_matrix`, `linear_blend`, `deform`.
+- **Running.** A deformer is a second pipeline for the skinning pass, over
+  the same two bind group layouts: the entry point morphs as
+  `scene_skin.wgsl` does and calls `deform` where the blend is. The
+  streams are packed after each vertex's joints and weights in the skin
+  vertex buffer (`32 + 16n` bytes), so the pass stays at eight storage
+  buffers; a geometry with a deformer and no joints has that buffer too,
+  its joints and weights zero, and `joint_matrix` is then the identity.
+  Pipelines are cached by the WGSL's digest and stream count
+  (`ScenePipelines::deformer`), held by the models loaded with them.
+- **What follows.** Everything after skinning reads the same skinned
+  vertices: the shadow map, the surface and outline passes.
+- **`LoadedScene.model` is boxed**, so that `LoadedModel`'s variants stay
+  near each other in size.
+
+## Not done
+
+- A material's cull face (the design's addition 6) waits for the order
+  MikuMikuDance itself draws edges in: the compatible players disagree.
+- CI proves these on lavapipe (Vulkan). No workflow runs WARP (DX12).

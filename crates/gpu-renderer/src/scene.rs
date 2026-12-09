@@ -31,13 +31,15 @@
 use crate::error::GpuRenderError;
 use crate::mesh::{OUTPUT_FORMAT, texture_image};
 use crate::renderer::GpuRenderer;
+use crate::scene_deformer::check_deformer;
 use crate::scene_material::{
     MAX_MATERIAL_PARAMS, MAX_MATERIAL_TEXTURES, MAX_SHADER_BYTES, check_material,
 };
 use crate::texture::LayerTexture;
 use crate::wgsl;
 use celesta_composition::BlendSpace;
-use celesta_plugin::scene::MAX_VERTEX_ATTRIBUTES;
+use celesta_plugin::SceneDeformer;
+use celesta_plugin::scene::{MAX_DEFORMER_STREAMS, MAX_SCENE_DEFORMERS, MAX_VERTEX_ATTRIBUTES};
 use celesta_plugin::scene::{
     MAX_DIRECTIONAL_LIGHTS, MAX_SCENE_CANVAS_SIDE, MAX_SCENE_SHADERS, MAX_SHADOW_MAP_SIZE,
 };
@@ -171,7 +173,9 @@ pub(crate) fn invalid_frame_canvas(frame: &SceneFrame) -> Option<String> {
 /// A scene model and its copy on the GPU.
 pub(crate) struct LoadedScene {
     pub(crate) id: ModelId,
-    pub(crate) model: SceneModel,
+    /// Boxed, so that a loaded scene is not much larger than loaded
+    /// meshes.
+    pub(crate) model: Box<SceneModel>,
     /// The canvas its last frame was drawn on, which a layer marks used
     /// before the plugin is asked for the next frame.
     pub(crate) last_canvas: [f32; 2],
@@ -186,6 +190,9 @@ pub(crate) struct LoadedScene {
     /// `ScenePipelines` keeps them while the model is loaded; a draw finds
     /// its pipeline by key.
     _pipelines: Vec<Arc<wgpu::RenderPipeline>>,
+    /// One per `model.deformers` entry: the pipeline that skins the
+    /// geometries that name it.
+    deformers: Vec<Arc<wgpu::ComputePipeline>>,
     /// By instance, then one per `model.draws` entry: a model drawn by
     /// several members of one space has an instance for each, and always
     /// at least one.
@@ -229,6 +236,10 @@ pub(crate) struct GeometryBuffers {
     /// `vec4<f32>` for vertex `v` is element `k × vertices + v`. Absent
     /// without streams.
     pub(crate) attributes: Option<wgpu::Buffer>,
+    /// The model's deformer that skins the geometry, in place of the
+    /// built-in blend. `skin` then holds its streams after each vertex's
+    /// joints and weights.
+    pub(crate) deformer: Option<usize>,
     /// The targets' offsets of the texture coordinates, when a target has
     /// any.
     pub(crate) uv_deltas: Option<StreamDeltas>,
@@ -904,6 +915,10 @@ struct ShadowUniform {
 
 const _: () = assert!(std::mem::size_of::<ShadowUniform>() == 80);
 
+/// How many deformers the cache holds before those no loaded model holds
+/// are dropped.
+const MAX_CACHED_DEFORMERS: usize = 64;
+
 /// The bytes of one vertex of an attribute stream: a `vec4<f32>`.
 const ATTRIBUTE_STRIDE: u64 = 16;
 
@@ -1070,6 +1085,10 @@ pub(crate) struct ScenePipelines {
     /// `MAX_CACHED_SHADERS`, those no loaded model holds are dropped, with
     /// their pipelines.
     shaders: HashMap<ShaderKey, Result<Arc<CompiledShader>, String>>,
+    /// Plugins' deformers by their WGSL and stream count, each the
+    /// skinning pipeline made from it or why it was refused. Past
+    /// `MAX_CACHED_DEFORMERS`, those no loaded model holds are dropped.
+    deformers: HashMap<ShaderKey, Result<Arc<wgpu::ComputePipeline>, String>>,
     /// The `ShaderId` the next plugin shader that compiles gets.
     next_shader: u32,
     /// Whether the last `prepare` failed for running out of memory, which
@@ -1443,6 +1462,7 @@ impl ScenePipelines {
             skin,
             unlit,
             shaders: HashMap::new(),
+            deformers: HashMap::new(),
             next_shader: 1,
             ran_out_of_memory: false,
             #[cfg(test)]
@@ -1533,6 +1553,72 @@ impl ScenePipelines {
         }
         self.shaders.insert(key, compiled.clone());
         compiled
+    }
+
+    /// The skinning pipeline of `deformer`, checked and compiled once for
+    /// every model that brings the same WGSL and stream count, or why it
+    /// cannot be: it breaks the interface, or the device refuses it.
+    fn deformer(
+        &mut self,
+        device: &wgpu::Device,
+        deformer: &SceneDeformer,
+    ) -> Result<Arc<wgpu::ComputePipeline>, String> {
+        let key = ShaderKey {
+            digest: Sha256::digest(deformer.wgsl.as_bytes()).into(),
+            len: deformer.wgsl.len(),
+            textures: 0,
+            attributes: deformer.streams,
+        };
+        if let Some(made) = self.deformers.get(&key) {
+            return made.clone();
+        }
+        let made = check_deformer(&deformer.wgsl, deformer.streams).and_then(|module| {
+            wgsl::scoped(device, || {
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(
+                        deformer
+                            .name
+                            .as_deref()
+                            .unwrap_or("Celesta scene plugin deformer"),
+                    ),
+                    source: wgpu::ShaderSource::Naga(Cow::Owned(module)),
+                });
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("Celesta scene deformer"),
+                    layout: Some(
+                        &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                            label: Some("Celesta scene deformer layout"),
+                            bind_group_layouts: &[
+                                Some(&self.geometry_layout),
+                                Some(&self.frame_layout),
+                            ],
+                            immediate_size: 0,
+                        }),
+                    ),
+                    module: &module,
+                    entry_point: Some("cs_main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
+            })
+            .map(Arc::new)
+            .map_err(|error| {
+                if matches!(error, wgpu::Error::OutOfMemory { .. }) {
+                    self.ran_out_of_memory = true;
+                }
+                error.to_string()
+            })
+        });
+        // Running out of memory is not the deformer's verdict.
+        if self.ran_out_of_memory {
+            return made;
+        }
+        if self.deformers.len() >= MAX_CACHED_DEFORMERS {
+            self.deformers
+                .retain(|_, made| matches!(made, Ok(pipeline) if Arc::strong_count(pipeline) > 1));
+        }
+        self.deformers.insert(key, made.clone());
+        made
     }
 
     /// Drops the cached shaders no loaded model holds (every refusal, and
@@ -1946,6 +2032,14 @@ fn shader_named(index: usize, shader: &SceneShader) -> String {
     }
 }
 
+/// The model's deformer `index` in a message, as `shader_named`.
+fn deformer_named(index: usize, deformer: &SceneDeformer) -> String {
+    match &deformer.name {
+        Some(name) => format!("deformer {index} ({name})"),
+        None => format!("deformer {index}"),
+    }
+}
+
 fn finite(values: &[f32]) -> bool {
     values.iter().all(|value| value.is_finite())
 }
@@ -2095,6 +2189,66 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
                         "geometry {index}'s target {target}'s {name} are not finite at vertex {vertex}"
                     ));
                 }
+            }
+        }
+    }
+    if model.deformers.len() > MAX_SCENE_DEFORMERS {
+        return Some(format!(
+            "the scene has {} deformers, more than {MAX_SCENE_DEFORMERS}",
+            model.deformers.len()
+        ));
+    }
+    for (index, deformer) in model.deformers.iter().enumerate() {
+        let named = deformer_named(index, deformer);
+        if deformer.wgsl.len() > MAX_SHADER_BYTES {
+            return Some(format!(
+                "{named} is {} bytes of WGSL, more than {MAX_SHADER_BYTES}",
+                deformer.wgsl.len()
+            ));
+        }
+        if deformer.streams as usize > MAX_DEFORMER_STREAMS {
+            return Some(format!(
+                "{named} reads {} streams, more than {MAX_DEFORMER_STREAMS}",
+                deformer.streams
+            ));
+        }
+    }
+    for (index, geometry) in model.geometries.iter().enumerate() {
+        let vertices = geometry.positions.len();
+        let streams = geometry.deformer_streams.len();
+        match geometry.deformer {
+            None if streams > 0 => {
+                return Some(format!(
+                    "geometry {index} has {streams} deformer streams, but names no deformer"
+                ));
+            }
+            None => {}
+            Some(deformer) => {
+                let Some(reads) = model.deformers.get(deformer as usize) else {
+                    return Some(format!(
+                        "geometry {index} uses deformer {deformer}, of {}",
+                        model.deformers.len()
+                    ));
+                };
+                if streams != reads.streams as usize {
+                    return Some(format!(
+                        "geometry {index} has {streams} deformer streams, but deformer {deformer} reads {}",
+                        reads.streams
+                    ));
+                }
+            }
+        }
+        for (stream, values) in geometry.deformer_streams.iter().enumerate() {
+            if values.len() != vertices {
+                return Some(format!(
+                    "geometry {index} has {} deformer stream {stream} values for {vertices} vertices",
+                    values.len()
+                ));
+            }
+            if let Some(vertex) = non_finite_vertex(values) {
+                return Some(format!(
+                    "geometry {index}'s deformer stream {stream} values are not finite at vertex {vertex}"
+                ));
             }
         }
     }
@@ -2316,8 +2470,11 @@ pub(crate) fn scene_buffer_bytes(model: &SceneModel) -> u64 {
         if geometry.tangents.is_some() {
             streams.push(stream(vertices, 16));
         }
-        if geometry.joints.is_some() {
-            streams.push(stream(vertices, SKIN_VERTEX_STRIDE));
+        if geometry.joints.is_some() || geometry.deformer.is_some() {
+            streams.push(stream(
+                vertices,
+                SKIN_VERTEX_STRIDE + 16 * geometry.deformer_streams.len() as u64,
+            ));
         }
         if !geometry.attributes.is_empty() {
             streams.push(stream(
@@ -2874,6 +3031,16 @@ impl LoadedScene {
             return Err(invalid(message));
         }
         let prepared = pipelines.prepare(device, &model).map_err(invalid)?;
+        let deformers = model
+            .deformers
+            .iter()
+            .enumerate()
+            .map(|(index, deformer)| {
+                pipelines.deformer(device, deformer).map_err(|error| {
+                    invalid(format!("{}: {error}", deformer_named(index, deformer)))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let pipelines = &*pipelines;
         let limits = device.limits();
         let largest_buffer = limits
@@ -2930,19 +3097,26 @@ impl LoadedScene {
                         })
                         .collect()
                 });
-            // Each vertex's four joints, then the bits of their four weights.
-            let skin: Option<Vec<u32>> = geometry
-                .joints
-                .as_ref()
-                .zip(geometry.weights.as_ref())
-                .map(|(joints, weights)| {
-                    joints
-                        .iter()
-                        .zip(weights)
-                        .flat_map(|(joints, weights)| {
-                            let joints = joints.map(u32::from);
-                            let weights = weights.map(f32::to_bits);
-                            joints.into_iter().chain(weights)
+            // Each vertex's four joints, then the bits of their four
+            // weights, then, for a geometry with a deformer, of its
+            // deformer streams: such a geometry has them without joints
+            // too, which are then zero.
+            let skinned = geometry.joints.as_ref().zip(geometry.weights.as_ref());
+            let skin: Option<Vec<u32>> =
+                (skinned.is_some() || geometry.deformer.is_some()).then(|| {
+                    (0..vertices)
+                        .flat_map(|vertex| {
+                            let (joints, weights) = skinned.map_or(([0; 4], [0; 4]), |skinned| {
+                                (
+                                    skinned.0[vertex].map(u32::from),
+                                    skinned.1[vertex].map(f32::to_bits),
+                                )
+                            });
+                            let streams = geometry
+                                .deformer_streams
+                                .iter()
+                                .flat_map(move |stream| stream[vertex].map(f32::to_bits));
+                            joints.into_iter().chain(weights).chain(streams)
                         })
                         .collect()
                 });
@@ -2976,6 +3150,7 @@ impl LoadedScene {
                 |bytes| buffer("morph target attributes", bytes, stream),
             )?;
             geometries.push(GeometryBuffers {
+                deformer: geometry.deformer.map(|deformer| deformer as usize),
                 uv_deltas,
                 attribute_deltas,
                 attributes: (!geometry.attributes.is_empty())
@@ -3132,11 +3307,12 @@ impl LoadedScene {
         Ok(Self {
             id,
             last_canvas: model.canvas,
-            model,
+            model: Box::new(model),
             geometries,
             materials,
             shaders: prepared.shaders,
             _pipelines: prepared.pipelines,
+            deformers,
             instances,
             instances_drawn: 0,
         })
@@ -4134,6 +4310,11 @@ impl GpuRenderer {
             for (slot, &(index, state)) in queue.iter().enumerate() {
                 let vertices = skin_params[slot].counts[0];
                 let scene = members[index].scene;
+                let geometry = &scene.geometries[scene.model.draws[state.index].geometry];
+                pass.set_pipeline(match geometry.deformer {
+                    Some(deformer) => &scene.deformers[deformer],
+                    None => &pipelines.skin,
+                });
                 pass.set_bind_group(
                     0,
                     &scene.instances[members[index].instance][state.index].skin_group,

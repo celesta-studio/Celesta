@@ -37,6 +37,17 @@ A plugin has up to two parts, in any language, and may add hooks (see [Hooks](#h
 
 - **Morph targets for UVs and attributes:** a morph target may also carry offsets for the texture coordinates (`uvs`) and for the geometry's attribute streams (`attributes`, entry `k` for stream `k`), one per vertex, beside its position and normal offsets. Leave empty what a target does not move: only what it moves is sent and stored. The frame's morph weights blend them as they blend positions, so a material reads the moved `uv` and `attributes` with no change to its WGSL.
 
+- **Deformers:** Celesta skins a vertex by blending the matrices of four joints. A model whose format skins differently (spherical or dual-quaternion blending, say) brings `deformers`: WGSL that takes each morphed vertex of the geometries that name one (`deformer` on the geometry) to its skinned place. A deformer defines `fn deform(vertex: DeformVertex) -> Deformed`. `DeformVertex` has the morphed `position`, `normal`, and `tangent` in the geometry's own space, the vertex's `joints` and `weights`, and `streams`: up to four more streams of four numbers per vertex that the geometry carries for its deformer (`deformerStreams`; the deformer states how many it reads, and the geometry has exactly that many). `joint_matrix(joint)` gives a joint's matrix this frame (the identity for a draw without a skin), and `linear_blend(vertex)` is Celesta's own blend, to fall back on. It returns the skinned `position`, `normal`, and `tangent`; Celesta renormalizes the last two. A deformer binds nothing, declares no entry point, and is checked before it runs, as a material is; an error names the deformer and the line. At most 8 deformers per model. The shadow map and outlines follow the deformed vertices.
+  ```wgsl
+  // Blends the joints' rotations as dual quaternions would need more code;
+  // this one only shows the shape: the built-in blend, moved by stream 0.
+  fn deform(vertex: DeformVertex) -> Deformed {
+      var deformed = linear_blend(vertex);
+      deformed.position += vertex.streams[0].xyz * vertex.weights.x;
+      return deformed;
+  }
+  ```
+
 The paths in the manifest (`module`, `types`, `hooks`, `ambientTypes`, and each `executable`) are relative to the plugin's folder and may not leave it. Write them with `/`; a `\` is read as a separator too, on every platform, so `js\index.js` names the same file on Windows, macOS, and Linux.
 
 To offer components in the desktop app's Add menu, list them in the manifest's `components`:

@@ -37,6 +37,17 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 
 - **UV と属性のモーフターゲット**：モーフターゲットは、位置と法線の差分に加えて、テクスチャ座標の差分（`uvs`）と、ジオメトリの属性ストリームの差分（`attributes`。`k` 番目の要素が `k` 本目のストリーム）を、頂点ごとに持てます。ターゲットが動かさないものは空のままにします。送信・保持されるのは、動かす分だけです。フレームのモーフウェイトは、位置と同じようにこれらもブレンドします。マテリアルの WGSL を変えなくても、動いたあとの `uv` と `attributes` が読めます。
 
+- **デフォーマー**：Celesta は、4 つのジョイントの行列をブレンドして頂点をスキニングします。これと異なる方式（球面ブレンドやデュアルクォータニオンなど）でスキニングするフォーマットのモデルは、`deformers` を持てます。デフォーマーは WGSL で、それを指定したジオメトリ（ジオメトリの `deformer`）の、モーフ適用後の各頂点をスキニング後の位置へ移します。`fn deform(vertex: DeformVertex) -> Deformed` を定義してください。`DeformVertex` には、ジオメトリ自身の空間でのモーフ適用後の `position`・`normal`・`tangent`、頂点の `joints` と `weights`、そして `streams` が入っています。`streams` は、ジオメトリがデフォーマー用に持つ、頂点ごとに 4 つの数値のストリームです（`deformerStreams`、最大 4 本。デフォーマーは読む本数を指定し、ジオメトリはちょうどその本数を持ちます）。`joint_matrix(joint)` はそのフレームのジョイントの行列を返します（スキンのないドローでは単位行列）。`linear_blend(vertex)` は Celesta 自身のブレンドで、フォールバックに使えます。戻り値はスキニング後の `position`・`normal`・`tangent` で、後ろの 2 つは Celesta が正規化し直します。デフォーマーはリソースをバインドできず、エントリーポイントも宣言できません。マテリアルと同じく実行前に検証され、エラーにはデフォーマーと行番号が示されます。1 つのモデルにつき最大 8 個です。シャドウマップとアウトラインは、変形後の頂点に従います。
+  ```wgsl
+  // Blends the joints' rotations as dual quaternions would need more code;
+  // this one only shows the shape: the built-in blend, moved by stream 0.
+  fn deform(vertex: DeformVertex) -> Deformed {
+      var deformed = linear_blend(vertex);
+      deformed.position += vertex.streams[0].xyz * vertex.weights.x;
+      return deformed;
+  }
+  ```
+
 マニフェストのパス（`module`、`types`、`hooks`、`ambientTypes`、各 `executable`）はプラグインのフォルダからの相対パスで、フォルダの外を指すことはできません。区切りは `/` で書いてください。`\` もどのプラットフォームでも区切りとして読むので、`js\index.js` は Windows・macOS・Linux のどれでも同じファイルを指します。
 
 デスクトップアプリの Add メニューにコンポーネントを出すには、マニフェストの `components` に書きます。
