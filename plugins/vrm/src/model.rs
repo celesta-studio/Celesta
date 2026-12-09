@@ -461,6 +461,7 @@ impl VrmModel {
     }
 
     /// [`Self::frame`], with every node's world matrix in it.
+    #[cfg(test)]
     pub(crate) fn render(
         &mut self,
         time: f64,
