@@ -113,8 +113,11 @@ an older host ignores unknown fields.
 
 ### 1. Custom vertex attributes
 
-- A geometry may carry up to eight extra static streams, each `vec4f` per
-  vertex, with no meaning to Celesta.
+- A geometry may carry up to six extra static streams, each `vec4f` per
+  vertex, with no meaning to Celesta. (Six, not the eight first written
+  here: each is a vertex buffer of its own, beside the two Celesta draws
+  with, of WebGPU's default eight. A format with more packs two `vec2`
+  into one stream.)
 - A material reads them in both stages: the prelude's `Vertex` and
   `Fragment` gain `attributes` (interpolated for fragments). The outline
   hooks read them too, which is how a per-vertex outline scale arrives.

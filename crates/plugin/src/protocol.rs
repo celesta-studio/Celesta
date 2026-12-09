@@ -2572,7 +2572,7 @@ mod tests {
             }))
         };
         // More streams than a geometry may have, whatever the payload.
-        for attributes in [9, u32::MAX] {
+        for attributes in [7, u32::MAX] {
             assert!(
                 matches!(
                     decode_opened(&geometry(attributes)),

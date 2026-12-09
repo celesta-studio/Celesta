@@ -27,6 +27,12 @@
 - **Addition 6 waits.** The edge order was to be settled from the compatible players' sources. They disagree: saba draws all of a model's surfaces and then all its edges; babylon-mmd draws each sub-mesh's outline right after it; three.js draws every outline after the whole scene; nanoem draws edges first. MikuMikuDance's own order is unverified. The cull face is decided after a reference render on the maintainer's Windows machine, in the plugin's plan.
 - **Stream counts are exact for deformers, at least for attributes.** A geometry drawn with a shader that reads `n` attributes has `n` or more (the spec's rule). A geometry that names a deformer has exactly the deformer's stated number of streams: the plugin writes both, and an exact match keeps one buffer layout per deformer.
 
+- **What was built differs from the tasks below in places** (six planar
+  attribute streams, not eight interleaved; a bit mask per target in place
+  of the two header keys; the stream pass's parameters in the skinning
+  pass's buffer). `docs/handoff/2026-12-09-scene-attributes-morphs-deformers.md`
+  describes what was built and why.
+
 ## Review Focus
 
 1. A geometry with attributes drawn by two shaders that read different counts (2 of 3, and 0): each draws correctly, and the shader reading none gets no extra vertex buffer.

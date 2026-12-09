@@ -18,7 +18,7 @@
 - World set up as the compatible players set it up: gravity (0, −98, 0) in MMD units, `btGeneric6DofSpringConstraint` with the frame offset off and babylon-mmd's 6DOF correction, stop ERP 0.475, additional damping on, deactivation off, PMX collision groups and masks.
 - No model, motion, or texture is committed. These spikes download nothing.
 - The plugin pins `celesta-plugin` by git revision later; these spikes do not depend on Celesta at all.
-- Commits are never amended. Creating the public repository and pushing to it were agreed for this plugin; the maintainer adds the cloned folder to the session before work starts in it.
+- Commits are never amended. Creating the public repository and pushing to it were agreed for this plugin.
 
 ## Rulings
 
@@ -43,7 +43,7 @@
 **Interfaces:**
 - Produces: a crate `celesta-plugin-mmd` whose `build.rs` compiles Bullet and `src/physics/api.cpp` into one static library with the flags of Global Constraints, on the three targets.
 
-- [ ] **Step 1:** Create the public repository and clone it; the maintainer adds the folder to the session.
+- [ ] **Step 1:** Create the public repository and clone it.
 - [ ] **Step 2: Write the failing test** `tests/build.rs::bullet_links`: calls `physics::bullet_version()` and expects `325`.
 - [ ] **Step 3: Run** `cargo test bullet_links` — Expected: FAIL (no such function).
 - [ ] **Step 4:** Vendor the sources at the 3.25 tag, write `build.rs` (`cc::Build`, C++11, the include root, every `.cpp` of the three trees, the flags), and `bullet_version` over `btGetVersion()`.
