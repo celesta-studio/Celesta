@@ -93,28 +93,38 @@ does.
   light's clip space, depth 0 nearest the light, and a size up to 4096),
   the draws of casting materials are drawn depth-only into a
   `Depth32Float` map after skinning and before the colour pass
-  (`scene_shadow.wgsl`): every face, no depth bias, the whole triangles of
-  a cut-out material.
+  (`scene_shadow.wgsl`): every face, pushed from the light by twice the
+  depth their slope crosses in a texel, the whole triangles of a cut-out
+  material. A map is kept only while frames draw into its size.
 - **The material interface** gains `shadow_exists()`,
-  `shadow_visibility(position)` (a comparison over four texels, 0.002 of
-  the depth range nearer the light counting as lit), and
-  `shadow_depths(position)` (the point's depth and the map's). Without a
-  map, and outside it, everything is lit. The map, its projection, and
-  the comparison sampler are bindings 1 to 3 of group 0.
+  `shadow_visibility(position)` (a comparison over four texels, a texel
+  and a half of depth nearer the light counting as lit: `shadow_bias`),
+  and `shadow_depths(position)` (the point's depth and the map's). Without
+  a map, to its sides, and nearer the light than it starts, everything is
+  lit; a point past its far side is shadowed by what it holds. A material
+  without `receiveShadow` has no map: its draw's `celesta_receive_shadow`
+  is 0, which `shadow_exists()` reads. The map, its projection, and the
+  comparison sampler are bindings 1 to 3 of group 0.
 - **Who turns it on.** A scene drawn alone has a map exactly when its
   frame gives `shadow`. In a space, `shadows` turns it on when the space
   has a main light, with the space's size (2048 by default); the
   projection is the space's own, else the offer of the first member that
   declares `shadow` and gives one that frame (moved by its placement), else
   `space::fit_shadow`: an orthographic box along the main light around
-  the members' bounds, padded by 1%.
-- **Bounds.** A member's box is its frame's `bounds`, else the box of its
-  visible draws' geometry at rest under their `world`
-  (`LoadedScene::frame_bounds`), which a skinned pose may reach out of.
+  the bounds of the members that cast, padded by 1%. A space where
+  nothing casts has no map. A member that declared the `shadow` offer and
+  leaves it out of a frame falls to the fit, not to the next declaring
+  member, unlike a camera or lights left out, which is an error: a
+  projection is optional each frame.
+- **Bounds.** A member with a visible draw whose material casts is held
+  by its frame's `bounds` (refused when not finite or inside out), else
+  by the box of those draws' geometry at rest under their `world`
+  (`LoadedScene::caster_bounds`), which a skinned pose may reach out of.
   The VRM plugin answers with the box of its nodes grown by how far its
   meshes reach past them at rest.
 - **MToon** multiplies the main light's step by the visibility (UniVRM's
-  `atten`); every VRM material casts, and MToon materials receive. Without
+  `atten`); every VRM material that is not blended casts, and MToon
+  materials receive. Without
   a map nothing changes.
 
 ## Where it lives
