@@ -31,7 +31,7 @@ pub(super) struct Scenes {
     pub(super) model: SceneModel,
     pub(super) frame: SceneFrame,
     animate: Option<fn(&mut SceneFrame, f64)>,
-    by_data: Option<fn(&mut SceneFrame, &serde_json::Value)>,
+    pub(super) by_data: Option<fn(&mut SceneFrame, &serde_json::Value)>,
 }
 
 impl ContentProvider for Scenes {

@@ -229,9 +229,74 @@ pub(crate) struct GeometryBuffers {
     /// `vec4<f32>` for vertex `v` is element `k × vertices + v`. Absent
     /// without streams.
     pub(crate) attributes: Option<wgpu::Buffer>,
+    /// The targets' offsets of the texture coordinates, when a target has
+    /// any.
+    pub(crate) uv_deltas: Option<StreamDeltas>,
+    /// The targets' offsets of the attribute streams, when a target has
+    /// any.
+    pub(crate) attribute_deltas: Option<StreamDeltas>,
     /// `u32`, three per triangle.
     pub(crate) indices: wgpu::Buffer,
     pub(crate) index_count: u32,
+}
+
+/// The offsets a geometry's morph targets have for streams its skinning
+/// does not touch: the texture coordinates (one stream, two floats a
+/// vertex), or the attribute streams (four floats a vertex each). Only
+/// the targets that move a stream have a row of offsets for it.
+pub(crate) struct StreamDeltas {
+    /// The rows, one after another: a row is one offset per vertex.
+    deltas: wgpu::Buffer,
+    /// For each target, for each stream, the element its row starts at
+    /// (the row's place times the geometry's vertices), or `None` where
+    /// the target leaves the stream as it is.
+    rows: Vec<Vec<Option<u32>>>,
+    /// The streams some target moves, a bit each.
+    streams: u32,
+}
+
+impl StreamDeltas {
+    /// The rows of `width` floats a vertex that `moved` gives for each
+    /// target and stream of `streams`, or `None` when it gives none.
+    fn of<'a>(
+        targets: usize,
+        streams: usize,
+        vertices: usize,
+        moved: impl Fn(usize, usize) -> Option<&'a [f32]>,
+        buffer: impl FnOnce(&[u8]) -> Result<wgpu::Buffer, GpuRenderError>,
+    ) -> Result<Option<Self>, GpuRenderError> {
+        let mut floats: Vec<f32> = Vec::new();
+        let mut row = 0_u32;
+        let mut bits = 0;
+        let rows: Vec<Vec<Option<u32>>> = (0..targets)
+            .map(|target| {
+                (0..streams)
+                    .map(|stream| {
+                        let offsets = moved(target, stream)?;
+                        floats.extend_from_slice(offsets);
+                        bits |= 1 << stream;
+                        row += 1;
+                        Some((row - 1) * vertices as u32)
+                    })
+                    .collect()
+            })
+            .collect();
+        if bits == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            deltas: buffer(bytemuck::cast_slice(&floats))?,
+            rows,
+            streams: bits,
+        }))
+    }
+}
+
+/// A draw's own copy of a stream its morph targets move, and the bind
+/// group that morphs it (`scene_stream_morph.wgsl`'s group 0).
+struct StreamMorph {
+    morphed: wgpu::Buffer,
+    group: wgpu::BindGroup,
 }
 
 /// What one draw's vertices are skinned into, and the bind group that
@@ -243,6 +308,12 @@ pub(crate) struct DrawBuffers {
     skinned: wgpu::Buffer,
     /// The geometry's streams and `skinned`, as `scene_skin.wgsl`'s group 0.
     skin_group: wgpu::BindGroup,
+    /// The draw's morphed texture coordinates, for a geometry whose
+    /// targets move them; read in place of the geometry's.
+    uvs: Option<StreamMorph>,
+    /// Its morphed attribute streams, laid out as the geometry's; only the
+    /// streams some target moves are written and read.
+    attributes: Option<StreamMorph>,
 }
 
 /// What scene frames draw with, kept from frame to frame: the canvases of
@@ -983,6 +1054,11 @@ pub(crate) struct ScenePipelines {
     /// another, and none is keyed by it.
     target: SceneTarget,
     geometry_layout: wgpu::BindGroupLayout,
+    /// `scene_stream_morph.wgsl`'s group 0: a stream's rest values, its
+    /// targets' offsets, and what they are morphed into.
+    stream_layout: wgpu::BindGroupLayout,
+    /// Morphs a draw's texture coordinates or attribute streams.
+    stream_morph: wgpu::ComputePipeline,
     frame_layout: wgpu::BindGroupLayout,
     skin: wgpu::ComputePipeline,
     /// The built-in unlit material's shader.
@@ -1140,6 +1216,31 @@ impl ScenePipelines {
             ),
             module: &skin_shader,
             entry_point: Some("cs_main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let stream_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Celesta scene stream morph layout"),
+            entries: &[
+                storage_entry(0, true),
+                storage_entry(1, true),
+                storage_entry(2, false),
+            ],
+        });
+        let stream_morph = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("Celesta scene stream morph"),
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Celesta scene stream morph layout"),
+                    bind_group_layouts: &[Some(&stream_layout), Some(&frame_layout)],
+                    immediate_size: 0,
+                }),
+            ),
+            module: &device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Celesta scene stream morph shader"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("scene_stream_morph.wgsl").into()),
+            }),
+            entry_point: Some("cs_stream_morph"),
             compilation_options: Default::default(),
             cache: None,
         });
@@ -1336,6 +1437,8 @@ impl ScenePipelines {
         let mut pipelines = Self {
             target,
             geometry_layout,
+            stream_layout,
+            stream_morph,
             frame_layout,
             skin,
             unlit,
@@ -1955,9 +2058,36 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
             }
         }
         for (target, offsets) in geometry.targets.iter().enumerate() {
+            if !(offsets.uvs.is_empty() || offsets.uvs.len() == vertices) {
+                return Some(format!(
+                    "geometry {index}'s target {target} has {} uvs for {vertices} vertices",
+                    offsets.uvs.len()
+                ));
+            }
+            if offsets.attributes.len() > geometry.attributes.len() {
+                return Some(format!(
+                    "geometry {index}'s target {target} moves {} attribute streams, of the geometry's {}",
+                    offsets.attributes.len(),
+                    geometry.attributes.len()
+                ));
+            }
+            for (stream, values) in offsets.attributes.iter().enumerate() {
+                if !(values.is_empty() || values.len() == vertices) {
+                    return Some(format!(
+                        "geometry {index}'s target {target} has {} attribute {stream} offsets for {vertices} vertices",
+                        values.len()
+                    ));
+                }
+                if let Some(vertex) = non_finite_vertex(values) {
+                    return Some(format!(
+                        "geometry {index}'s target {target}'s attribute {stream} offsets are not finite at vertex {vertex}"
+                    ));
+                }
+            }
             let streams = [
                 ("positions", non_finite_vertex(&offsets.positions)),
                 ("normals", non_finite_vertex(&offsets.normals)),
+                ("uvs", non_finite_vertex(&offsets.uvs)),
             ];
             for (name, vertex) in streams {
                 if let Some(vertex) = vertex {
@@ -2205,6 +2335,29 @@ pub(crate) fn scene_buffer_bytes(model: &SceneModel) -> u64 {
         {
             streams.push(stream(morphs, 16));
         }
+        // A row of offsets for each stream a target moves.
+        let uv_rows = geometry
+            .targets
+            .iter()
+            .filter(|target| !target.uvs.is_empty())
+            .count();
+        let attribute_rows: usize = geometry
+            .targets
+            .iter()
+            .map(|target| {
+                target
+                    .attributes
+                    .iter()
+                    .filter(|offsets| !offsets.is_empty())
+                    .count()
+            })
+            .sum();
+        if uv_rows > 0 {
+            streams.push(stream(vertices.saturating_mul(uv_rows), 8));
+        }
+        if attribute_rows > 0 {
+            streams.push(stream(vertices.saturating_mul(attribute_rows), 16));
+        }
         for bytes in streams {
             total = total.saturating_add(bytes);
         }
@@ -2216,8 +2369,24 @@ pub(crate) fn scene_buffer_bytes(model: &SceneModel) -> u64 {
 pub(crate) fn skinned_bytes(model: &SceneModel) -> u64 {
     let mut total = 0_u64;
     for draw in &model.draws {
-        let vertices = model.geometries[draw.geometry].positions.len().max(1);
-        total = total.saturating_add((vertices as u64).saturating_mul(SKINNED_STRIDE));
+        let geometry = &model.geometries[draw.geometry];
+        let vertices = geometry.positions.len().max(1) as u64;
+        total = total.saturating_add(vertices.saturating_mul(SKINNED_STRIDE));
+        // Its own copy of the streams its targets move.
+        if geometry.targets.iter().any(|target| !target.uvs.is_empty()) {
+            total = total.saturating_add(vertices.saturating_mul(8));
+        }
+        if geometry
+            .targets
+            .iter()
+            .any(|target| target.attributes.iter().any(|offsets| !offsets.is_empty()))
+        {
+            total = total.saturating_add(
+                vertices
+                    .saturating_mul(ATTRIBUTE_STRIDE)
+                    .saturating_mul(geometry.attributes.len() as u64),
+            );
+        }
     }
     total
 }
@@ -2788,7 +2957,27 @@ impl LoadedScene {
                 .iter()
                 .flat_map(|stream| stream.as_flattened().iter().copied())
                 .collect();
+            let targets = &geometry.targets;
+            let uv_deltas = StreamDeltas::of(
+                targets.len(),
+                1,
+                vertices,
+                |target, _| Some(targets[target].uvs.as_flattened()).filter(|uvs| !uvs.is_empty()),
+                |bytes| buffer("morph target uvs", bytes, stream),
+            )?;
+            let attribute_deltas = StreamDeltas::of(
+                targets.len(),
+                geometry.attributes.len(),
+                vertices,
+                |target, stream| {
+                    let offsets = targets[target].attributes.get(stream)?;
+                    Some(offsets.as_flattened()).filter(|offsets| !offsets.is_empty())
+                },
+                |bytes| buffer("morph target attributes", bytes, stream),
+            )?;
             geometries.push(GeometryBuffers {
+                uv_deltas,
+                attribute_deltas,
                 attributes: (!geometry.attributes.is_empty())
                     .then(|| buffer("attributes", bytemuck::cast_slice(&attributes), stream))
                     .transpose()?,
@@ -3034,9 +3223,45 @@ fn draw_buffers(
                 layout: &pipelines.geometry_layout,
                 entries: &entries,
             });
+            let stream_morph = |base: &wgpu::Buffer, deltas: &StreamDeltas| {
+                let morphed = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Celesta scene morphed stream"),
+                    size: base.size(),
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+                    mapped_at_creation: false,
+                });
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("Celesta scene stream morph"),
+                    layout: &pipelines.stream_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: base.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: deltas.deltas.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: morphed.as_entire_binding(),
+                        },
+                    ],
+                });
+                StreamMorph { morphed, group }
+            };
             DrawBuffers {
                 skinned,
                 skin_group,
+                uvs: geometry
+                    .uv_deltas
+                    .as_ref()
+                    .map(|deltas| stream_morph(&geometry.uvs, deltas)),
+                attributes: geometry
+                    .attribute_deltas
+                    .as_ref()
+                    .zip(geometry.attributes.as_ref())
+                    .map(|(deltas, base)| stream_morph(base, deltas)),
             }
         })
         .collect()
@@ -3537,6 +3762,10 @@ impl GpuRenderer {
         let params_stride = aligned(std::mem::size_of::<SkinParams>(), alignment);
         let (params_at, draw_stride) = draw_slot(alignment);
         let mut skin_params = Vec::with_capacity(queue.len());
+        // The streams morphed outside the skinning: each one's parameters,
+        // which follow the draws' in the buffer, and whose it is.
+        let mut stream_params: Vec<SkinParams> = Vec::new();
+        let mut stream_morphs: Vec<(usize, bool)> = Vec::new();
         // Every byte of every slot is written: a slot shows nothing of an
         // earlier frame or another draw.
         let mut draw_slots = vec![0; queue.len() * draw_stride];
@@ -3565,6 +3794,36 @@ impl GpuRenderer {
                     0,
                 ],
             });
+            // Its texture coordinates and attribute streams that targets
+            // move, also when no weight does this frame: the draw reads
+            // its own copy, which has to hold the rest values then.
+            let moved = [
+                (geometry.uv_deltas.as_ref(), 2, false),
+                (geometry.attribute_deltas.as_ref(), 4, true),
+            ];
+            for (deltas, width, attributes) in moved {
+                let Some(deltas) = deltas else { continue };
+                for stream in (0..u32::BITS).filter(|stream| deltas.streams >> stream & 1 != 0) {
+                    let first = frame_data.len() as u32;
+                    for (morph, weight) in state.morph_weights.iter().enumerate() {
+                        if *weight != 0.0
+                            && let Some(row) = deltas.rows[morph][stream as usize]
+                        {
+                            frame_data.push([row, weight.to_bits(), 0, 0]);
+                        }
+                    }
+                    stream_params.push(SkinParams {
+                        counts: [
+                            geometry.vertices,
+                            width,
+                            first,
+                            frame_data.len() as u32 - first,
+                        ],
+                        flags: [stream * geometry.vertices * width, 0, 0, 0],
+                    });
+                    stream_morphs.push((skin_params.len() - 1, attributes));
+                }
+            }
             let material = &scene.model.materials[info.material];
             let convert = match (scene.model.color_output, blend) {
                 (ColorOutput::Linear, BlendSpace::Encoded) => CONVERT_ENCODE,
@@ -3592,6 +3851,13 @@ impl GpuRenderer {
         }
         if frame_data.is_empty() {
             frame_data.push([0; 4]);
+        }
+        let stream_bytes = (queue.len() + stream_params.len()) as u64 * params_stride as u64;
+        if stream_bytes > largest_buffer {
+            return Err(invalid(format!(
+                "the frame's draws and their {} morphed streams' parameters take {stream_bytes} bytes, more than this GPU's {largest_buffer}",
+                stream_params.len()
+            )));
         }
         let frame_bytes = std::mem::size_of_val(frame_data.as_slice()) as u64;
         if frame_bytes > largest_buffer {
@@ -3643,7 +3909,14 @@ impl GpuRenderer {
                 device,
                 gpu_queue,
                 uniform,
-                &strided(&skin_params, params_stride),
+                &strided(
+                    &skin_params
+                        .iter()
+                        .chain(&stream_params)
+                        .copied()
+                        .collect::<Vec<_>>(),
+                    params_stride,
+                ),
                 largest_buffer,
                 allocations,
             ),
@@ -3872,6 +4145,31 @@ impl GpuRenderer {
                 let columns = groups.min(most);
                 pass.dispatch_workgroups(columns, groups.div_ceil(columns), 1);
             }
+            // Then the streams the skinning does not touch.
+            if !stream_morphs.is_empty() {
+                pass.set_pipeline(&pipelines.stream_morph);
+            }
+            for (at, (&(slot, attributes), params)) in
+                stream_morphs.iter().zip(&stream_params).enumerate()
+            {
+                let (index, state) = queue[slot];
+                let buffers = &members[index].scene.instances[members[index].instance][state.index];
+                let morph = if attributes {
+                    &buffers.attributes
+                } else {
+                    &buffers.uvs
+                };
+                let morph = morph.as_ref().expect("made for a geometry with offsets");
+                pass.set_bind_group(0, &morph.group, &[]);
+                pass.set_bind_group(
+                    1,
+                    frame_group,
+                    &[((queue.len() + at) * params_stride) as u32],
+                );
+                let groups = params.counts[0].div_ceil(WORKGROUP);
+                let columns = groups.min(most);
+                pass.dispatch_workgroups(columns, groups.div_ceil(columns), 1);
+            }
         }
         // The shadow map: every draw whose material casts, from the same
         // skinned vertices, seen from the light. Cleared to the farthest
@@ -3980,15 +4278,27 @@ impl GpuRenderer {
                         .skinned
                         .slice(..),
                 );
-                pass.set_vertex_buffer(1, geometry.uvs.slice(..));
+                // The draw's own copy of what its targets move, else the
+                // geometry's.
+                let buffers = &scene.instances[members[index].instance][state.index];
+                let uvs = buffers.uvs.as_ref().map(|morph| &morph.morphed);
+                pass.set_vertex_buffer(1, uvs.unwrap_or(&geometry.uvs).slice(..));
                 // `invalid_scene` checked that the geometry has every
                 // stream the shader reads.
                 if let Some(attributes) = &geometry.attributes {
                     let stream = u64::from(geometry.vertices) * ATTRIBUTE_STRIDE;
+                    let moved = geometry
+                        .attribute_deltas
+                        .as_ref()
+                        .map_or(0, |deltas| deltas.streams);
                     for slot in 0..u64::from(shader.attributes) {
+                        let source = match &buffers.attributes {
+                            Some(morph) if moved >> slot & 1 != 0 => &morph.morphed,
+                            _ => attributes,
+                        };
                         pass.set_vertex_buffer(
                             2 + slot as u32,
-                            attributes.slice(slot * stream..(slot + 1) * stream),
+                            source.slice(slot * stream..(slot + 1) * stream),
                         );
                     }
                 }

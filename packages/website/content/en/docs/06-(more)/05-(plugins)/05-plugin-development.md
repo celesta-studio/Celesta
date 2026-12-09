@@ -35,6 +35,8 @@ A plugin has up to two parts, in any language, and may add hooks (see [Hooks](#h
 
 - **Custom vertex attributes:** a scene geometry may carry up to six `attributes` streams, four numbers per vertex each, which mean nothing to Celesta: a second set of texture coordinates, a vertex color, a per-vertex outline width. A shader states how many it reads (`attributes` on the shader), and its WGSL reads stream `k` as `vertex.attributes[k]` in the vertex hooks (the outline's too) and, interpolated, as `fragment.attributes[k]`. Entries past the number it states are zero. A geometry drawn with the shader must have at least that many streams; one geometry can be drawn by shaders that read fewer, or none.
 
+- **Morph targets for UVs and attributes:** a morph target may also carry offsets for the texture coordinates (`uvs`) and for the geometry's attribute streams (`attributes`, entry `k` for stream `k`), one per vertex, beside its position and normal offsets. Leave empty what a target does not move: only what it moves is sent and stored. The frame's morph weights blend them as they blend positions, so a material reads the moved `uv` and `attributes` with no change to its WGSL.
+
 The paths in the manifest (`module`, `types`, `hooks`, `ambientTypes`, and each `executable`) are relative to the plugin's folder and may not leave it. Write them with `/`; a `\` is read as a separator too, on every platform, so `js\index.js` names the same file on Windows, macOS, and Linux.
 
 To offer components in the desktop app's Add menu, list them in the manifest's `components`:
