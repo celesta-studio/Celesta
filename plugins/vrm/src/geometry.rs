@@ -327,7 +327,11 @@ pub(crate) fn primitive_geometry<'d>(
             }
             None => Vec::new(),
         };
-        targets.push(MorphTarget { positions, normals });
+        targets.push(MorphTarget {
+            positions,
+            normals,
+            ..Default::default()
+        });
     }
 
     let tangents = if !needs_tangents {

@@ -567,6 +567,23 @@ struct GeometryHeader {
     /// leave the normals as they are just as no normals do.
     #[serde(default)]
     target_normals: bool,
+    /// Which streams each target moves beside positions and normals: bit
+    /// 0 its UVs, bit `1 + k` attribute stream `k`. A target's deltas for
+    /// them follow its normals, in that order, and only they are sent.
+    /// Empty when no target moves any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    target_streams: Vec<u32>,
+}
+
+/// `target`'s bits in `GeometryHeader::target_streams`.
+fn target_streams(target: &MorphTarget) -> u32 {
+    let uvs = u32::from(!target.uvs.is_empty());
+    target
+        .attributes
+        .iter()
+        .enumerate()
+        .filter(|(_, deltas)| !deltas.is_empty())
+        .fold(uvs, |bits, (stream, _)| bits | 1 << (1 + stream.min(30)))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -956,6 +973,15 @@ fn encode_scene_model(id: ModelId, model: &SceneModel) -> Message {
                     .targets
                     .iter()
                     .any(|target| !target.normals.is_empty()),
+                target_streams: if geometry
+                    .targets
+                    .iter()
+                    .all(|target| target_streams(target) == 0)
+                {
+                    Vec::new()
+                } else {
+                    geometry.targets.iter().map(target_streams).collect()
+                },
             })
             .collect(),
         skins: model.skins.clone(),
@@ -1005,6 +1031,10 @@ fn encode_scene_model(id: ModelId, model: &SceneModel) -> Message {
                 } else {
                     push_f32(&mut payload, target.normals.iter().flatten().copied());
                 }
+            }
+            push_f32(&mut payload, target.uvs.iter().flatten().copied());
+            for deltas in &target.attributes {
+                push_f32(&mut payload, deltas.iter().flatten().copied());
             }
         }
     }
@@ -1092,15 +1122,49 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
                 info.targets
             )));
         }
-        let targets = (0..info.targets)
-            .map(|_| {
+        if !(info.target_streams.is_empty() || info.target_streams.len() == info.targets as usize) {
+            return Err(malformed(format!(
+                "{} targetStreams for {} morph targets",
+                info.target_streams.len(),
+                info.targets
+            )));
+        }
+        let targets = (0..info.targets as usize)
+            .map(|target| {
+                let positions = cursor.triples(count)?;
+                let normals = if info.target_normals {
+                    cursor.triples(count)?
+                } else {
+                    Vec::new()
+                };
+                let streams = info.target_streams.get(target).copied().unwrap_or(0);
+                if streams >> (1 + MAX_VERTEX_ATTRIBUTES) != 0 {
+                    return Err(malformed(format!(
+                        "target {target} moves an attribute stream past {MAX_VERTEX_ATTRIBUTES}"
+                    )));
+                }
+                let uvs = if streams & 1 != 0 {
+                    cursor.pairs(count)?
+                } else {
+                    Vec::new()
+                };
+                // Up to the last stream the target moves; those before it
+                // that it leaves alone are empty.
+                let moved = (32 - (streams >> 1).leading_zeros()) as usize;
+                let attributes = (0..moved)
+                    .map(|stream| {
+                        if streams >> (1 + stream) & 1 != 0 {
+                            cursor.quads(count)
+                        } else {
+                            Ok(Vec::new())
+                        }
+                    })
+                    .collect::<Result<_, ProtocolError>>()?;
                 Ok(MorphTarget {
-                    positions: cursor.triples(count)?,
-                    normals: if info.target_normals {
-                        cursor.triples(count)?
-                    } else {
-                        Vec::new()
-                    },
+                    positions,
+                    normals,
+                    uvs,
+                    attributes,
                 })
             })
             .collect::<Result<_, ProtocolError>>()?;
@@ -2150,10 +2214,12 @@ mod tests {
                         MorphTarget {
                             positions: vec![[0.0, 0.1, 0.0]; 3],
                             normals: vec![[0.0, 0.0, -0.1]; 3],
+                            ..Default::default()
                         },
                         MorphTarget {
                             positions: vec![[0.2, 0.0, 0.0]; 3],
                             normals: vec![[0.1, 0.0, 0.0]; 3],
+                            ..Default::default()
                         },
                     ],
                     indices: vec![0, 1, 2],
@@ -2593,6 +2659,38 @@ mod tests {
             decode_opened(&message),
             Err(ProtocolError::Malformed(_))
         ));
+    }
+
+    #[test]
+    fn uv_and_attribute_deltas_round_trip() {
+        let mut opened = scene_opened();
+        let ContentModel::Scene(model) = &mut opened.content else {
+            panic!("a scene");
+        };
+        let geometry = &mut model.geometries[0];
+        geometry.attributes = vec![vec![[0.0; 4]; 3]; 2];
+        // One target moves the UVs, one the second stream, one neither.
+        geometry.targets[0].uvs = vec![[0.5, 0.0], [0.0, 0.25], [0.125, 0.125]];
+        geometry.targets[1].attributes = vec![vec![], vec![[1.0, 0.0, 0.0, 0.5]; 3]];
+        geometry.targets.push(MorphTarget {
+            positions: vec![[0.0, 0.0, 0.3]; 3],
+            // Sent as zeros, since the geometry's other targets have some.
+            normals: vec![[0.0; 3]; 3],
+            ..Default::default()
+        });
+        let message = encode_opened(&opened);
+        let header = &message.header["geometries"][0];
+        // A bit for the UVs, then one for each stream, target by target.
+        assert_eq!(header["targetStreams"], json!([0b001, 0b100, 0]));
+        // What a target leaves alone is not sent, and comes back empty.
+        assert_eq!(decode_opened(&message).unwrap(), opened);
+    }
+
+    #[test]
+    fn a_model_without_stream_deltas_encodes_as_before() {
+        let message = encode_opened(&scene_opened());
+        let header = &message.header["geometries"][0];
+        assert!(header.get("targetStreams").is_none());
     }
 
     #[test]

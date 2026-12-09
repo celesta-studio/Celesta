@@ -218,11 +218,18 @@ pub struct Geometry {
 }
 
 /// A morph target's offsets from the rest pose, one per vertex. `normals`
-/// is empty when the target leaves the normals as they are.
+/// is empty when the target leaves the normals as they are, and so is
+/// `uvs` for the texture coordinates.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MorphTarget {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
+    /// Offsets of the texture coordinates.
+    pub uvs: Vec<[f32; 2]>,
+    /// Offsets of the geometry's attribute streams: entry `k` for stream
+    /// `k`, empty for a stream the target leaves as it is, and no entries
+    /// past the last stream it moves.
+    pub attributes: Vec<Vec<[f32; 4]>>,
 }
 
 /// A skin's joint count. The plugin keeps the inverse bind matrices and
