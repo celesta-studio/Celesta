@@ -56,6 +56,7 @@ impl ContentProvider for Scenes {
         model: ModelId,
         time: f64,
         data: &serde_json::Value,
+        _space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         assert_eq!(model, ModelId(9));
         let mut frame = self.frame.clone();
@@ -148,15 +149,15 @@ fn valid() -> Scenes {
         },
         frame: SceneFrame {
             canvas: None,
-            camera: Camera {
+            camera: Some(Camera {
                 view,
                 projection: Projection::Perspective {
                     yfov: 1.0,
                     near: 0.1,
                     far: 100.0,
                 },
-            },
-            lights: Lights::default(),
+            }),
+            lights: Some(Lights::default()),
             time: 0.0,
             draws: vec![draw(0), draw(1)],
             skins: vec![vec![IDENTITY; 2]],
@@ -246,15 +247,15 @@ fn one_square() -> Scenes {
         },
         frame: SceneFrame {
             canvas: None,
-            camera: Camera {
+            camera: Some(Camera {
                 view: translation(0.0, 0.0, -2.0),
                 projection: Projection::Orthographic {
                     height: 2.0,
                     near: 0.1,
                     far: 100.0,
                 },
-            },
-            lights: Lights::default(),
+            }),
+            lights: Some(Lights::default()),
             time: 0.0,
             draws: vec![DrawState {
                 index: 0,
@@ -399,8 +400,9 @@ impl ContentProvider for Closing {
         model: ModelId,
         time: f64,
         data: &serde_json::Value,
+        space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
-        self.scenes.frame(model, time, data)
+        self.scenes.frame(model, time, data, space)
     }
 
     fn close(&mut self, model: ModelId) {
@@ -512,6 +514,25 @@ fn scene_with_joint_out_of_range_is_invalid() {
 }
 
 #[test]
+fn a_scene_used_alone_needs_a_camera_but_no_lights() {
+    let mut scenes = valid();
+    scenes.frame.camera = None;
+    if let Some(message) = invalid(scenes) {
+        assert!(
+            message.contains("a scene used alone needs a camera"),
+            "{message}"
+        );
+    }
+    let Some(mut renderer) = renderer(transparent()) else {
+        return;
+    };
+    let mut scenes = valid();
+    scenes.frame.lights = None;
+    renderer.renderer = renderer.renderer.with_content_provider(scenes);
+    renderer.render(&scene()).unwrap();
+}
+
+#[test]
 fn scene_with_bad_camera_is_invalid() {
     let projections = [
         Projection::Perspective {
@@ -532,7 +553,7 @@ fn scene_with_bad_camera_is_invalid() {
     ];
     for projection in projections {
         let mut scenes = valid();
-        scenes.frame.camera.projection = projection;
+        scenes.frame.camera.as_mut().unwrap().projection = projection;
         let Some(message) = invalid(scenes) else {
             return;
         };
@@ -540,7 +561,7 @@ fn scene_with_bad_camera_is_invalid() {
     }
 
     let mut scenes = valid();
-    scenes.frame.camera.projection = Projection::Perspective {
+    scenes.frame.camera.as_mut().unwrap().projection = Projection::Perspective {
         yfov: std::f32::consts::PI,
         near: 0.1,
         far: 100.0,
@@ -551,7 +572,7 @@ fn scene_with_bad_camera_is_invalid() {
     assert!(message.contains("yfov"), "{message}");
 
     let mut scenes = valid();
-    scenes.frame.camera.projection = Projection::Orthographic {
+    scenes.frame.camera.as_mut().unwrap().projection = Projection::Orthographic {
         height: 0.0,
         near: 0.1,
         far: 100.0,
@@ -562,14 +583,14 @@ fn scene_with_bad_camera_is_invalid() {
     assert!(message.contains("height"), "{message}");
 
     let mut scenes = valid();
-    scenes.frame.camera.view[0] = 0.0;
+    scenes.frame.camera.as_mut().unwrap().view[0] = 0.0;
     let Some(message) = invalid(scenes) else {
         return;
     };
     assert!(message.contains("view"), "{message}");
 
     let mut scenes = valid();
-    scenes.frame.camera.view[5] = f32::NAN;
+    scenes.frame.camera.as_mut().unwrap().view[5] = f32::NAN;
     let Some(message) = invalid(scenes) else {
         return;
     };
@@ -583,7 +604,7 @@ fn scene_with_eye_beyond_f32_is_invalid() {
     let mut scenes = valid();
     let mut view = scaling(1e-5, 1e-5, 1e-5);
     view[12] = 3e38;
-    scenes.frame.camera.view = view;
+    scenes.frame.camera.as_mut().unwrap().view = view;
     let Some(message) = invalid(scenes) else {
         return;
     };
@@ -596,7 +617,7 @@ fn scene_with_projective_view_is_invalid() {
     // (0, 0, 0, 1), so `−M⁻¹t` is not where its camera sits.
     for (index, value) in [(3, 0.1), (7, -0.1), (11, 0.1), (15, 2.0)] {
         let mut scenes = valid();
-        scenes.frame.camera.view[index] = value;
+        scenes.frame.camera.as_mut().unwrap().view[index] = value;
         let Some(message) = invalid(scenes) else {
             return;
         };
@@ -614,14 +635,14 @@ fn nearer_quad_covers_farther_in_either_order() {
         material: 1,
         skin: None,
     });
-    scenes.frame.camera = Camera {
+    scenes.frame.camera = Some(Camera {
         view: IDENTITY,
         projection: Projection::Perspective {
             yfov: 1.0,
             near: 0.1,
             far: 100.0,
         },
-    };
+    });
     let red = scenes.frame.draws[0].clone();
     let green = DrawState {
         index: 1,
@@ -771,7 +792,7 @@ fn mirrored_views_keep_front_faces() {
     ];
     for (reverse, mirrored_world, expected) in cases {
         let mut scenes = one_square();
-        scenes.frame.camera.view[0] = -1.0;
+        scenes.frame.camera.as_mut().unwrap().view[0] = -1.0;
         if reverse {
             scenes.model.geometries[0].indices = reversed.clone();
         }
@@ -1588,9 +1609,10 @@ impl ContentProvider for Counting {
         model: ModelId,
         time: f64,
         data: &serde_json::Value,
+        space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         self.frames.fetch_add(1, Ordering::Relaxed);
-        self.scenes.frame(model, time, data)
+        self.scenes.frame(model, time, data, space)
     }
 }
 
@@ -2058,10 +2080,10 @@ fn near_and_far(projection: Projection) -> Scenes {
         see_through(SEE_RED, 0.5, false, 0),
         see_through(SEE_BLUE, 0.5, false, 0),
     );
-    scenes.frame.camera = Camera {
+    scenes.frame.camera = Some(Camera {
         view: IDENTITY,
         projection,
-    };
+    });
     scenes.frame.draws[0].world = translation(0.0, 0.0, -4.0);
     // `translation(3, 0, −3.5) × scaling(10, 10, 1)`.
     let mut blue = scaling(10.0, 10.0, 1.0);
@@ -2260,7 +2282,7 @@ fn probe_square(mode: u32, p: [f32; 4]) -> Scenes {
 /// `one_square` drawn with `LAMBERT` in white under `lights`.
 fn lambert_square(lights: Vec<DirectionalLight>) -> Scenes {
     let mut scenes = custom_square(vec![shader(LAMBERT, &[])], custom(0, bytes(&[1.0; 4])));
-    scenes.frame.lights.directional = lights;
+    scenes.frame.lights.as_mut().unwrap().directional = lights;
     scenes
 }
 
@@ -2298,10 +2320,10 @@ fn material_texture_slots_sample_their_texture_or_their_empty_texel() {
 fn material_lights_and_ambient_reach_the_shader() {
     // `dot(N, L)` 0.5 plus an ambient light of 0.25: linear 0.75.
     let mut scenes = lambert_square(vec![light(HALF_LIT, [1.0; 3], 1.0)]);
-    scenes.frame.lights.ambient[3] = [0.25; 3];
+    scenes.frame.lights.as_mut().unwrap().ambient[3] = [0.25; 3];
     assert_centre(scenes, grey(225));
     let mut scenes = lambert_square(vec![]);
-    scenes.frame.lights.ambient[3] = [0.25; 3];
+    scenes.frame.lights.as_mut().unwrap().ambient[3] = [0.25; 3];
     assert_centre(scenes, grey(137));
 }
 
@@ -2338,7 +2360,8 @@ fn material_ambient_follows_the_sh_polynomial() {
     let expected = [134, 149, 153, 188, 106, 121, 125, 109, 72];
     for (k, expected) in expected.into_iter().enumerate() {
         let mut scenes = with_normals(lambert_square(vec![]), [0.48, 0.6, 0.64]);
-        scenes.frame.lights.ambient[k] = if k == 8 { [-0.5; 3] } else { [0.5; 3] };
+        scenes.frame.lights.as_mut().unwrap().ambient[k] =
+            if k == 8 { [-0.5; 3] } else { [0.5; 3] };
         let Some(actual) = centre(scenes) else {
             return;
         };
@@ -2437,7 +2460,7 @@ fn material_lights_are_their_colour_times_their_intensity_in_order() {
     let expected = [[188, 0, 0, 255], [0, 137, 0, 255], [0, 0, 225, 255], BLACK];
     for (k, expected) in expected.into_iter().enumerate() {
         let mut scenes = probe_square(4, [k as f32, 0.0, 0.0, 0.0]);
-        scenes.frame.lights.directional = lights.clone();
+        scenes.frame.lights.as_mut().unwrap().directional = lights.clone();
         let Some(actual) = centre(scenes) else {
             return;
         };
@@ -2453,7 +2476,7 @@ fn material_frames_count_their_lights_and_know_the_time_and_aspect() {
     // neither reads as the other.
     let mut scenes = probe_square(5, [0.0; 4]);
     scenes.model.canvas = [128.0, 64.0];
-    scenes.frame.lights.directional = vec![light(HALF_LIT, [1.0; 3], 1.0); 3];
+    scenes.frame.lights.as_mut().unwrap().directional = vec![light(HALF_LIT, [1.0; 3], 1.0); 3];
     scenes.frame.time = 0.25;
     let Some(frame) = render_scenes_in(scenes, &layer_on(empty_scene(128, 64), 0.0, 1.0)) else {
         return;
@@ -2468,7 +2491,7 @@ fn material_frames_keep_the_view_and_the_projection_apart() {
     // 1 / tan 0.5 = 1.8305: 0.4576, sRGB 180. Swapped, they would read
     // 0.025 and 0.25.
     let mut scenes = probe_square(6, [0.0; 4]);
-    scenes.frame.camera.projection = Projection::Perspective {
+    scenes.frame.camera.as_mut().unwrap().projection = Projection::Perspective {
         yfov: 1.0,
         near: 0.1,
         far: 100.0,
@@ -2489,7 +2512,7 @@ fn material_view_points_to_the_viewer() {
     // `V`'s x is −0.2246, linear 0.3877. (Pixel 46, x 0.495 m, is 0.24 at
     // its centre, but its farthest samples lie past the square's edge.)
     let mut scenes = probe_square(2, [0.0; 4]);
-    scenes.frame.camera.projection = Projection::Perspective {
+    scenes.frame.camera.as_mut().unwrap().projection = Projection::Perspective {
         yfov: 1.0,
         near: 0.1,
         far: 100.0,

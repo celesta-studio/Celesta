@@ -112,9 +112,9 @@ fn the_process_answers_as_the_provider_does(cache: &Path) {
     });
     // Out of order, as a renderer may ask.
     for time in [2.0, 0.0, 2.0] {
-        let frame = host.frame(remote, time, &data).unwrap();
+        let frame = host.frame(remote, time, &data, None).unwrap();
         assert!(matches!(frame, ContentFrame::Scene(_)), "{frame:?}");
-        assert_eq!(frame, provider.frame(local, time, &data).unwrap());
+        assert_eq!(frame, provider.frame(local, time, &data, None).unwrap());
     }
 }
 
@@ -155,8 +155,8 @@ fn motions_cross_the_process(cache: &Path) {
     let local = provider.open(PLUGIN, &assets).unwrap().model;
     let mut frames = BTreeMap::new();
     for time in [2.0, 0.25, 2.0] {
-        let frame = host.frame(remote, time, &data).unwrap();
-        assert_eq!(frame, provider.frame(local, time, &data).unwrap());
+        let frame = host.frame(remote, time, &data, None).unwrap();
+        assert_eq!(frame, provider.frame(local, time, &data, None).unwrap());
         frames.insert(time.to_bits(), frame);
     }
     // The hair swung: `hair1` turned from its rest in `hair0`'s frame.
@@ -177,7 +177,7 @@ fn motions_cross_the_process(cache: &Path) {
     let mut restarted = PluginHost::discover(&[directory.path().to_path_buf()]);
     let remote = restarted.open(PLUGIN, &assets).unwrap().model;
     for time in [0.25, 2.0] {
-        let frame = restarted.frame(remote, time, &data).unwrap();
+        let frame = restarted.frame(remote, time, &data, None).unwrap();
         assert_eq!(
             frame,
             frames[&time.to_bits()],

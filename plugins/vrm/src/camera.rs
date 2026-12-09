@@ -360,7 +360,7 @@ mod tests {
     }
 
     fn view(frame: &SceneFrame) -> Mat4 {
-        Mat4::from_cols_array(&frame.camera.view)
+        Mat4::from_cols_array(&frame.camera.unwrap().view)
     }
 
     /// The eye of a view that only translates, as the presets' do.
@@ -415,7 +415,7 @@ mod tests {
                 let actual = preset_eye(&frame);
                 assert!(near(actual, eye, 1e-4), "{preset} at {canvas:?}: {actual}");
                 assert_eq!(
-                    frame.camera.projection,
+                    frame.camera.unwrap().projection,
                     Projection::Perspective {
                         // 0.5235988, 30°.
                         yfov: std::f32::consts::FRAC_PI_6,
@@ -461,7 +461,7 @@ mod tests {
             view(&frame)
         );
         assert_eq!(
-            frame.camera.projection,
+            frame.camera.unwrap().projection,
             Projection::Perspective {
                 yfov: 0.6981317,
                 near: 0.01,
@@ -478,7 +478,7 @@ mod tests {
         let down = view.transform_vector3(Vec3::NEG_Y);
         assert!(near(down, Vec3::NEG_Z, 1e-6), "{down}");
         assert_eq!(
-            frame.camera.projection,
+            frame.camera.unwrap().projection,
             Projection::Perspective {
                 yfov: std::f32::consts::FRAC_PI_6,
                 near: 0.5,
@@ -595,9 +595,11 @@ mod tests {
         }
         // Through a frame.
         let mut model = avatar();
-        assert_eq!(frame(&mut model, json!({})).lights, reference);
+        assert_eq!(frame(&mut model, json!({})).lights, Some(reference));
         let light = json!({ "direction": [0, -1, 0], "color": [1, 0.5, 0.25], "intensity": 2 });
-        let lit = frame(&mut model, json!({ "lights": { "directional": [light] } })).lights;
+        let lit = frame(&mut model, json!({ "lights": { "directional": [light] } }))
+            .lights
+            .unwrap();
         assert_eq!(
             lit.directional,
             [DirectionalLight {
@@ -632,7 +634,7 @@ mod tests {
             Vec3::new(0.0, 1.45, 0.6157884),
             1e-4
         ));
-        assert_eq!(frame.lights.ambient[3], [1.0; 3]);
+        assert_eq!(frame.lights.unwrap().ambient[3], [1.0; 3]);
         let message = match serde_json::from_value::<PerformanceData>(json!({ "camera": "side" })) {
             Ok(_) => panic!("the data was read"),
             Err(error) => error.to_string(),

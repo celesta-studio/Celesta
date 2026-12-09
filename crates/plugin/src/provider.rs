@@ -1,7 +1,7 @@
 //! The interface Celesta's renderer asks for plugin content through.
 
 use crate::mesh::{MeshFrame, MeshModel};
-use crate::scene::{SceneFrame, SceneModel};
+use crate::scene::{SceneFrame, SceneModel, SpaceInputs};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -106,16 +106,19 @@ pub trait ContentProvider: Send {
     ) -> Result<Opened, PluginError>;
 
     /// The model `time` seconds into its own clock, as `data` directs, in
-    /// the kind the model was opened as. The answer must depend only on
-    /// `model`, `time`, and `data`, not on the requests before it: the same
-    /// frame can be asked for again, by a later render or an export, and
-    /// earlier times after later ones. A model it never opened, or already
-    /// closed, is an error, such as [`PluginError::UnknownModel`].
+    /// the kind the model was opened as. `space` is the shared 3D space the
+    /// model is a member of, when it is one. The answer must depend only on
+    /// `model`, `time`, `data`, and `space`, not on the requests before it:
+    /// the same frame can be asked for again, by a later render or an
+    /// export, and earlier times after later ones. A model it never opened,
+    /// or already closed, is an error, such as
+    /// [`PluginError::UnknownModel`].
     fn frame(
         &mut self,
         model: ModelId,
         time: f64,
         data: &serde_json::Value,
+        space: Option<&SpaceInputs>,
     ) -> Result<ContentFrame, PluginError>;
 
     /// Forgets a model the renderer no longer draws.

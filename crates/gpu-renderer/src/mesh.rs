@@ -1951,7 +1951,7 @@ impl GpuRenderer {
                     .as_mut()
                     .ok_or_else(|| GpuRenderError::MissingContentProvider(layer.to_owned()))?;
                 let frame = provider
-                    .frame(id, content.time, content.data)
+                    .frame(id, content.time, content.data, None)
                     .map_err(plugin_error)?;
                 self.meshes.asked.push(AskedFrame {
                     model: key.clone(),

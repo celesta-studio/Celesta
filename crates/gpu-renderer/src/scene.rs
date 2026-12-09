@@ -38,9 +38,9 @@ use crate::texture::LayerTexture;
 use crate::wgsl;
 use celesta_plugin::scene::{MAX_DIRECTIONAL_LIGHTS, MAX_SCENE_CANVAS_SIDE, MAX_SCENE_SHADERS};
 use celesta_plugin::{
-    AlphaMode, Camera, ColorSpace, CullFace, DrawState, EmptyTexel, Filter, Material, MaterialKind,
-    MaterialOverrides, ModelId, Projection, SceneFrame, SceneModel, SceneShader, UnlitMaterial,
-    Wrap,
+    AlphaMode, Camera, ColorSpace, CullFace, DrawState, EmptyTexel, Filter, Lights, Material,
+    MaterialKind, MaterialOverrides, ModelId, Projection, SceneFrame, SceneModel, SceneShader,
+    UnlitMaterial, Wrap,
 };
 use celesta_renderer::resample::Coverage;
 use sha2::{Digest, Sha256};
@@ -1981,6 +1981,31 @@ fn determinant(m: &[f32; 16]) -> f64 {
 /// built-in material or of a length its shader's `Params` is not,
 /// overrides for a custom material, a number that is not finite, or a
 /// camera that sees nothing.
+/// What is wrong with `lights`, if anything: a number that is not finite,
+/// too many directional lights, or one without a direction.
+pub(crate) fn invalid_lights(lights: &Lights) -> Option<String> {
+    if !finite(lights.ambient.as_flattened()) {
+        return Some("the ambient light is not finite".to_owned());
+    }
+    let count = lights.directional.len();
+    if count > MAX_DIRECTIONAL_LIGHTS {
+        return Some(format!(
+            "the frame has {count} directional lights, more than {MAX_DIRECTIONAL_LIGHTS}"
+        ));
+    }
+    for (index, light) in lights.directional.iter().enumerate() {
+        // The color times the intensity too, which the shader reads.
+        let color = light.color.map(|value| value * light.intensity);
+        if !(finite(&light.direction) && finite(&color) && light.intensity.is_finite()) {
+            return Some(format!("directional light {index} is not finite"));
+        }
+        if to_light(light.direction).is_none() {
+            return Some(format!("directional light {index} has no direction"));
+        }
+    }
+    None
+}
+
 pub(crate) fn invalid_scene_frame(
     model: &SceneModel,
     shaders: &[Arc<CompiledShader>],
@@ -1991,30 +2016,15 @@ pub(crate) fn invalid_scene_frame(
     if let Some(message) = invalid_frame_canvas(frame) {
         return Some(message);
     }
-    if let Some(message) = invalid_camera(&frame.camera) {
+    // Whether they are drawn with or only offered to a space.
+    if let Some(message) = frame.camera.as_ref().and_then(invalid_camera) {
         return Some(message);
     }
     if !frame.time.is_finite() {
         return Some(format!("the frame's time is {}", frame.time));
     }
-    if !finite(frame.lights.ambient.as_flattened()) {
-        return Some("the ambient light is not finite".to_owned());
-    }
-    let lights = frame.lights.directional.len();
-    if lights > MAX_DIRECTIONAL_LIGHTS {
-        return Some(format!(
-            "the frame has {lights} directional lights, more than {MAX_DIRECTIONAL_LIGHTS}"
-        ));
-    }
-    for (index, light) in frame.lights.directional.iter().enumerate() {
-        // The color times the intensity too, which the shader reads.
-        let color = light.color.map(|value| value * light.intensity);
-        if !(finite(&light.direction) && finite(&color) && light.intensity.is_finite()) {
-            return Some(format!("directional light {index} is not finite"));
-        }
-        if to_light(light.direction).is_none() {
-            return Some(format!("directional light {index} has no direction"));
-        }
+    if let Some(message) = frame.lights.as_ref().and_then(invalid_lights) {
+        return Some(message);
     }
     if frame.skins.len() != model.skins.len() {
         return Some(format!(
@@ -2711,16 +2721,16 @@ fn camera_position(view: &[f32; 16]) -> [f64; 3] {
 
 /// What `frame` reads as `Frame` on a canvas `aspect` times as wide as it
 /// is high, its lights checked by `invalid_scene_frame`.
-fn frame_uniform(frame: &SceneFrame, aspect: f32) -> FrameUniform {
-    let camera = &frame.camera;
+fn frame_uniform(camera: &Camera, lights: &Lights, time: f64, aspect: f32) -> FrameUniform {
+    let given = lights;
     let projection = projection_matrix(&camera.projection, aspect);
     // The camera's +Z is the view's third row, in direction (which the
     // shader normalises) for a view of uniform scale.
     let eye = camera_position(&camera.view);
     let perspective = matches!(camera.projection, Projection::Perspective { .. });
     let mut lights = [bytemuck::Zeroable::zeroed(); MAX_DIRECTIONAL_LIGHTS];
-    for (uniform, light) in lights.iter_mut().zip(&frame.lights.directional) {
-        let [x, y, z] = to_light(light.direction).expect("checked by invalid_scene_frame");
+    for (uniform, light) in lights.iter_mut().zip(&given.directional) {
+        let [x, y, z] = to_light(light.direction).expect("checked by invalid_lights");
         let [r, g, b] = light.color.map(|value| value * light.intensity);
         *uniform = LightUniform {
             to_light: [x, y, z, 0.0],
@@ -2738,12 +2748,12 @@ fn frame_uniform(frame: &SceneFrame, aspect: f32) -> FrameUniform {
             if perspective { 1.0 } else { 0.0 },
         ],
         forward: [camera.view[2], camera.view[6], camera.view[10], 0.0],
-        time: frame.time as f32,
+        time: time as f32,
         height_over_width: 1.0 / aspect,
-        light_count: frame.lights.directional.len() as u32,
+        light_count: given.directional.len() as u32,
         reserved: 0,
         lights,
-        ambient: frame.lights.ambient.map(|[r, g, b]| [r, g, b, 0.0]),
+        ambient: given.ambient.map(|[r, g, b]| [r, g, b, 0.0]),
     }
 }
 
@@ -2767,9 +2777,13 @@ const TRANSPARENT_QUEUES: u32 = 2501;
 /// a perspective camera, lowest view-space z first through an orthographic
 /// one. Ties go by draw index. Hidden draws, and draws without triangles,
 /// are left out.
-fn draw_queue<'a>(scene: &LoadedScene, frame: &'a SceneFrame) -> Vec<&'a DrawState> {
-    let perspective = matches!(frame.camera.projection, Projection::Perspective { .. });
-    let eye = camera_position(&frame.camera.view);
+fn draw_queue<'a>(
+    scene: &LoadedScene,
+    frame: &'a SceneFrame,
+    camera: &Camera,
+) -> Vec<&'a DrawState> {
+    let perspective = matches!(camera.projection, Projection::Perspective { .. });
+    let eye = camera_position(&camera.view);
     let mut queue: Vec<(u32, f64, &DrawState)> = frame
         .draws
         .iter()
@@ -2791,7 +2805,7 @@ fn draw_queue<'a>(scene: &LoadedScene, frame: &'a SceneFrame) -> Vec<&'a DrawSta
                         .sum::<f64>()
                 } else {
                     // The camera looks down −Z: the farther, the lower its z.
-                    f64::from(transform_point(&frame.camera.view, center)[2])
+                    f64::from(transform_point(&camera.view, center)[2])
                 }
             } else {
                 0.0
@@ -2912,7 +2926,13 @@ impl GpuRenderer {
         if let Some(message) = invalid_scene_frame(&scene.model, &scene.shaders, frame) {
             return Err(invalid(message));
         }
-        let queue = draw_queue(scene, frame);
+        // A scene drawn alone is seen through its own camera, and lit by
+        // nothing when it names no lights.
+        let Some(camera) = frame.camera else {
+            return Err(invalid("a scene used alone needs a camera".to_owned()));
+        };
+        let lights = frame.lights.clone().unwrap_or_default();
+        let queue = draw_queue(scene, frame, &camera);
         if queue.is_empty() {
             // A new texture, which reads as transparent black.
             let output = self.plugin_canvas(width, height);
@@ -2998,7 +3018,7 @@ impl GpuRenderer {
         }
 
         let canvas = frame_canvas(model, frame);
-        let frame_uniform = frame_uniform(frame, canvas[0] / canvas[1]);
+        let frame_uniform = frame_uniform(&camera, &lights, frame.time, canvas[0] / canvas[1]);
         // Each queue write lands before this layer's commands, which are
         // submitted below, and after any earlier layer's.
         let SceneFrameResources {
@@ -3245,7 +3265,7 @@ impl GpuRenderer {
             // A mirroring view turns every front face clockwise on screen,
             // as a mirroring world turns its draw's; both together turn
             // them back.
-            let view_mirrors = handedness(&frame.camera.view) < 0.0;
+            let view_mirrors = handedness(&camera.view) < 0.0;
             for (slot, state) in queue.iter().enumerate() {
                 let info = &model.draws[state.index];
                 let geometry = &scene.geometries[info.geometry];
@@ -3707,21 +3727,16 @@ mod tests {
 
     #[test]
     fn shading_eye_is_where_the_view_takes_the_origin_from() {
-        let frame = |view: [f32; 16]| SceneFrame {
-            canvas: None,
-            camera: Camera {
-                view,
-                projection: Projection::Perspective {
-                    yfov: 1.0,
-                    near: 0.1,
-                    far: 100.0,
-                },
+        let frame = |view: [f32; 16]| Camera {
+            view,
+            projection: Projection::Perspective {
+                yfov: 1.0,
+                near: 0.1,
+                far: 100.0,
             },
-            lights: Default::default(),
-            time: 0.0,
-            draws: vec![],
-            skins: vec![],
         };
+        let frame_uniform =
+            |camera: &Camera, aspect| frame_uniform(camera, &Lights::default(), 0.0, aspect);
         // Scaled ×2 and moved 4 back: the camera is 2 m from the origin
         // (`−Rᵀt` would put it at 8).
         let scaled = [

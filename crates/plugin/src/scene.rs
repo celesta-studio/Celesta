@@ -30,6 +30,27 @@ pub const MAX_SCENE_CANVAS_SIDE: f32 = 16_384.0;
 /// count.
 pub const MAX_DIRECTIONAL_LIGHTS: usize = 4;
 
+/// The most members a shared 3D space has.
+pub const MAX_SPACE_MEMBERS: usize = 16;
+
+/// What a member of a shared 3D space is told with a frame request: the
+/// space several scenes are drawn into together, with one camera and one
+/// set of lights. A scene drawn alone is told nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceInputs {
+    /// The space's canvas in pixels. The camera's aspect is this canvas's.
+    pub canvas: [f32; 2],
+    /// The space's camera in the member's own coordinates, once it is
+    /// settled: the member that supplies it is asked before it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<Camera>,
+    /// The space's lights in the member's own coordinates, once they are
+    /// settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lights: Option<Lights>,
+}
+
 /// A scene's fixed part, sent once when its assets are opened.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneModel {
@@ -427,8 +448,14 @@ pub struct SceneFrame {
     /// camera's aspect is this canvas's. Each side is at least 1 and at most
     /// `MAX_SCENE_CANVAS_SIDE`, as the model's.
     pub canvas: Option<[f32; 2]>,
-    pub camera: Camera,
-    pub lights: Lights,
+    /// Where the scene is seen from. A scene drawn alone needs one. In a
+    /// shared 3D space it is an offer, in the member's own coordinates,
+    /// which the space takes only from a member that declared it; a member
+    /// may leave it out.
+    pub camera: Option<Camera>,
+    /// What lights the scene; nothing does when a scene drawn alone has
+    /// none. In a shared 3D space it is an offer, as `camera` is.
+    pub lights: Option<Lights>,
     /// Seconds, for materials that animate their texture coordinates.
     pub time: f64,
     /// Every draw to place, in any order: Celesta draws opaque draws first

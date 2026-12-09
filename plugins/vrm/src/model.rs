@@ -542,8 +542,8 @@ impl VrmModel {
         }
 
         let frame = SceneFrame {
-            camera,
-            lights,
+            camera: Some(camera),
+            lights: Some(lights),
             time,
             draws,
             skins,
@@ -1430,15 +1430,17 @@ mod tests {
         let indices: Vec<usize> = frame.draws.iter().map(|draw| draw.index).collect();
         assert_eq!(indices, [0, 1, 2]);
         assert_eq!(frame.time, 0.0);
-        assert_eq!(frame.lights, crate::reference_lights());
+        assert_eq!(frame.lights, Some(crate::reference_lights()));
         assert_eq!(frame.canvas, Some(CANVAS));
         // The `full` preset (see `camera`).
-        assert!(Mat4::from_cols_array(&frame.camera.view).abs_diff_eq(
-            Mat4::from_translation(Vec3::new(0.0, -0.8, -3.2842047)),
-            1e-5
-        ));
+        assert!(
+            Mat4::from_cols_array(&frame.camera.unwrap().view).abs_diff_eq(
+                Mat4::from_translation(Vec3::new(0.0, -0.8, -3.2842047)),
+                1e-5
+            )
+        );
         assert_eq!(
-            frame.camera.projection,
+            frame.camera.unwrap().projection,
             Projection::Perspective {
                 yfov: 30f32.to_radians(),
                 near: 0.01,

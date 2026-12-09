@@ -55,9 +55,9 @@ fn the_process_answers_as_the_provider_does() {
     let data = serde_json::json!({ "speed": 0.25 });
     // Out of order, as a renderer may ask.
     for time in [2.0, 0.0, 2.0] {
-        let frame = host.frame(remote, time, &data).unwrap();
+        let frame = host.frame(remote, time, &data, None).unwrap();
         assert!(matches!(frame, ContentFrame::Scene(_)), "{frame:?}");
-        assert_eq!(frame, provider.frame(local, time, &data).unwrap());
+        assert_eq!(frame, provider.frame(local, time, &data, None).unwrap());
     }
 }
 

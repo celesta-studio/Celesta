@@ -64,8 +64,8 @@ fn the_process_answers_as_the_provider_does() {
     // Out of order, as a renderer may ask.
     for time in [1.5, 0.0, 0.75, 1.5] {
         assert_eq!(
-            host.frame(remote, time, &data).unwrap(),
-            provider.frame(local, time, &data).unwrap()
+            host.frame(remote, time, &data, None).unwrap(),
+            provider.frame(local, time, &data, None).unwrap()
         );
     }
     let error = host.open(PLUGIN, &BTreeMap::new()).unwrap_err();
@@ -86,10 +86,10 @@ fn flag_opens_as_meshes_without_notices() {
     assert!(opened.notices.is_empty(), "{:?}", opened.notices);
     // Its frames are mesh frames, before and after the process restarts.
     let data = serde_json::json!({ "amplitude": 0.1 });
-    let before = host.frame(opened.model, 0.5, &data).unwrap();
+    let before = host.frame(opened.model, 0.5, &data, None).unwrap();
     assert!(matches!(before, ContentFrame::Meshes(_)), "{before:?}");
     host.stop(PLUGIN);
-    assert_eq!(host.frame(opened.model, 0.5, &data).unwrap(), before);
+    assert_eq!(host.frame(opened.model, 0.5, &data, None).unwrap(), before);
 }
 
 fn scene(image: &Path, time: f64) -> Scene {

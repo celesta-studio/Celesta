@@ -134,6 +134,7 @@ impl ContentProvider for VrmProvider {
         model: ModelId,
         time: f64,
         data: &Value,
+        _space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         let vrm = self
             .models
@@ -279,7 +280,7 @@ mod tests {
         assert_eq!(scene, model.scene_model());
         assert_eq!(opened.notices, model.notices());
         let data = json!({ "expressions": { "happy": 0.5 }, "camera": "face" });
-        let frame = provider.frame(opened.model, 1.0, &data).unwrap();
+        let frame = provider.frame(opened.model, 1.0, &data, None).unwrap();
         let expected = model
             .frame(1.0, &serde_json::from_value(data.clone()).unwrap())
             .unwrap();
@@ -288,8 +289,10 @@ mod tests {
         let second = provider.open(PLUGIN, &assets(&[("model", path)])).unwrap();
         assert_ne!(second.model, opened.model);
         provider.close(opened.model);
-        assert!(message(provider.frame(opened.model, 0.0, &data).unwrap_err()).contains("model"));
-        provider.frame(second.model, 0.0, &data).unwrap();
+        assert!(
+            message(provider.frame(opened.model, 0.0, &data, None).unwrap_err()).contains("model")
+        );
+        provider.frame(second.model, 0.0, &data, None).unwrap();
     }
 
     #[test]
@@ -301,13 +304,13 @@ mod tests {
             .unwrap()
             .model;
         let refusal = |provider: &mut VrmProvider, data: Value| {
-            message(provider.frame(id, 0.0, &data).unwrap_err())
+            message(provider.frame(id, 0.0, &data, None).unwrap_err())
         };
         let message_of = refusal(&mut provider, json!({ "expresions": {} }));
         assert!(message_of.contains("invalid data"), "{message_of}");
         // `null` is the default frame.
-        let default = provider.frame(id, 0.0, &Value::Null).unwrap();
-        assert_eq!(default, provider.frame(id, 0.0, &json!({})).unwrap());
+        let default = provider.frame(id, 0.0, &Value::Null, None).unwrap();
+        assert_eq!(default, provider.frame(id, 0.0, &json!({}), None).unwrap());
         let mut model = files.model();
         let expected = model.frame(0.0, &PerformanceData::default()).unwrap();
         assert_eq!(default, ContentFrame::Scene(expected));
@@ -411,16 +414,21 @@ mod tests {
             .unwrap()
             .model;
         let data = json!({ "motions": [{ "clip": "motion0", "from": 0.5 }] });
-        let moved = provider.frame(id, 1.5, &data).unwrap();
-        assert_ne!(moved, provider.frame(id, 0.25, &data).unwrap());
+        let moved = provider.frame(id, 1.5, &data, None).unwrap();
+        assert_ne!(moved, provider.frame(id, 0.25, &data, None).unwrap());
         // Before the motion starts, the frame is the rest frame.
         assert_eq!(
-            provider.frame(id, 0.25, &data).unwrap(),
-            provider.frame(id, 0.25, &Value::Null).unwrap()
+            provider.frame(id, 0.25, &data, None).unwrap(),
+            provider.frame(id, 0.25, &Value::Null, None).unwrap()
         );
         let found = message(
             provider
-                .frame(id, 0.0, &json!({ "motions": [{ "clip": "motion1" }] }))
+                .frame(
+                    id,
+                    0.0,
+                    &json!({ "motions": [{ "clip": "motion1" }] }),
+                    None,
+                )
                 .unwrap_err(),
         );
         assert!(found.contains("names clip \"motion1\""), "{found}");
@@ -430,6 +438,7 @@ mod tests {
                     id,
                     0.0,
                     &json!({ "motions": [{ "clip": "motion0", "fadeIn": null }] }),
+                    None,
                 )
                 .unwrap_err(),
         );
@@ -440,6 +449,7 @@ mod tests {
                     id,
                     0.0,
                     &json!({ "motions": [{ "clip": "motion0", "fadeInEasing": "wobbly" }] }),
+                    None,
                 )
                 .unwrap_err(),
         );

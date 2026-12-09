@@ -406,6 +406,7 @@ impl ContentProvider for TurntableProvider {
         model: ModelId,
         time: f64,
         data: &Value,
+        _space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         if !self.models.contains(&model) {
             return Err(failed(format!("no model {}", model.0)));
@@ -433,15 +434,15 @@ impl ContentProvider for TurntableProvider {
         .fold(IDENTITY, |world, step| multiply(&world, step));
         Ok(SceneFrame {
             canvas: None,
-            camera: Camera {
+            camera: Some(Camera {
                 view: look_at_origin(EYE),
                 projection: Projection::Perspective {
                     yfov: YFOV,
                     near: 0.1,
                     far: 100.0,
                 },
-            },
-            lights: lights(),
+            }),
+            lights: Some(lights()),
             time,
             draws: vec![
                 draw(CUBE, rotation_y(TAU * speed * time)),
@@ -540,7 +541,7 @@ mod tests {
     fn the_leaf_is_half_in_the_cube_at_every_turn() {
         let mut provider = TurntableProvider::default();
         let (id, _) = opened(&mut provider);
-        let frame = scene(provider.frame(id, 0.0, &Value::Null).unwrap());
+        let frame = scene(provider.frame(id, 0.0, &Value::Null, None).unwrap());
         let leaf = &frame.draws[LEAF].world;
         let (stem, tip) = (
             transform(leaf, [0.0, -0.5, 0.0]),
@@ -562,7 +563,7 @@ mod tests {
         assert_eq!(model.canvas, [640.0, 360.0]);
         assert_eq!(model.draws.len(), 3);
         let cube_at = |provider: &mut TurntableProvider, time, data: &Value| {
-            scene(provider.frame(id, time, data).unwrap()).draws[CUBE].world
+            scene(provider.frame(id, time, data, None).unwrap()).draws[CUBE].world
         };
         // Half a turn a second by default: +X is at −X after a second.
         let world = cube_at(&mut provider, 1.0, &Value::Null);
@@ -573,11 +574,11 @@ mod tests {
         assert!(near(transform(&world, [1.0, 0.0, 0.0]), [0.0, 0.0, -1.0]));
         // Asked again, a time gives the same frame.
         assert_eq!(
-            provider.frame(id, 0.7, &data).unwrap(),
-            provider.frame(id, 0.7, &data).unwrap()
+            provider.frame(id, 0.7, &data, None).unwrap(),
+            provider.frame(id, 0.7, &data, None).unwrap()
         );
         provider.close(id);
-        assert!(provider.frame(id, 0.0, &data).is_err());
+        assert!(provider.frame(id, 0.0, &data, None).is_err());
     }
 
     #[test]
@@ -630,7 +631,9 @@ mod tests {
         let mut provider = TurntableProvider::default();
         let (id, _) = opened(&mut provider);
         for time in [0.0, 1.3] {
-            let lights = scene(provider.frame(id, time, &Value::Null).unwrap()).lights;
+            let lights = scene(provider.frame(id, time, &Value::Null, None).unwrap())
+                .lights
+                .unwrap();
             assert_eq!(lights.directional.len(), 1, "at {time} s");
             // A flat ambient: the constant coefficient alone.
             for (k, coefficient) in lights.ambient.iter().enumerate() {

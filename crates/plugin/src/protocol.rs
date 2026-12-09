@@ -19,7 +19,7 @@ use crate::provider::{ContentFrame, ContentModel, ContentProvider, ModelId, Noti
 use crate::scene::{
     Camera, ColorSpace, DrawInfo, DrawState, Geometry, Lights, Material, MaterialKind,
     MaterialOverrides, MorphTarget, Sampler, SceneFrame, SceneModel, SceneShader, SceneTexture,
-    Skin,
+    Skin, SpaceInputs,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -562,8 +562,10 @@ struct GeometryHeader {
 struct SceneFrameHeader {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     canvas: Option<[f32; 2]>,
-    camera: Camera,
-    lights: Lights,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    camera: Option<Camera>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lights: Option<Lights>,
     time: f64,
     draws: Vec<DrawStateHeader>,
     skins: Vec<Skin>,
@@ -1292,7 +1294,20 @@ fn content_answer(provider: &mut impl ContentProvider, plugin: &str, request: Me
             request.header["time"].as_f64(),
         ) {
             (Some(model), Some(time)) => {
-                match provider.frame(ModelId(model), time, &request.header["data"]) {
+                // A scene drawn alone is asked without a space.
+                let space = match request.header.get("space") {
+                    None | Some(Value::Null) => None,
+                    Some(space) => match SpaceInputs::deserialize(space) {
+                        Ok(space) => Some(space),
+                        Err(error) => return error_message(format!("invalid space: {error}")),
+                    },
+                };
+                match provider.frame(
+                    ModelId(model),
+                    time,
+                    &request.header["data"],
+                    space.as_ref(),
+                ) {
                     Ok(frame) => encode_content_frame(&frame),
                     Err(error) => error_message(error),
                 }
@@ -1795,6 +1810,7 @@ mod tests {
             model: ModelId,
             time: f64,
             data: &Value,
+            _space: Option<&SpaceInputs>,
         ) -> Result<ContentFrame, PluginError> {
             if data["fail"] == true {
                 return Err(PluginError::Failed {
@@ -2161,22 +2177,22 @@ mod tests {
         }
         SceneFrame {
             canvas: None,
-            camera: Camera {
+            camera: Some(Camera {
                 view: world,
                 projection: Projection::Perspective {
                     yfov: 0.8,
                     near: 0.1,
                     far: 100.0,
                 },
-            },
-            lights: Lights {
+            }),
+            lights: Some(Lights {
                 directional: vec![DirectionalLight {
                     direction: [0.0, -1.0, -0.5],
                     color: [1.0, 0.9, 0.8],
                     intensity: 1.5,
                 }],
                 ambient,
-            },
+            }),
             time,
             draws: vec![
                 DrawState {
@@ -2478,6 +2494,7 @@ mod tests {
             model: ModelId,
             time: f64,
             _data: &Value,
+            _space: Option<&SpaceInputs>,
         ) -> Result<ContentFrame, PluginError> {
             assert_eq!(model, ModelId(7));
             Ok(scene_frame(time).into())
@@ -2513,6 +2530,130 @@ mod tests {
             scene_frame(0.5).into()
         );
         assert_eq!(next().kind(), "closed");
+    }
+
+    /// Answers every frame with `scene_frame`, and keeps the `space` each
+    /// request came with.
+    struct Recording(Vec<Option<SpaceInputs>>);
+
+    impl ContentProvider for Recording {
+        fn open(
+            &mut self,
+            _plugin: &str,
+            _assets: &BTreeMap<String, PathBuf>,
+        ) -> Result<Opened, PluginError> {
+            Ok(scene_opened())
+        }
+
+        fn frame(
+            &mut self,
+            _model: ModelId,
+            time: f64,
+            _data: &Value,
+            space: Option<&SpaceInputs>,
+        ) -> Result<ContentFrame, PluginError> {
+            self.0.push(space.cloned());
+            Ok(scene_frame(time).into())
+        }
+    }
+
+    /// What `Recording` was asked with for one frame request of `header`,
+    /// and the answer's kind.
+    fn asked_with(header: Value) -> (Vec<Option<SpaceInputs>>, String) {
+        let mut requests = Vec::new();
+        for header in [json!({ "type": "hello", "protocol": 1 }), header] {
+            write_message(&mut requests, &Message::new(header)).unwrap();
+        }
+        let mut provider = Recording(Vec::new());
+        let mut answers = Vec::new();
+        serve_on(
+            &mut provider,
+            "scenes",
+            "0.1.0",
+            &requests[..],
+            &mut answers,
+        )
+        .unwrap();
+        let mut reader = &answers[..];
+        assert_eq!(read_message(&mut reader).unwrap().unwrap().kind(), "hello");
+        let kind = read_message(&mut reader)
+            .unwrap()
+            .unwrap()
+            .kind()
+            .to_owned();
+        (provider.0, kind)
+    }
+
+    #[test]
+    fn a_frame_request_carries_the_space() {
+        let camera = scene_frame(0.0).camera.unwrap();
+        let (asked, kind) = asked_with(json!({
+            "type": "frame",
+            "model": 7,
+            "time": 0.5,
+            "space": { "canvas": [1920.0, 1080.0], "camera": camera },
+        }));
+        assert_eq!(kind, "frame");
+        assert_eq!(
+            asked,
+            [Some(SpaceInputs {
+                canvas: [1920.0, 1080.0],
+                camera: Some(camera),
+                lights: None,
+            })]
+        );
+    }
+
+    #[test]
+    fn a_frame_request_without_space_gives_none() {
+        let (asked, kind) = asked_with(json!({ "type": "frame", "model": 7, "time": 0.5 }));
+        assert_eq!(kind, "frame");
+        assert_eq!(asked, [None]);
+        let (asked, _) =
+            asked_with(json!({ "type": "frame", "model": 7, "time": 0.5, "space": null }));
+        assert_eq!(asked, [None]);
+    }
+
+    #[test]
+    fn a_frame_request_with_a_malformed_space_is_refused() {
+        let (asked, kind) = asked_with(json!({
+            "type": "frame",
+            "model": 7,
+            "time": 0.5,
+            "space": { "canvas": "wide" },
+        }));
+        assert_eq!(kind, "error");
+        assert!(asked.is_empty());
+    }
+
+    #[test]
+    fn a_scene_frame_without_camera_or_lights_round_trips() {
+        let frame = SceneFrame {
+            camera: None,
+            lights: None,
+            ..scene_frame(1.25)
+        };
+        let message = encode_content_frame(&frame.clone().into());
+        assert!(message.header.get("camera").is_none());
+        assert!(message.header.get("lights").is_none());
+        assert_eq!(
+            decode_content_frame(&message, ContentKind::Scene).unwrap(),
+            frame.into()
+        );
+    }
+
+    #[test]
+    fn a_scene_frame_with_camera_and_lights_encodes_as_before() {
+        let frame = scene_frame(1.25);
+        let message = encode_content_frame(&frame.clone().into());
+        assert_eq!(
+            message.header["camera"],
+            serde_json::to_value(frame.camera.unwrap()).unwrap()
+        );
+        assert_eq!(
+            message.header["lights"],
+            serde_json::to_value(frame.lights.unwrap()).unwrap()
+        );
     }
 
     #[test]
