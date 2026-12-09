@@ -303,7 +303,14 @@ function collect(nodes: readonly HostNode[], path: string, walk: HostWalk, membe
   nodes.forEach((node, index) => {
     const childPath = `${path}.${index}`;
     if (node.type === MEMBER) {
-      const placed = member(node, childPath, walk);
+      let placed: SpaceMember | null;
+      try {
+        placed = member(node, childPath, walk);
+      } catch (error) {
+        // Which of the space's members was refused.
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`${message} (member "${walk.memberId(node, childPath)}")`);
+      }
       if (placed) members.push(placed);
       return;
     }

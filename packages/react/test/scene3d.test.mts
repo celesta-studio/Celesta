@@ -249,3 +249,13 @@ test('a component that renders nothing is no member', () => {
   const Waiting = (): null => null;
   assert.deepEqual(members(space([h(Waiting, { key: 'w' }), h(PluginLayer, { key: 'p', plugin: 'p' })])).length, 1);
 });
+
+test('a refused member is named', () => {
+  const members = [
+    h(PluginLayer, { key: 'a', id: 'dancer', plugin: 'p' }),
+    h(PluginLayer, { key: 'b', id: 'stage', plugin: 'p', scale: 0 }),
+  ];
+  assert.throws(() => mount(film(space(members))).renderAt(at(0), null), /scale is a finite number above 0 \(member "stage"\)/);
+  const unnamed = [h(PluginLayer, { key: 'a', plugin: 'p' }), h(PluginLayer, { key: 'b', plugin: 'p', opacity: 0.5 })];
+  assert.throws(() => mount(film(space(unnamed))).renderAt(at(0), null), /does not take "opacity".* \(member ".+"\)/);
+});
