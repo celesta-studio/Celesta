@@ -111,7 +111,7 @@ fn material_outline_vertex(vertex: Vertex) -> VertexOffset {
 // the time.
 fn animated_uv(uv: vec2f) -> vec2f {
     let mask = textureSample(texture_8, sampler_8, uv).b;
-    let t = frame.time * mask;
+    let t = draw.time * mask;
     let angle = fract(t * params.uv_animation.z) * TAU;
     let d = uv + mask * params.uv_animation.xy - 0.5;
     let c = cos(angle);

@@ -9,8 +9,8 @@
 use crate::error::GpuRenderError;
 use crate::renderer::GpuRenderer;
 use crate::scene::{
-    LoadedScene, SceneFrameResources, ScenePipelines, frame_canvas, invalid_frame_canvas,
-    non_finite_vertex, scene_canvas_size,
+    IDENTITY, LoadedScene, MemberDraws, SceneFrameResources, ScenePipelines, frame_canvas,
+    invalid_frame_canvas, non_finite_vertex, scene_canvas_size,
 };
 use crate::texture::{LayerTexture, TextureData};
 use celesta_composition::ResolvedAsset;
@@ -1992,9 +1992,32 @@ impl GpuRenderer {
         let (frame, loaded) = match (frame, &self.meshes.models[&key].loaded) {
             (ContentFrame::Meshes(frame), LoadedModel::Meshes(loaded)) => (frame, loaded),
             (ContentFrame::Scene(frame), LoadedModel::Scene(scene)) => {
+                // A scene drawn alone is the one member of its own space,
+                // seen through its own camera, and lit by nothing when it
+                // names no lights.
+                let Some(camera) = frame.camera else {
+                    return Err(mismatch("a scene used alone needs a camera"));
+                };
+                let lights = frame.lights.clone().unwrap_or_default();
+                let alone = [MemberDraws {
+                    layer,
+                    scene,
+                    frame: &frame,
+                    placement: IDENTITY,
+                    draw_order: 0,
+                    instance: 0,
+                }];
                 let mut resources = std::mem::take(&mut self.meshes.scene_frames);
-                let texture =
-                    self.scene_texture(layer, scene, &frame, width, height, &mut resources);
+                let texture = self.space_texture(
+                    layer,
+                    &alone,
+                    &camera,
+                    &lights,
+                    canvas,
+                    width,
+                    height,
+                    &mut resources,
+                );
                 self.meshes.scene_frames = resources;
                 return Ok((texture?, canvas));
             }

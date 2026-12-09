@@ -2282,7 +2282,7 @@ fn material_fragment(fragment: Fragment) -> vec4f {
         case 2u: { return vec4f(0.5 + 0.5 * fragment.view.x, 0.0, 0.0, 1.0); }
         case 3u: { return vec4f(linearstep(params.p.x, params.p.y, params.p.z), length(safe_normalize(vec3f(0.0))), 0.0, 1.0); }
         case 4u: { return vec4f(frame.lights[u32(params.p.x)].color.rgb, 1.0); }
-        case 5u: { return vec4f(f32(frame.light_count) / 4.0, frame.time, frame.height_over_width, 1.0); }
+        case 5u: { return vec4f(f32(frame.light_count) / 4.0, draw.time, frame.height_over_width, 1.0); }
         case 6u: { return vec4f(frame.view[3].z / -4.0, frame.projection[1][1] / 4.0, 0.0, 1.0); }
         default: { return vec4f(0.5 + 0.5 * fragment.normal.z, 0.5 + 0.5 * fragment.normal.x, 0.0, 1.0); }
     }

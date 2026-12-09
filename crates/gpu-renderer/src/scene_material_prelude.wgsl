@@ -27,8 +27,9 @@ struct Frame {
     eye: vec4f,
     // The camera's +Z, towards the viewer, in world space.
     forward: vec4f,
-    // The frame's time in seconds.
-    time: f32,
+    // Nothing: the time is `draw.time`, since the scenes drawn together in
+    // a shared 3D space each have their own.
+    celesta_reserved0: f32,
     // The canvas's height over its width.
     height_over_width: f32,
     // How many of `lights` are lit: 0 to `MAX_LIGHTS`.
@@ -50,6 +51,8 @@ struct Draw {
     handedness: f32,
     // A mask material's alpha cutoff, else 0.
     alpha_cutoff: f32,
+    // The time of the draw's frame, in seconds.
+    time: f32,
 };
 
 // One skinned vertex, in world space.

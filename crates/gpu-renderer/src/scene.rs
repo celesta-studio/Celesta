@@ -740,8 +740,8 @@ struct FrameUniform {
     eye: [f32; 4],
     /// The camera's +Z, towards the viewer, in world space.
     forward: [f32; 4],
-    /// The frame's time in seconds.
-    time: f32,
+    /// Nothing: the time is each draw's (`DrawUniform::time`).
+    reserved0: f32,
     /// The canvas's height over its width.
     height_over_width: f32,
     /// How many of `lights` there are.
@@ -765,7 +765,9 @@ struct DrawUniform {
     handedness: f32,
     /// A mask material's cutoff, else 0.
     alpha_cutoff: f32,
-    reserved: [f32; 2],
+    /// The time of the frame the draw is from, in seconds: its member's.
+    time: f32,
+    reserved: f32,
 }
 
 // The sizes of the material interface's `Frame` and `Draw`.
@@ -2721,7 +2723,7 @@ pub(crate) fn camera_position(view: &[f32; 16]) -> [f64; 3] {
 
 /// What `frame` reads as `Frame` on a canvas `aspect` times as wide as it
 /// is high, its lights checked by `invalid_scene_frame`.
-fn frame_uniform(camera: &Camera, lights: &Lights, time: f64, aspect: f32) -> FrameUniform {
+fn frame_uniform(camera: &Camera, lights: &Lights, aspect: f32) -> FrameUniform {
     let given = lights;
     let projection = projection_matrix(&camera.projection, aspect);
     // The camera's +Z is the view's third row, in direction (which the
@@ -2748,7 +2750,7 @@ fn frame_uniform(camera: &Camera, lights: &Lights, time: f64, aspect: f32) -> Fr
             if perspective { 1.0 } else { 0.0 },
         ],
         forward: [camera.view[2], camera.view[6], camera.view[10], 0.0],
-        time: time as f32,
+        reserved0: 0.0,
         height_over_width: 1.0 / aspect,
         light_count: given.directional.len() as u32,
         reserved: 0,
@@ -2767,59 +2769,141 @@ pub(crate) fn transform_point(matrix: &[f32; 16], point: [f32; 3]) -> [f32; 3] {
     })
 }
 
+/// A matrix that moves nothing, column-major.
+pub(crate) const IDENTITY: [f32; 16] = [
+    1.0, 0.0, 0.0, 0.0, //
+    0.0, 1.0, 0.0, 0.0, //
+    0.0, 0.0, 1.0, 0.0, //
+    0.0, 0.0, 0.0, 1.0,
+];
+
 /// The first queue Unity sorts back to front: both kinds of blend.
 const TRANSPARENT_QUEUES: u32 = 2501;
 
-/// The draws of `frame` to draw, in Unity's order: by their material's
-/// `render_queue`. Draws in the transparent queues go back to front, as
-/// Unity sorts them, by their `center`, or else their geometry's rest
-/// bounds centre moved by `world`: farthest from the camera first through
-/// a perspective camera, lowest view-space z first through an orthographic
-/// one. Ties go by draw index. Hidden draws, and draws without triangles,
-/// are left out.
-fn draw_queue<'a>(
-    scene: &LoadedScene,
-    frame: &'a SceneFrame,
+/// One member's part of a space's frame: a scene, its frame, and where the
+/// member stands. A scene drawn alone is the one member of its own space,
+/// at the identity.
+pub(crate) struct MemberDraws<'a> {
+    /// The layer id errors about the member name.
+    pub(crate) layer: &'a str,
+    pub(crate) scene: &'a LoadedScene,
+    pub(crate) frame: &'a SceneFrame,
+    /// The member's coordinates to the space's.
+    pub(crate) placement: [f32; 16],
+    /// Among transparent draws, a lower member's go first.
+    pub(crate) draw_order: i32,
+    /// Which copy of the model's per-draw buffers the member writes.
+    pub(crate) instance: usize,
+}
+
+/// A draw waiting to be ordered: draw `draw` of member `member`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Queued {
+    member: usize,
+    draw: usize,
+    /// Its material's `render_queue`.
+    queue: u32,
+    /// Its member's draw order.
+    draw_order: i32,
+    /// `sort_depth` in the transparent queues, where lower is farther;
+    /// 0 in the others.
+    depth: f64,
+}
+
+/// Puts `queue` in drawing order, Unity's with members added: by render
+/// queue; within the opaque queues by member, then draw index; within the
+/// transparent ones by the member's draw order, then back to front, then
+/// member, then draw index. So a member that gives all its draws one centre
+/// keeps them together and in their own order.
+fn sort_queue(queue: &mut [Queued]) {
+    queue.sort_by(|a, b| {
+        let transparent = a.queue >= TRANSPARENT_QUEUES;
+        a.queue
+            .cmp(&b.queue)
+            .then(if transparent {
+                a.draw_order
+                    .cmp(&b.draw_order)
+                    .then(a.depth.total_cmp(&b.depth))
+            } else {
+                std::cmp::Ordering::Equal
+            })
+            .then(a.member.cmp(&b.member))
+            .then(a.draw.cmp(&b.draw))
+    });
+}
+
+/// What a transparent draw is sorted back to front by, lower for farther:
+/// its `center`, or else its geometry's rest bounds centre `rest` moved by
+/// `world`, then moved by its member's `placement`. Through a perspective
+/// camera that is minus the squared distance from the eye, and through an
+/// orthographic one the view-space z, which is lower the farther.
+fn sort_depth(
     camera: &Camera,
-) -> Vec<&'a DrawState> {
-    let perspective = matches!(camera.projection, Projection::Perspective { .. });
-    let eye = camera_position(&camera.view);
-    let mut queue: Vec<(u32, f64, &DrawState)> = frame
-        .draws
-        .iter()
-        .filter_map(|state| {
+    placement: &[f32; 16],
+    world: &[f32; 16],
+    center: Option<[f32; 3]>,
+    rest: [f32; 3],
+) -> f64 {
+    let center = transform_point(
+        placement,
+        center.unwrap_or_else(|| transform_point(world, rest)),
+    );
+    if matches!(camera.projection, Projection::Perspective { .. }) {
+        let eye = camera_position(&camera.view);
+        -(0..3)
+            .map(|axis| (f64::from(center[axis]) - eye[axis]).powi(2))
+            .sum::<f64>()
+    } else {
+        f64::from(transform_point(&camera.view, center)[2])
+    }
+}
+
+/// The draws of every member to draw, as (member, draw state), in
+/// `sort_queue`'s order. Hidden draws, and draws without triangles, are
+/// left out.
+fn space_queue<'a>(members: &[MemberDraws<'a>], camera: &Camera) -> Vec<(usize, &'a DrawState)> {
+    let mut queue = Vec::new();
+    for (index, member) in members.iter().enumerate() {
+        let scene = member.scene;
+        for state in &member.frame.draws {
             let info = &scene.model.draws[state.index];
             let geometry = &scene.geometries[info.geometry];
             if !state.visible || geometry.index_count == 0 {
-                return None;
+                continue;
             }
-            let queue = render_queue(&scene.model.materials[info.material].alpha_mode);
-            // Lower draws first.
-            let order = if queue >= TRANSPARENT_QUEUES {
-                let center = state
-                    .center
-                    .unwrap_or_else(|| transform_point(&state.world, geometry.center));
-                if perspective {
-                    -(0..3)
-                        .map(|axis| (f64::from(center[axis]) - eye[axis]).powi(2))
-                        .sum::<f64>()
+            let render_queue = render_queue(&scene.model.materials[info.material].alpha_mode);
+            queue.push(Queued {
+                member: index,
+                draw: state.index,
+                queue: render_queue,
+                draw_order: member.draw_order,
+                depth: if render_queue >= TRANSPARENT_QUEUES {
+                    sort_depth(
+                        camera,
+                        &member.placement,
+                        &state.world,
+                        state.center,
+                        geometry.center,
+                    )
                 } else {
-                    // The camera looks down −Z: the farther, the lower its z.
-                    f64::from(transform_point(&camera.view, center)[2])
-                }
-            } else {
-                0.0
-            };
-            Some((queue, order, state))
+                    0.0
+                },
+            });
+        }
+    }
+    sort_queue(&mut queue);
+    queue
+        .into_iter()
+        .map(|queued| {
+            let state = members[queued.member]
+                .frame
+                .draws
+                .iter()
+                .find(|state| state.index == queued.draw)
+                .expect("queued from this frame");
+            (queued.member, state)
         })
-        .collect();
-    queue.sort_by(|(a_queue, a_order, a), (b_queue, b_order, b)| {
-        a_queue
-            .cmp(b_queue)
-            .then(a_order.total_cmp(b_order))
-            .then(a.index.cmp(&b.index))
-    });
-    queue.into_iter().map(|(_, _, state)| state).collect()
+        .collect()
 }
 
 /// One `size`-byte element of `buffer`, bound at a dynamic offset.
@@ -2857,16 +2941,24 @@ fn strided<T: bytemuck::Pod>(values: &[T], stride: usize) -> Vec<u8> {
 /// What `state` draws its `material` with, besides the material's
 /// parameters: its world matrix, normal matrix, and handedness, and a mask
 /// material's cutoff.
-fn draw_uniform(material: &Material, state: &DrawState) -> DrawUniform {
+fn draw_uniform(
+    material: &Material,
+    state: &DrawState,
+    placement: &[f32; 16],
+    time: f64,
+) -> DrawUniform {
+    // The member's placement after the draw's own world.
+    let world = multiply(placement, &state.world);
     DrawUniform {
-        world: state.world,
-        normal_matrix: normal_matrix(&state.world),
-        handedness: handedness(&state.world) as f32,
+        world,
+        normal_matrix: normal_matrix(&world),
+        handedness: handedness(&world) as f32,
         alpha_cutoff: match material.alpha_mode {
             AlphaMode::Mask { cutoff } => cutoff,
             AlphaMode::Opaque | AlphaMode::Blend { .. } => 0.0,
         },
-        reserved: [0.0; 2],
+        time: time as f32,
+        reserved: 0.0,
     }
 }
 
@@ -2907,32 +2999,36 @@ fn unlit_params(unlit: &UnlitMaterial, overrides: &MaterialOverrides) -> [u8; UN
 }
 
 impl GpuRenderer {
-    /// `frame` of `scene` on a `width` by `height` canvas, once the frame is
-    /// checked against the model, drawn with and into `resources`, where
-    /// the caller has marked that size used.
-    pub(crate) fn scene_texture(
+    /// Every member's frame on one `width` by `height` canvas (`canvas` in
+    /// layer pixels, whose aspect the camera's is), seen through `camera`
+    /// and lit by `lights`, both in the space's coordinates. Each frame is
+    /// checked against its model here, and drawn with and into `resources`,
+    /// where the caller has marked that size used. `layer` is the space's
+    /// layer, or the scene's own when it is drawn alone.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn space_texture(
         &self,
         layer: &str,
-        scene: &LoadedScene,
-        frame: &SceneFrame,
+        members: &[MemberDraws<'_>],
+        camera: &Camera,
+        lights: &Lights,
+        canvas: [f32; 2],
         width: u32,
         height: u32,
         resources: &mut SceneFrameResources,
     ) -> Result<LayerTexture, GpuRenderError> {
-        let invalid = |message| GpuRenderError::InvalidPluginContent {
+        let invalid_in = |layer: &str, message| GpuRenderError::InvalidPluginContent {
             layer: layer.to_owned(),
             message,
         };
-        if let Some(message) = invalid_scene_frame(&scene.model, &scene.shaders, frame) {
-            return Err(invalid(message));
+        let invalid = |message| invalid_in(layer, message);
+        for member in members {
+            let scene = member.scene;
+            if let Some(message) = invalid_scene_frame(&scene.model, &scene.shaders, member.frame) {
+                return Err(invalid_in(member.layer, message));
+            }
         }
-        // A scene drawn alone is seen through its own camera, and lit by
-        // nothing when it names no lights.
-        let Some(camera) = frame.camera else {
-            return Err(invalid("a scene used alone needs a camera".to_owned()));
-        };
-        let lights = frame.lights.clone().unwrap_or_default();
-        let queue = draw_queue(scene, frame, &camera);
+        let queue = space_queue(members, camera);
         if queue.is_empty() {
             // A new texture, which reads as transparent black.
             let output = self.plugin_canvas(width, height);
@@ -2943,7 +3039,6 @@ impl GpuRenderer {
             .scene_pipelines
             .as_ref()
             .expect("created when the scene was opened");
-        let model = &scene.model;
         let limits = self.device.limits();
         let largest_buffer = limits
             .max_buffer_size
@@ -2953,16 +3048,21 @@ impl GpuRenderer {
             return Err(invalid(message));
         }
 
-        // Every skin's matrices, then each queued draw's morph pairs.
+        // Every member's skins' matrices, then each queued draw's morph
+        // pairs.
         let mut frame_data: Vec<[u32; 4]> = Vec::new();
-        let mut first_matrix = Vec::with_capacity(frame.skins.len());
-        for matrices in &frame.skins {
-            first_matrix.push(frame_data.len() as u32);
-            for matrix in matrices {
-                for column in matrix.as_chunks::<4>().0 {
-                    frame_data.push(column.map(f32::to_bits));
+        let mut first_matrix: Vec<Vec<u32>> = Vec::with_capacity(members.len());
+        for member in members {
+            let mut firsts = Vec::with_capacity(member.frame.skins.len());
+            for matrices in &member.frame.skins {
+                firsts.push(frame_data.len() as u32);
+                for matrix in matrices {
+                    for column in matrix.as_chunks::<4>().0 {
+                        frame_data.push(column.map(f32::to_bits));
+                    }
                 }
             }
+            first_matrix.push(firsts);
         }
         let params_stride = aligned(std::mem::size_of::<SkinParams>(), alignment);
         let (params_at, draw_stride) = draw_slot(alignment);
@@ -2970,8 +3070,10 @@ impl GpuRenderer {
         // Every byte of every slot is written: a slot shows nothing of an
         // earlier frame or another draw.
         let mut draw_slots = vec![0; queue.len() * draw_stride];
-        for (state, slot) in queue.iter().zip(draw_slots.chunks_exact_mut(draw_stride)) {
-            let info = &model.draws[state.index];
+        for (&(index, state), slot) in queue.iter().zip(draw_slots.chunks_exact_mut(draw_stride)) {
+            let member = &members[index];
+            let scene = member.scene;
+            let info = &scene.model.draws[state.index];
             let geometry = &scene.geometries[info.geometry];
             let first_morph = frame_data.len() as u32;
             for (morph, weight) in state.morph_weights.iter().enumerate() {
@@ -2982,7 +3084,7 @@ impl GpuRenderer {
             skin_params.push(SkinParams {
                 counts: [
                     geometry.vertices,
-                    info.skin.map_or(0, |skin| first_matrix[skin]),
+                    info.skin.map_or(0, |skin| first_matrix[index][skin]),
                     first_morph,
                     frame_data.len() as u32 - first_morph,
                 ],
@@ -2993,8 +3095,8 @@ impl GpuRenderer {
                     0,
                 ],
             });
-            let material = &model.materials[info.material];
-            let uniform = draw_uniform(material, state);
+            let material = &scene.model.materials[info.material];
+            let uniform = draw_uniform(material, state, &member.placement, member.frame.time);
             let params = material_params(material, state);
             debug_assert!(
                 params[scene.shaders[info.material].params_size as usize..]
@@ -3017,8 +3119,7 @@ impl GpuRenderer {
             )));
         }
 
-        let canvas = frame_canvas(model, frame);
-        let frame_uniform = frame_uniform(&camera, &lights, frame.time, canvas[0] / canvas[1]);
+        let frame_uniform = frame_uniform(camera, lights, canvas[0] / canvas[1]);
         // Each queue write lands before this layer's commands, which are
         // submitted below, and after any earlier layer's.
         let SceneFrameResources {
@@ -3216,8 +3317,9 @@ impl GpuRenderer {
             });
             pass.set_pipeline(&pipelines.skin);
             let most = limits.max_compute_workgroups_per_dimension;
-            for (slot, state) in queue.iter().enumerate() {
+            for (slot, &(index, state)) in queue.iter().enumerate() {
                 let vertices = skin_params[slot].counts[0];
+                let scene = members[index].scene;
                 pass.set_bind_group(0, &scene.draws[state.index].skin_group, &[]);
                 pass.set_bind_group(1, frame_group, &[(slot * params_stride) as u32]);
                 // Rows of workgroups when one row cannot hold them.
@@ -3266,10 +3368,13 @@ impl GpuRenderer {
             // as a mirroring world turns its draw's; both together turn
             // them back.
             let view_mirrors = handedness(&camera.view) < 0.0;
-            for (slot, state) in queue.iter().enumerate() {
-                let info = &model.draws[state.index];
+            for (slot, &(index, state)) in queue.iter().enumerate() {
+                let scene = members[index].scene;
+                let info = &scene.model.draws[state.index];
                 let geometry = &scene.geometries[info.geometry];
-                let material = &model.materials[info.material];
+                let material = &scene.model.materials[info.material];
+                // A member's placement scales by one number above 0, so it
+                // mirrors nothing.
                 let clockwise = (handedness(&state.world) < 0.0) != view_mirrors;
                 let pipeline = |key| {
                     pipelines
@@ -3326,6 +3431,123 @@ impl GpuRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn queued(member: usize, draw: usize, queue: u32, draw_order: i32, depth: f64) -> Queued {
+        Queued {
+            member,
+            draw,
+            queue,
+            draw_order,
+            depth,
+        }
+    }
+
+    fn order(mut queue: Vec<Queued>) -> Vec<(usize, usize)> {
+        sort_queue(&mut queue);
+        queue
+            .into_iter()
+            .map(|queued| (queued.member, queued.draw))
+            .collect()
+    }
+
+    #[test]
+    fn opaque_draws_go_member_by_member_and_transparent_ones_by_order_then_distance() {
+        // `depth` is lower the farther a draw is. Members 0 and 1 have an
+        // opaque draw (0) and a blended one (1); member 2 one blended draw,
+        // nearest of all, with a lower draw order.
+        let queue = vec![
+            queued(1, 1, 3000, 0, -5.0),
+            queued(2, 0, 3000, -1, -1.0),
+            queued(0, 1, 3000, 0, -2.0),
+            queued(1, 0, 2000, 0, 0.0),
+            queued(0, 0, 2000, 0, 0.0),
+        ];
+        assert_eq!(order(queue), [(0, 0), (1, 0), (2, 0), (1, 1), (0, 1)]);
+        // A draw order never moves a draw out of its queue.
+        let queue = vec![queued(0, 0, 3000, -5, 0.0), queued(1, 0, 2000, 5, 0.0)];
+        assert_eq!(order(queue), [(1, 0), (0, 0)]);
+    }
+
+    #[test]
+    fn a_member_with_one_centre_keeps_its_draws_in_order() {
+        // Three depth-writing blends of one member at one depth, around
+        // another member's draw that is farther.
+        let queue = vec![
+            queued(0, 2, 2501, 0, -3.0),
+            queued(1, 0, 2501, 0, -9.0),
+            queued(0, 0, 2501, 0, -3.0),
+            queued(0, 1, 2501, 0, -3.0),
+        ];
+        assert_eq!(order(queue), [(1, 0), (0, 0), (0, 1), (0, 2)]);
+        // At one depth, members go in their own order.
+        let queue = vec![queued(1, 0, 2501, 0, -3.0), queued(0, 0, 2501, 0, -3.0)];
+        assert_eq!(order(queue), [(0, 0), (1, 0)]);
+    }
+
+    fn perspective() -> Camera {
+        Camera {
+            view: IDENTITY,
+            projection: Projection::Perspective {
+                yfov: 1.0,
+                near: 0.1,
+                far: 100.0,
+            },
+        }
+    }
+
+    #[test]
+    fn placement_moves_the_sort_centre() {
+        let camera = perspective();
+        let back = |z: f32| crate::space::placement([0.0, 0.0, z], [0.0, 0.0, 0.0, 1.0], 1.0);
+        let rest = [0.0, 0.0, -1.0];
+        // The geometry's rest centre, moved by the draw's world and then by
+        // the member's placement: 2 and 5 metres from the eye.
+        let near = sort_depth(&camera, &back(-1.0), &IDENTITY, None, rest);
+        let far = sort_depth(&camera, &back(-4.0), &IDENTITY, None, rest);
+        assert_eq!((near, far), (-4.0, -25.0));
+        // A centre the draw gives is in the member's coordinates too.
+        let given = sort_depth(&camera, &back(-4.0), &IDENTITY, Some([0.0, 0.0, 1.0]), rest);
+        assert_eq!(given, -9.0);
+        // Through an orthographic camera, by view-space z.
+        let ortho = Camera {
+            view: IDENTITY,
+            projection: Projection::Orthographic {
+                height: 2.0,
+                near: 0.1,
+                far: 100.0,
+            },
+        };
+        assert_eq!(sort_depth(&ortho, &back(-4.0), &IDENTITY, None, rest), -5.0);
+    }
+
+    #[test]
+    fn the_draw_uniform_carries_the_members_time_and_placed_world() {
+        let material = Material {
+            alpha_mode: AlphaMode::Mask { cutoff: 0.25 },
+            double_sided: false,
+            kind: MaterialKind::Unlit(UnlitMaterial {
+                base_color: [1.0; 4],
+                base_color_texture: None,
+            }),
+        };
+        let mut world = IDENTITY;
+        world[13] = 2.0;
+        let state = DrawState {
+            index: 0,
+            visible: true,
+            world,
+            morph_weights: vec![],
+            center: None,
+            overrides: Default::default(),
+            params: None,
+        };
+        let placed = crate::space::placement([1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], 1.0);
+        let uniform = draw_uniform(&material, &state, &placed, 1.5);
+        assert_eq!(uniform.world[12..], [1.0, 2.0, 0.0, 1.0]);
+        assert_eq!(uniform.time, 1.5);
+        assert_eq!(uniform.alpha_cutoff, 0.25);
+        assert_eq!(uniform.handedness, 1.0);
+    }
 
     #[test]
     fn render_queue_clamps_blend_offsets() {
@@ -3736,7 +3958,7 @@ mod tests {
             },
         };
         let frame_uniform =
-            |camera: &Camera, aspect| frame_uniform(camera, &Lights::default(), 0.0, aspect);
+            |camera: &Camera, aspect| frame_uniform(camera, &Lights::default(), aspect);
         // Scaled ×2 and moved 4 back: the camera is 2 m from the origin
         // (`−Rᵀt` would put it at 8).
         let scaled = [
@@ -3809,6 +4031,7 @@ mod tests {
         let (draw, draw_type) = named("Draw");
         assert_eq!(layouter[draw].size, 128);
         assert_eq!(offset(draw_type, "alpha_cutoff"), 116);
+        assert_eq!(offset(draw_type, "time"), 120);
 
         assert_eq!(std::mem::size_of::<FrameUniform>(), 512);
         assert_eq!(std::mem::offset_of!(FrameUniform, light_count), 232);
@@ -3816,6 +4039,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<DrawUniform>(), 128);
         assert_eq!(std::mem::offset_of!(DrawUniform, handedness), 112);
         assert_eq!(std::mem::offset_of!(DrawUniform, alpha_cutoff), 116);
+        assert_eq!(std::mem::offset_of!(DrawUniform, time), 120);
     }
 
     #[test]
