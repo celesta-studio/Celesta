@@ -119,10 +119,13 @@ const MEMBER_PROPS = new Set([
   'children',
 ]);
 
-/** The props of the elements that may stand between a space and a member: timing alone. */
+/**
+ * The props of the elements that may stand between a space and a member:
+ * timing alone, and an `id`, which changes nothing that is drawn.
+ */
 const TIMING_PROPS: Record<string, Set<string>> = {
-  sequence: new Set(['from', 'durationInFrames', 'name', 'lang', 'fontFallback', 'children']),
-  'freeze-frame': new Set(['frame', 'children']),
+  sequence: new Set(['id', 'from', 'durationInFrames', 'name', 'lang', 'fontFallback', 'children']),
+  'freeze-frame': new Set(['id', 'frame', 'children']),
 };
 
 /**
@@ -258,7 +261,7 @@ function memberRotation(rotation: unknown): [number, number, number, number] | u
   return x === NO_TURN[0] && y === NO_TURN[1] && z === NO_TURN[2] && Math.abs(w) === 1 ? undefined : [x, y, z, w];
 }
 
-function member(node: HostNode, path: string, walk: HostWalk): SpaceMember | null {
+function member(node: HostNode, path: string, walk: HostWalk, idPrefix: string | undefined): SpaceMember | null {
   const props = node.props as Record<string, unknown>;
   for (const name of Object.keys(props)) {
     if (!MEMBER_PROPS.has(name) && props[name] !== undefined) {
@@ -282,7 +285,7 @@ function member(node: HostNode, path: string, walk: HostWalk): SpaceMember | nul
   if (visible === false) return null;
   const resolved = Object.entries((assets ?? {}) as Record<string, unknown>).map(([name, src]) => [name, walk.resolveAsset(src)]);
   return {
-    id: walk.memberId(node, path),
+    id: walk.memberId(node, path, idPrefix),
     content: {
       type: 'plugin',
       plugin: plugin as string,
@@ -298,18 +301,28 @@ function member(node: HostNode, path: string, walk: HostWalk): SpaceMember | nul
   };
 }
 
-/** The members under `nodes`, in tree order, through the timing elements between. */
-function collect(nodes: readonly HostNode[], path: string, walk: HostWalk, members: SpaceMember[]): void {
+/**
+ * The members under `nodes`, in tree order, through the timing elements
+ * between. Inside a `<FreezeFrame>`, `idPrefix` is the freeze's layer id
+ * and `/`, which outside a space prefixes the authored ids of its layers.
+ */
+function collect(
+  nodes: readonly HostNode[],
+  path: string,
+  walk: HostWalk,
+  members: SpaceMember[],
+  idPrefix?: string,
+): void {
   nodes.forEach((node, index) => {
     const childPath = `${path}.${index}`;
     if (node.type === MEMBER) {
       let placed: SpaceMember | null;
       try {
-        placed = member(node, childPath, walk);
+        placed = member(node, childPath, walk, idPrefix);
       } catch (error) {
         // Which of the space's members was refused.
         const message = error instanceof Error ? error.message : String(error);
-        throw new Error(`${message} (member "${walk.memberId(node, childPath)}")`);
+        throw new Error(`${message} (member "${walk.memberId(node, childPath, idPrefix, false)}")`);
       }
       if (placed) members.push(placed);
       return;
@@ -323,7 +336,9 @@ function collect(nodes: readonly HostNode[], path: string, walk: HostWalk, membe
         throw new Error(`a <${node.type}> inside <Scene3D> only sets timing; it does not take "${name}"`);
       }
     }
-    collect(node.children, childPath, walk, members);
+    // As the walk names a freeze's layers outside a space.
+    const inner = node.type === 'freeze-frame' ? `${walk.memberId(node, childPath, idPrefix, false)}/` : idPrefix;
+    collect(node.children, childPath, walk, members, inner);
   });
 }
 

@@ -605,9 +605,9 @@ function hostWalk(id: string, context: WalkContext, audio: AudioClipDescriptor[]
     frameState: context.frameState,
     resolveAsset,
     layers: (node, path) => walkNode(node, path, context, audio),
-    memberId: (node, path) => {
-      const id = layerId(node, path, context);
-      recordLayerNode(context, id, node);
+    memberId: (node, path, idPrefix = context.idPrefix, record = true) => {
+      const id = layerId(node, path, { ...context, idPrefix });
+      if (record) recordLayerNode(context, id, node);
       return id;
     },
     collectAudio: (props) => collectAudioClip(props, context, audio),

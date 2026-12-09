@@ -259,3 +259,22 @@ test('a refused member is named', () => {
   const unnamed = [h(PluginLayer, { key: 'a', plugin: 'p' }), h(PluginLayer, { key: 'b', plugin: 'p', opacity: 0.5 })];
   assert.throws(() => mount(film(space(unnamed))).renderAt(at(0), null), /does not take "opacity".* \(member ".+"\)/);
 });
+
+test('a member inside a <FreezeFrame> gets its id prefixed as outside a space', () => {
+  const dancer = (key: string) => h(PluginLayer, { key, id: 'dancer', plugin: 'p' });
+  const ids = members(space([dancer('live'), h(FreezeFrame, { key: 'f', id: 'still', frame: 0 }, dancer('frozen'))])).map(
+    (member) => member.id,
+  );
+  assert.deepEqual(ids, ['dancer', 'still/dancer']);
+  // A freeze without an id prefixes with its path, as its layer would be named.
+  const [, unnamed] = members(space([dancer('live'), h(FreezeFrame, { key: 'f', frame: 0 }, dancer('frozen'))]));
+  assert.match(unnamed.id, /\/dancer$/);
+  assert.notEqual(unnamed.id, 'dancer');
+});
+
+test('timing elements inside a space may have an id', () => {
+  const body = space(
+    h(Sequence, { id: 'intro', from: 0 }, h(FreezeFrame, { id: 'still', frame: 0 }, h(PluginLayer, { plugin: 'p' }))),
+  );
+  assert.equal(members(body).length, 1);
+});
