@@ -175,8 +175,9 @@ fn lights_turned(lights: &Lights, columns: &[Vec3; 3], identity: bool) -> Lights
         // have to be turned as spherical harmonics are. What they add on
         // average over every direction stays: a third of the z² term
         // (`ambient_light`'s basis); the rest average to 0.
-        for channel in 0..3 {
-            ambient[3][channel] += ambient[6][channel] / 3.0;
+        let z_squared = ambient[6];
+        for (flat, z) in ambient[3].iter_mut().zip(z_squared) {
+            *flat += z / 3.0;
         }
         for (index, coefficient) in ambient.iter_mut().enumerate() {
             if index != 3 {
