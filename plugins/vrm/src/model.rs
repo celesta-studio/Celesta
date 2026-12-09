@@ -573,6 +573,7 @@ impl VrmModel {
 
         let frame = SceneFrame {
             shadow: None,
+            bounds: None,
             camera,
             lights,
             time,

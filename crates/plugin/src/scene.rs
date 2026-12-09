@@ -44,6 +44,14 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+/// A box along the axes, from its least corner to its greatest.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bounds {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
 /// How the main light's shadow map is drawn: what takes a point of the
 /// scene to the light's clip space, where `x` and `y` from −1 to 1 span the
 /// map and depth runs from 0 nearest the light to 1 farthest, and the
@@ -514,6 +522,11 @@ pub struct SceneFrame {
     /// coordinates. A scene drawn alone has a map exactly when it gives
     /// one; in a shared 3D space it is an offer, as `camera` is.
     pub shadow: Option<ShadowProjection>,
+    /// The box that holds what the frame draws, in the scene's own
+    /// coordinates, for a shared 3D space that fits its shadow map around
+    /// its members. Without it Celesta takes the box of the model at rest
+    /// under each draw's `world`, which a skinned pose may reach out of.
+    pub bounds: Option<Bounds>,
     /// Seconds, for materials that animate their texture coordinates.
     pub time: f64,
     /// Every draw to place, in any order: Celesta draws opaque draws first

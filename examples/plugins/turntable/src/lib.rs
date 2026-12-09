@@ -449,6 +449,7 @@ impl ContentProvider for TurntableProvider {
         .fold(IDENTITY, |world, step| multiply(&world, step));
         Ok(SceneFrame {
             shadow: None,
+            bounds: None,
             canvas: None,
             camera: offers("camera").then(|| Camera {
                 view: look_at_origin(EYE),

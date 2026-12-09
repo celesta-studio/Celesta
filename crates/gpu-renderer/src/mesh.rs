@@ -10,22 +10,25 @@ use crate::error::GpuRenderError;
 use crate::renderer::GpuRenderer;
 use crate::scene::{
     IDENTITY, LoadedScene, MemberDraws, SCENE_BUFFER_BUDGET, SceneFrameResources, ScenePipelines,
-    frame_canvas, invalid_camera, invalid_frame_canvas, invalid_lights, non_finite_vertex,
-    scene_buffer_bytes, scene_canvas_size, skinned_bytes, space_buffer_bytes,
+    frame_canvas, invalid_camera, invalid_frame_canvas, invalid_lights, invalid_shadow,
+    non_finite_vertex, scene_buffer_bytes, scene_canvas_size, skinned_bytes, space_buffer_bytes,
 };
 use crate::space::{
-    Source, blend_space, camera_of, camera_to_member, camera_to_space, default_lights, lights_of,
-    lights_to_member, lights_to_space, placement, sources,
+    Source, blend_space, bounds_to_space, camera_of, camera_to_member, camera_to_space,
+    default_lights, fit_shadow, lights_of, lights_to_member, lights_to_space, placement,
+    shadow_source, shadow_to_space, sources,
 };
 use crate::texture::{LayerTexture, TextureData};
 use celesta_composition::{
     BlendSpace, MAX_SPACE_MEMBERS, ResolvedAsset, SpaceCamera, SpaceLights, SpaceMember,
-    SpaceMemberContent,
+    SpaceMemberContent, SpaceShadows,
 };
+use celesta_plugin::scene::DEFAULT_SHADOW_MAP_SIZE;
 use celesta_plugin::{
-    ColorOutput, ContentFrame, ContentModel, ContentProvider, GroupState, MaskMode, MaskTarget,
-    MeshAlphaBlend, MeshBlend, MeshColorBlend, MeshInfo, MeshMask, MeshModel, ModelId, Notice,
-    NoticeLevel, PluginError, SceneFrame, SpaceInputs, TextureOutside, TextureSource,
+    Bounds, ColorOutput, ContentFrame, ContentModel, ContentProvider, GroupState, MaskMode,
+    MaskTarget, MeshAlphaBlend, MeshBlend, MeshColorBlend, MeshInfo, MeshMask, MeshModel, ModelId,
+    Notice, NoticeLevel, PluginError, SceneFrame, ShadowProjection, SpaceInputs, TextureOutside,
+    TextureSource,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -2548,6 +2551,7 @@ impl GpuRenderer {
         camera: Option<&SpaceCamera>,
         lights: Option<&SpaceLights>,
         blend: Option<BlendSpace>,
+        shadows: Option<&SpaceShadows>,
         members: &[SpaceMember],
         density: f64,
     ) -> Result<(LayerTexture, [f32; 2]), GpuRenderError> {
@@ -2682,6 +2686,60 @@ impl GpuRenderer {
         let camera = settled_camera.expect("its source answered");
         let lights = settled_lights.expect("their source answered");
 
+        // The main light's shadow map: on when the space says so and has a
+        // main light. Its projection is the space's own; else the offer of
+        // the first member that declared one, when it gives one this
+        // frame; else fitted around what the members draw.
+        let shadow = match (shadows, lights.directional.first()) {
+            (Some(shadows), Some(main)) => {
+                let size = shadows.size.unwrap_or(DEFAULT_SHADOW_MAP_SIZE);
+                let given = match shadow_source(shadows.projection.is_some(), members) {
+                    Source::Space => {
+                        let own = ShadowProjection {
+                            view_projection: shadows.projection.expect("the source says so"),
+                            size,
+                        };
+                        if let Some(message) = invalid_shadow(&own) {
+                            return Err(invalid_space(message));
+                        }
+                        Some(own)
+                    }
+                    Source::Member(index) => match &answers[index].1.shadow {
+                        Some(offer) => {
+                            if let Some(message) = invalid_shadow(offer) {
+                                return Err(GpuRenderError::InvalidPluginContent {
+                                    layer: members[index].id.clone(),
+                                    message,
+                                });
+                            }
+                            // The map's size is the space's.
+                            Some(ShadowProjection {
+                                size,
+                                ..shadow_to_space(offer, &placements[index])
+                            })
+                        }
+                        None => None,
+                    },
+                    Source::Default => None,
+                };
+                given.or_else(|| {
+                    let held: Vec<Bounds> = answers
+                        .iter()
+                        .zip(&placements)
+                        .filter_map(|((key, frame), placement)| {
+                            let LoadedModel::Scene(scene) = &self.meshes.models[key].loaded else {
+                                return None;
+                            };
+                            let bounds = scene.frame_bounds(frame)?;
+                            Some(bounds_to_space(&bounds, placement))
+                        })
+                        .collect();
+                    fit_shadow(main.direction, &held, size)
+                })
+            }
+            _ => None,
+        };
+
         // Members of one model each skin their own pose, into an instance
         // of the model's buffers each, in member order.
         let mut instances: Vec<usize> = Vec::with_capacity(members.len());
@@ -2752,7 +2810,7 @@ impl GpuRenderer {
             &lights,
             canvas,
             blend,
-            None,
+            shadow.as_ref(),
             width,
             height,
             &mut resources,

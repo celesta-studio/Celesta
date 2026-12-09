@@ -215,6 +215,7 @@ fn one_square() -> Scenes {
         materials: vec![plain([1.0; 4])],
         frame: SceneFrame {
             shadow: None,
+            bounds: None,
             camera: Some(Camera {
                 view: translation(0.0, 0.0, -2.0),
                 projection: Projection::Orthographic {

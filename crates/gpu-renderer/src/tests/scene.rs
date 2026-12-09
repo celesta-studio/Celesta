@@ -152,6 +152,7 @@ fn valid() -> Scenes {
         },
         frame: SceneFrame {
             shadow: None,
+            bounds: None,
             canvas: None,
             camera: Some(Camera {
                 view,
@@ -254,6 +255,7 @@ pub(super) fn one_square() -> Scenes {
         },
         frame: SceneFrame {
             shadow: None,
+            bounds: None,
             canvas: None,
             camera: Some(Camera {
                 view: translation(0.0, 0.0, -2.0),

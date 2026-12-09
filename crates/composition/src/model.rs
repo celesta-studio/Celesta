@@ -640,6 +640,11 @@ pub enum LayerContent {
         /// differ.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         blend_space: Option<BlendSpace>,
+        /// The main light's shadow map, which the members' materials cast
+        /// into and read. Without it nothing shadows anything. Boxed, as few
+        /// layers are spaces with shadows and every layer stays small.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shadows: Option<Box<SpaceShadows>>,
         /// At most [`MAX_SPACE_MEMBERS`], in drawing order where depth does
         /// not decide.
         members: Vec<SpaceMember>,
@@ -752,6 +757,23 @@ pub enum BlendSpace {
     Encoded,
 }
 
+/// A shared 3D space's shadow map. Its projection is the space's own;
+/// else that of the first member that offers one; else Celesta fits a box
+/// around the members along the main light.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "codegen", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceShadows {
+    /// The map's side in texels, at least 1. 2048 without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u32>,
+    /// What takes a point of the space to the light's clip space, depth 0
+    /// nearest the light: a column-major 4x4 matrix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<[f32; 16]>,
+}
+
 /// One of a shared 3D space's members and where it stands.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
@@ -829,6 +851,8 @@ pub enum SpaceMemberContent {
 pub enum SpaceOffer {
     Camera,
     Lights,
+    /// The shadow map's projection.
+    Shadow,
 }
 
 impl LayerContent {
@@ -837,11 +861,17 @@ impl LayerContent {
     /// finite, has no rotation, or does not scale above 0.
     fn space_error(&self) -> Option<String> {
         let LayerContent::Space {
-            canvas, members, ..
+            canvas,
+            members,
+            shadows,
+            ..
         } = self
         else {
             return None;
         };
+        if shadows.as_ref().and_then(|shadows| shadows.size) == Some(0) {
+            return Some("a space's shadow map has a size of at least 1".to_owned());
+        }
         if !canvas.iter().all(|side| side.is_finite() && *side >= 1.0) {
             return Some(format!(
                 "a space's canvas sides must be at least 1, got {canvas:?}"
@@ -1061,6 +1091,8 @@ enum LayerContentDef {
         lights: Option<SpaceLights>,
         #[serde(default)]
         blend_space: Option<BlendSpace>,
+        #[serde(default)]
+        shadows: Option<Box<SpaceShadows>>,
         members: Vec<SpaceMember>,
     },
     StaticRef {

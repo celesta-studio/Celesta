@@ -2,15 +2,21 @@
 //! receiving material reads of it.
 
 use super::scene::{
-    Scenes, assert_pixel, bytes, custom, invalid, one_square, pixel, plain, render_scenes, scaling,
-    shader, translation,
+    Scenes, assert_pixel, bytes, custom, invalid, layer_on, one_square, pixel, plain,
+    render_scenes, scaling, shader, translation, transparent,
 };
+use super::*;
 use crate::scene::{multiply, projection_matrix};
 use crate::space::camera_of;
-use celesta_composition::{SpaceCamera, SpaceProjection};
-use celesta_plugin::{
-    Camera, DirectionalLight, DrawInfo, DrawState, Lights, Projection, ShadowProjection,
+use celesta_composition::{
+    SpaceCamera, SpaceLight, SpaceLights, SpaceMember, SpaceMemberContent, SpaceOffer,
+    SpaceProjection, SpaceShadows,
 };
+use celesta_plugin::{
+    Camera, ContentFrame, ContentProvider, DirectionalLight, DrawInfo, DrawState, Lights, ModelId,
+    Opened, PluginError, Projection, SceneModel, ShadowProjection, SpaceInputs,
+};
+use std::collections::BTreeMap;
 
 /// White where the main light reaches, black in shadow.
 const VISIBILITY: &str = "struct Params { unused: vec4f };
@@ -182,4 +188,228 @@ fn a_bad_projection_is_refused() {
     large.size = 1 << 20;
     let frame = render_scenes(caster_over(VISIBILITY, Some(large))).unwrap();
     assert_pixel(&frame, 16, 32, SHADOWED);
+}
+
+// In a shared 3D space: members shadow each other.
+
+/// The plugins of the space tests: `caster`, a red square whose material
+/// casts, and `ground`, a square that shows the main light's visibility.
+/// A member's `data.shadow` makes its frame offer a projection of a light
+/// travelling straight down −Z, in its own coordinates.
+#[derive(Default)]
+struct Pair {
+    opened: Vec<String>,
+}
+
+/// A light travelling straight down −Z onto the origin, from 3 m.
+fn straight_down() -> ShadowProjection {
+    let camera = camera_of(&SpaceCamera {
+        position: [0.0, 0.0, 3.0],
+        target: [0.0, 0.0, 0.0],
+        up: [0.0, 1.0, 0.0],
+        projection: SpaceProjection::Orthographic {
+            height: 6.0,
+            near: 0.1,
+            far: 10.0,
+        },
+    })
+    .unwrap();
+    ShadowProjection {
+        view_projection: multiply(&projection_matrix(&camera.projection, 1.0), &camera.view),
+        size: 512,
+    }
+}
+
+impl ContentProvider for Pair {
+    fn open(
+        &mut self,
+        plugin: &str,
+        _assets: &BTreeMap<String, PathBuf>,
+    ) -> Result<Opened, PluginError> {
+        let pair = caster_over(VISIBILITY, None).model;
+        // One draw each: the caster's material, or the ground's.
+        let material = match plugin {
+            "caster" => 0,
+            "ground" => 1,
+            other => return Err(PluginError::UnknownPlugin(other.into())),
+        };
+        let model = SceneModel {
+            materials: vec![pair.materials[material].clone()],
+            draws: vec![DrawInfo {
+                geometry: 0,
+                material: 0,
+                skin: None,
+            }],
+            ..pair
+        };
+        self.opened.push(plugin.to_owned());
+        Ok(Opened {
+            model: ModelId(self.opened.len() as u64 - 1),
+            content: model.into(),
+            notices: vec![],
+        })
+    }
+
+    fn frame(
+        &mut self,
+        _model: ModelId,
+        _time: f64,
+        data: &serde_json::Value,
+        _space: Option<&SpaceInputs>,
+    ) -> Result<ContentFrame, PluginError> {
+        let mut frame = one_square().frame;
+        frame.camera = None;
+        frame.lights = None;
+        frame.shadow = (data["shadow"] == true).then(straight_down);
+        Ok(frame.into())
+    }
+}
+
+fn member(id: &str, position: [f32; 3], scale: f32, shadow: Option<bool>) -> SpaceMember {
+    SpaceMember {
+        id: id.into(),
+        content: SpaceMemberContent::Plugin {
+            plugin: id.into(),
+            assets: BTreeMap::new(),
+            time: 0.0,
+            data: match shadow {
+                Some(shadow) => serde_json::json!({ "shadow": shadow }),
+                None => serde_json::Value::Null,
+            },
+        },
+        position,
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale,
+        draw_order: 0,
+        offers: if shadow.is_some() {
+            vec![SpaceOffer::Shadow]
+        } else {
+            vec![]
+        },
+    }
+}
+
+/// `caster_over`'s scene as a space of two members under a light
+/// travelling along (−1, 0, −1), with `shadows`; the caster offers a
+/// projection when `offer` says, and gives one in its frame when it is
+/// `Some(true)`. `None` without a GPU.
+fn space_frame(shadows: Option<SpaceShadows>, offer: Option<bool>) -> Option<GpuFrame> {
+    let shadows = shadows.map(Box::new);
+    let mut renderer = renderer(transparent())?;
+    renderer.renderer = renderer.renderer.with_content_provider(Pair::default());
+    let mut scene = layer_on(empty_scene(64, 64), 0.0, 1.0);
+    scene.layers[0].content = LayerContent::Space {
+        canvas: [64.0, 64.0],
+        camera: Some(SpaceCamera {
+            position: [0.0, 0.0, 5.0],
+            target: [0.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            projection: SpaceProjection::Orthographic {
+                height: 4.0,
+                near: 0.1,
+                far: 100.0,
+            },
+        }),
+        lights: Some(SpaceLights {
+            directional: vec![SpaceLight {
+                direction: [-1.0, 0.0, -1.0],
+                color: [1.0; 3],
+                intensity: 1.0,
+            }],
+            ambient: [0.0; 3],
+        }),
+        blend_space: None,
+        shadows,
+        members: vec![
+            member("ground", [0.0; 3], 4.0, None),
+            member("caster", [0.0, 0.0, 1.0], 0.5, offer),
+        ],
+    };
+    Some(renderer.render(&scene).unwrap())
+}
+
+fn on() -> Option<SpaceShadows> {
+    Some(SpaceShadows::default())
+}
+
+#[test]
+fn one_member_shadows_another() {
+    // No projection anywhere: Celesta fits the map around the members,
+    // along the space's main light.
+    let Some(frame) = space_frame(on(), None) else {
+        return;
+    };
+    assert_pixel(&frame, 32, 32, RED);
+    assert_pixel(&frame, 16, 32, SHADOWED);
+    for (x, y) in [(48, 32), (16, 16), (16, 48), (6, 32), (26, 32)] {
+        assert_pixel(&frame, x, y, LIT);
+    }
+}
+
+#[test]
+fn a_space_without_shadows_has_no_map_even_with_an_offer() {
+    let Some(frame) = space_frame(None, Some(true)) else {
+        return;
+    };
+    assert_pixel(&frame, 16, 32, LIT);
+}
+
+#[test]
+fn a_spaces_shadow_projection_is_its_own_then_an_offer_then_the_fit() {
+    // A light straight down puts the shadow under the caster, out of the
+    // camera's sight: where the fitted map's shadow falls is lit.
+    let Some(offered) = space_frame(on(), Some(true)) else {
+        return;
+    };
+    assert_pixel(&offered, 16, 32, LIT);
+    // The offer is the member's own: placed at z = 1 and halved, its
+    // projection still holds the ground, whose every point is lit.
+    assert_pixel(&offered, 40, 40, LIT);
+    // A declared offer left out of the frame falls to the fit.
+    let fitted = space_frame(on(), Some(false)).unwrap();
+    assert_pixel(&fitted, 16, 32, SHADOWED);
+    // The space's own projection outranks an offer.
+    let own = Some(SpaceShadows {
+        size: Some(1024),
+        projection: Some(projection().view_projection),
+    });
+    let frame = space_frame(own, Some(true)).unwrap();
+    assert_pixel(&frame, 16, 32, SHADOWED);
+}
+
+#[test]
+fn a_spaces_bad_shadow_projection_is_its_own_error() {
+    let Some(mut renderer) = renderer(transparent()) else {
+        return;
+    };
+    renderer.renderer = renderer.renderer.with_content_provider(Pair::default());
+    let mut scene = layer_on(empty_scene(64, 64), 0.0, 1.0);
+    scene.layers[0].id = "space".into();
+    scene.layers[0].content = LayerContent::Space {
+        canvas: [64.0, 64.0],
+        camera: Some(SpaceCamera {
+            position: [0.0, 0.0, 5.0],
+            target: [0.0; 3],
+            up: [0.0, 1.0, 0.0],
+            projection: SpaceProjection::Orthographic {
+                height: 4.0,
+                near: 0.1,
+                far: 100.0,
+            },
+        }),
+        lights: None,
+        blend_space: None,
+        shadows: Some(Box::new(SpaceShadows {
+            size: None,
+            projection: Some([0.0; 16]),
+        })),
+        members: vec![member("ground", [0.0; 3], 4.0, None)],
+    };
+    match renderer.render(&scene) {
+        Err(GpuRenderError::InvalidSpace { layer, message }) => {
+            assert_eq!(layer, "space");
+            assert!(message.contains("shadow projection"), "{message}");
+        }
+        other => panic!("expected an invalid space, got {:?}", other.map(|_| ())),
+    }
 }

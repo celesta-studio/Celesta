@@ -40,8 +40,8 @@ pub use model::{
     LayerFilter, LayerGlow, LayerShader, LayerShadow, LineCap, LineDash, LineJoin,
     MAX_SPACE_MEMBERS, MaskMode, MediaTiming, PathCommand, Point, ResolvedAsset, Scene,
     ShaderParam, ShaderParamType, ShaderSource, SpaceCamera, SpaceLight, SpaceLights, SpaceMember,
-    SpaceMemberContent, SpaceOffer, SpaceProjection, is_zero_fade, is_zero_pitch, zero_fade,
-    zero_pitch,
+    SpaceMemberContent, SpaceOffer, SpaceProjection, SpaceShadows, is_zero_fade, is_zero_pitch,
+    zero_fade, zero_pitch,
 };
 pub use projection::{
     BackfaceVisibility, IDENTITY3, Matrix3, faces_away, invert3, multiply3, multiply3_flat,

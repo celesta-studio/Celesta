@@ -5,11 +5,13 @@
 //! Matrices are column-major, the space is right-handed with +Y up, and a
 //! camera looks down its −Z, as scene content's are.
 
-use crate::scene::multiply;
+use crate::scene::{multiply, transform_point};
 use celesta_composition::{
     BlendSpace, SpaceCamera, SpaceLight, SpaceLights, SpaceMember, SpaceOffer, SpaceProjection,
 };
-use celesta_plugin::{Camera, ColorOutput, DirectionalLight, Lights, Projection};
+use celesta_plugin::{
+    Bounds, Camera, ColorOutput, DirectionalLight, Lights, Projection, ShadowProjection,
+};
 
 type Vec3 = [f64; 3];
 
@@ -327,6 +329,143 @@ pub(crate) fn blend_space(prop: Option<BlendSpace>, members: &[ColorOutput]) -> 
     })
 }
 
+/// The box of `bounds` (a member's own coordinates) in the space: the box
+/// that holds its eight corners moved by `placement`.
+pub(crate) fn bounds_to_space(bounds: &Bounds, placement: &[f32; 16]) -> Bounds {
+    let mut moved = Bounds {
+        min: [f32::INFINITY; 3],
+        max: [f32::NEG_INFINITY; 3],
+    };
+    for corner in 0..8 {
+        let point = transform_point(
+            placement,
+            std::array::from_fn(|axis| {
+                if corner >> axis & 1 == 0 {
+                    bounds.min[axis]
+                } else {
+                    bounds.max[axis]
+                }
+            }),
+        );
+        for (axis, at) in point.into_iter().enumerate() {
+            moved.min[axis] = moved.min[axis].min(at);
+            moved.max[axis] = moved.max[axis].max(at);
+        }
+    }
+    moved
+}
+
+/// A shadow projection given in a member's coordinates, in the space's:
+/// `view_projection × placement⁻¹`, so that a point of the space is taken
+/// where the member's own point it came from is.
+pub(crate) fn shadow_to_space(
+    shadow: &ShadowProjection,
+    placement: &[f32; 16],
+) -> ShadowProjection {
+    let (scale, rigid) = unscaled(placement);
+    let mut inverse = rigid_inverse(&rigid);
+    // `(T·R·S)⁻¹ = S⁻¹·(T·R)⁻¹`: the rows of the rigid inverse, shrunk.
+    for column in 0..4 {
+        for row in 0..3 {
+            inverse[column * 4 + row] /= scale;
+        }
+    }
+    ShadowProjection {
+        view_projection: multiply(&shadow.view_projection, &inverse),
+        size: shadow.size,
+    }
+}
+
+/// How far a fitted shadow map reaches past what it holds, of its extent on
+/// each axis: what keeps a caster at the box's face inside the map.
+const FIT_MARGIN: f64 = 0.01;
+
+/// An orthographic shadow projection along `direction` (where the light
+/// travels) that holds every one of `bounds` (the space's coordinates),
+/// depth 0 at the side the light comes from. `None` with nothing to hold,
+/// no direction, or bounds that are not finite.
+pub(crate) fn fit_shadow(
+    direction: [f32; 3],
+    bounds: &[Bounds],
+    size: u32,
+) -> Option<ShadowProjection> {
+    let finite = |bounds: &Bounds| {
+        bounds
+            .min
+            .iter()
+            .chain(&bounds.max)
+            .all(|value| value.is_finite())
+    };
+    if bounds.is_empty() || !bounds.iter().all(finite) {
+        return None;
+    }
+    let forward = normalized(direction.map(f64::from))?;
+    // Any up does, as long as the light does not travel along it.
+    let right = normalized(cross(forward, [0.0, 1.0, 0.0]))
+        .filter(|_| forward[1].abs() < 0.999)
+        .or_else(|| normalized(cross(forward, [0.0, 0.0, 1.0])))?;
+    let up = cross(right, forward);
+    let axes = [right, up, forward];
+    let mut least = [f64::INFINITY; 3];
+    let mut most = [f64::NEG_INFINITY; 3];
+    for bounds in bounds {
+        for corner in 0..8 {
+            let point: Vec3 = std::array::from_fn(|axis| {
+                f64::from(if corner >> axis & 1 == 0 {
+                    bounds.min[axis]
+                } else {
+                    bounds.max[axis]
+                })
+            });
+            for (axis, along) in axes.iter().enumerate() {
+                let at = dot(*along, point);
+                least[axis] = least[axis].min(at);
+                most[axis] = most[axis].max(at);
+            }
+        }
+    }
+    if !least.iter().chain(&most).all(|value| value.is_finite()) {
+        return None;
+    }
+    // Row `k` of the matrix takes a point to `scale × (axis·p) + offset`:
+    // −1 to 1 across and up, 0 to 1 in depth.
+    let mut matrix = [0.0_f32; 16];
+    for axis in 0..3 {
+        let extent = (most[axis] - least[axis]).max(1e-3);
+        let (from, to) = (
+            least[axis] - extent * FIT_MARGIN,
+            most[axis] + extent * FIT_MARGIN,
+        );
+        let (scale, offset) = if axis == 2 {
+            (1.0 / (to - from), -from / (to - from))
+        } else {
+            (2.0 / (to - from), -(to + from) / (to - from))
+        };
+        for column in 0..3 {
+            matrix[column * 4 + axis] = (scale * axes[axis][column]) as f32;
+        }
+        matrix[12 + axis] = offset as f32;
+    }
+    matrix[15] = 1.0;
+    Some(ShadowProjection {
+        view_projection: matrix,
+        size,
+    })
+}
+
+/// Where a space's shadow projection comes from: the space's own; else the
+/// first member, in order, that declares the offer; else (`Default`)
+/// Celesta's fit around the members.
+pub(crate) fn shadow_source(has_projection: bool, members: &[SpaceMember]) -> Source {
+    if has_projection {
+        return Source::Space;
+    }
+    members
+        .iter()
+        .position(|member| member.offers.contains(&SpaceOffer::Shadow))
+        .map_or(Source::Default, Source::Member)
+}
+
 /// Where a space's camera or lights come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Source {
@@ -392,7 +531,7 @@ pub(crate) fn sources(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{camera_position, transform_point};
+    use crate::scene::camera_position;
     use celesta_composition::{SpaceMemberContent, SpaceProjection};
     use celesta_plugin::{DirectionalLight, Projection};
 
@@ -645,6 +784,106 @@ mod tests {
             far: 10.0,
         };
         assert!(refused(given([0.0, 0.0, 1.0], [0.0; 3], flat)).contains("height"));
+    }
+
+    fn bounds(min: [f32; 3], max: [f32; 3]) -> Bounds {
+        Bounds { min, max }
+    }
+
+    fn corners(bounds: &Bounds) -> Vec<[f32; 3]> {
+        (0..8)
+            .map(|corner| {
+                std::array::from_fn(|axis| {
+                    if corner >> axis & 1 == 0 {
+                        bounds.min[axis]
+                    } else {
+                        bounds.max[axis]
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// `point` in `shadow`'s clip space: x, y, and depth.
+    fn projected(shadow: &ShadowProjection, point: [f32; 3]) -> [f32; 3] {
+        transform_point(&shadow.view_projection, point)
+    }
+
+    #[test]
+    fn the_fit_holds_the_bounds() {
+        // A light travelling straight down, a box 2 m a side on the ground.
+        let held = bounds([-1.0, 0.0, -1.0], [1.0, 2.0, 1.0]);
+        let shadow = fit_shadow([0.0, -1.0, 0.0], &[held], 1024).unwrap();
+        assert_eq!(shadow.size, 1024);
+        for corner in corners(&held) {
+            let [x, y, depth] = projected(&shadow, corner);
+            assert!(x.abs() <= 1.0 && y.abs() <= 1.0, "{corner:?} at {x}, {y}");
+            assert!((0.0..=1.0).contains(&depth), "{corner:?} at depth {depth}");
+        }
+        // Tightly: the top is nearest the light and the ground farthest,
+        // each a hundredth of the range inside the map's.
+        let top = projected(&shadow, [0.0, 2.0, 0.0])[2];
+        let ground = projected(&shadow, [0.0, 0.0, 0.0])[2];
+        assert!(top > 0.0 && top < 0.02, "{top}");
+        assert!(ground < 1.0 && ground > 0.98, "{ground}");
+        let edge = projected(&shadow, [1.0, 0.0, 0.0])[0].abs();
+        assert!(edge > 0.97, "{edge}");
+        assert!(crate::scene::invalid_shadow(&shadow).is_none());
+
+        // Several boxes are held together, along any light.
+        let other = bounds([4.0, -1.0, 0.0], [5.0, 0.0, 3.0]);
+        let shadow = fit_shadow([-1.0, -2.0, -0.5], &[held, other], 512).unwrap();
+        for corner in corners(&held).into_iter().chain(corners(&other)) {
+            let [x, y, depth] = projected(&shadow, corner);
+            assert!(x.abs() <= 1.0 && y.abs() <= 1.0 && (0.0..=1.0).contains(&depth));
+        }
+        // A flat box still has a depth range.
+        let flat = bounds([-1.0, 0.0, -1.0], [1.0, 0.0, 1.0]);
+        let shadow = fit_shadow([0.0, -1.0, 0.0], &[flat], 512).unwrap();
+        assert!(crate::scene::invalid_shadow(&shadow).is_none());
+
+        // Nothing to hold, or no direction: no map.
+        assert!(fit_shadow([0.0, -1.0, 0.0], &[], 1024).is_none());
+        assert!(fit_shadow([0.0; 3], &[held], 1024).is_none());
+        assert!(fit_shadow([0.0, -1.0, 0.0], &[bounds([f32::NAN; 3], [1.0; 3])], 1024).is_none());
+    }
+
+    #[test]
+    fn bounds_move_with_the_placement() {
+        // A unit box turned a quarter about +Y, doubled, and moved.
+        let unit = bounds([0.0; 3], [1.0; 3]);
+        let placed = placement([10.0, 0.0, 0.0], quarter_turn(), 2.0);
+        let moved = bounds_to_space(&unit, &placed);
+        // x goes to −z and z to +x: x from 10 to 12, y 0 to 2, z −2 to 0.
+        assert!(near(&moved.min, &[10.0, 0.0, -2.0], 1e-5), "{moved:?}");
+        assert!(near(&moved.max, &[12.0, 2.0, 0.0], 1e-5), "{moved:?}");
+        assert_eq!(bounds_to_space(&unit, &IDENTITY), unit);
+    }
+
+    #[test]
+    fn a_shadow_projection_moves_with_its_member() {
+        // What a member's projection shows of a point of its own, the
+        // space's shows of that point placed.
+        let shadow = fit_shadow([0.0, -1.0, 0.0], &[bounds([-1.0; 3], [1.0; 3])], 256).unwrap();
+        let placed = placement([3.0, 1.0, -2.0], quarter_turn(), 2.0);
+        let in_space = shadow_to_space(&shadow, &placed);
+        assert_eq!(in_space.size, 256);
+        let point = [0.25, -0.5, 0.75];
+        let there = transform_point(&placed, point);
+        assert!(near(
+            &projected(&in_space, there),
+            &projected(&shadow, point),
+            1e-5
+        ));
+    }
+
+    #[test]
+    fn shadow_sources_follow_the_rule() {
+        use SpaceOffer::{Camera, Shadow};
+        let members = [member(&[Camera]), member(&[Shadow]), member(&[Shadow])];
+        assert_eq!(shadow_source(true, &members), Source::Space);
+        assert_eq!(shadow_source(false, &members), Source::Member(1));
+        assert_eq!(shadow_source(false, &members[..1]), Source::Default);
     }
 
     #[test]

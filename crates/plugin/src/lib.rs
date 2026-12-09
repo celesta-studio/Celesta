@@ -24,7 +24,7 @@ pub use provider::{
     ContentFrame, ContentModel, ContentProvider, ModelId, Notice, NoticeLevel, Opened, PluginError,
 };
 pub use scene::{
-    AlphaMode, Camera, ColorOutput, ColorSpace, CullFace, CustomMaterial, DepthBias,
+    AlphaMode, Bounds, Camera, ColorOutput, ColorSpace, CullFace, CustomMaterial, DepthBias,
     DirectionalLight, DrawInfo, DrawState, EmptyTexel, Filter, Geometry, Lights, Material,
     MaterialKind, MaterialOverrides, MorphTarget, OutlinePass, Projection, Sampler, SceneFrame,
     SceneModel, SceneShader, SceneTexture, ShaderTexture, ShadowProjection, Skin, SpaceInputs,

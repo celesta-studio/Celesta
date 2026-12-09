@@ -199,7 +199,7 @@ const refused: [string, ReactElement, RegExp][] = [
   ['a rotation of two numbers', space(h(PluginLayer, { plugin: 'p', rotation: [0, 1] as never })), /rotation is three angles/],
   ['a zero quaternion', space(h(PluginLayer, { plugin: 'p', rotation: [0, 0, 0, 0] })), /rotation is three angles/],
   ['a fractional drawOrder', space(h(PluginLayer, { plugin: 'p', drawOrder: 0.5 })), /drawOrder is an integer/],
-  ['an unknown offer', space(h(PluginLayer, { plugin: 'p', offers: ['sound' as never] })), /offers are "camera" or "lights"/],
+  ['an unknown offer', space(h(PluginLayer, { plugin: 'p', offers: ['sound' as never] })), /offers are "camera", "lights", or "shadow"/],
   ['17 members', space(seventeen), /at most 16 members/],
   ['two members with one id', space([h(PluginLayer, { key: 'a', plugin: 'p', id: 'twin' }), h(PluginLayer, { key: 'b', plugin: 'p', id: 'twin' })]), /two members have the id "twin"/],
   ['a camera with fov and height', space(null, { camera: { ...camera, fov: 30, height: 2 } }), /camera takes fov or height, not both/],
@@ -288,4 +288,19 @@ test('a space names the values it blends in', () => {
     () => rendered(space(null, { blendSpace: 'gamma' as never })),
     /<Scene3D> blendSpace is "linear" or "encoded"/,
   );
+});
+
+test('a space turns its shadow map on, and a member may offer its projection', () => {
+  const body = (shadows?: Scene3DProps['shadows']) => space(h(PluginLayer, { plugin: 'p', offers: ['shadow'] }), { shadows });
+  assert.equal(rendered(body()).content.shadows, undefined);
+  assert.equal(rendered(body(false)).content.shadows, undefined);
+  assert.deepEqual(rendered(body(true)).content.shadows, {});
+  assert.deepEqual(rendered(body({ size: 1024 })).content.shadows, { size: 1024 });
+  const projection = Array.from({ length: 16 }, (_, index) => (index % 5 === 0 ? 1 : 0));
+  assert.deepEqual(rendered(body({ projection })).content.shadows, { projection });
+  assert.deepEqual(rendered(body(true)).content.members[0].offers, ['shadow']);
+  for (const size of [0, 1.5, 4097, Number.NaN]) {
+    assert.throws(() => rendered(body({ size })), /<Scene3D> shadows size is a whole number from 1 to 4096/);
+  }
+  assert.throws(() => rendered(body({ projection: [1, 2, 3] })), /<Scene3D> shadows projection is a 4x4 matrix of 16 finite numbers/);
 });

@@ -41,8 +41,8 @@ use celesta_plugin::scene::{
     MAX_DIRECTIONAL_LIGHTS, MAX_SCENE_CANVAS_SIDE, MAX_SCENE_SHADERS, MAX_SHADOW_MAP_SIZE,
 };
 use celesta_plugin::{
-    AlphaMode, Camera, ColorOutput, ColorSpace, CullFace, DrawState, EmptyTexel, Filter, Lights,
-    Material, MaterialKind, MaterialOverrides, ModelId, Projection, SceneFrame, SceneModel,
+    AlphaMode, Bounds, Camera, ColorOutput, ColorSpace, CullFace, DrawState, EmptyTexel, Filter,
+    Lights, Material, MaterialKind, MaterialOverrides, ModelId, Projection, SceneFrame, SceneModel,
     SceneShader, ShadowProjection, UnlitMaterial, Wrap,
 };
 use celesta_renderer::resample::Coverage;
@@ -203,6 +203,9 @@ pub(crate) struct GeometryBuffers {
     /// The centre of the rest positions' bounds, which a blended draw
     /// without its own `center` is sorted by.
     pub(crate) center: [f32; 3],
+    /// The rest positions' bounds, least corner then greatest; `None`
+    /// without vertices.
+    pub(crate) bounds: Option<([f32; 3], [f32; 3])>,
     /// `vec4<f32>`: the position, `w` 1.
     pub(crate) positions: wgpu::Buffer,
     /// `vec4<f32>`: the normal, `w` 0.
@@ -2458,18 +2461,54 @@ fn material_textures(material: &Material) -> Vec<usize> {
 /// The midpoint of `positions`' bounding box; the origin when there are
 /// none.
 fn bounds_center(positions: &[[f32; 3]]) -> [f32; 3] {
-    let Some(first) = positions.first() else {
+    let Some((low, high)) = bounds_of(positions) else {
         return [0.0; 3];
     };
-    let (low, high) = positions
-        .iter()
-        .fold((*first, *first), |(low, high), position| {
-            (
-                std::array::from_fn(|axis| low[axis].min(position[axis])),
-                std::array::from_fn(|axis| high[axis].max(position[axis])),
-            )
-        });
     std::array::from_fn(|axis| (low[axis] + high[axis]) * 0.5)
+}
+
+/// The least and greatest corners of the box that holds `positions`;
+/// `None` without any.
+fn bounds_of(positions: &[[f32; 3]]) -> Option<([f32; 3], [f32; 3])> {
+    let first = positions.first()?;
+    Some(
+        positions
+            .iter()
+            .fold((*first, *first), |(low, high), position| {
+                (
+                    std::array::from_fn(|axis| low[axis].min(position[axis])),
+                    std::array::from_fn(|axis| high[axis].max(position[axis])),
+                )
+            }),
+    )
+}
+
+impl LoadedScene {
+    /// The box that holds what `frame` draws of the model, in the model's
+    /// own coordinates: the frame's `bounds`, or else the box of each
+    /// visible draw's geometry at rest moved by its `world`, which a
+    /// skinned pose may reach out of. `None` when it draws nothing.
+    pub(crate) fn frame_bounds(&self, frame: &SceneFrame) -> Option<Bounds> {
+        if let Some(bounds) = frame.bounds {
+            return Some(bounds);
+        }
+        let mut held: Option<Bounds> = None;
+        for state in frame.draws.iter().filter(|state| state.visible) {
+            let geometry = &self.geometries[self.model.draws[state.index].geometry];
+            let Some((min, max)) = geometry.bounds else {
+                continue;
+            };
+            let moved = crate::space::bounds_to_space(&Bounds { min, max }, &state.world);
+            held = Some(match held {
+                Some(held) => Bounds {
+                    min: std::array::from_fn(|axis| held.min[axis].min(moved.min[axis])),
+                    max: std::array::from_fn(|axis| held.max[axis].max(moved.max[axis])),
+                },
+                None => moved,
+            });
+        }
+        held
+    }
 }
 
 fn address_mode(wrap: Wrap) -> wgpu::AddressMode {
@@ -2591,6 +2630,7 @@ impl LoadedScene {
             geometries.push(GeometryBuffers {
                 vertices: vertices as u32,
                 center: bounds_center(&geometry.positions),
+                bounds: bounds_of(&geometry.positions),
                 positions: buffer(
                     "positions",
                     bytemuck::cast_slice(&vec4(&geometry.positions, 1.0)),

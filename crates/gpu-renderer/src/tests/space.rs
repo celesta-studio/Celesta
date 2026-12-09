@@ -195,6 +195,7 @@ impl ContentProvider for Members {
             "skinned" => skinned_square().frame,
             "nothing" => SceneFrame {
                 shadow: None,
+                bounds: None,
                 draws: vec![],
                 ..one_square().frame
             },
@@ -272,6 +273,7 @@ fn space(camera: Option<SpaceCamera>, members: Vec<SpaceMember>) -> LayerContent
         camera,
         lights: None,
         blend_space: None,
+        shadows: None,
         members,
     }
 }
@@ -538,6 +540,7 @@ fn the_spaces_lights_outrank_an_offer_and_an_offer_the_default() {
             camera: Some(camera_at(FRONT)),
             lights,
             blend_space: None,
+            shadows: None,
             members: vec![offering(member("m", "lit", data), offers)],
         })?;
         Some(pixel(&frame, 32, 32)[0])
@@ -758,6 +761,7 @@ fn centre(blend: Option<BlendSpace>, members: Vec<SpaceMember>) -> Option<u8> {
         camera: Some(camera_at(FRONT)),
         lights: None,
         blend_space: blend,
+        shadows: None,
         members,
     })?;
     let [red, green, blue, alpha] = pixel(&frame, 32, 32);

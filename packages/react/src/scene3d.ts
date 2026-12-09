@@ -12,6 +12,7 @@ import type { SpaceCamera } from './generated/SpaceCamera';
 import type { SpaceLights } from './generated/SpaceLights';
 import type { SpaceMember } from './generated/SpaceMember';
 import type { SpaceOffer } from './generated/SpaceOffer';
+import type { SpaceShadows } from './generated/SpaceShadows';
 import { registerHostElement } from './host-elements';
 import type { HostWalk } from './host-elements';
 import type { HostNode } from './reconciler';
@@ -72,6 +73,15 @@ export interface Scene3DProps extends CommonProps {
    * differ.
    */
   blendSpace?: 'linear' | 'encoded';
+  /**
+   * The main light's shadow map: `true`, or `{ size }` for its side in
+   * texels (2048 by default, up to 4096). Members whose materials cast are
+   * drawn into it and those that receive read it, so members shadow each
+   * other. Celesta fits it around the members along the main light, unless
+   * a member offers its own projection or `projection` gives one: a
+   * column-major 4x4 matrix to the light's clip space.
+   */
+  shadows?: boolean | { size?: number; projection?: number[] };
   /** The members: plugin layers that return 3D scenes. */
   children?: React.ReactNode;
 }
@@ -99,7 +109,7 @@ export interface Scene3DMemberProps {
    * What the member's frames supply the space with when the space names
    * none of its own. A plugin's component sets it from its own props.
    */
-  offers?: ('camera' | 'lights')[];
+  offers?: ('camera' | 'lights' | 'shadow')[];
 }
 
 /** The most members a space has. */
@@ -225,6 +235,27 @@ function spaceLights(lights: Scene3DLights): SpaceLights {
   };
 }
 
+/** The largest shadow map, a side in texels. */
+const MAX_SHADOW_MAP_SIZE = 4096;
+
+function spaceShadows(shadows: true | { size?: number; projection?: number[] }): SpaceShadows {
+  if (shadows === true) return {};
+  const { size, projection } = shadows;
+  if (size !== undefined && !(Number.isInteger(size) && size >= 1 && size <= MAX_SHADOW_MAP_SIZE)) {
+    throw new Error(`<Scene3D> shadows size is a whole number from 1 to ${MAX_SHADOW_MAP_SIZE}`);
+  }
+  if (
+    projection !== undefined &&
+    !(Array.isArray(projection) && projection.length === 16 && projection.every((value) => Number.isFinite(value)))
+  ) {
+    throw new Error('<Scene3D> shadows projection is a 4x4 matrix of 16 finite numbers');
+  }
+  return {
+    ...(size !== undefined ? { size } : {}),
+    ...(projection !== undefined ? { projection: projection as SpaceShadows['projection'] } : {}),
+  };
+}
+
 const NO_TURN = [0, 0, 0, 1] as const;
 
 /** `a × b`, quaternions as `[x, y, z, w]`. */
@@ -288,8 +319,8 @@ function member(node: HostNode, path: string, walk: HostWalk, idPrefix: string |
   if (drawOrder !== undefined && !Number.isInteger(drawOrder)) {
     throw new Error('a <Scene3D> member drawOrder is an integer');
   }
-  if (offers !== undefined && !(Array.isArray(offers) && offers.every((offer) => offer === 'camera' || offer === 'lights'))) {
-    throw new Error('a <Scene3D> member offers are "camera" or "lights"');
+  if (offers !== undefined && !(Array.isArray(offers) && offers.every((offer) => offer === 'camera' || offer === 'lights' || offer === 'shadow'))) {
+    throw new Error('a <Scene3D> member offers are "camera", "lights", or "shadow"');
   }
   if (visible === false) return null;
   const resolved = Object.entries((assets ?? {}) as Record<string, unknown>).map(([name, src]) => [name, walk.resolveAsset(src)]);
@@ -352,7 +383,7 @@ function collect(
 }
 
 function scene3dContent(node: HostNode, walk: HostWalk): LayerContent {
-  const { width, height, camera, lights, blendSpace } = node.props as unknown as Scene3DProps;
+  const { width, height, camera, lights, blendSpace, shadows } = node.props as unknown as Scene3DProps;
   if (blendSpace !== undefined && blendSpace !== 'linear' && blendSpace !== 'encoded') {
     throw new Error('<Scene3D> blendSpace is "linear" or "encoded"');
   }
@@ -372,6 +403,7 @@ function scene3dContent(node: HostNode, walk: HostWalk): LayerContent {
     ...(camera !== undefined ? { camera: spaceCamera(camera) } : {}),
     ...(lights !== undefined ? { lights: spaceLights(lights) } : {}),
     ...(blendSpace !== undefined ? { blendSpace } : {}),
+    ...(shadows !== undefined && shadows !== false ? { shadows: spaceShadows(shadows) } : {}),
     members,
   };
 }

@@ -1103,6 +1103,7 @@ impl GpuRenderer {
                 camera,
                 lights,
                 blend_space,
+                shadows,
                 members,
             } => {
                 let (texture, canvas) = self.space_layer_texture(
@@ -1111,6 +1112,7 @@ impl GpuRenderer {
                     camera.as_ref(),
                     lights.as_ref(),
                     *blend_space,
+                    shadows.as_deref(),
                     members,
                     largest_stretch(state.transform),
                 )?;

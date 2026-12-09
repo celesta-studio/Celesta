@@ -17,9 +17,9 @@ use crate::mesh::{
 use crate::mesh::{MaskMode, MaskSource, MaskTarget, MeshAlphaBlend, MeshColorBlend};
 use crate::provider::{ContentFrame, ContentModel, ContentProvider, ModelId, Notice, Opened};
 use crate::scene::{
-    Camera, ColorOutput, ColorSpace, DrawInfo, DrawState, Geometry, Lights, Material, MaterialKind,
-    MaterialOverrides, MorphTarget, Sampler, SceneFrame, SceneModel, SceneShader, SceneTexture,
-    ShadowProjection, Skin, SpaceInputs,
+    Bounds, Camera, ColorOutput, ColorSpace, DrawInfo, DrawState, Geometry, Lights, Material,
+    MaterialKind, MaterialOverrides, MorphTarget, Sampler, SceneFrame, SceneModel, SceneShader,
+    SceneTexture, ShadowProjection, Skin, SpaceInputs,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -576,6 +576,8 @@ struct SceneFrameHeader {
     lights: Option<Lights>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shadow: Option<ShadowProjection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bounds: Option<Bounds>,
     time: f64,
     draws: Vec<DrawStateHeader>,
     skins: Vec<Skin>,
@@ -1141,6 +1143,7 @@ fn encode_scene_frame(frame: &SceneFrame) -> Message {
         camera: frame.camera,
         lights: frame.lights.clone(),
         shadow: frame.shadow,
+        bounds: frame.bounds,
         time: frame.time,
         draws: frame
             .draws
@@ -1214,6 +1217,7 @@ fn decode_scene_frame(message: &Message) -> Result<SceneFrame, ProtocolError> {
         camera: header.camera,
         lights: header.lights,
         shadow: header.shadow,
+        bounds: header.bounds,
         time: header.time,
         draws,
         skins,
@@ -2194,6 +2198,7 @@ mod tests {
         }
         SceneFrame {
             shadow: None,
+            bounds: None,
             canvas: None,
             camera: Some(Camera {
                 view: world,
@@ -2664,6 +2669,7 @@ mod tests {
     fn a_scene_frame_without_camera_or_lights_round_trips() {
         let frame = SceneFrame {
             shadow: None,
+            bounds: None,
             camera: None,
             lights: None,
             ..scene_frame(1.25)
@@ -2675,6 +2681,31 @@ mod tests {
             decode_content_frame(&message, ContentKind::Scene).unwrap(),
             frame.into()
         );
+    }
+
+    #[test]
+    fn a_scene_frame_carries_its_shadow_projection_and_bounds() {
+        let frame = SceneFrame {
+            shadow: Some(ShadowProjection {
+                view_projection: [0.5; 16],
+                size: 1024,
+            }),
+            bounds: Some(Bounds {
+                min: [-1.0, 0.0, -1.0],
+                max: [1.0, 2.0, 1.0],
+            }),
+            ..scene_frame(1.25)
+        };
+        let message = encode_content_frame(&frame.clone().into());
+        assert_eq!(message.header["shadow"]["size"], 1024);
+        assert_eq!(message.header["bounds"]["max"][1], 2.0);
+        assert_eq!(
+            decode_content_frame(&message, ContentKind::Scene).unwrap(),
+            frame.into()
+        );
+        // Left out when a frame has neither.
+        let message = encode_content_frame(&scene_frame(1.25).into());
+        assert!(message.header.get("shadow").is_none() && message.header.get("bounds").is_none());
     }
 
     #[test]

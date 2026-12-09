@@ -1731,3 +1731,47 @@ fn a_space_names_its_blend_space() {
     }));
     assert!(unknown.is_err());
 }
+
+#[test]
+fn a_space_names_its_shadows() {
+    let json = serde_json::json!({
+        "type": "space",
+        "canvas": [640.0, 360.0],
+        "shadows": { "size": 1024 },
+        "members": [{
+            "id": "a",
+            "content": { "type": "plugin", "plugin": "p", "time": 0.0 },
+            "offers": ["shadow"],
+        }],
+    });
+    let content: LayerContent = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&content).unwrap(), json);
+    // On, with nothing said about them.
+    let on: LayerContent = serde_json::from_value(serde_json::json!({
+        "type": "space",
+        "canvas": [640.0, 360.0],
+        "shadows": {},
+        "members": [],
+    }))
+    .unwrap();
+    let LayerContent::Space { shadows, .. } = &on else {
+        panic!("expected a space");
+    };
+    let shadows = shadows.as_ref().unwrap();
+    assert!(shadows.size.is_none() && shadows.projection.is_none());
+    // Without the key, off.
+    let off: LayerContent = serde_json::from_value(serde_json::json!({
+        "type": "space",
+        "canvas": [640.0, 360.0],
+        "members": [],
+    }))
+    .unwrap();
+    assert!(matches!(off, LayerContent::Space { shadows: None, .. }));
+    let zero: Result<LayerContent, _> = serde_json::from_value(serde_json::json!({
+        "type": "space",
+        "canvas": [640.0, 360.0],
+        "shadows": { "size": 0 },
+        "members": [],
+    }));
+    assert!(zero.unwrap_err().to_string().contains("shadow"));
+}
