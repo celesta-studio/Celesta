@@ -210,6 +210,10 @@ the layer tree, so the editor and the MCP server needed no change.
   over 1 GiB of models); `space_buffer_bytes` is unit-tested.
 - Offered ambient light loses its directional terms under a turned member.
 - A cut-out material casts its whole triangles, not its alpha.
+- The caster pass does not run a material's `material_vertex`: a material
+  that moves its vertices there casts where skinning and morphs left them.
+  Both need a caster pipeline per material; MMD's self-shadow, which cuts
+  casters by texture alpha, is expected to need it.
 - The shadow comparison's bias is a constant of the map's depth range, not
   fitted to the projection.
 - An encoded model's mipmaps are averaged in linear light.

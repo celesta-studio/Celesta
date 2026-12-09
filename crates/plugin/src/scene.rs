@@ -233,7 +233,9 @@ pub struct Material {
     /// Back faces are drawn too.
     pub double_sided: bool,
     /// Its draws are drawn into the main light's shadow map, when a frame
-    /// has one, whatever their alpha.
+    /// has one, whatever their alpha, where skinning and morphs put their
+    /// vertices: a `material_vertex` that moves them is not run there, so
+    /// such a material's shadow stays where its vertices were.
     #[serde(default, skip_serializing_if = "is_false")]
     pub cast_shadow: bool,
     /// Its shader reads the shadow map. To a material that does not
