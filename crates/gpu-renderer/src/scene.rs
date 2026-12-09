@@ -182,8 +182,10 @@ pub(crate) struct LoadedScene {
     /// `ScenePipelines` keeps them while the model is loaded; a draw finds
     /// its pipeline by key.
     _pipelines: Vec<Arc<wgpu::RenderPipeline>>,
-    /// One per `model.draws` entry.
-    pub(crate) draws: Vec<DrawBuffers>,
+    /// By instance, then one per `model.draws` entry: a model drawn by
+    /// several members of one space has an instance for each, and always
+    /// at least one.
+    pub(crate) instances: Vec<Vec<DrawBuffers>>,
 }
 
 /// A geometry's vertex streams and triangles, laid out to be read as
@@ -1884,11 +1886,29 @@ fn scene_buffer_bytes(model: &SceneModel) -> u64 {
             total = total.saturating_add(bytes);
         }
     }
+    total.saturating_add(skinned_bytes(model))
+}
+
+/// The bytes one instance of `model` skins its draws' vertices into.
+pub(crate) fn skinned_bytes(model: &SceneModel) -> u64 {
+    let mut total = 0_u64;
     for draw in &model.draws {
         let vertices = model.geometries[draw.geometry].positions.len().max(1);
         total = total.saturating_add((vertices as u64).saturating_mul(SKINNED_STRIDE));
     }
     total
+}
+
+/// The bytes a space's models hold between them: for each distinct model,
+/// its `scene_buffer_bytes`, one instance's `skinned_bytes`, and how many
+/// members draw it. A model's first instance is in its own bytes.
+pub(crate) fn space_buffer_bytes(models: &[(u64, u64, usize)]) -> u64 {
+    models
+        .iter()
+        .fold(0_u64, |total, &(bytes, skinned, instances)| {
+            let extra = skinned.saturating_mul(instances.saturating_sub(1) as u64);
+            total.saturating_add(bytes).saturating_add(extra)
+        })
 }
 
 /// Why the uniforms of a frame of `draws` queued draws cannot be written:
@@ -2526,54 +2546,7 @@ impl LoadedScene {
             })
             .collect();
 
-        let draws = model
-            .draws
-            .iter()
-            .map(|draw| {
-                let geometry = &geometries[draw.geometry];
-                let skinned = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Celesta scene skinned vertices"),
-                    size: u64::from(geometry.vertices.max(1)) * SKINNED_STRIDE,
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
-                    mapped_at_creation: false,
-                });
-                let or_empty = |stream: &Option<wgpu::Buffer>| {
-                    stream.as_ref().unwrap_or(&pipelines.empty).clone()
-                };
-                let (tangents, skin, morph_positions, morph_normals) = (
-                    or_empty(&geometry.tangents),
-                    or_empty(&geometry.skin),
-                    or_empty(&geometry.morph_positions),
-                    or_empty(&geometry.morph_normals),
-                );
-                let streams = [
-                    geometry.positions.as_entire_binding(),
-                    geometry.normals.as_entire_binding(),
-                    tangents.as_entire_binding(),
-                    skin.as_entire_binding(),
-                    morph_positions.as_entire_binding(),
-                    morph_normals.as_entire_binding(),
-                    skinned.as_entire_binding(),
-                ];
-                let entries: Vec<wgpu::BindGroupEntry> = streams
-                    .into_iter()
-                    .enumerate()
-                    .map(|(binding, resource)| wgpu::BindGroupEntry {
-                        binding: binding as u32,
-                        resource,
-                    })
-                    .collect();
-                let skin_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("Celesta scene geometry"),
-                    layout: &pipelines.geometry_layout,
-                    entries: &entries,
-                });
-                DrawBuffers {
-                    skinned,
-                    skin_group,
-                }
-            })
-            .collect();
+        let instances = vec![draw_buffers(device, pipelines, &model, &geometries)];
         Ok(Self {
             id,
             last_canvas: model.canvas,
@@ -2582,9 +2555,87 @@ impl LoadedScene {
             materials,
             shaders: prepared.shaders,
             _pipelines: prepared.pipelines,
-            draws,
+            instances,
         })
     }
+
+    /// Makes the model's per-draw buffers exist for exactly the instances
+    /// `0..count` (at least one): as many as the members of one space that
+    /// draw the model, each of which skins its own pose.
+    pub(crate) fn ensure_instances(
+        &mut self,
+        device: &wgpu::Device,
+        pipelines: &ScenePipelines,
+        count: usize,
+    ) {
+        let count = count.max(1);
+        self.instances.truncate(count);
+        while self.instances.len() < count {
+            self.instances.push(draw_buffers(
+                device,
+                pipelines,
+                &self.model,
+                &self.geometries,
+            ));
+        }
+    }
+}
+
+/// One instance of a model's per-draw buffers: for each draw, what its
+/// vertices are skinned into and the bind group that skins them.
+fn draw_buffers(
+    device: &wgpu::Device,
+    pipelines: &ScenePipelines,
+    model: &SceneModel,
+    geometries: &[GeometryBuffers],
+) -> Vec<DrawBuffers> {
+    model
+        .draws
+        .iter()
+        .map(|draw| {
+            let geometry = &geometries[draw.geometry];
+            let skinned = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Celesta scene skinned vertices"),
+                size: u64::from(geometry.vertices.max(1)) * SKINNED_STRIDE,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+                mapped_at_creation: false,
+            });
+            let or_empty =
+                |stream: &Option<wgpu::Buffer>| stream.as_ref().unwrap_or(&pipelines.empty).clone();
+            let (tangents, skin, morph_positions, morph_normals) = (
+                or_empty(&geometry.tangents),
+                or_empty(&geometry.skin),
+                or_empty(&geometry.morph_positions),
+                or_empty(&geometry.morph_normals),
+            );
+            let streams = [
+                geometry.positions.as_entire_binding(),
+                geometry.normals.as_entire_binding(),
+                tangents.as_entire_binding(),
+                skin.as_entire_binding(),
+                morph_positions.as_entire_binding(),
+                morph_normals.as_entire_binding(),
+                skinned.as_entire_binding(),
+            ];
+            let entries: Vec<wgpu::BindGroupEntry> = streams
+                .into_iter()
+                .enumerate()
+                .map(|(binding, resource)| wgpu::BindGroupEntry {
+                    binding: binding as u32,
+                    resource,
+                })
+                .collect();
+            let skin_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Celesta scene geometry"),
+                layout: &pipelines.geometry_layout,
+                entries: &entries,
+            });
+            DrawBuffers {
+                skinned,
+                skin_group,
+            }
+        })
+        .collect()
 }
 
 /// `a × b`, both column-major.
@@ -3320,7 +3371,11 @@ impl GpuRenderer {
             for (slot, &(index, state)) in queue.iter().enumerate() {
                 let vertices = skin_params[slot].counts[0];
                 let scene = members[index].scene;
-                pass.set_bind_group(0, &scene.draws[state.index].skin_group, &[]);
+                pass.set_bind_group(
+                    0,
+                    &scene.instances[members[index].instance][state.index].skin_group,
+                    &[],
+                );
                 pass.set_bind_group(1, frame_group, &[(slot * params_stride) as u32]);
                 // Rows of workgroups when one row cannot hold them.
                 let groups = vertices.div_ceil(WORKGROUP);
@@ -3389,7 +3444,12 @@ impl GpuRenderer {
                 let at = slot * draw_stride;
                 pass.set_bind_group(1, draw_group, &[at as u32, (at + params_at) as u32]);
                 pass.set_bind_group(2, &scene.materials[info.material], &[]);
-                pass.set_vertex_buffer(0, scene.draws[state.index].skinned.slice(..));
+                pass.set_vertex_buffer(
+                    0,
+                    scene.instances[members[index].instance][state.index]
+                        .skinned
+                        .slice(..),
+                );
                 pass.set_vertex_buffer(1, geometry.uvs.slice(..));
                 pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..geometry.index_count, 0, 0..1);
@@ -3838,6 +3898,19 @@ mod tests {
         let model = bare_model(100_000, 230);
         let message = invalid_scene(&model).expect("over the budget");
         assert!(message.contains("bytes"), "{message}");
+    }
+
+    #[test]
+    fn extra_instances_are_counted_once_each() {
+        // 48 bytes a vertex for each of a model's 3 draws.
+        assert_eq!(skinned_bytes(&bare_model(100, 3)), 3 * 4800);
+        // (a model's bytes, one instance's skinned bytes, its instances).
+        assert_eq!(
+            space_buffer_bytes(&[(1000, 100, 1), (2000, 300, 3)]),
+            1000 + 2000 + 2 * 300
+        );
+        assert_eq!(space_buffer_bytes(&[]), 0);
+        assert_eq!(space_buffer_bytes(&[(u64::MAX, 1, 2)]), u64::MAX);
     }
 
     #[test]
