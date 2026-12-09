@@ -33,6 +33,7 @@ use celesta_composition::{
 };
 use celesta_media::{MediaError, VideoFrame, VideoFrameDecoder};
 
+mod attributes;
 mod builtin_effect;
 mod color_filter;
 mod instances;

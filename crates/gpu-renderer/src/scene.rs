@@ -37,6 +37,7 @@ use crate::scene_material::{
 use crate::texture::LayerTexture;
 use crate::wgsl;
 use celesta_composition::BlendSpace;
+use celesta_plugin::scene::MAX_VERTEX_ATTRIBUTES;
 use celesta_plugin::scene::{
     MAX_DIRECTIONAL_LIGHTS, MAX_SCENE_CANVAS_SIDE, MAX_SCENE_SHADERS, MAX_SHADOW_MAP_SIZE,
 };
@@ -224,6 +225,12 @@ pub(crate) struct GeometryBuffers {
     /// Normal offsets laid out as `morph_positions`, zero for a target that
     /// leaves the normals as they are; absent when every target does.
     pub(crate) morph_normals: Option<wgpu::Buffer>,
+    /// The custom attribute streams, interleaved: vertex `v`'s stream `k`
+    /// is the `vec4<f32>` at element `v × attribute_count + k`. Absent
+    /// without streams.
+    pub(crate) attributes: Option<wgpu::Buffer>,
+    /// How many attribute streams the geometry has.
+    pub(crate) attribute_count: u8,
     /// `u32`, three per triangle.
     pub(crate) indices: wgpu::Buffer,
     pub(crate) index_count: u32,
@@ -1847,6 +1854,20 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
                 ));
             }
         }
+        if geometry.attributes.len() > MAX_VERTEX_ATTRIBUTES {
+            return Some(format!(
+                "geometry {index} has {} attribute streams, more than {MAX_VERTEX_ATTRIBUTES}",
+                geometry.attributes.len()
+            ));
+        }
+        for (stream, values) in geometry.attributes.iter().enumerate() {
+            if values.len() != vertices {
+                return Some(format!(
+                    "geometry {index} has {} attribute {stream} values for {vertices} vertices",
+                    values.len()
+                ));
+            }
+        }
         if geometry.joints.is_some() != geometry.weights.is_some() {
             return Some(format!(
                 "geometry {index} needs both joints and weights, or neither"
@@ -1895,6 +1916,13 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
                 ));
             }
         }
+        for (stream, values) in geometry.attributes.iter().enumerate() {
+            if let Some(vertex) = non_finite_vertex(values) {
+                return Some(format!(
+                    "geometry {index}'s attribute {stream} values are not finite at vertex {vertex}"
+                ));
+            }
+        }
         for (target, offsets) in geometry.targets.iter().enumerate() {
             let streams = [
                 ("positions", non_finite_vertex(&offsets.positions)),
@@ -1928,6 +1956,12 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
             return Some(format!(
                 "{named} has {} texture slots, more than {MAX_MATERIAL_TEXTURES}",
                 shader.textures.len()
+            ));
+        }
+        if shader.attributes as usize > MAX_VERTEX_ATTRIBUTES {
+            return Some(format!(
+                "{named} reads {} attributes, more than {MAX_VERTEX_ATTRIBUTES}",
+                shader.attributes
             ));
         }
     }
@@ -2032,6 +2066,20 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
                 model.materials.len()
             ));
         }
+        // A shader reads no more attribute streams than the geometry has.
+        if let MaterialKind::Custom(custom) = &model.materials[draw.material].kind
+            && let Some(shader) = model.shaders.get(custom.shader)
+            && geometry.attributes.len() < shader.attributes as usize
+        {
+            return Some(format!(
+                "draw {index}'s geometry {} has {} attribute streams, but material {}'s {} reads {}",
+                draw.geometry,
+                geometry.attributes.len(),
+                draw.material,
+                shader_named(custom.shader, shader),
+                shader.attributes
+            ));
+        }
         // A custom material that requires them needs the geometry's
         // tangents: none are made up.
         if let MaterialKind::Custom(custom) = &model.materials[draw.material].kind
@@ -2109,6 +2157,12 @@ pub(crate) fn scene_buffer_bytes(model: &SceneModel) -> u64 {
         }
         if geometry.joints.is_some() {
             streams.push(stream(vertices, SKIN_VERTEX_STRIDE));
+        }
+        if !geometry.attributes.is_empty() {
+            streams.push(stream(
+                vertices.saturating_mul(geometry.attributes.len()),
+                16,
+            ));
         }
         if !geometry.targets.is_empty() {
             streams.push(stream(morphs, 16));
@@ -2698,7 +2752,15 @@ impl LoadedScene {
                     vertices as u64 * SKINNED_STRIDE
                 )));
             }
+            let attributes: Vec<f32> = (0..vertices)
+                .flat_map(|vertex| geometry.attributes.iter().map(move |stream| stream[vertex]))
+                .flatten()
+                .collect();
             geometries.push(GeometryBuffers {
+                attributes: (!geometry.attributes.is_empty())
+                    .then(|| buffer("attributes", bytemuck::cast_slice(&attributes), stream))
+                    .transpose()?,
+                attribute_count: geometry.attributes.len() as u8,
                 vertices: vertices as u32,
                 center: bounds_center(&geometry.positions),
                 bounds: bounds_of(&geometry.positions),
