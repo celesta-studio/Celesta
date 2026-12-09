@@ -524,3 +524,18 @@ fn a_face_that_casts_does_not_shadow_itself_under_a_steep_light() {
         }
     }
 }
+
+#[test]
+fn a_material_that_does_not_receive_is_lit_whatever_its_shader_reads() {
+    let mut scenes = caster_over(VISIBILITY, Some(projection()));
+    scenes.model.materials[1].receive_shadow = false;
+    let Some(frame) = render_scenes(scenes) else {
+        return;
+    };
+    assert_pixel(&frame, 16, 32, LIT);
+    // To it there is no map: no depths, and `shadow_exists` is false.
+    let mut scenes = caster_over(DEPTHS, Some(projection()));
+    scenes.model.materials[1].receive_shadow = false;
+    let frame = render_scenes(scenes).unwrap();
+    assert_pixel(&frame, 16, 32, [0, 0, 0, 255]);
+}

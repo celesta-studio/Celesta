@@ -42,7 +42,7 @@ struct Frame {
     ambient: array<vec4f, 9>,
 };
 
-// The draw. 128 bytes.
+// The draw. 144 bytes.
 struct Draw {
     world: mat4x4f,
     // Takes the model's normals to world space, up to a positive scale.
@@ -57,6 +57,9 @@ struct Draw {
     // it is, 1 encoded to sRGB, 2 decoded from it. Celesta's entry points
     // read it; a material returns its model's `colorOutput` whatever it is.
     celesta_convert: f32,
+    // 1 when the draw's material receives shadows (`receiveShadow`), else
+    // 0. `shadow_exists` reads it.
+    celesta_receive_shadow: f32,
 };
 
 // One skinned vertex, in world space.
@@ -155,9 +158,10 @@ var celesta_shadow_map: texture_depth_2d;
 @group(0) @binding(3)
 var celesta_shadow_sampler: sampler_comparison;
 
-// Whether this frame has a shadow map.
+// Whether the draw has a shadow map to read: the frame has one, and the
+// draw's material receives shadows.
 fn shadow_exists() -> bool {
-    return celesta_shadow.params.x == 1.0;
+    return celesta_shadow.params.x == 1.0 && draw.celesta_receive_shadow == 1.0;
 }
 
 // `position` (world space) in the shadow map: `xy` its texture coordinates,

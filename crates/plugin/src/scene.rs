@@ -236,8 +236,9 @@ pub struct Material {
     /// has one, whatever their alpha.
     #[serde(default, skip_serializing_if = "is_false")]
     pub cast_shadow: bool,
-    /// Its shader reads the shadow map. A material that does not receive
-    /// is lit as if nothing stood between it and the light.
+    /// Its shader reads the shadow map. To a material that does not
+    /// receive there is no map, whatever its shader asks: it is lit as if
+    /// nothing stood between it and the light.
     #[serde(default, skip_serializing_if = "is_false")]
     pub receive_shadow: bool,
     #[serde(flatten)]

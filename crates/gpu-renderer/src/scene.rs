@@ -798,11 +798,16 @@ struct DrawUniform {
     /// `CONVERT_NONE`, `CONVERT_ENCODE`, or `CONVERT_DECODE`: how the entry
     /// points take the material's colour to the canvas's values.
     convert: f32,
+    /// 1 when the material receives shadows, else 0: to a material that
+    /// does not, the frame has no shadow map.
+    receive_shadow: f32,
+    /// Kept at 0.
+    reserved: [f32; 3],
 }
 
 // The sizes of the material interface's `Frame` and `Draw`.
 const _: () = assert!(std::mem::size_of::<FrameUniform>() == 512);
-const _: () = assert!(std::mem::size_of::<DrawUniform>() == 128);
+const _: () = assert!(std::mem::size_of::<DrawUniform>() == 144);
 
 /// What the material interface reads as `CelestaShadow`, and the shadow
 /// map's pass as `Shadow`.
@@ -3309,6 +3314,8 @@ fn draw_uniform(
         },
         time: time as f32,
         convert,
+        receive_shadow: if material.receive_shadow { 1.0 } else { 0.0 },
+        reserved: [0.0; 3],
     }
 }
 
@@ -4526,15 +4533,17 @@ mod tests {
         assert_eq!(offset(frame_type, "light_count"), 232);
         assert_eq!(offset(frame_type, "ambient"), 368);
         let (draw, draw_type) = named("Draw");
-        assert_eq!(layouter[draw].size, 128);
+        assert_eq!(layouter[draw].size, 144);
         assert_eq!(offset(draw_type, "alpha_cutoff"), 116);
         assert_eq!(offset(draw_type, "time"), 120);
         assert_eq!(offset(draw_type, "celesta_convert"), 124);
+        assert_eq!(offset(draw_type, "celesta_receive_shadow"), 128);
 
         assert_eq!(std::mem::size_of::<FrameUniform>(), 512);
         assert_eq!(std::mem::offset_of!(FrameUniform, light_count), 232);
         assert_eq!(std::mem::offset_of!(FrameUniform, ambient), 368);
-        assert_eq!(std::mem::size_of::<DrawUniform>(), 128);
+        assert_eq!(std::mem::size_of::<DrawUniform>(), 144);
+        assert_eq!(std::mem::offset_of!(DrawUniform, receive_shadow), 128);
         assert_eq!(std::mem::offset_of!(DrawUniform, handedness), 112);
         assert_eq!(std::mem::offset_of!(DrawUniform, alpha_cutoff), 116);
         assert_eq!(std::mem::offset_of!(DrawUniform, time), 120);
@@ -4673,10 +4682,10 @@ mod tests {
     #[test]
     fn uniforms_past_the_largest_buffer_are_refused() {
         // 256-byte aligned, 1,000 draws' skinning parameters take 256,000
-        // bytes, and their draw slots (a 128-byte draw uniform and 512
+        // bytes, and their draw slots (a 144-byte draw uniform and 512
         // bytes of parameters, each aligned) three times that.
         assert_eq!(draw_slot(256), (256, 768));
-        assert_eq!(draw_slot(64), (128, 640));
+        assert_eq!(draw_slot(64), (192, 704));
         assert_eq!(oversized_uniforms(1000, 256, 768_000), None);
         let message = oversized_uniforms(1000, 256, 767_999).expect("too large");
         assert!(
