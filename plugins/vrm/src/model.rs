@@ -317,6 +317,8 @@ impl VrmModel {
             mtoon.push(None);
             pbr.push(None);
             scene_materials.push(Material {
+                cast_shadow: false,
+                receive_shadow: false,
                 alpha_mode: AlphaMode::Opaque,
                 double_sided: false,
                 kind: MaterialKind::Unlit(UnlitMaterial {
@@ -570,6 +572,7 @@ impl VrmModel {
         }
 
         let frame = SceneFrame {
+            shadow: None,
             camera,
             lights,
             time,

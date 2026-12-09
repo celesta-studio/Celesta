@@ -256,6 +256,8 @@ fn leaf() -> SceneTexture {
 
 fn unlit(alpha_mode: AlphaMode, double_sided: bool, base_color: [f32; 4]) -> Material {
     Material {
+        cast_shadow: false,
+        receive_shadow: false,
         alpha_mode,
         double_sided,
         kind: MaterialKind::Unlit(UnlitMaterial {
@@ -307,6 +309,8 @@ fn toon_params() -> Vec<u8> {
 /// pixels wide.
 fn toon() -> Material {
     Material {
+        cast_shadow: false,
+        receive_shadow: false,
         alpha_mode: AlphaMode::Opaque,
         double_sided: false,
         kind: MaterialKind::Custom(CustomMaterial {
@@ -444,6 +448,7 @@ impl ContentProvider for TurntableProvider {
         .iter()
         .fold(IDENTITY, |world, step| multiply(&world, step));
         Ok(SceneFrame {
+            shadow: None,
             canvas: None,
             camera: offers("camera").then(|| Camera {
                 view: look_at_origin(EYE),

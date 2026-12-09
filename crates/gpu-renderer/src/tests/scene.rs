@@ -125,6 +125,8 @@ fn valid() -> Scenes {
             skins: vec![Skin { joints: 2 }],
             shaders: vec![],
             materials: vec![Material {
+                cast_shadow: false,
+                receive_shadow: false,
                 alpha_mode: AlphaMode::Opaque,
                 double_sided: false,
                 kind: MaterialKind::Unlit(UnlitMaterial {
@@ -149,6 +151,7 @@ fn valid() -> Scenes {
             ],
         },
         frame: SceneFrame {
+            shadow: None,
             canvas: None,
             camera: Some(Camera {
                 view,
@@ -208,7 +211,7 @@ pub(super) fn translation(x: f32, y: f32, z: f32) -> [f32; 16] {
     matrix
 }
 
-fn scaling(x: f32, y: f32, z: f32) -> [f32; 16] {
+pub(super) fn scaling(x: f32, y: f32, z: f32) -> [f32; 16] {
     let mut matrix = IDENTITY;
     matrix[0] = x;
     matrix[5] = y;
@@ -217,8 +220,10 @@ fn scaling(x: f32, y: f32, z: f32) -> [f32; 16] {
 }
 
 /// An opaque, single-sided unlit material of `color`, without a texture.
-fn plain(color: [f32; 4]) -> Material {
+pub(super) fn plain(color: [f32; 4]) -> Material {
     Material {
+        cast_shadow: false,
+        receive_shadow: false,
         alpha_mode: AlphaMode::Opaque,
         double_sided: false,
         kind: MaterialKind::Unlit(UnlitMaterial {
@@ -248,6 +253,7 @@ pub(super) fn one_square() -> Scenes {
             }],
         },
         frame: SceneFrame {
+            shadow: None,
             canvas: None,
             camera: Some(Camera {
                 view: translation(0.0, 0.0, -2.0),
@@ -290,7 +296,7 @@ pub(super) fn skinned_square() -> Scenes {
 }
 
 /// `scenes` drawn at time 0, unscaled; `None` without a GPU.
-fn render_scenes(scenes: Scenes) -> Option<GpuFrame> {
+pub(super) fn render_scenes(scenes: Scenes) -> Option<GpuFrame> {
     render_scenes_in(scenes, &scene())
 }
 
@@ -331,7 +337,7 @@ pub(super) fn transparent() -> GpuRenderOptions {
 
 /// Why rendering `scenes` fails, which it must for the model or frame not
 /// fitting; `None` without a GPU.
-fn invalid(scenes: Scenes) -> Option<String> {
+pub(super) fn invalid(scenes: Scenes) -> Option<String> {
     let mut renderer = renderer(transparent())?;
     renderer.renderer = renderer.renderer.with_content_provider(scenes);
     match renderer.render(&scene()) {
@@ -1049,6 +1055,8 @@ fn far_opaque_textures_average_their_transparent_texels_too() {
 /// An unlit, single-sided material of `color` blended by its alpha.
 fn blended(color: [f32; 4]) -> Material {
     Material {
+        cast_shadow: false,
+        receive_shadow: false,
         alpha_mode: AlphaMode::BLEND,
         ..plain(color)
     }
@@ -2031,6 +2039,8 @@ pub(super) fn see_through(
 ) -> Material {
     let [r, g, b] = color;
     Material {
+        cast_shadow: false,
+        receive_shadow: false,
         alpha_mode: AlphaMode::Blend {
             depth_write,
             queue_offset,
@@ -2218,6 +2228,8 @@ pub(super) fn shader(wgsl: &str, textures: &[EmptyTexel]) -> SceneShader {
 /// `params`, its texture slots empty.
 pub(super) fn custom(shader: usize, params: Vec<u8>) -> Material {
     Material {
+        cast_shadow: false,
+        receive_shadow: false,
         alpha_mode: AlphaMode::Opaque,
         double_sided: false,
         kind: MaterialKind::Custom(CustomMaterial {
@@ -3439,6 +3451,8 @@ fn outline_every_alpha_side_and_mode_draws() {
                 let mut material = custom(0, bytes(&width.unwrap_or(WORLD)));
                 custom_of(&mut material).outline = width.map(|_| OutlinePass::default());
                 materials.push(Material {
+                    cast_shadow: false,
+                    receive_shadow: false,
                     alpha_mode,
                     double_sided,
                     ..material

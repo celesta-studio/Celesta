@@ -2077,6 +2077,7 @@ impl GpuRenderer {
                     canvas,
                     // In its own colour space.
                     blend_space(None, &[scene.model.color_output]),
+                    frame.shadow.as_ref(),
                     width,
                     height,
                     &mut resources,
@@ -2539,6 +2540,7 @@ impl GpuRenderer {
     /// settled by then, in its own coordinates: the camera's supplier is
     /// asked first, then the lights'. An error about a member names the
     /// member's own id.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn space_layer_texture(
         &mut self,
         layer: &str,
@@ -2750,6 +2752,7 @@ impl GpuRenderer {
             &lights,
             canvas,
             blend,
+            None,
             width,
             height,
             &mut resources,

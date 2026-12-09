@@ -138,3 +138,64 @@ fn safe_normalize(v: vec3f) -> vec3f {
     }
     return v;
 }
+
+// The main light's shadow map, when the frame has one: what takes a point
+// of the scene to the light's clip space, and `params.x` 1 when there is a
+// map, `params.y` how much nearer the light a point must be than the map
+// says to count as lit.
+struct CelestaShadow {
+    view_projection: mat4x4f,
+    params: vec4f,
+};
+
+@group(0) @binding(1)
+var<uniform> celesta_shadow: CelestaShadow;
+@group(0) @binding(2)
+var celesta_shadow_map: texture_depth_2d;
+@group(0) @binding(3)
+var celesta_shadow_sampler: sampler_comparison;
+
+// Whether this frame has a shadow map.
+fn shadow_exists() -> bool {
+    return celesta_shadow.params.x == 1.0;
+}
+
+// `position` (world space) in the shadow map: `xy` its texture coordinates,
+// `z` its depth from the light, 0 nearest to 1 farthest, and `w` 1 when it
+// is inside the map, else 0: without a map, nothing is.
+fn celesta_shadow_point(position: vec3f) -> vec4f {
+    let clip = celesta_shadow.view_projection * vec4f(position, 1.0);
+    let w = select(1.0, clip.w, clip.w != 0.0);
+    let point = clip.xyz / w;
+    let uv = point.xy * vec2f(0.5, -0.5) + 0.5;
+    let inside = shadow_exists() && clip.w > 0.0
+        && all(uv >= vec2f(0.0)) && all(uv <= vec2f(1.0))
+        && point.z >= 0.0 && point.z <= 1.0;
+    return vec4f(uv, point.z, select(0.0, 1.0, inside));
+}
+
+// How much of the main light reaches `position` (world space): 1 lit, 0
+// where a caster is nearer the light, between at a shadow's edge (four
+// texels filtered). 1 without a map, and outside it.
+fn shadow_visibility(position: vec3f) -> f32 {
+    let point = celesta_shadow_point(position);
+    let lit = textureSampleCompareLevel(
+        celesta_shadow_map,
+        celesta_shadow_sampler,
+        point.xy,
+        point.z - celesta_shadow.params.y,
+    );
+    return select(1.0, lit, point.w == 1.0);
+}
+
+// For a material with a shadow formula of its own: `x` the depth of
+// `position` (world space) from the light, and `y` the depth the map holds
+// there, both from 0 nearest the light to 1 farthest; a caster is nearer
+// the light by their difference. `(0, 1)` without a map, and outside it.
+fn shadow_depths(position: vec3f) -> vec2f {
+    let point = celesta_shadow_point(position);
+    let size = vec2f(textureDimensions(celesta_shadow_map));
+    let texel = vec2i(clamp(point.xy * size, vec2f(0.0), size - vec2f(1.0)));
+    let held = textureLoad(celesta_shadow_map, texel, 0);
+    return select(vec2f(0.0, 1.0), vec2f(point.z, held), point.w == 1.0);
+}

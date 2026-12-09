@@ -33,6 +33,30 @@ pub const MAX_DIRECTIONAL_LIGHTS: usize = 4;
 /// The most members a shared 3D space has.
 pub const MAX_SPACE_MEMBERS: usize = 16;
 
+/// The largest shadow map, a side in texels: a larger one asked for is
+/// drawn at this size.
+pub const MAX_SHADOW_MAP_SIZE: u32 = 4096;
+
+/// A shadow map's side in texels when nothing says.
+pub const DEFAULT_SHADOW_MAP_SIZE: u32 = 2048;
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// How the main light's shadow map is drawn: what takes a point of the
+/// scene to the light's clip space, where `x` and `y` from −1 to 1 span the
+/// map and depth runs from 0 nearest the light to 1 farthest, and the
+/// map's side in texels. A matrix, so that a plugin can reproduce the
+/// projection of the renderer it follows.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShadowProjection {
+    pub view_projection: [f32; 16],
+    /// At least 1; above [`MAX_SHADOW_MAP_SIZE`] it is that.
+    pub size: u32,
+}
+
 /// What a member of a shared 3D space is told with a frame request: the
 /// space several scenes are drawn into together, with one camera and one
 /// set of lights. A scene drawn alone is told nothing.
@@ -200,6 +224,14 @@ pub struct Material {
     pub alpha_mode: AlphaMode,
     /// Back faces are drawn too.
     pub double_sided: bool,
+    /// Its draws are drawn into the main light's shadow map, when a frame
+    /// has one, whatever their alpha.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cast_shadow: bool,
+    /// Its shader reads the shadow map. A material that does not receive
+    /// is lit as if nothing stood between it and the light.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub receive_shadow: bool,
     #[serde(flatten)]
     pub kind: MaterialKind,
 }
@@ -478,6 +510,10 @@ pub struct SceneFrame {
     /// What lights the scene; nothing does when a scene drawn alone has
     /// none. In a shared 3D space it is an offer, as `camera` is.
     pub lights: Option<Lights>,
+    /// The main light's shadow map for this frame, in the scene's own
+    /// coordinates. A scene drawn alone has a map exactly when it gives
+    /// one; in a shared 3D space it is an offer, as `camera` is.
+    pub shadow: Option<ShadowProjection>,
     /// Seconds, for materials that animate their texture coordinates.
     pub time: f64,
     /// Every draw to place, in any order: Celesta draws opaque draws first
@@ -623,6 +659,8 @@ mod tests {
     #[test]
     fn alpha_mode_json() {
         let material = |alpha_mode| Material {
+            cast_shadow: false,
+            receive_shadow: false,
             alpha_mode,
             double_sided: false,
             kind: MaterialKind::Unlit(UnlitMaterial {
@@ -655,6 +693,8 @@ mod tests {
         assert_eq!(material.alpha_mode, AlphaMode::BLEND);
 
         let blend = |alpha_mode| Material {
+            cast_shadow: false,
+            receive_shadow: false,
             alpha_mode,
             double_sided: false,
             kind: MaterialKind::Unlit(UnlitMaterial {
@@ -684,6 +724,8 @@ mod tests {
     #[test]
     fn custom_material_json_names() {
         let custom = |params| Material {
+            cast_shadow: false,
+            receive_shadow: false,
             alpha_mode: AlphaMode::Opaque,
             double_sided: false,
             kind: MaterialKind::Custom(CustomMaterial {

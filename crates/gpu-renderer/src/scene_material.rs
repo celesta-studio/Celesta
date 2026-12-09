@@ -216,7 +216,16 @@ fn prelude_resource(name: &str, textures: usize) -> bool {
             .and_then(|slot| slot.parse::<usize>().ok())
             .is_some_and(|slot| slot < textures && name == format!("{prefix}{slot}"))
     };
-    matches!(name, "frame" | "draw" | "params") || slot("texture_") || slot("sampler_")
+    matches!(
+        name,
+        "frame"
+            | "draw"
+            | "params"
+            | "celesta_shadow"
+            | "celesta_shadow_map"
+            | "celesta_shadow_sampler"
+    ) || slot("texture_")
+        || slot("sampler_")
 }
 
 /// The size of the type of `module`'s `params`, which must be a struct.

@@ -27,7 +27,7 @@ pub use scene::{
     AlphaMode, Camera, ColorOutput, ColorSpace, CullFace, CustomMaterial, DepthBias,
     DirectionalLight, DrawInfo, DrawState, EmptyTexel, Filter, Geometry, Lights, Material,
     MaterialKind, MaterialOverrides, MorphTarget, OutlinePass, Projection, Sampler, SceneFrame,
-    SceneModel, SceneShader, SceneTexture, ShaderTexture, Skin, SpaceInputs, TextureRef,
-    TextureTransform, UnlitMaterial, Wrap,
+    SceneModel, SceneShader, SceneTexture, ShaderTexture, ShadowProjection, Skin, SpaceInputs,
+    TextureRef, TextureTransform, UnlitMaterial, Wrap,
 };
 pub use shared::{Ring, RingLayout};

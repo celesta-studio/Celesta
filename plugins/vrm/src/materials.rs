@@ -340,6 +340,8 @@ pub(crate) fn materials(document: &Document, cache: &Path) -> Result<Materials, 
             ),
         };
         materials.push(Material {
+            cast_shadow: false,
+            receive_shadow: false,
             alpha_mode,
             double_sided,
             kind,

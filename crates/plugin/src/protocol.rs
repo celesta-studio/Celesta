@@ -19,7 +19,7 @@ use crate::provider::{ContentFrame, ContentModel, ContentProvider, ModelId, Noti
 use crate::scene::{
     Camera, ColorOutput, ColorSpace, DrawInfo, DrawState, Geometry, Lights, Material, MaterialKind,
     MaterialOverrides, MorphTarget, Sampler, SceneFrame, SceneModel, SceneShader, SceneTexture,
-    Skin, SpaceInputs,
+    ShadowProjection, Skin, SpaceInputs,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -574,6 +574,8 @@ struct SceneFrameHeader {
     camera: Option<Camera>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lights: Option<Lights>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shadow: Option<ShadowProjection>,
     time: f64,
     draws: Vec<DrawStateHeader>,
     skins: Vec<Skin>,
@@ -1138,6 +1140,7 @@ fn encode_scene_frame(frame: &SceneFrame) -> Message {
         canvas: frame.canvas,
         camera: frame.camera,
         lights: frame.lights.clone(),
+        shadow: frame.shadow,
         time: frame.time,
         draws: frame
             .draws
@@ -1210,6 +1213,7 @@ fn decode_scene_frame(message: &Message) -> Result<SceneFrame, ProtocolError> {
         canvas: header.canvas,
         camera: header.camera,
         lights: header.lights,
+        shadow: header.shadow,
         time: header.time,
         draws,
         skins,
@@ -2071,6 +2075,8 @@ mod tests {
 
     fn unlit(alpha_mode: AlphaMode, texture: Option<TextureRef>) -> Material {
         Material {
+            cast_shadow: false,
+            receive_shadow: false,
             alpha_mode,
             double_sided: false,
             kind: MaterialKind::Unlit(UnlitMaterial {
@@ -2187,6 +2193,7 @@ mod tests {
             *value = 1.0 + column as f32;
         }
         SceneFrame {
+            shadow: None,
             canvas: None,
             camera: Some(Camera {
                 view: world,
@@ -2314,6 +2321,8 @@ mod tests {
 
     fn custom(shader: usize, params: Vec<u8>) -> Material {
         Material {
+            cast_shadow: false,
+            receive_shadow: false,
             alpha_mode: AlphaMode::Opaque,
             double_sided: false,
             kind: MaterialKind::Custom(CustomMaterial {
@@ -2654,6 +2663,7 @@ mod tests {
     #[test]
     fn a_scene_frame_without_camera_or_lights_round_trips() {
         let frame = SceneFrame {
+            shadow: None,
             camera: None,
             lights: None,
             ..scene_frame(1.25)

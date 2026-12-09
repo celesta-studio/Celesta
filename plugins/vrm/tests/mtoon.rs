@@ -115,6 +115,8 @@ impl Scenes {
         model.materials = materials
             .iter()
             .map(|material| celesta_plugin::Material {
+                cast_shadow: false,
+                receive_shadow: false,
                 alpha_mode: material.alpha_mode,
                 double_sided: material.double_sided,
                 kind: match &material.kind {
@@ -212,6 +214,7 @@ fn one_square() -> Scenes {
         },
         materials: vec![plain([1.0; 4])],
         frame: SceneFrame {
+            shadow: None,
             camera: Some(Camera {
                 view: translation(0.0, 0.0, -2.0),
                 projection: Projection::Orthographic {

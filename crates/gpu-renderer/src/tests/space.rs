@@ -194,6 +194,7 @@ impl ContentProvider for Members {
         let mut frame = match plugin.as_str() {
             "skinned" => skinned_square().frame,
             "nothing" => SceneFrame {
+                shadow: None,
                 draws: vec![],
                 ..one_square().frame
             },

@@ -37,11 +37,13 @@ use crate::scene_material::{
 use crate::texture::LayerTexture;
 use crate::wgsl;
 use celesta_composition::BlendSpace;
-use celesta_plugin::scene::{MAX_DIRECTIONAL_LIGHTS, MAX_SCENE_CANVAS_SIDE, MAX_SCENE_SHADERS};
+use celesta_plugin::scene::{
+    MAX_DIRECTIONAL_LIGHTS, MAX_SCENE_CANVAS_SIDE, MAX_SCENE_SHADERS, MAX_SHADOW_MAP_SIZE,
+};
 use celesta_plugin::{
     AlphaMode, Camera, ColorOutput, ColorSpace, CullFace, DrawState, EmptyTexel, Filter, Lights,
     Material, MaterialKind, MaterialOverrides, ModelId, Projection, SceneFrame, SceneModel,
-    SceneShader, UnlitMaterial, Wrap,
+    SceneShader, ShadowProjection, UnlitMaterial, Wrap,
 };
 use celesta_renderer::resample::Coverage;
 use sha2::{Digest, Sha256};
@@ -262,6 +264,9 @@ pub(crate) struct SceneFrameResources {
     view: GrowingBuffer,
     /// What binds the buffers above, made again when one of them is.
     groups: Option<FrameGroups>,
+    /// The main light's shadow maps, by side in texels, kept as the
+    /// buffers are.
+    shadow_maps: HashMap<u32, wgpu::TextureView>,
     /// The textures and buffers created, ever.
     pub(crate) allocations: u64,
 }
@@ -277,6 +282,7 @@ impl Default for SceneFrameResources {
             draws: GrowingBuffer::default(),
             view: GrowingBuffer::default(),
             groups: None,
+            shadow_maps: HashMap::new(),
             allocations: 0,
         }
     }
@@ -359,8 +365,6 @@ struct SceneTargets {
 struct FrameGroups {
     /// `frame_data` and `skin_params`, as `scene_skin.wgsl`'s group 1.
     frame: wgpu::BindGroup,
-    /// `view`, as the material interface's group 0.
-    view: wgpu::BindGroup,
     /// `draws`, as the material interface's group 1.
     draws: wgpu::BindGroup,
 }
@@ -782,6 +786,79 @@ struct DrawUniform {
 const _: () = assert!(std::mem::size_of::<FrameUniform>() == 512);
 const _: () = assert!(std::mem::size_of::<DrawUniform>() == 128);
 
+/// What the material interface reads as `CelestaShadow`, and the shadow
+/// map's pass as `Shadow`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ShadowUniform {
+    /// The scene to the light's clip space.
+    view_projection: [f32; 16],
+    /// `x`: 1 when the frame has a map, else 0. `y`: `SHADOW_BIAS`.
+    params: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<ShadowUniform>() == 80);
+
+/// How much nearer the light, of the map's depth range, a point must be
+/// than the map holds to count as lit: what keeps a surface that casts from
+/// shadowing itself where the map's texels are coarser than its slope.
+const SHADOW_BIAS: f32 = 0.002;
+
+fn shadow_uniform(shadow: Option<&ShadowProjection>) -> ShadowUniform {
+    match shadow {
+        Some(shadow) => ShadowUniform {
+            view_projection: shadow.view_projection,
+            params: [1.0, SHADOW_BIAS, 0.0, 0.0],
+        },
+        None => ShadowUniform {
+            view_projection: IDENTITY,
+            params: [0.0; 4],
+        },
+    }
+}
+
+/// What is wrong with `shadow`, if anything: no size, a number that is not
+/// finite, or a projection that flattens the scene to nothing.
+pub(crate) fn invalid_shadow(shadow: &ShadowProjection) -> Option<String> {
+    if shadow.size == 0 {
+        return Some("the shadow map has no size".to_owned());
+    }
+    if !finite(&shadow.view_projection) {
+        return Some("the shadow projection is not finite".to_owned());
+    }
+    let determinant = determinant(&shadow.view_projection);
+    if !(determinant.is_finite() && determinant != 0.0) {
+        return Some("the shadow projection cannot be inverted: it shows nothing".to_owned());
+    }
+    None
+}
+
+/// The side a shadow map is drawn at: what `shadow` asks for, at most
+/// `MAX_SHADOW_MAP_SIZE` and the GPU's largest texture.
+fn shadow_map_size(shadow: &ShadowProjection, max_dimension: u32) -> u32 {
+    shadow.size.clamp(1, MAX_SHADOW_MAP_SIZE.min(max_dimension))
+}
+
+/// A shadow map `size` texels a side.
+fn shadow_map(device: &wgpu::Device, size: u32) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("Celesta scene shadow map"),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
 /// The built-in unlit material's shader, of one slot: its base color
 /// texture.
 const UNLIT_SHADER: &str = include_str!("scene_unlit.wgsl");
@@ -890,6 +967,14 @@ pub(crate) struct ScenePipelines {
     convert: wgpu::RenderPipeline,
     /// The same for a canvas of sRGB-encoded values.
     convert_encoded: wgpu::RenderPipeline,
+    /// Group 0 of the shadow map's pass: the `ShadowUniform`.
+    caster_layout: wgpu::BindGroupLayout,
+    /// Draws a caster's depth into the shadow map.
+    caster: wgpu::RenderPipeline,
+    /// A 1x1 map, bound when a frame has none.
+    no_shadow: wgpu::TextureView,
+    /// Compares a depth against the map's, over four texels.
+    shadow_sampler: wgpu::Sampler,
     /// Zeros, bound in place of a stream a geometry lacks.
     empty: wgpu::Buffer,
     /// 1x1 `Rgba8Unorm` texels, bound in place of a texture a material
@@ -990,22 +1075,52 @@ impl ScenePipelines {
             cache: None,
         });
 
+        let both = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
+        let uniform_entry = |binding, visibility, size: usize| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(size as u64),
+            },
+            count: None,
+        };
+        // The frame, then the main light's shadow map: its projection, its
+        // depths, and the sampler that compares against them.
         let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Celesta scene frame layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(
-                        std::mem::size_of::<FrameUniform>() as u64
-                    ),
+            entries: &[
+                uniform_entry(0, both, std::mem::size_of::<FrameUniform>()),
+                uniform_entry(1, both, std::mem::size_of::<ShadowUniform>()),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: both,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: both,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
         });
-        let both = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
+        // What the shadow map is drawn with: its projection alone, since
+        // the map cannot be read while it is drawn into.
+        let caster_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Celesta scene shadow caster layout"),
+            entries: &[uniform_entry(
+                0,
+                wgpu::ShaderStages::VERTEX,
+                std::mem::size_of::<ShadowUniform>(),
+            )],
+        });
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Celesta scene draw layout"),
             entries: &[
@@ -1064,6 +1179,59 @@ impl ScenePipelines {
         let convert = convert_pipeline("fs_convert");
         let convert_encoded = convert_pipeline("fs_convert_encoded");
 
+        // The shadow map's pipeline: the casters' depth from the light,
+        // every face of them, since what faces away from the light shades
+        // what is behind it as well.
+        let caster_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Celesta scene shadow caster shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("scene_shadow.wgsl").into()),
+        });
+        let caster = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Celesta scene shadow caster"),
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Celesta scene shadow caster layout"),
+                    bind_group_layouts: &[Some(&caster_layout), Some(&draw_layout)],
+                    immediate_size: 0,
+                }),
+            ),
+            vertex: wgpu::VertexState {
+                module: &caster_shader,
+                entry_point: Some("vs_caster"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: SKINNED_STRIDE,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4],
+                })],
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        // Bound when a frame has no map: its depth is never read, since
+        // the prelude's functions ask whether a map exists first.
+        let no_shadow = shadow_map(device, 1);
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Celesta scene shadow sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+
         let empty = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Celesta scene empty stream"),
             contents: &[0; SKIN_VERTEX_STRIDE as usize],
@@ -1117,6 +1285,10 @@ impl ScenePipelines {
             convert_layout,
             convert,
             convert_encoded,
+            caster_layout,
+            caster,
+            no_shadow,
+            shadow_sampler,
             empty,
             white: texel("Celesta scene white texel", [255; 4]),
             black: texel("Celesta scene black texel", [0, 0, 0, 255]),
@@ -2677,7 +2849,7 @@ pub(crate) fn multiply(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
 /// The projection of `projection` onto a canvas `aspect` times as wide as
 /// it is high: right-handed, the camera looking down −Z, with depth 0 at
 /// `near` and 1 at `far`. An orthographic camera sees `height` metres.
-fn projection_matrix(projection: &Projection, aspect: f32) -> [f32; 16] {
+pub(crate) fn projection_matrix(projection: &Projection, aspect: f32) -> [f32; 16] {
     match *projection {
         Projection::Perspective { yfov, near, far } => {
             let y = 1.0 / (yfov * 0.5).tan();
@@ -3101,6 +3273,7 @@ impl GpuRenderer {
         lights: &Lights,
         canvas: [f32; 2],
         blend: BlendSpace,
+        shadow: Option<&ShadowProjection>,
         width: u32,
         height: u32,
         resources: &mut SceneFrameResources,
@@ -3115,6 +3288,9 @@ impl GpuRenderer {
             if let Some(message) = invalid_scene_frame(&scene.model, &scene.shaders, member.frame) {
                 return Err(invalid_in(member.layer, message));
             }
+        }
+        if let Some(message) = shadow.and_then(invalid_shadow) {
+            return Err(invalid(message));
         }
         let queue = space_queue(members, camera);
         if queue.is_empty() {
@@ -3219,6 +3395,12 @@ impl GpuRenderer {
         }
 
         let frame_uniform = frame_uniform(camera, lights, canvas[0] / canvas[1]);
+        // The frame, then the shadow map's projection where a binding may start.
+        let shadow_at = aligned(std::mem::size_of::<FrameUniform>(), alignment);
+        let mut view_bytes = vec![0; shadow_at + std::mem::size_of::<ShadowUniform>()];
+        view_bytes[..std::mem::size_of::<FrameUniform>()]
+            .copy_from_slice(bytemuck::bytes_of(&frame_uniform));
+        view_bytes[shadow_at..].copy_from_slice(bytemuck::bytes_of(&shadow_uniform(shadow)));
         // Each queue write lands before this layer's commands, which are
         // submitted below, and after any earlier layer's.
         let SceneFrameResources {
@@ -3230,6 +3412,7 @@ impl GpuRenderer {
             draws: draw_buffer,
             view: view_buffer,
             groups,
+            shadow_maps,
             allocations,
         } = resources;
         let (device, gpu_queue) = (&self.device, &self.queue);
@@ -3263,7 +3446,7 @@ impl GpuRenderer {
                 device,
                 gpu_queue,
                 uniform,
-                bytemuck::bytes_of(&frame_uniform),
+                &view_bytes,
                 largest_buffer,
                 allocations,
             ),
@@ -3287,14 +3470,6 @@ impl GpuRenderer {
                         },
                     ],
                 }),
-                view: device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("Celesta scene frame uniform"),
-                    layout: &pipelines.view_layout,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: view_buffer.buffer().as_entire_binding(),
-                    }],
-                }),
                 draws: device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("Celesta scene draws"),
                     layout: &pipelines.draw_layout,
@@ -3316,9 +3491,62 @@ impl GpuRenderer {
         }
         let FrameGroups {
             frame: frame_group,
-            view: view_group,
             draws: draw_group,
         } = groups.as_ref().expect("made above");
+        // The shadow map of this frame, kept by size, or the empty one.
+        let shadow_view = match shadow {
+            Some(shadow) => {
+                let size = shadow_map_size(shadow, limits.max_texture_dimension_2d);
+                &*shadow_maps.entry(size).or_insert_with(|| {
+                    *allocations += 1;
+                    shadow_map(device, size)
+                })
+            }
+            None => &pipelines.no_shadow,
+        };
+        let shadow_binding = || {
+            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: view_buffer.buffer(),
+                offset: shadow_at as u64,
+                size: wgpu::BufferSize::new(std::mem::size_of::<ShadowUniform>() as u64),
+            })
+        };
+        // Made each frame: the map it binds is this frame's.
+        let view_group = &device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Celesta scene frame uniform"),
+            layout: &pipelines.view_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_binding(
+                        view_buffer.buffer(),
+                        std::mem::size_of::<FrameUniform>(),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: shadow_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&pipelines.shadow_sampler),
+                },
+            ],
+        });
+        let caster_group = shadow.map(|_| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Celesta scene shadow projection"),
+                layout: &pipelines.caster_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: shadow_binding(),
+                }],
+            })
+        });
 
         // The caller marked `size` used, so `make_room` keeps it.
         let size = (width, height);
@@ -3429,6 +3657,46 @@ impl GpuRenderer {
                 let groups = vertices.div_ceil(WORKGROUP);
                 let columns = groups.min(most);
                 pass.dispatch_workgroups(columns, groups.div_ceil(columns), 1);
+            }
+        }
+        // The shadow map: every draw whose material casts, from the same
+        // skinned vertices, seen from the light. Cleared to the farthest
+        // depth, so that where nothing casts everything is lit.
+        if let Some(caster_group) = &caster_group {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Celesta scene shadow map"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: shadow_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&pipelines.caster);
+            pass.set_bind_group(0, caster_group, &[]);
+            for (slot, &(index, state)) in queue.iter().enumerate() {
+                let scene = members[index].scene;
+                let info = &scene.model.draws[state.index];
+                if !scene.model.materials[info.material].cast_shadow {
+                    continue;
+                }
+                let geometry = &scene.geometries[info.geometry];
+                let at = slot * draw_stride;
+                pass.set_bind_group(1, draw_group, &[at as u32, (at + params_at) as u32]);
+                pass.set_vertex_buffer(
+                    0,
+                    scene.instances[members[index].instance][state.index]
+                        .skinned
+                        .slice(..),
+                );
+                pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..geometry.index_count, 0, 0..1);
             }
         }
         {
@@ -3634,6 +3902,8 @@ mod tests {
     #[test]
     fn the_draw_uniform_carries_the_members_time_and_placed_world() {
         let material = Material {
+            cast_shadow: false,
+            receive_shadow: false,
             alpha_mode: AlphaMode::Mask { cutoff: 0.25 },
             double_sided: false,
             kind: MaterialKind::Unlit(UnlitMaterial {
@@ -3870,6 +4140,8 @@ mod tests {
             skins: vec![],
             shaders: vec![],
             materials: vec![celesta_plugin::Material {
+                cast_shadow: false,
+                receive_shadow: false,
                 alpha_mode: AlphaMode::Opaque,
                 double_sided: false,
                 kind: MaterialKind::Unlit(celesta_plugin::UnlitMaterial {

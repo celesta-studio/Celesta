@@ -43,6 +43,7 @@ mod plugin_mesh;
 mod readback;
 mod scene;
 mod shader;
+mod shadow;
 mod space;
 mod transform_3d;
 mod video_yuv;
