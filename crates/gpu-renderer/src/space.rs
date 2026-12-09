@@ -5,7 +5,7 @@
 //! Matrices are column-major, the space is right-handed with +Y up, and a
 //! camera looks down its −Z, as scene content's are.
 
-use crate::scene::{camera_position, multiply, transform_point};
+use crate::scene::multiply;
 use celesta_composition::{
     SpaceCamera, SpaceLight, SpaceLights, SpaceMember, SpaceOffer, SpaceProjection,
 };
@@ -371,6 +371,7 @@ pub(crate) fn sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::{camera_position, transform_point};
     use celesta_composition::{SpaceMemberContent, SpaceProjection};
     use celesta_plugin::{DirectionalLight, Projection};
 

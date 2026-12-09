@@ -1850,7 +1850,7 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
 /// draws name geometries it has: each geometry's streams, morph targets,
 /// and triangles, and each draw's skinned vertices. An empty stream still
 /// takes a 32-byte element. Saturates rather than overflowing.
-fn scene_buffer_bytes(model: &SceneModel) -> u64 {
+pub(crate) fn scene_buffer_bytes(model: &SceneModel) -> u64 {
     let stream = |elements: usize, size: u64| {
         (elements as u64)
             .saturating_mul(size)
@@ -1935,7 +1935,7 @@ fn oversized_uniforms(draws: usize, alignment: u32, largest: u64) -> Option<Stri
 
 /// Why `camera` cannot see anything: a lens without depth or angle, or a
 /// view that is projective or cannot be undone.
-fn invalid_camera(camera: &Camera) -> Option<String> {
+pub(crate) fn invalid_camera(camera: &Camera) -> Option<String> {
     if !finite(&camera.view) {
         return Some(format!("the camera's view {:?} is not finite", camera.view));
     }

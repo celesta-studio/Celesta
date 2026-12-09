@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const IDENTITY: [f32; 16] = [
+pub(super) const IDENTITY: [f32; 16] = [
     1.0, 0.0, 0.0, 0.0, //
     0.0, 1.0, 0.0, 0.0, //
     0.0, 0.0, 1.0, 0.0, //
@@ -27,9 +27,9 @@ const IDENTITY: [f32; 16] = [
 /// Answers `scenes` with `model` and every frame with `frame`, changed by
 /// `animate` for the frame's time and by `by_data` for the layer's data
 /// when there are those.
-struct Scenes {
-    model: SceneModel,
-    frame: SceneFrame,
+pub(super) struct Scenes {
+    pub(super) model: SceneModel,
+    pub(super) frame: SceneFrame,
     animate: Option<fn(&mut SceneFrame, f64)>,
     by_data: Option<fn(&mut SceneFrame, &serde_json::Value)>,
 }
@@ -178,7 +178,7 @@ fn scene_at(time: f64, scale: f64) -> Scene {
 
 /// `scene` with the scene layer at `time`, scaled by `scale` from the
 /// top-left corner.
-fn layer_on(mut scene: Scene, time: f64, scale: f64) -> Scene {
+pub(super) fn layer_on(mut scene: Scene, time: f64, scale: f64) -> Scene {
     scene.layers.push(Layer {
         id: "scenes".into(),
         transform: EvaluatedTransform {
@@ -199,7 +199,7 @@ fn layer_on(mut scene: Scene, time: f64, scale: f64) -> Scene {
     scene
 }
 
-fn translation(x: f32, y: f32, z: f32) -> [f32; 16] {
+pub(super) fn translation(x: f32, y: f32, z: f32) -> [f32; 16] {
     let mut matrix = IDENTITY;
     matrix[12] = x;
     matrix[13] = y;
@@ -230,7 +230,7 @@ fn plain(color: [f32; 4]) -> Material {
 /// A 64x64 scene of one white square (draw 0, unskinned, with `square`'s
 /// morph target), seen from 2 m away through an orthographic camera 2 m
 /// high: the square covers the central 32x32 pixels.
-fn one_square() -> Scenes {
+pub(super) fn one_square() -> Scenes {
     Scenes {
         model: SceneModel {
             canvas: [64.0, 64.0],
@@ -275,7 +275,7 @@ fn one_square() -> Scenes {
 
 /// `one_square`, its square skinned wholly to joint 1 of a two-joint skin
 /// whose joint 1 moves it +0.5 m in x.
-fn skinned_square() -> Scenes {
+pub(super) fn skinned_square() -> Scenes {
     let mut scenes = one_square();
     let mut geometry = square(true);
     geometry.joints = Some(vec![[1, 0, 0, 0]; 4]);
@@ -299,7 +299,7 @@ fn render_scenes_in(scenes: Scenes, scene: &Scene) -> Option<GpuFrame> {
     Some(renderer.render(scene).unwrap())
 }
 
-fn pixel(frame: &GpuFrame, x: u32, y: u32) -> [u8; 4] {
+pub(super) fn pixel(frame: &GpuFrame, x: u32, y: u32) -> [u8; 4] {
     let offset = ((y * frame.width + x) * 4) as usize;
     frame.pixels[offset..offset + 4].try_into().unwrap()
 }
@@ -309,7 +309,7 @@ fn near(actual: [u8; 4], expected: [u8; 4]) -> bool {
 }
 
 #[track_caller]
-fn assert_pixel(frame: &GpuFrame, x: u32, y: u32, expected: [u8; 4]) {
+pub(super) fn assert_pixel(frame: &GpuFrame, x: u32, y: u32, expected: [u8; 4]) {
     let actual = pixel(frame, x, y);
     assert!(
         near(actual, expected),
@@ -317,10 +317,10 @@ fn assert_pixel(frame: &GpuFrame, x: u32, y: u32, expected: [u8; 4]) {
     );
 }
 
-const WHITE: [u8; 4] = [255; 4];
-const CLEAR: [u8; 4] = [0; 4];
+pub(super) const WHITE: [u8; 4] = [255; 4];
+pub(super) const CLEAR: [u8; 4] = [0; 4];
 
-fn transparent() -> GpuRenderOptions {
+pub(super) fn transparent() -> GpuRenderOptions {
     GpuRenderOptions {
         background: Color::rgba(0, 0, 0, 0),
         ..GpuRenderOptions::default()
@@ -2020,7 +2020,12 @@ fn with_tangents(mut scenes: Scenes) -> Scenes {
 
 /// An unlit, single-sided material of `color` blended by `alpha`, writing
 /// depth or not, moved by `queue_offset` within its render queue.
-fn see_through(color: [f32; 3], alpha: f32, depth_write: bool, queue_offset: i32) -> Material {
+pub(super) fn see_through(
+    color: [f32; 3],
+    alpha: f32,
+    depth_write: bool,
+    queue_offset: i32,
+) -> Material {
     let [r, g, b] = color;
     Material {
         alpha_mode: AlphaMode::Blend {
@@ -2195,7 +2200,7 @@ const FOUR_PX_IN_METRES: f32 = 0.176_776_7;
 
 /// A plugin's material shader of `wgsl` with a texture slot for each of
 /// `textures`, which an empty slot samples.
-fn shader(wgsl: &str, textures: &[EmptyTexel]) -> SceneShader {
+pub(super) fn shader(wgsl: &str, textures: &[EmptyTexel]) -> SceneShader {
     SceneShader {
         name: None,
         wgsl: wgsl.to_owned(),
@@ -2208,7 +2213,7 @@ fn shader(wgsl: &str, textures: &[EmptyTexel]) -> SceneShader {
 
 /// An opaque, single-sided material of the model's shader `shader` and
 /// `params`, its texture slots empty.
-fn custom(shader: usize, params: Vec<u8>) -> Material {
+pub(super) fn custom(shader: usize, params: Vec<u8>) -> Material {
     Material {
         alpha_mode: AlphaMode::Opaque,
         double_sided: false,
@@ -2223,7 +2228,7 @@ fn custom(shader: usize, params: Vec<u8>) -> Material {
 }
 
 /// `values` as little-endian bytes.
-fn bytes(values: &[f32]) -> Vec<u8> {
+pub(super) fn bytes(values: &[f32]) -> Vec<u8> {
     values
         .iter()
         .flat_map(|value| value.to_le_bytes())
@@ -2231,7 +2236,7 @@ fn bytes(values: &[f32]) -> Vec<u8> {
 }
 
 /// `one_square` with `shaders`, drawn with `material`.
-fn custom_square(shaders: Vec<SceneShader>, material: Material) -> Scenes {
+pub(super) fn custom_square(shaders: Vec<SceneShader>, material: Material) -> Scenes {
     let mut scenes = one_square();
     scenes.model.shaders = shaders;
     scenes.model.materials = vec![material];

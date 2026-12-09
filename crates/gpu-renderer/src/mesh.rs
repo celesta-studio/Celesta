@@ -9,15 +9,22 @@
 use crate::error::GpuRenderError;
 use crate::renderer::GpuRenderer;
 use crate::scene::{
-    IDENTITY, LoadedScene, MemberDraws, SceneFrameResources, ScenePipelines, frame_canvas,
-    invalid_frame_canvas, non_finite_vertex, scene_canvas_size,
+    IDENTITY, LoadedScene, MemberDraws, SCENE_BUFFER_BUDGET, SceneFrameResources, ScenePipelines,
+    frame_canvas, invalid_camera, invalid_frame_canvas, invalid_lights, non_finite_vertex,
+    scene_buffer_bytes, scene_canvas_size, skinned_bytes, space_buffer_bytes,
+};
+use crate::space::{
+    Source, camera_of, camera_to_member, camera_to_space, default_lights, lights_of,
+    lights_to_member, lights_to_space, placement, sources,
 };
 use crate::texture::{LayerTexture, TextureData};
-use celesta_composition::ResolvedAsset;
+use celesta_composition::{
+    MAX_SPACE_MEMBERS, ResolvedAsset, SpaceCamera, SpaceLights, SpaceMember, SpaceMemberContent,
+};
 use celesta_plugin::{
     ContentFrame, ContentModel, ContentProvider, GroupState, MaskMode, MaskTarget, MeshAlphaBlend,
     MeshBlend, MeshColorBlend, MeshInfo, MeshMask, MeshModel, ModelId, Notice, NoticeLevel,
-    PluginError, TextureOutside, TextureSource,
+    PluginError, SceneFrame, SpaceInputs, TextureOutside, TextureSource,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -213,6 +220,8 @@ pub(crate) struct AskedFrame {
     /// The time's bits, so that only the same time matches.
     time: u64,
     data: Value,
+    /// What a member of a space was told, which its answer may follow.
+    space: Option<SpaceInputs>,
     frame: ContentFrame,
 }
 
@@ -1768,12 +1777,14 @@ impl LoadedMeshes {
 impl GpuRenderer {
     /// The model's canvas, drawn at `density` texels per layer unit, and the
     /// canvas's size in layer units.
-    pub(crate) fn plugin_texture(
+    /// Opens the model `content` names, unless it is open already, marks it
+    /// drawn in this render, and reports its notices under `layer`. The key
+    /// it is kept by.
+    fn open_model(
         &mut self,
         layer: &str,
         content: &PluginContent<'_>,
-        density: f64,
-    ) -> Result<(LayerTexture, [f32; 2]), GpuRenderError> {
+    ) -> Result<ModelKey, GpuRenderError> {
         let mut paths = BTreeMap::new();
         for (name, asset) in content.assets {
             paths.insert(name.clone(), self.local_asset_path(asset)?);
@@ -1910,8 +1921,60 @@ impl GpuRenderer {
                 });
             }
         }
+        Ok(key)
+    }
+
+    /// The frame of the open model `key` that `content` asks for, told
+    /// `space` when it is a member of one. A frame this render already
+    /// asked for, with the same space, is not asked for again.
+    fn ask_frame(
+        &mut self,
+        layer: &str,
+        key: &ModelKey,
+        content: &PluginContent<'_>,
+        space: Option<&SpaceInputs>,
+    ) -> Result<ContentFrame, GpuRenderError> {
+        let time = content.time.to_bits();
+        let asked = self.meshes.asked.iter().find(|asked| {
+            asked.model == *key
+                && asked.time == time
+                && asked.data == *content.data
+                && asked.space.as_ref() == space
+        });
+        if let Some(asked) = asked {
+            return Ok(asked.frame.clone());
+        }
+        let id = self.meshes.models[key].loaded.id();
+        let provider = self
+            .meshes
+            .provider
+            .as_mut()
+            .ok_or_else(|| GpuRenderError::MissingContentProvider(layer.to_owned()))?;
+        let frame = provider
+            .frame(id, content.time, content.data, space)
+            .map_err(|source| GpuRenderError::Plugin {
+                layer: layer.to_owned(),
+                source,
+            })?;
+        self.meshes.asked.push(AskedFrame {
+            model: key.clone(),
+            time,
+            data: content.data.clone(),
+            space: space.cloned(),
+            frame: frame.clone(),
+        });
+        Ok(frame)
+    }
+
+    pub(crate) fn plugin_texture(
+        &mut self,
+        layer: &str,
+        content: &PluginContent<'_>,
+        density: f64,
+    ) -> Result<(LayerTexture, [f32; 2]), GpuRenderError> {
+        let key = self.open_model(layer, content)?;
+        let open = &self.meshes.models[&key];
         let max_dimension = self.max_texture_dimension;
-        let id = open.loaded.id();
         let last_canvas = match &open.loaded {
             LoadedModel::Scene(scene) => Some(scene.last_canvas),
             LoadedModel::Meshes(_) => None,
@@ -1935,33 +1998,9 @@ impl GpuRenderer {
         }
 
         // A scene frame can set its own canvas, so it is asked for before
-        // the canvas is sized, when only measuring too. A frame this render
-        // already asked for is not asked for again.
-        let time = content.time.to_bits();
-        let asked =
-            self.meshes.asked.iter().find(|asked| {
-                asked.model == key && asked.time == time && asked.data == *content.data
-            });
-        let frame = match asked {
-            Some(asked) => asked.frame.clone(),
-            None => {
-                let provider = self
-                    .meshes
-                    .provider
-                    .as_mut()
-                    .ok_or_else(|| GpuRenderError::MissingContentProvider(layer.to_owned()))?;
-                let frame = provider
-                    .frame(id, content.time, content.data, None)
-                    .map_err(plugin_error)?;
-                self.meshes.asked.push(AskedFrame {
-                    model: key.clone(),
-                    time,
-                    data: content.data.clone(),
-                    frame: frame.clone(),
-                });
-                frame
-            }
-        };
+        // the canvas is sized, when only measuring too. A scene drawn alone
+        // is asked as it always was, without a space.
+        let frame = self.ask_frame(layer, &key, content, None)?;
         let invalid = |message: String| GpuRenderError::InvalidPluginContent {
             layer: layer.to_owned(),
             message,
@@ -2466,6 +2505,222 @@ impl GpuRenderer {
             self.queue.submit([encoder.finish()]);
         }
         Ok((self.plugin_layer_texture(output, width, height), canvas))
+    }
+
+    /// A shared 3D space as a texture, and its canvas: every member's scene
+    /// drawn together on `canvas`, each where it stands, through the
+    /// space's `camera` and under its `lights`, or else those of the first
+    /// member that declares the offer (the lights else the default ones).
+    /// Each member is asked for its frame once, told the canvas and what is
+    /// settled by then, in its own coordinates: the camera's supplier is
+    /// asked first, then the lights'. An error about a member names the
+    /// member's own id.
+    pub(crate) fn space_layer_texture(
+        &mut self,
+        layer: &str,
+        canvas: [f32; 2],
+        camera: Option<&SpaceCamera>,
+        lights: Option<&SpaceLights>,
+        members: &[SpaceMember],
+        density: f64,
+    ) -> Result<(LayerTexture, [f32; 2]), GpuRenderError> {
+        let invalid_space = |message: String| GpuRenderError::InvalidSpace {
+            layer: layer.to_owned(),
+            message,
+        };
+        let (width, height) = scene_canvas_size(canvas, density, self.max_texture_dimension);
+        // The canvas is the space's own, so measuring it asks no plugin.
+        if self.measuring_plane {
+            return Ok((self.stand_in_texture(width, height), canvas));
+        }
+        if members.is_empty() {
+            let output = self.plugin_canvas(width, height);
+            return Ok((self.plugin_layer_texture(output, width, height), canvas));
+        }
+        if members.len() > MAX_SPACE_MEMBERS {
+            return Err(invalid_space(format!(
+                "the space has {} members, more than {MAX_SPACE_MEMBERS}",
+                members.len()
+            )));
+        }
+        // Before any plugin is asked, any of which can fail: one bad frame
+        // does not cost the next its canvas.
+        self.meshes.scene_frames.mark_used((width, height));
+
+        let (sources, order) = sources(camera.is_some(), lights.is_some(), members);
+        if sources.camera.is_none() {
+            return Err(invalid_space(
+                "the space has no camera: give <Scene3D> a camera, or a member that offers one"
+                    .to_owned(),
+            ));
+        }
+        let mut settled_camera = camera.map(camera_of).transpose().map_err(invalid_space)?;
+        let mut settled_lights = match (sources.lights, lights) {
+            (Source::Space, Some(lights)) => {
+                let lights = lights_of(lights);
+                if let Some(message) = invalid_lights(&lights) {
+                    return Err(invalid_space(message));
+                }
+                Some(lights)
+            }
+            (Source::Member(_), _) => None,
+            _ => Some(default_lights()),
+        };
+
+        let placements: Vec<[f32; 16]> = members
+            .iter()
+            .map(|member| placement(member.position, member.rotation, member.scale))
+            .collect();
+        let mut answers: Vec<Option<(ModelKey, SceneFrame)>> =
+            members.iter().map(|_| None).collect();
+        for index in order {
+            let member = &members[index];
+            let invalid = |message: &str| GpuRenderError::InvalidPluginContent {
+                layer: member.id.clone(),
+                message: message.to_owned(),
+            };
+            let not_a_scene =
+                "a member of a 3D space must be a 3D scene; this plugin returned 2D meshes";
+            let SpaceMemberContent::Plugin {
+                plugin,
+                assets,
+                time,
+                data,
+            } = &member.content;
+            let content = PluginContent {
+                plugin,
+                assets,
+                time: *time,
+                data,
+            };
+            let key = self.open_model(&member.id, &content)?;
+            if !matches!(self.meshes.models[&key].loaded, LoadedModel::Scene(_)) {
+                return Err(invalid(not_a_scene));
+            }
+            let inputs = SpaceInputs {
+                canvas,
+                camera: settled_camera
+                    .as_ref()
+                    .map(|camera| camera_to_member(camera, &placements[index])),
+                lights: settled_lights
+                    .as_ref()
+                    .map(|lights| lights_to_member(lights, member.rotation)),
+            };
+            let ContentFrame::Scene(frame) =
+                self.ask_frame(&member.id, &key, &content, Some(&inputs))?
+            else {
+                return Err(invalid(not_a_scene));
+            };
+            // An offer the space does not take, declared or not, is not
+            // read: a plugin written before spaces always answers with a
+            // camera and lights.
+            if sources.camera == Some(Source::Member(index)) {
+                let Some(offered) = &frame.camera else {
+                    return Err(invalid(
+                        "the member offers the space's camera but its frame has none",
+                    ));
+                };
+                if let Some(message) = invalid_camera(offered) {
+                    return Err(invalid(&message));
+                }
+                settled_camera = Some(camera_to_space(offered, &placements[index]));
+            }
+            if sources.lights == Source::Member(index) {
+                let Some(offered) = &frame.lights else {
+                    return Err(invalid(
+                        "the member offers the space's lights but its frame has none",
+                    ));
+                };
+                if let Some(message) = invalid_lights(offered) {
+                    return Err(invalid(&message));
+                }
+                settled_lights = Some(lights_to_space(offered, member.rotation));
+            }
+            answers[index] = Some((key, frame));
+        }
+        let answers: Vec<(ModelKey, SceneFrame)> = answers
+            .into_iter()
+            .map(|answer| answer.expect("every member was asked"))
+            .collect();
+        let camera = settled_camera.expect("its source answered");
+        let lights = settled_lights.expect("their source answered");
+
+        // Members of one model each skin their own pose, into an instance
+        // of the model's buffers each, in member order.
+        let mut instances: Vec<usize> = Vec::with_capacity(members.len());
+        let mut counts: Vec<(&ModelKey, usize)> = Vec::new();
+        for (key, _) in &answers {
+            match counts.iter_mut().find(|(counted, _)| *counted == key) {
+                Some((_, count)) => {
+                    instances.push(*count);
+                    *count += 1;
+                }
+                None => {
+                    instances.push(0);
+                    counts.push((key, 1));
+                }
+            }
+        }
+        let sizes: Vec<(u64, u64, usize)> = counts
+            .iter()
+            .map(|&(key, count)| match &self.meshes.models[key].loaded {
+                LoadedModel::Scene(scene) => (
+                    scene_buffer_bytes(&scene.model),
+                    skinned_bytes(&scene.model),
+                    count,
+                ),
+                LoadedModel::Meshes(_) => unreachable!("checked when the member was opened"),
+            })
+            .collect();
+        let bytes = space_buffer_bytes(&sizes);
+        if bytes > SCENE_BUFFER_BUDGET {
+            return Err(invalid_space(format!(
+                "the space's models take {bytes} bytes, more than {SCENE_BUFFER_BUDGET}"
+            )));
+        }
+        let pipelines = self
+            .meshes
+            .scene_pipelines
+            .as_ref()
+            .expect("created when a scene was opened");
+        for &(key, count) in &counts {
+            if let Some(LoadedModel::Scene(scene)) =
+                self.meshes.models.get_mut(key).map(|open| &mut open.loaded)
+            {
+                scene.ensure_instances(&self.device, pipelines, count);
+            }
+        }
+
+        let mut resources = std::mem::take(&mut self.meshes.scene_frames);
+        let draws: Vec<MemberDraws<'_>> = members
+            .iter()
+            .zip(&answers)
+            .enumerate()
+            .map(|(index, (member, (key, frame)))| MemberDraws {
+                layer: &member.id,
+                scene: match &self.meshes.models[key].loaded {
+                    LoadedModel::Scene(scene) => scene,
+                    LoadedModel::Meshes(_) => unreachable!("checked when the member was opened"),
+                },
+                frame,
+                placement: placements[index],
+                draw_order: member.draw_order,
+                instance: instances[index],
+            })
+            .collect();
+        let texture = self.space_texture(
+            layer,
+            &draws,
+            &camera,
+            &lights,
+            canvas,
+            width,
+            height,
+            &mut resources,
+        );
+        drop(draws);
+        self.meshes.scene_frames = resources;
+        Ok((texture?, canvas))
     }
 
     /// A `width` by `height` canvas plugin content is drawn onto: transparent

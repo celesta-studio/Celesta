@@ -86,6 +86,10 @@ pub enum GpuRenderError {
     /// that would take more of the GPU than Celesta allows.
     #[error("plugin layer {layer} cannot be drawn: {message}")]
     InvalidPluginContent { layer: String, message: String },
+    /// A shared 3D space that cannot be drawn for a reason that is its own
+    /// and not one member's, such as having no camera.
+    #[error("3D space layer {layer} cannot be drawn: {message}")]
+    InvalidSpace { layer: String, message: String },
     #[error("GPU plugin layer {0} requires a content provider")]
     MissingContentProvider(String),
     #[error("GPU frame size must be non-zero, got {width}x{height}")]
@@ -148,6 +152,7 @@ impl GpuRenderError {
             | Self::UnsupportedContent { .. }
             | Self::Plugin { .. }
             | Self::InvalidPluginContent { .. }
+            | Self::InvalidSpace { .. }
             | Self::MissingContentProvider(_)
             | Self::TooManyLayers(_)
             | Self::ClipsNestedTooDeep(_)
