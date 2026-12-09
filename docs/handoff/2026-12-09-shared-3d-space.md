@@ -79,6 +79,38 @@ does.
 The per-render answer cache (`AskedFrame`) keys on `space` too, so the
 same member in two spaces is asked for each.
 
+## Compositions: `<Scene3D>`
+
+- `<Scene3D width height camera? lights?>` (`packages/react/src/scene3d.ts`)
+  renders host element `scene-3d`, whose content is the `space`. It walks
+  its host children: a `plugin-layer` is a member; a `sequence` or
+  `freeze-frame` is walked into (timing only, no layer props); anything
+  else throws. `useScene3D()` reads the context the component provides,
+  and `linearColor` is exported for plugin components that take colours.
+- `<PluginLayer>` takes the member props (`position`, `rotation`, `scale`,
+  `visible`, `drawOrder`, `offers`). `rotation` is three angles in degrees,
+  composed `qY · qX · qZ`, or a quaternion. Outside a space `scale` and a
+  numeric `rotation` are the layer's own, as before, and the others throw.
+  A member takes none of the common layer props but `id`.
+- A member's id follows the layer rule (authored `id`, else its path), and
+  the node is recorded for `layerSource` (`HostWalk::memberId`).
+
+## Plugins as members
+
+- **The pattern**, shown by `examples/plugins/turntable`: the component
+  asks `useScene3D()`, passes the placement through, and declares `offers`
+  only for what its user asked for, repeating it in `data`; the program
+  answers with a camera or lights only alone, or when `data` asks.
+- **`<Vrm>`** inside a space sends no `canvas` (`width`, `height`, and
+  `aspect` throw), and offers a camera or lights when its `camera` or
+  `lights` prop is given. The plugin frames a member's presets for the
+  space's canvas with `far` 1000 m (`camera::SPACE_FAR`), and
+  `lookAt="camera"` looks at the space's camera, else at the avatar's own
+  (it is asked first when it supplies the camera), else it is an error.
+- `plugins/vrm/demo-space.tsx` is the example: two avatars, one walking a
+  circle around the other. `examples/synthetic-avatar.rs` writes the tests'
+  avatar to a file to try it without a model.
+
 ## Member ids outside the renderer
 
 A member's id reaches the user as text only: in a render error's message
@@ -98,6 +130,13 @@ the layer tree, so the editor and the MCP server needed no change.
   -p celesta-plugin-vrm`) passes unchanged, MToon's UV animation included.
 - `examples/plugins/turntable/demo.tsx`, frame 30, rendered on the base
   commit twice and on this branch: the three PNGs are byte-identical.
+- `packages/react/test/scene3d.test.mts`: the members and their defaults,
+  rotations, timing wrappers, ids, the camera and lights, every refusal.
+- `examples/plugins/turntable/tests/process.rs`: two members through the
+  plugin's real process. `plugins/vrm/js/test/vrm.test.mts` and the
+  plugin's `camera` and `look_at` tests: `<Vrm>` as a member.
+- A React entry with two `<Turntable>` members, and `demo-space.tsx` with
+  the synthetic avatar, rendered through the exporter and looked at.
 
 ## Not done
 

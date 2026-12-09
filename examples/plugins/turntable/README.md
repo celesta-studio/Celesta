@@ -18,6 +18,38 @@ import { Turntable } from '@celesta-plugin/turntable';
 The layer is 640x360. The common props (`x`, `y`, `scale`, `opacity`, …)
 work as on any layer.
 
+## In a shared 3D space
+
+Inside a `<Scene3D>` the turntable is a member of that space instead of a
+layer: Celesta draws it with the space's other members through the space's
+camera, under the space's lights, each where it stands.
+
+```tsx
+import { Scene3D } from '@celesta.studio/react';
+import { Turntable } from '@celesta-plugin/turntable';
+
+<Scene3D width={1280} height={720} camera={{ position: [0, 1.5, 6], target: [0, 0, 0], fov: 40 }}>
+  <Turntable position={[-1.2, 0, 0]} lights />
+  <Turntable position={[0.6, 0, -1.5]} rotation={[0, 30, 0]} scale={1.3} speed={0.25} />
+</Scene3D>
+```
+
+| Prop | Meaning |
+| --- | --- |
+| `position`, `rotation`, `scale`, `visible`, `drawOrder` | The member's placement, passed on to `<PluginLayer>`. |
+| `camera`, `lights` | `true` to offer the space the turntable's own camera or light, which the space takes when it names none of its own. |
+
+This is the pattern a 3D plugin follows to be a member:
+
+- The component asks `useScene3D()` whether it is inside a space, passes the
+  placement props through, and declares `offers` only for what its user
+  asked for, repeating that in `data` so the program answers with it.
+- The program reads `space` in `frame`. Alone (`None`) it answers with its
+  own camera and light, as before. As a member it leaves them out unless
+  `data` asks, since the space's are used.
+- Nothing else changes: Celesta applies the placement, and orders and
+  draws every member's draws together.
+
 ## How it works
 
 - [`js/index.ts`](js/index.ts) is the module entries import. `<Turntable>`

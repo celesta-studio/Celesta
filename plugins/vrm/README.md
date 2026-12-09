@@ -109,6 +109,20 @@ node scripts/plugins/build.mts plugins/vrm plugins/ffmpeg
 cargo run -p celesta-exporter -- --react plugins/vrm/demo.tsx seed-san.mp4 --plugin-dir plugins/dist
 ```
 
+[`demo-space.tsx`](demo-space.tsx) puts two avatars in one `<Scene3D>`, one
+walking a circle around the other, so that it passes in front of it and
+behind it. It reads the same `Seed-san.vrm`:
+
+```sh
+node scripts/plugins/build.mts plugins/vrm
+cargo run -p celesta-exporter -- --react plugins/vrm/demo-space.tsx space.png --frame 45 --plugin-dir plugins/dist
+```
+
+Without a model at hand, the avatar the tests run on can stand in for one:
+`cargo run --manifest-path plugins/Cargo.toml -p celesta-plugin-vrm --example
+synthetic-avatar -- plugins/vrm/assets/Seed-san.vrm` writes it (a few
+coloured boxes with a humanoid skeleton) where the demos look.
+
 ## Tests and sample models
 
 Every test runs on a small VRM 1.0 avatar built in code
