@@ -2286,6 +2286,21 @@ pub(crate) fn invalid_scene_frame(
     if let Some(message) = frame.lights.as_ref().and_then(invalid_lights) {
         return Some(message);
     }
+    if let Some(bounds) = &frame.bounds {
+        let finite = bounds.min.iter().chain(&bounds.max).all(|v| v.is_finite());
+        if !finite
+            || bounds
+                .min
+                .iter()
+                .zip(&bounds.max)
+                .any(|(min, max)| min > max)
+        {
+            return Some(format!(
+                "the frame's bounds, {:?} to {:?}, hold nothing",
+                bounds.min, bounds.max
+            ));
+        }
+    }
     if frame.skins.len() != model.skins.len() {
         return Some(format!(
             "the frame has {} skins for the model's {}",

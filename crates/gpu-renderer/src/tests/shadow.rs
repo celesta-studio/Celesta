@@ -539,3 +539,21 @@ fn a_material_that_does_not_receive_is_lit_whatever_its_shader_reads() {
     let frame = render_scenes(scenes).unwrap();
     assert_pixel(&frame, 16, 32, [0, 0, 0, 255]);
 }
+
+#[test]
+fn bad_bounds_are_refused() {
+    let refused = |min: [f32; 3], max: [f32; 3]| {
+        let mut scenes = caster_over(VISIBILITY, None);
+        scenes.frame.bounds = Some(celesta_plugin::Bounds { min, max });
+        invalid(scenes)
+    };
+    let Some(message) = refused([f32::NAN, 0.0, 0.0], [1.0; 3]) else {
+        return;
+    };
+    assert!(message.contains("bounds"), "{message}");
+    let message = refused([0.0; 3], [1.0, f32::INFINITY, 1.0]).unwrap();
+    assert!(message.contains("bounds"), "{message}");
+    // A box whose least corner is past its greatest holds nothing.
+    let message = refused([2.0, 0.0, 0.0], [1.0; 3]).unwrap();
+    assert!(message.contains("bounds"), "{message}");
+}
