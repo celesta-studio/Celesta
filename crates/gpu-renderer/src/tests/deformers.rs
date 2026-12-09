@@ -147,3 +147,38 @@ fn deformer_models_are_checked() {
     let message = invalid(deformed(one_square(), broken, vec![])).unwrap();
     assert!(message.starts_with("deformer 0 (twist): 2:"), "{message}");
 }
+
+#[test]
+fn linear_blend_equals_the_built_in_for_weights_that_do_not_sum_to_one() {
+    // Half of joint 1's matrix alone: the built-in blend's position keeps
+    // the `w` the matrices give it, a half here, which the projection
+    // divides by.
+    let posed = || {
+        let mut scenes = skinned_square();
+        scenes.model.geometries[0].weights = Some(vec![[0.5, 0.0, 0.0, 0.0]; 4]);
+        scenes
+    };
+    let Some(built_in) = render_scenes(posed()) else {
+        return;
+    };
+    assert_pixel(&built_in, 56, 32, WHITE);
+    let blended = render_scenes(deformed(posed(), deformer(BLEND, 0), vec![])).unwrap();
+    assert!(blended.pixels == built_in.pixels, "the two blends differ");
+}
+
+#[test]
+fn a_joint_past_the_skin_reads_its_last_joint() {
+    // The skin has two joints; joint 1 moves the square half a metre right.
+    let beyond = deformer(
+        "fn deform(vertex: DeformVertex) -> Deformed {
+    let placed = joint_matrix(99u) * vec4<f32>(vertex.position, 1.0);
+    return Deformed(placed.xyz, vertex.normal, vertex.tangent.xyz);
+}",
+        0,
+    );
+    let Some(frame) = render_scenes(deformed(skinned_square(), beyond, vec![])) else {
+        return;
+    };
+    assert_pixel(&frame, 56, 32, WHITE);
+    assert_pixel(&frame, 20, 32, CLEAR);
+}

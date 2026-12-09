@@ -126,6 +126,37 @@ pub(crate) fn check_deformer(wgsl: &str, streams: u32) -> Result<naga::Module, S
             ),
         ));
     }
+    // Celesta's buffers are not the interface: the deformer's own
+    // functions use none of them, in any vertex's place or another draw's.
+    for (handle, function) in alone.functions.iter() {
+        let own = alone
+            .functions
+            .get_span(handle)
+            .to_range()
+            .is_some_and(|range| author.contains(&range.start));
+        if !own {
+            continue;
+        }
+        for (expression, used) in function.expressions.iter() {
+            if let naga::Expression::GlobalVariable(global) = used {
+                let at = function
+                    .expressions
+                    .get_span(expression)
+                    .to_range()
+                    .map(|range| range.start);
+                return Err(locate(
+                    at,
+                    format!(
+                        "uses `{}`; a deformer reads its vertex, `joint_matrix`, and `linear_blend`, and nothing of Celesta's own",
+                        alone.global_variables[*global]
+                            .name
+                            .as_deref()
+                            .unwrap_or("")
+                    ),
+                ));
+            }
+        }
+    }
     if !alone
         .functions
         .iter()
@@ -172,7 +203,7 @@ mod tests {
     fn a_deformer_that_calls_linear_blend_is_accepted() {
         let module = check_deformer(BLEND, 0).unwrap();
         assert_eq!(module.entry_points.len(), 1);
-        assert_eq!(module.entry_points[0].name, "cs_main");
+        assert_eq!(module.entry_points[0].name, "celesta_main");
         // One that reads its streams and the skin's matrices.
         let twist = "fn deform(vertex: DeformVertex) -> Deformed {
     let moved = joint_matrix(vertex.joints.x) * vec4<f32>(vertex.position + vertex.streams[1].xyz, 1.0);
@@ -215,6 +246,38 @@ mod tests {
         assert!(error.contains("a deformer defines `fn deform"), "{error}");
         let long = format!("{BLEND}// {}\n", "x".repeat(super::MAX_SHADER_BYTES));
         assert!(refused(&long).contains("bytes of WGSL"));
+    }
+
+    #[test]
+    fn a_deformer_reads_only_what_it_is_given() {
+        // Celesta's buffers are not the interface: a deformer gets its
+        // vertex, `joint_matrix`, and `linear_blend`.
+        let reads = "fn deform(vertex: DeformVertex) -> Deformed {
+    let other = celesta_positions[0].xyz;
+    return Deformed(other, vertex.normal, vertex.tangent.xyz);
+}";
+        let refused = |wgsl: &str| check_deformer(wgsl, 0).map(|_| ()).unwrap_err();
+        let error = refused(reads);
+        assert!(error.starts_with("2:"), "{error}");
+        assert!(error.contains("uses `celesta_positions`"), "{error}");
+        let writes = "fn deform(vertex: DeformVertex) -> Deformed {
+    celesta_skinned[7].position = vec4<f32>(0.0);
+    return linear_blend(vertex);
+}";
+        let error = refused(writes);
+        assert!(error.contains("`celesta_skinned`"), "{error}");
+        // Through a helper of its own, too.
+        let helper = "fn count() -> u32 {
+    return celesta_params.counts.x;
+}
+fn deform(vertex: DeformVertex) -> Deformed {
+    return Deformed(vertex.position * f32(count()), vertex.normal, vertex.tangent.xyz);
+}";
+        let error = refused(helper);
+        assert!(error.contains("`celesta_params`"), "{error}");
+        // The entry point is Celesta's by name as well.
+        let error = refused(&format!("{BLEND}fn celesta_main() {{}}\n"));
+        assert!(error.contains("belong to Celesta"), "{error}");
     }
 
     #[test]

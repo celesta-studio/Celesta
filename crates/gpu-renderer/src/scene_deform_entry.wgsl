@@ -12,7 +12,7 @@ fn celesta_unit(value: vec3<f32>) -> vec3<f32> {
 }
 
 @compute @workgroup_size(64)
-fn cs_main(
+fn celesta_main(
     @builtin(global_invocation_id) id: vec3<u32>,
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {

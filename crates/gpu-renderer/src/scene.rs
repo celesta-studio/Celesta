@@ -1596,7 +1596,7 @@ impl ScenePipelines {
                         }),
                     ),
                     module: &module,
-                    entry_point: Some("cs_main"),
+                    entry_point: Some("celesta_main"),
                     compilation_options: Default::default(),
                     cache: None,
                 })
@@ -3967,7 +3967,7 @@ impl GpuRenderer {
                     u32::from(info.skin.is_some()),
                     u32::from(geometry.tangents.is_some()),
                     u32::from(geometry.morph_normals.is_some()),
-                    0,
+                    info.skin.map_or(0, |skin| scene.model.skins[skin].joints),
                 ],
             });
             // Its texture coordinates and attribute streams that targets

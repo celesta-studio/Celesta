@@ -75,8 +75,17 @@ them is drawn through the pipelines and passes it was.
   (`scene_deform_entry.wgsl`); naga before any pipeline; no entry point,
   binding, override, `celesta` name, or redeclared built-in; errors as
   `deformer {i} ({name}): {line}:{column}: …`. Everything the prelude
-  declares for itself is `celesta_`-prefixed; the interface is
-  `DeformVertex`, `Deformed`, `joint_matrix`, `linear_blend`, `deform`.
+  declares for itself is `celesta_`-prefixed, the entry point too; the
+  interface is `DeformVertex`, `Deformed`, `joint_matrix`, `linear_blend`,
+  `deform`. The deformer's own functions may not use a global variable at
+  all (naga's `Expression::GlobalVariable` in a function of the author's
+  range): the frame's buffer holds every member's matrices in a shared
+  space, and a write to another vertex would race.
+- **The same as the built-in where it says so.** `joint_matrix` clamps to
+  the skin's last joint (its count is `SkinParams.flags.w`, which the
+  built-in shader does not read); `linear_blend` divides the position by
+  the `w` the weighted matrices give, since the built-in keeps that `w`
+  for the projection to divide by.
 - **Running.** A deformer is a second pipeline for the skinning pass, over
   the same two bind group layouts: the entry point morphs as
   `scene_skin.wgsl` does and calls `deform` where the blend is. The

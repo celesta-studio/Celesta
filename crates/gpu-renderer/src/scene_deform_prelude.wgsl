@@ -63,7 +63,8 @@ struct Deformed {
 };
 
 // The skinning matrix of `joint` of the draw's skin this frame; the
-// identity for a draw without a skin.
+// identity for a draw without a skin. A joint past the skin's last reads
+// the last.
 fn joint_matrix(joint: u32) -> mat4x4<f32> {
     if celesta_params.flags.x == 0u {
         return mat4x4<f32>(
@@ -73,7 +74,8 @@ fn joint_matrix(joint: u32) -> mat4x4<f32> {
             vec4<f32>(0.0, 0.0, 0.0, 1.0),
         );
     }
-    let first = celesta_params.counts.y + joint * 4u;
+    let last = max(celesta_params.flags.w, 1u) - 1u;
+    let first = celesta_params.counts.y + min(joint, last) * 4u;
     return mat4x4<f32>(
         bitcast<vec4<f32>>(celesta_frame[first]),
         bitcast<vec4<f32>>(celesta_frame[first + 1u]),
@@ -83,7 +85,9 @@ fn joint_matrix(joint: u32) -> mat4x4<f32> {
 }
 
 // What Celesta does without a deformer: the vertex through its four
-// joints' matrices, weighted. A draw without a skin keeps its vertex.
+// joints' matrices, weighted. Weights that do not sum to 1 scale the
+// position's `w` with it, which is divided out here as the projection
+// divides it out there. A draw without a skin keeps its vertex.
 fn linear_blend(vertex: DeformVertex) -> Deformed {
     if celesta_params.flags.x == 0u {
         return Deformed(vertex.position, vertex.normal, vertex.tangent.xyz);
@@ -93,8 +97,9 @@ fn linear_blend(vertex: DeformVertex) -> Deformed {
         matrix += joint_matrix(vertex.joints[i]) * vertex.weights[i];
     }
     let linear = mat3x3<f32>(matrix[0].xyz, matrix[1].xyz, matrix[2].xyz);
+    let placed = matrix * vec4<f32>(vertex.position, 1.0);
     return Deformed(
-        (matrix * vec4<f32>(vertex.position, 1.0)).xyz,
+        placed.xyz / select(1.0, placed.w, placed.w != 0.0),
         linear * vertex.normal,
         linear * vertex.tangent.xyz,
     );
