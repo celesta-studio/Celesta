@@ -80,7 +80,7 @@ Paths the agent passes are resolved inside the container, so use paths under
 `/work`.
 
 Software rendering is much slower than a GPU; see
-[Export without a GPU](../../README.md#export-without-a-gpu-on-linux).
+[Software rendering](https://celesta.natsuneko.cat/en/docs/headless-linux/#software-rendering).
 
 ## License
 
