@@ -87,7 +87,10 @@ fn joint_matrix(joint: u32) -> mat4x4<f32> {
 // What Celesta does without a deformer: the vertex through its four
 // joints' matrices, weighted. Weights that do not sum to 1 scale the
 // position's `w` with it, which is divided out here as the projection
-// divides it out there. A draw without a skin keeps its vertex.
+// divides it out there. A draw without a skin keeps its vertex. One
+// difference: a vertex whose weights are all 0, which the built-in blend
+// leaves at `w` 0 so that it is not drawn, is placed here at the origin of
+// the geometry's space, since a deformer returns a place and not a `w`.
 fn linear_blend(vertex: DeformVertex) -> Deformed {
     if celesta_params.flags.x == 0u {
         return Deformed(vertex.position, vertex.normal, vertex.tangent.xyz);
