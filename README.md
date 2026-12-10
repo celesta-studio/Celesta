@@ -6,8 +6,9 @@
 
 <p align="center">
   <strong>Motion, written down.</strong><br>
-  Write video as React components. Preview it frame by frame, adjust it on the
-  canvas, and export MP4, transparent MOV or WebM, GIF, or stills.
+  Write video as React components in your own editor. Preview it frame by
+  frame, adjust it in code or on the canvas, and export MP4, transparent MOV or
+  WebM, GIF, or stills.
 </p>
 
 <p align="center">
@@ -83,9 +84,11 @@ Open the file in Celesta. The preview reloads every time you save, and
   seats to buy and no per-render charges, for individuals or companies.
 - **A native renderer, not a browser.** A Rust engine draws every frame on the
   GPU (wgpu). There is no headless browser to install, launch, or screenshot.
-- **Edit on the canvas, keep the code.** Move, rotate, resize, or retype a
-  layer in the desktop app, or change its props in the Properties tab. Celesta
-  writes the change back into your source, with undo.
+- **Edit in code or on the canvas.** Write and change scenes by hand in your
+  own editor, and the preview reloads each time you save. Or move, rotate,
+  resize, or retype a layer in the desktop app, or change its props in the
+  Properties tab, and Celesta writes the change back into the same source, with
+  undo. Either way, your code stays the one source of truth.
 - **Hear it while you work.** Play with synchronized audio, scrub, or step
   frame by frame, and inspect layers and tracks.
 - **Characters that talk.** Combine image or PSD portraits and VRM avatars with
@@ -108,7 +111,7 @@ details).
 | You write | React and TypeScript | React and TypeScript | React and TypeScript | Rust |
 | Frames are drawn by | Native GPU renderer (Rust, wgpu) | Headless Chromium, encoded with FFmpeg | Native GPU renderer (Rust) | Skia on the GPU (Rust) |
 | License | MIT OR Apache-2.0 | [Remotion License](https://www.remotion.dev/docs/license): free for individuals and companies of up to 3 people; a paid company license above that | FSL-1.1-ALv2: no use in a competing product; each version becomes Apache-2.0 after two years | MIT |
-| Visual editing | Desktop app; canvas edits are written back to your source | Remotion Studio | Desktop app with chat and a timeline | Preview window and editor |
+| Visual editing | Desktop app; canvas edits are written back to the same source you edit by hand | Remotion Studio | Desktop app with chat and a timeline | Preview window and editor |
 
 Choose **Remotion** if your scenes depend on HTML, CSS, and browser libraries,
 or you want its large ecosystem, cloud rendering, and embeddable player.
