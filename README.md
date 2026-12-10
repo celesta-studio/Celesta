@@ -1,74 +1,150 @@
-# Celesta
+<p align="center">
+  <img src="docs/assets/readme/celesta-icon.png" width="128" height="128" alt="Celesta app icon">
+</p>
 
-Celesta is a code-first video tool. Build animated scenes with React and
-TypeScript, combining video, images, text, shapes, and audio. Preview your work
-in the Celesta desktop app and export it as MP4, transparent MOV or WebM, or
-PNG, JPEG, or WebP frames.
+<h1 align="center">Celesta</h1>
 
-**[Try in Browser](https://celesta.natsuneko.cat/en/#playground)** ·
-**[Website](https://celesta.natsuneko.cat/)** ·
-**[Documentation](https://celesta.natsuneko.cat/en/docs/)** ·
-**[日本語ドキュメント](https://celesta.natsuneko.cat/ja/docs/)** ·
-**[Download](https://github.com/celesta-studio/Celesta/releases/latest)** ·
-**[Showcase](https://celesta.natsuneko.cat/en/showcase/)**
+<p align="center">
+  <strong>Motion, written down.</strong><br>
+  Write video as React components. Preview it frame by frame, adjust it on the
+  canvas, and export MP4, transparent MOV or WebM, GIF, or stills.
+</p>
 
-Celesta is under active development. The official website includes a browser
-playground, example projects, and the full user guide in English and Japanese.
+<p align="center">
+  <a href="https://celesta.natsuneko.cat/en/#playground"><strong>Try in Browser</strong></a> ·
+  <a href="https://github.com/celesta-studio/Celesta/releases/latest">Download</a> ·
+  <a href="https://celesta.natsuneko.cat/en/docs/">Documentation</a> ·
+  <a href="https://celesta.natsuneko.cat/ja/docs/">日本語</a> ·
+  <a href="https://celesta.natsuneko.cat/en/showcase/">Showcase</a>
+</p>
 
-## See it in action
-
-### [Reel](examples/reel/film.tsx) by Claude Opus 5.5
+<p align="center">
+  <a href="https://github.com/celesta-studio/Celesta/releases/latest"><img src="https://img.shields.io/github/v/release/celesta-studio/Celesta" alt="Latest release"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="License: MIT OR Apache-2.0"></a>
+</p>
 
 https://github.com/user-attachments/assets/df585cd3-26a1-4d35-aaff-e36eea4e7d14
 
-Explore the [showcase](https://celesta.natsuneko.cat/en/showcase/) to try
-browser-ready projects and view their source. The [examples directory](examples)
-contains the projects and their setup instructions.
+<p align="center">
+  <a href="examples/reel/film.tsx"><em>Reel</em></a>, made with Celesta by Claude Opus 5.5.
+  More in the <a href="docs/gallery.md">gallery</a> and the
+  <a href="https://celesta.natsuneko.cat/en/showcase/">showcase</a>, where you can edit each one live.
+</p>
 
-## What you can do
+## Every frame is a function call
 
-- **Compose with React:** build reusable scenes with components, hooks,
-  sequences, transitions, interpolation, and springs.
-- **Create motion graphics:** combine text, shapes, paths, particles, layouts,
-  and visual effects with local or remote media.
-- **Preview as you edit:** play with synchronized audio, scrub or step through
-  frames, and inspect layers and tracks. The app reloads when you save your source.
-- **Adjust on the canvas:** move, rotate, resize, or retype a layer, or edit its
-  props in the Properties tab. Celesta writes the change back into your source,
-  with undo.
-- **Build character dialogue:** combine image or PSD portraits, expressions,
-  subtitles, voice recordings, lip sync, and blinking.
-- **Export and automate:** render videos, PNG, JPEG, or WebP frames, and contact sheets from
-  the desktop app or CLI, with JSON results and MCP tools for scripts and agents.
+A Celesta video is a React component. `useCurrentFrame()` gives you a number;
+everything on screen is ordinary React and TypeScript from there.
+
+```tsx
+import {
+  Composition, interpolate, Rect, Sequence, Text, useCurrentFrame,
+} from '@celesta.studio/react';
+
+function Title() {
+  const frame = useCurrentFrame();
+  const opacity = interpolate(frame, [0, 30], [0, 1], { extrapolateRight: 'clamp' });
+
+  return (
+    <Text
+      x={960} y={540}
+      anchorX={0.5} anchorY={0.5}
+      opacity={opacity}
+      style={{
+        fontFamily: 'sans-serif',
+        fontSize: 96,
+        fill: { type: 'solid', color: '#ffffff' },
+        align: 'center',
+      }}
+    >
+      Hello, Celesta.
+    </Text>
+  );
+}
+
+export default function Root() {
+  return (
+    <Composition width={1920} height={1080} fps={30} durationInFrames={150}>
+      <Rect width={1920} height={1080} fill="#17233d" />
+      <Sequence from={15} durationInFrames={135}>
+        <Title />
+      </Sequence>
+    </Composition>
+  );
+}
+```
+
+Open the file in Celesta. The preview reloads every time you save, and
+**Export…** writes the video.
+
+## Why Celesta
+
+- **Open source, with no fees.** Celesta is MIT OR Apache-2.0. There are no
+  seats to buy and no per-render charges, for individuals or companies.
+- **A native renderer, not a browser.** A Rust engine draws every frame on the
+  GPU (wgpu). There is no headless browser to install, launch, or screenshot.
+- **Edit on the canvas, keep the code.** Move, rotate, resize, or retype a
+  layer in the desktop app, or change its props in the Properties tab. Celesta
+  writes the change back into your source, with undo.
+- **Hear it while you work.** Play with synchronized audio, scrub, or step
+  frame by frame, and inspect layers and tracks.
+- **Characters that talk.** Combine image or PSD portraits and VRM avatars with
+  lip sync, blinking, subtitles, and voices from recordings or speech engines
+  such as VOICEVOX and AivisSpeech.
+- **Made for AI agents.** An Agent Skill teaches Claude Code, Codex, and other
+  agents the API, and the bundled MCP server lets them inspect scenes, render
+  frames, and export video.
+- **Runs where you work.** A desktop app for macOS (Apple Silicon) and Windows
+  (x64), a browser playground, and a headless CLI and container for Linux.
+
+## How Celesta compares
+
+Several good tools turn code into video. This is how they differ, as each
+project describes itself (checked December 2026; see each project for current
+details).
+
+| | **Celesta** | [Remotion](https://www.remotion.dev/) | [raea](https://github.com/shinyobjectz/raea) | [fframes](https://github.com/dmtrKovalenko/fframes) |
+| --- | --- | --- | --- | --- |
+| You write | React and TypeScript | React and TypeScript | React and TypeScript | Rust |
+| Frames are drawn by | Native GPU renderer (Rust, wgpu) | Headless Chromium, encoded with FFmpeg | Native GPU renderer (Rust) | Skia on the GPU (Rust) |
+| License | MIT OR Apache-2.0 | [Remotion License](https://www.remotion.dev/docs/license): free for individuals and companies of up to 3 people; a paid company license above that | FSL-1.1-ALv2: no use in a competing product; each version becomes Apache-2.0 after two years | MIT |
+| Visual editing | Desktop app; canvas edits are written back to your source | Remotion Studio | Desktop app with chat and a timeline | Preview window and editor |
+
+Choose **Remotion** if your scenes depend on HTML, CSS, and browser libraries,
+or you want its large ecosystem, cloud rendering, and embeddable player.
+Choose **raea** for 3D scenes and an app with a built-in chat. Choose **fframes** if you
+would rather write your videos in Rust.
+
+Celesta draws its own layers rather than a web page, so HTML, CSS, and DOM
+libraries do not carry over: scenes use Celesta's text, shape, media, and layout
+components instead. If you are moving from Remotion, keep your components'
+frame math and data, and follow
+[Your first scene in Celesta, coming from Remotion](https://celesta.natsuneko.cat/en/docs/remotion-migration/).
 
 ## Get started
 
-Want to try Celesta without installing anything? Open the
-[browser playground](https://celesta.natsuneko.cat/en/#playground)
-([日本語](https://celesta.natsuneko.cat/ja/#playground)) or edit a live project
-in the [showcase](https://celesta.natsuneko.cat/en/showcase/) (browser previews
-are silent; use the desktop app for synced audio, PSD portraits, and full native
-export).
+**In your browser.** Open the
+[playground](https://celesta.natsuneko.cat/en/#playground)
+([日本語](https://celesta.natsuneko.cat/ja/#playground)) or edit a project in
+the [showcase](https://celesta.natsuneko.cat/en/showcase/). Browser previews
+are silent; use the desktop app for synced audio, PSD portraits, and full
+native export.
 
-For the desktop app:
+**On your desktop.**
 
 1. [Download and install Celesta](https://celesta.natsuneko.cat/en/docs/installation/)
    for macOS (Apple Silicon) or Windows (x64). The packages include the React
-   runtime, Node.js, and media dependencies.
+   runtime, Node.js, and media plugins, so there is nothing else to install.
 2. Choose **File › Create New Project…**, pick a template, and select a folder.
-3. Edit the generated `film.tsx` in your text editor. Save to reload the preview,
-   then choose **Export…** to write a video.
+3. Edit the generated `film.tsx` in your text editor. Save to reload the
+   preview, then choose **Export…** to write a video.
 
-For Linux x64 headless rendering, download the `Celesta-<version>-linux-x64.tar.gz`
-CLI/exporter archive from [Releases](https://github.com/celesta-studio/Celesta/releases/latest)
-(see [Installation](https://celesta.natsuneko.cat/en/docs/installation/)). For
-the Linux desktop editor or containerized runs, follow the
-[source-build guide](https://celesta.natsuneko.cat/en/docs/build-from-source/)
-or use the [headless container](packaging/linux/README.md).
+**On a Linux server.** Download the `Celesta-<version>-linux-x64.tar.gz`
+CLI/exporter archive from [Releases](https://github.com/celesta-studio/Celesta/releases/latest),
+or use the [headless container](packaging/linux/README.md). See
+[Headless Linux rendering](https://celesta.natsuneko.cat/en/docs/headless-linux/).
 
-The website documents the complete workflow:
-
-| Task | Guide |
+| Next step | Guide |
 | --- | --- |
 | Start a project or use a template | [Create a project](https://celesta.natsuneko.cat/en/docs/create-project/) |
 | Write your first scene | [React compositions](https://celesta.natsuneko.cat/en/docs/react-compositions/) |
@@ -80,14 +156,9 @@ The website documents the complete workflow:
 ## Use with AI agents
 
 Install the [Celesta Agent Skill](skills/celesta) to teach coding agents such
-as Claude Code and Codex to write, inspect, and export compositions:
-
-```sh
-npx skills add celesta-studio/Celesta --skill celesta
-```
-
-Coming from Remotion? Install the [Celesta from Remotion skill](skills/celesta-from-remotion)
-alongside the general Celesta skill:
+as Claude Code and Codex to write, inspect, and export compositions. Add the
+[Celesta from Remotion skill](skills/celesta-from-remotion) to port an existing
+Remotion project:
 
 ```sh
 npx skills add celesta-studio/Celesta --skill celesta --skill celesta-from-remotion
@@ -95,143 +166,35 @@ npx skills add celesta-studio/Celesta --skill celesta --skill celesta-from-remot
 
 The desktop packages also ship `Celesta-mcp`, an MCP server for project
 initialization, scene inspection, PNG frame and contact-sheet rendering, video
-export, and documentation matching the installed version. For example, register
-it with Claude Code on macOS:
+export, and documentation matching the installed version. Register it with
+Claude Code on macOS:
 
 ```sh
 claude mcp add celesta -- /Applications/Celesta.app/Contents/MacOS/Celesta-mcp
 ```
 
-Plugins can ship their own Agent Skills too: `celesta skills sync` (also run
-by `celesta plugin add` and `install` in a project that has a `.claude/` or
-`.agents/` folder) copies those of the project's plugins next to it.
-
-On Windows, register `Celesta-mcp.exe` from the install folder. From source,
-build it with `cargo build -p celesta-mcp --release`. See the
+On Windows, register `Celesta-mcp.exe` from the install folder. Plugins can
+ship their own Agent Skills too: `celesta skills sync` copies those of a
+project's plugins next to it. See the
 [skill setup guide](skills/celesta/references/setup.md) for runtime setup and
 [inspection tools](skills/celesta/scripts) for checks without the GUI.
 
-## Develop Celesta
+## Contributing
 
-To run from source, use Rust 1.89 or later, Node.js 26, the pnpm version in
-[`package.json`](package.json), and your platform's native build tools.
-[`mise.toml`](mise.toml) pins the Node.js and pnpm versions CI uses.
-Prepare the **FFmpeg 8.1.x development libraries** using the
-[source-build guide](https://celesta.natsuneko.cat/en/docs/build-from-source/)
-before building the media plugin (`plugins/ffmpeg`), which links them, as
-its tests do; Celesta's own crates link no FFmpeg, and the core's tests use
-a lossless test codec instead. The FFmpeg
-executable alone is insufficient; FFmpeg 9 and later are not supported yet.
+Celesta is in active development. Bug reports, ideas, and pull requests are
+welcome.
 
-```sh
-git clone https://github.com/celesta-studio/Celesta.git celesta
-cd celesta
-pnpm install
-pnpm run build:runtime
-node scripts/plugins/build.mts plugins/ffmpeg plugins/ffmpeg-x264
-export CELESTA_PLUGIN_PATH="$PWD/plugins/dist"   # PowerShell: $env:CELESTA_PLUGIN_PATH = "$PWD\plugins\dist"
-cargo run -p celesta-editor --release -- packages/cli/examples/title.tsx
-```
-
-Celesta reads and writes video and audio through the media plugin, which it
-finds through `CELESTA_PLUGIN_PATH`. Set it to the absolute path of
-`plugins/dist`, in each shell where you run Celesta.
-
-`pnpm run build:runtime` also generates the TypeScript bindings from the Rust
-types. It regenerates them only when those Rust sources change, so run it again
-after pulling.
-
-On Linux, clone the repository before preparing FFmpeg so the guide's build
-script is available. The [source of the build guide](packages/website/content/en/docs/05-(more)/03-build-from-source.md)
-is also in this repository.
-
-After building the runtime, check the area you changed. Common checks are:
-
-```sh
-pnpm run test:runtime
-pnpm run typecheck:examples
-cargo test --workspace --locked
-cargo test --workspace --locked --features runtime-tests --test runtime
-```
-
-`cargo test --workspace` needs nothing but the Rust build. The Rust tests that
-need Node.js and the built React runtime are a group of their own, built with
-the `runtime-tests` feature: the last command runs only them, and fails, naming
-what to build, when the runtime is missing. CI runs both groups.
-
-Tests that need a GPU adapter or a color emoji font print a line starting with
-`skipping` and pass when it is missing. On a machine with a GPU, set
-`CELESTA_REQUIRE_GPU=1` so a missing adapter fails the GPU tests instead.
-CI lists the skipped tests in each job's summary.
-
-See the [CI workflow](.github/workflows/ci.yml) for the full checks and platform
-setup. For rendering changes, include screenshots of the same scene before and
-after the change.
-
-### Repository guide
-
-| Location | Contents |
-| --- | --- |
-| [`crates/`](crates) | Native desktop app, renderers, exporter, media pipeline, and MCP server |
-| [`packages/`](packages) | React composition APIs and the Node.js runtime |
-| [`packages/web/`](packages/web/README.md) | Browser evaluator, Canvas preview, and MP4 exporter |
-| [`packages/website/`](packages/website/README.md) | Official website, English and Japanese documentation, and playground |
-| [`examples/`](examples) | Complete video projects; [`packages/cli/examples/`](packages/cli/examples) has smaller API examples |
-| [`templates/`](templates) | Starter projects bundled with Celesta |
-| [`skills/celesta/`](skills/celesta), [`skills/celesta-from-remotion/`](skills/celesta-from-remotion) | Agent instructions, API guides, inspection scripts, and Remotion migration |
-| [`HANDOFF.md`](HANDOFF.md) | Architecture, runtime constraints, and validation for contributors |
-| [`docs/handoff/`](docs/handoff) | Dated implementation notes for each feature |
-| [`docs/superpowers/`](docs/superpowers) | Design specs and implementation plans |
-| [`docs/performance/`](docs/performance) | Benchmarks and renderer performance notes |
-
-To build release packages, use the [macOS](packaging/macos/README.md),
-[Windows](packaging/windows/README.md), or [Linux container](packaging/linux/README.md)
-packaging guide.
-
-## Report a problem
-
-[Open an issue](https://github.com/celesta-studio/Celesta/issues) for bug
-reports with your operating system, steps to reproduce the problem, and any
-error message. If possible, include a small project that reproduces it, along
-with media you have permission to share.
-
-For questions, feature ideas, or sharing what you made with Celesta, use
-[GitHub Discussions](https://github.com/celesta-studio/Celesta/discussions).
+- [Open an issue](https://github.com/celesta-studio/Celesta/issues) for a bug,
+  with your operating system, the steps to reproduce it, and any error message.
+- Use [GitHub Discussions](https://github.com/celesta-studio/Celesta/discussions)
+  for questions, feature ideas, or to share what you made.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) to build from source, run the checks,
+  and find your way around the repository.
 
 ## License
 
-Celesta's own source code is declared under MIT OR Apache-2.0. The root
-`LICENSE-MIT` and `LICENSE-APACHE` apply to that source. Third-party FFmpeg
-license texts live with the relevant plugins and describe their linked builds.
-
-Celesta's executables (the app, `celesta-exporter`, `Celesta-mcp`, and `Celesta-cli`) link
-no FFmpeg. Video and audio files are read and written by a separate program,
-the media plugin `celesta-codec-ffmpeg`, which Celesta starts and talks to only
-over its documented plugin protocol on standard input and output. The
-executables are distributed under MIT OR Apache-2.0 alone.
-
-Of the FFmpeg builds, app packages ship only `ffmpeg`, a standard LGPL build
-for decoding, ProRes, VP9, AAC, Opus, PCM and muxing (libopus and libvpx
-are BSD licensed, so the build stays LGPL). The one optional encoder,
-`ffmpeg-x264`, is a separate ZIP download on the
-[release page](https://github.com/celesta-studio/Celesta/releases/latest), needed for
-H.264 encoding on Linux outside the [Docker image](packaging/linux/README.md),
-which bundles both plugins. When installing the ZIP, copy the extracted plugin
-folder into the user plugin folder and allow it in Celesta; see the
-[plugin guide](https://celesta.natsuneko.cat/en/docs/media-plugins/#optional-codec-downloads).
-The standard package can read H.264 files and export ProRes/MOV and WebM
-without it.
-`ffmpeg-x264` alone links GPL FFmpeg with libx264 and provides H.264 encoding;
-its program is distributed under GPL-2.0-or-later, with
-[`LICENSE-GPL-2.0`](plugins/ffmpeg-x264/LICENSE-GPL-2.0) and the
-[corresponding-source offer](packaging/GPL-SOURCE-OFFER.md) in its own folder.
-The LGPL plugin includes [`LICENSE-LGPL-2.1`](plugins/ffmpeg/LICENSE-LGPL-2.1) and its
-[source and relinking notice](packaging/FFMPEG-SOURCE.md). Their Celesta source
-remains MIT OR Apache-2.0. Each plugin has its own native FFmpeg prefix and
-process. GPL H.264 encoding is provided by `ffmpeg-x264`;
-H.264 decoding, ProRes, and WebM need no optional plugin. See the
-[build guide](https://celesta.natsuneko.cat/en/docs/build-from-source/) for native
-library setup. A system FFmpeg 8.1.x, including a GPL build, works for local use.
-Distribution builds use `--distribution` to enforce the separate license profiles.
-macOS and Windows also bundle their system-codec plugins, whose H.264 encoders
-can write MP4 without x264; explicitly name `ffmpeg-x264/libx264` to select it.
+Celesta's own source code, and its executables, are licensed under
+[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE). Video and audio are read and
+written by separate media plugins under their own licenses: the bundled FFmpeg
+plugin is LGPL, and the optional H.264 encoder `ffmpeg-x264` is GPL.
+See [Licensing](docs/licensing.md) for the details.

@@ -103,4 +103,4 @@ provides H.264 encoding. It and its bundled libx264 come from the Ubuntu 22.04
 build stage, using the same packager as the standalone ZIP. Its `licenses/`
 includes the GPL text, [corresponding-source offer](../GPL-SOURCE-OFFER.md),
 and native package versions and copyright notices. See
-[plugin packaging](../plugins/README.md) and the root [license](../../README.md#license).
+[plugin packaging](../plugins/README.md) and the root [licensing notes](../../docs/licensing.md).
