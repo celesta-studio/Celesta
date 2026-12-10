@@ -160,3 +160,16 @@ passes; `cargo clippy -p celesta-plugin-host --all-targets -- -D warnings`
 passes. `cargo test -p celesta-plugin-host` hit 5 s spawn timeouts in
 `media::tests::sibling` (and, on one run, in `child` and `host` tests)
 while other builds loaded the machine; the sibling tests pass alone.
+
+### Second rebase onto main (2026-12-10)
+
+`main` added plugin hooks to the "Trust and approval" list in
+`01-plugins.md` (en and ja), which conflicted with this branch's edits to
+the same two bullets. The resolution keeps main's hooks wording and adds
+this branch's two changes to it: "(Windows and macOS)" for projects, and
+the sentence that a plugin downloaded from the internet is marked as such
+in the question. The other files merged without conflicts. Website check and
+clippy pass; `cargo test -p celesta-plugin-host` passes 298/298 (one run
+before that failed the timing assertion in
+`a_process_left_holding_stderr_does_not_delay_the_diagnostic` under load;
+`media.rs` is identical to `main`, and the test passes alone).
