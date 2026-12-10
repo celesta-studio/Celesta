@@ -1,13 +1,13 @@
 // The entry points every scene material is assembled with
 // (`scene_material.rs`), after the material's code: the surface pass's
 // vertex, which places a skinned vertex in the world and calls the
-// material's `material_vertex`, and a fragment entry point for each alpha
-// mode, which calls its `material_fragment`.
+// material's `material_vertex` and `material_varyings`, and a fragment
+// entry point for each alpha mode, which calls its `material_fragment`.
 
 // `CelestaVertexInput`, `CelestaVarying`, and what reads and makes their
-// attribute streams are written for each material before this
-// (`scene_material.rs`'s `entry_streams`): how many streams there are is
-// the material's.
+// attribute streams and the material's own varyings are written for each
+// material before this (`scene_material.rs`'s `entry_streams`): how many
+// streams there are is the material's, as is whether it hands anything on.
 
 // A mask material's color and the samples it covers.
 struct CelestaCovered {
@@ -42,6 +42,7 @@ fn celesta_place(vertex: Vertex, offset: VertexOffset) -> CelestaVarying {
     let position = vertex.position + offset.world;
     let moved = frame.view_projection * vec4f(position, 1.0);
     let clip = select(moved, vertex.clip, all(offset.world == vec3f(0.0)));
+    let varyings: array<vec4f, 4> = material_varyings(vertex);
     return celesta_varying(
         vec4f(clip.xy + offset.clip, clip.zw),
         position,
@@ -49,6 +50,7 @@ fn celesta_place(vertex: Vertex, offset: VertexOffset) -> CelestaVarying {
         vertex.tangent,
         vertex.uv,
         vertex.attributes,
+        varyings,
     );
 }
 
@@ -70,6 +72,7 @@ fn celesta_fragment(input: CelestaVarying, front_facing: bool) -> Fragment {
         front_facing,
         input.clip.xy,
         celesta_varying_attributes(input),
+        celesta_varying_varyings(input),
     );
 }
 

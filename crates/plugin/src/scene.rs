@@ -357,8 +357,10 @@ pub enum MaterialKind {
 /// The WGSL declares `struct Params`, the layout of its materials'
 /// parameters, at most `MAX_MATERIAL_PARAMS` bytes, and defines
 /// `fn material_fragment(fragment: Fragment) -> vec4f`. It may define
-/// `fn material_vertex(vertex: Vertex) -> VertexOffset`, and, for materials
-/// with an `outline`, `fn material_outline_fragment(fragment: Fragment) ->
+/// `fn material_vertex(vertex: Vertex) -> VertexOffset`,
+/// `fn material_varyings(vertex: Vertex) -> array<vec4f, 4>` (four vectors
+/// for each vertex, which its fragment functions read interpolated as
+/// `fragment.varyings`), and, for materials with an `outline`, `fn material_outline_fragment(fragment: Fragment) ->
 /// vec4f` and `fn material_outline_vertex(vertex: Vertex) -> VertexOffset`.
 /// Slot `k` of `textures` is its `texture_k` and `sampler_k`. It reads
 /// Celesta's `frame`, `draw`, and `params` and binds nothing of its own,

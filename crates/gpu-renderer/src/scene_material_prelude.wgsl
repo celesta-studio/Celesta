@@ -2,8 +2,15 @@
 // declared before the material's own code, which defines `struct Params`
 // and `fn material_fragment(fragment: Fragment) -> vec4f`, and may define
 // `fn material_vertex(vertex: Vertex) -> VertexOffset`,
+// `fn material_varyings(vertex: Vertex) -> array<vec4f, 4>`,
 // `fn material_outline_fragment(fragment: Fragment) -> vec4f`, and, with
 // it, `fn material_outline_vertex(vertex: Vertex) -> VertexOffset`.
+//
+// `material_varyings` is what the vertex stage hands the fragment stage:
+// four vectors of the material's own for each vertex (before any offset),
+// which a fragment of either pass reads interpolated as
+// `fragment.varyings`. It is for what has to be worked out at the
+// vertices and not at each pixel.
 //
 // The material's texture slots follow this file: slot `k`'s
 // `texture_k: texture_2d<f32>` at group 2 binding `2k` and its
@@ -106,6 +113,10 @@ struct Fragment {
     // The vertices' attribute streams, interpolated; zero past those the
     // shader says it reads.
     attributes: array<vec4f, 6>,
+    // What the material's `material_varyings` returned for the vertices,
+    // interpolated as it is (a direction is not renormalised); zero for a
+    // material that does not define it.
+    varyings: array<vec4f, 4>,
 };
 
 @group(0) @binding(0)

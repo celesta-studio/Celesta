@@ -48,6 +48,7 @@ mod shader;
 mod shadow;
 mod space;
 mod transform_3d;
+mod varyings;
 mod video_yuv;
 
 fn empty_scene(width: u32, height: u32) -> Scene {
