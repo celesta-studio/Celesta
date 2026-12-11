@@ -18,6 +18,16 @@ selection used x264 and produced the same frame count and dimensions.
 VA-API was built and reported unavailable on this machine; hardware encoding
 through VA-API was not verified.
 
+The Ubuntu 22.04 release builder's libva 2.14 is bundled in the Linux CLI
+tarball and registry ZIP. It cannot initialize a driver that exposes only a
+newer driver ABI. A driver with a compatible ABI outside the Debian/Ubuntu
+search path can be located with `LIBVA_DRIVERS_PATH` (e.g. `/usr/lib64/dri`
+on Fedora or `/usr/lib/dri` on Arch). This does not change the ABI, and
+`LD_LIBRARY_PATH` does not replace the bundled libva because the plugin uses
+DT_RPATH. Building a newer libva from source would also require changes to
+package provenance and license collection, which currently require
+distribution-owned binaries, and to the runtime library handling.
+
 The MIT-licensed upstream grid benchmark port and reproduction instructions
 are in `examples/versus/bench/celesta/fframes-grid/`. The three timed rows
 below used optimized release builds on the same eight-vCPU Linux host,

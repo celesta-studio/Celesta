@@ -22,6 +22,14 @@ another compatible encoder. An explicitly selected encoder does not fall
 back. Explicitly name `ffmpeg-x264/libx264` to select
 it on any OS; see [Optional codec downloads](/en/docs/media-plugins/#optional-codec-downloads).
 
+Linux CLI tarballs and registry ZIPs built on Ubuntu 22.04 bundle libva 2.14.
+VA-API may be unavailable with a newer distribution's driver if it requires a
+newer libva driver ABI. If the ABI is compatible but the driver is installed
+outside the bundled libva's Debian/Ubuntu search path, set
+`LIBVA_DRIVERS_PATH` to the directory containing the driver (for example,
+`/usr/lib64/dri` on Fedora or `/usr/lib/dri` on Arch). This does not fix an ABI
+mismatch. Use x264 or NVENC if VA-API is unavailable.
+
 With no saved export settings, the export page starts with a container whose default
 encoders are installed: MP4 when H.264 is installed, otherwise ProRes/MOV for a
 standard-only installation. When an installed H.264 encoder cannot run on this
