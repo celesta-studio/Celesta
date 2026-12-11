@@ -15,11 +15,15 @@ pub(crate) const LAYER_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::v
     8 => Float32x4,
 ];
 
+/// The buffer a frame's draws take their instances from, which
+/// `layer.wgsl` also reads as `instance_values`.
 pub(crate) fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Celesta layer instances"),
         size,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        usage: wgpu::BufferUsages::VERTEX
+            | wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
 }
@@ -40,6 +44,7 @@ pub(crate) fn clip_bind_group(
     clips: &wgpu::Buffer,
     paints: &wgpu::Buffer,
     paths: &wgpu::Buffer,
+    instances: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("Celesta layer clip bind group"),
@@ -56,6 +61,10 @@ pub(crate) fn clip_bind_group(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: paths.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: instances.as_entire_binding(),
             },
         ],
     })

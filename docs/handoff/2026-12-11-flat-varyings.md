@@ -18,6 +18,8 @@ reads and left the cause open. The measurements are in
   count, the type (`u32` or `f32`), or the size of the vertex output.
 - An interpolated float costs about two thirds of a flat one, a float read
   from a storage buffer about half.
+- In the GPU's compiled code a flat `vec4` is four instructions of their
+  own kind, shorter than the interpolating ones, yet slower to run.
 - On the M4, the default (perspective-correct) interpolation returns a
   value that is equal at every vertex bit for bit. `@interpolate(linear)`
   does not, which is why it changed pixels before.
@@ -32,17 +34,33 @@ reads and left the cause open. The measurements are in
 ## Implementation
 
 `layer_shader_source` (`crates/gpu-renderer/src/pipeline.rs`) builds the
-layer shader's source for an adapter. For an Apple GPU on Metal
-(`Backend::Metal` and an adapter name starting with "Apple") it drops
-`@interpolate(flat)` from every float varying of `layer.wgsl`, line by
-line; integer varyings keep it. Every other adapter gets the file as
-written. `layer.wgsl` itself still marks the values `flat`, so a new
-per-instance float varying only needs the mark to be handled on both
-paths.
+layer shader's source for an adapter and declares
+`INSTANCE_VALUES_FROM_BUFFER` in front of it. For an Apple GPU on Metal
+(`Backend::Metal` and an adapter name starting with "Apple"):
 
-Not built: reading the pass-through values (`rect`, `fill`, opacity) from
-the instance buffer bound as a storage buffer. It is also byte-identical
-and would add about 4 points on the overdraw scene; see the note.
+- it drops `@interpolate(flat)` from every float varying of `layer.wgsl`,
+  line by line; integer varyings keep it;
+- the constant is `true`, and `fs_plain_rect` reads `rect`, `fill` and the
+  opacity from `instance_values` by the instance's index.
+
+Every other adapter gets the file as written, with the constant `false`.
+`layer.wgsl` itself still marks the values `flat`, so a new per-instance
+float varying only needs the mark to be handled on both paths.
+
+`instance_values` is the frame's instance buffer, now created with
+`STORAGE` as well and bound at binding 3 of the clips' bind group, which
+is rebuilt when the instance buffer grows (`prepare.rs`). `vs_main` passes
+`@builtin(instance_index)` on as `VertexOutput.instance`. Both exist on
+every adapter.
+
+The Metal toolchain's `applegpu-nt` compiles a metallib and a pipeline
+script to the GPU's code for a named GPU; the note shows how it was used
+to compare what flat, linear and perspective inputs compile to.
+
+Not built: the vertex-computed values (the inverse matrix, its
+translation, the coverage cap) from the buffer too, about 0.4 s more on
+the overdraw scene. They would have to be computed on the CPU to the bits
+the vertex shader produces under Metal's fast math.
 
 ## Checks
 
@@ -51,5 +69,5 @@ and would add about 4 points on the overdraw scene; see the note.
 - `cargo fmt --all -- --check`
 - Dumps of all 14 bench workloads and frames 0, 29 and 59 of the overdraw
   scene: byte-identical to `ae6963e9`.
-- Overdraw scene, 60 frames at 3840x2160: 5.00 s to 4.45 s render (medians
+- Overdraw scene, 60 frames at 3840x2160: 4.99 s to 4.27 s render (medians
   of five alternating rounds).

@@ -283,9 +283,9 @@ impl GpuRenderer {
         let clip_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Celesta layer clip bind group layout"),
-                // The clips, the gradient paints, then the path edges.
-                // `vs_main` reads a path's tiles to place them.
-                entries: &[0, 1, 2].map(|binding| wgpu::BindGroupLayoutEntry {
+                // The clips, the gradient paints, the path edges, then the
+                // instances. `vs_main` reads a path's tiles to place them.
+                entries: &[0, 1, 2, 3].map(|binding| wgpu::BindGroupLayoutEntry {
                     binding,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
@@ -346,8 +346,14 @@ impl GpuRenderer {
         let clips = clip_buffer(&device, 64 * CLIP_ENTRY_SIZE);
         let paints = clip_buffer(&device, 64 * 16);
         let paths = clip_buffer(&device, 1024 * 16);
-        let clip_bind_group =
-            clip_bind_group(&device, &clip_bind_group_layout, &clips, &paints, &paths);
+        let clip_bind_group = clip_bind_group(
+            &device,
+            &clip_bind_group_layout,
+            &clips,
+            &paints,
+            &paths,
+            &instances,
+        );
         let placeholder_texture = upload_texture(
             &device,
             &queue,

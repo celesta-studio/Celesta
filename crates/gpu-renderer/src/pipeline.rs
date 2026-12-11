@@ -74,22 +74,29 @@ impl PipelineKind {
 
 /// `blend.wgsl` and `layer.wgsl` as the adapter of `info` compiles them.
 pub(crate) fn layer_shader_source(info: &wgpu::AdapterInfo) -> String {
+    let apple = is_apple_gpu(info);
     let layer = include_str!("layer.wgsl");
-    let layer = if interpolates_instance_values(info) {
+    let layer = if apple {
         with_interpolated_instance_values(layer)
     } else {
         layer.to_owned()
     };
-    format!("{}{layer}", include_str!("blend.wgsl"))
+    format!(
+        "const INSTANCE_VALUES_FROM_BUFFER: bool = {apple};\n{}{layer}",
+        include_str!("blend.wgsl"),
+    )
 }
 
-/// Whether `layer.wgsl`'s per-instance values reach the fragments
-/// interpolated rather than `flat`: on Apple GPUs, where a fragment pays
-/// about a third less for an interpolated float than for a flat one, and
-/// where interpolating a value that is equal at every vertex returns that
-/// value exactly (see docs/performance/flat-varyings.md). Neither is known
-/// of other GPUs, which keep `flat`.
-fn interpolates_instance_values(info: &wgpu::AdapterInfo) -> bool {
+/// Whether the adapter is an Apple GPU, where a fragment pays for every
+/// per-instance value it reads: most for a `flat` varying, about a third
+/// less for an interpolated one, less again for values read from a buffer
+/// (see docs/performance/flat-varyings.md). There, `layer.wgsl`'s
+/// per-instance floats are interpolated rather than `flat` (interpolating a
+/// value that is equal at every vertex returns that value exactly), and
+/// `fs_plain_rect` reads the values the vertex shader only passes on from
+/// the instance buffer. Neither is known to gain on other GPUs, which keep
+/// `flat` varyings.
+fn is_apple_gpu(info: &wgpu::AdapterInfo) -> bool {
     info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple")
 }
 
@@ -190,8 +197,12 @@ mod tests {
         let source = layer_shader_source(&info(wgpu::Backend::Metal, "Apple M4"));
         assert_eq!(
             flat_varyings(&source),
-            ["@location(9) @interpolate(flat) path_tile: u32,"],
+            [
+                "@location(9) @interpolate(flat) path_tile: u32,",
+                "@location(13) @interpolate(flat) instance: u32,",
+            ],
         );
+        assert!(source.starts_with("const INSTANCE_VALUES_FROM_BUFFER: bool = true;"));
         // Still a module naga accepts: an integer varying must be flat.
         let module = naga::front::wgsl::parse_str(&source).expect("layer.wgsl parses");
         naga::valid::Validator::new(
@@ -210,7 +221,8 @@ mod tests {
             info(wgpu::Backend::Vulkan, "llvmpipe"),
         ] {
             let source = layer_shader_source(&info);
-            assert_eq!(flat_varyings(&source).len(), 11, "{}", info.name);
+            assert_eq!(flat_varyings(&source).len(), 12, "{}", info.name);
+            assert!(source.starts_with("const INSTANCE_VALUES_FROM_BUFFER: bool = false;"));
         }
     }
 }

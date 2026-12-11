@@ -74,6 +74,13 @@ var<storage, read> paints: array<vec4<f32>>;
 @group(2) @binding(2)
 var<storage, read> paths: array<vec4<f32>>;
 
+// The frame's instances themselves, nine vec4s each in `LayerInstance`'s
+// order: the buffer the draws take their instances from, for a fragment
+// shader to read an instance's values by `VertexOutput.instance` (see
+// `fs_plain_rect`).
+@group(2) @binding(3)
+var<storage, read> instance_values: array<vec4<f32>>;
+
 // Mirrors `PATH_TILE_COLUMNS` and `PATH_TILE_ROWS` in lib.rs.
 const PATH_TILE_COLUMNS: i32 = 8;
 const PATH_TILE_ROWS: i32 = 8;
@@ -111,10 +118,16 @@ struct VertexOutput {
     @location(11) @interpolate(flat) inverse_translation_caps: vec4<f32>,
     // A projective layer's `projection`, completing its forward map.
     @location(12) @interpolate(flat) projection: vec4<f32>,
+    // The instance's index in `instance_values`.
+    @location(13) @interpolate(flat) instance: u32,
 };
 
 @vertex
-fn vs_main(@builtin(vertex_index) vertex_index: u32, layer: LayerInstance) -> VertexOutput {
+fn vs_main(
+    @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) instance_index: u32,
+    layer: LayerInstance,
+) -> VertexOutput {
     let coordinates = array<vec2<f32>, 6>(
         vec2<f32>(0.0, 0.0),
         vec2<f32>(1.0, 0.0),
@@ -216,6 +229,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, layer: LayerInstance) -> Ve
         inverse,
         inverse_translation_caps,
         vec4<f32>(projection, 0.0),
+        instance_index,
     );
 }
 
@@ -392,22 +406,22 @@ fn rect_color(input: VertexOutput) -> vec4<f32> {
 }
 
 // `rect_color` for a rect without a stroke: the same expressions, without
-// the stroke's.
-fn plain_rect_color(input: VertexOutput) -> vec4<f32> {
+// the stroke's. `rect` and `fill` are the instance's (`LayerInstance`).
+fn plain_rect_color(input: VertexOutput, rect: vec4<f32>, fill: vec4<f32>) -> vec4<f32> {
     let pixel = input.world;
     let point = vec2<f32>(
         input.inverse.x * pixel.x + input.inverse.z * pixel.y,
         input.inverse.y * pixel.x + input.inverse.w * pixel.y,
     ) + input.inverse_translation_caps.xy;
-    let half_size = input.rect.xy;
-    let radius = input.rect.z;
+    let half_size = rect.xy;
+    let radius = rect.z;
     let p = point - half_size;
     let outer = coverage_steps(clamp(
         0.5 - rect_distance(p, half_size, radius, input.inverse),
         0.0,
         input.inverse_translation_caps.z,
     ));
-    let color = paint_color(input.fill, point);
+    let color = paint_color(fill, point);
     return vec4<f32>(color.rgb, color.a * outer) / 255.0;
 }
 
@@ -788,11 +802,23 @@ fn fs_rect(input: VertexOutput) -> @location(0) vec4<f32> {
 }
 
 // Kind 1 without a stroke or a clip: what most rects and every unclipped
-// shaded particle are.
+// shaded particle are. Where `INSTANCE_VALUES_FROM_BUFFER` is set (see
+// `layer_shader_source` in pipeline.rs, which declares it), the values the
+// vertex shader only passes on are read from the instance buffer instead:
+// the same bits, for less than as many varyings cost a fragment there.
 @fragment
 fn fs_plain_rect(input: VertexOutput) -> @location(0) vec4<f32> {
-    let color = plain_rect_color(input);
-    return saturate(vec4<f32>(color.rgb, color.a * input.size_opacity_kind.z));
+    var rect = input.rect;
+    var fill = input.fill;
+    var opacity = input.size_opacity_kind.z;
+    if INSTANCE_VALUES_FROM_BUFFER {
+        let first = input.instance * 9u;
+        rect = instance_values[first + 4u];
+        fill = instance_values[first + 5u];
+        opacity = instance_values[first + 2u].z;
+    }
+    let color = plain_rect_color(input, rect, fill);
+    return saturate(vec4<f32>(color.rgb, color.a * opacity));
 }
 
 // Kind 2: paths.

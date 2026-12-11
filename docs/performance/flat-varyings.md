@@ -2,8 +2,10 @@
 
 Decision: on Apple GPUs, `layer.wgsl`'s per-instance float values reach the
 fragments through the default (perspective-correct) interpolation instead of
-`@interpolate(flat)`. The overdraw scene renders about 10% faster and every
-frame compared is byte-identical. Other GPUs keep `flat`.
+`@interpolate(flat)`, and the rect shader reads the values the vertex
+shader only passes on from the instance buffer. The overdraw scene renders
+about 14% faster and every frame compared is byte-identical. Other GPUs
+keep `flat` varyings.
 
 This follows [`instances-overdraw.md`](instances-overdraw.md), which found
 that a fragment pays for each `flat` value it reads and left the cause open.
@@ -158,11 +160,44 @@ Established:
   OpenGL's last-vertex provoking convention. wgpu and Metal both take the
   first vertex, so none of that happens here.
 
+### The compiled code
+
+The Metal toolchain's `applegpu-nt` translates a metallib and a pipeline
+script (`.mtlp-json`: functions, attachment format, blend state) into the
+GPU's own code for a named GPU; `applegpu_g16g` is the M4's. The toolchain
+ships no disassembler for it (`metal-objdump` knows the `agx3` target but
+has "no instruction printer"), so the code was compared as bytes, between
+fragment functions that differ in one thing. Each returns
+`fract(v.rgb * 0.01 + v.a)` of one `float4` with a run-time alpha, through
+the layer pipeline's blend state:
+
+| Fragment function | Code | Against the function that reads nothing |
+| --- | ---: | --- |
+| Constant colour, alpha the constant 1 | 138 bytes | no blend code at all |
+| Constant colour, run-time alpha | 250 bytes | — |
+| `v` `[[flat]]` | 344 bytes | four 6-byte instructions, one per component, placed before everything else |
+| `v` `[[center_no_perspective]]` | 350 bytes | four more of the 10-byte instruction that already fetches `uv` |
+| `v` `[[center_perspective]]` | 386 bytes | those four, one more for a shared term, and a 8-byte instruction per component after them |
+| `v` from a buffer by a flat `uint` | 336 bytes | one 6-byte flat instruction and the load |
+
+What this adds:
+
+- A flat `float4` is fetched one component at a time, by an instruction of
+  its own kind, not the one that interpolates. That is why the cost follows
+  floats and not locations.
+- Flat is the *shortest* code of the three and the slowest to run, so the
+  cost is in what that instruction does, not in how many there are.
+- Perspective interpolation is the screen-space instruction plus a
+  per-component correction, and costs about the same to run as without it.
+- With a constant alpha of 1 the blend is compiled away (138 bytes against
+  250), which is what lets the GPU treat the draw as opaque.
+
 Not established:
 
-- Why `ldcf` (or whatever Apple's compiler emits for `[[flat]]`) is slower
-  per float than `iter`. No Apple document describes it, and the compiled
-  GPU code was not inspected.
+- What the flat instruction does that takes longer than interpolating:
+  the code cannot be disassembled with Apple's tools and no document
+  describes it. A guess: it reads the primitive's stored coefficients from
+  memory per fragment, where interpolation runs in dedicated hardware.
 - Whether other Apple GPU generations behave like the M4.
 
 ### Xcode's tools
@@ -178,8 +213,16 @@ Apple's profiler. A template saved from Instruments with the "Performance
 Limiters" counter set and the shader timeline turned on could be passed to
 `xctrace --template` to go further.
 
-The Metal compiler toolchain is not installed on this machine, so the AIR
-for the MSL above was not inspected either.
+The Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`) is
+what "The compiled code" above used:
+
+```sh
+xcrun metal -std=macos-metal2.4 -c t.metal -o t.air && xcrun metallib t.air -o t.metallib
+xcrun applegpu-nt -arch applegpu_g16g -platform_version macos 26.0 26.0 \
+  t.metallib -N t.mtlp-json -o t.gpu
+```
+
+`t.gpu` holds one Mach-O per shader, whose `__text` is the GPU code.
 
 ## Alternatives
 
@@ -195,6 +238,9 @@ on all 14 bench workloads and the three overdraw stills.
 | Per-instance floats `linear` | 4.04 s | −21% | masks 30, supernova 346 pixels, one code |
 | Pass-through values from the instance buffer, vertex-computed ones flat | 4.53 s | −11% | identical |
 | The same, vertex-computed ones on the default interpolation | 4.39 s | −14% | identical |
+| `fill` and `rect` from the instance buffer, the rest on the default interpolation | 4.45 s | −13% | not compared |
+| `fill` alone from the instance buffer, the rest on the default interpolation | 4.77 s | −6% | not compared |
+| Everything from the instance buffer, nothing recomputed (timing only: the vertex-computed values replaced by stand-ins) | 3.9–4.0 s | about −22% | wrong picture |
 | Everything from the instance buffer, recomputed per fragment | 4.75 s | −7% | nebula 61, ribbons 479, spectra 59, supernova 239; overdraw about 5,100 a frame; up to two codes |
 | Rect-local position interpolated from the vertices | 4.51 s | −11% | masks 16, nebula 224, ribbons 793, spectra 93, supernova 384; overdraw about 13,000 a frame; up to two codes |
 | The same, the rest on the default interpolation | 4.18 s | −18% | the same pixels |
@@ -209,7 +255,14 @@ on all 14 bench workloads and the three overdraw stills.
   as much as (d); with (d) on top, 14%. Reading everything and redoing the
   vertex shader's work (the inverse matrix, the coverage cap) per fragment
   changes pixels and is slower: a storage read is cheaper than a flat one,
-  but the arithmetic comes back 96 billion times.
+  but the arithmetic comes back 96 billion times. Reading less from the
+  buffer (`fill` alone, or without the opacity) is slower than reading all
+  three, so the costs do not simply add. The stand-in row shows what is
+  left if the vertex-computed values (the inverse matrix, its translation,
+  the coverage cap) also came from the buffer: about 0.4 s more. They
+  would have to be computed on the CPU to the same bits the vertex shader
+  computes under Metal's fast math, which no test could keep true across
+  OS releases, so that was not tried.
 - **(c) More in the vertex shader**: interpolating the rect-local position
   saves the two flat floats of the inverse translation, and changes
   thousands of pixels because the position is no longer computed from the
@@ -244,64 +297,72 @@ cannot be avoided short of rounding the values in the fragment shader,
 which is a different shader. Which primitives of masks are affected was
 not narrowed down.
 
+The compiled code fits this: `linear` is the bare interpolation
+instruction, so whatever error the interpolation has reaches the shader,
+while perspective applies a correction term computed by the same
+interpolation, in which that error cancels. That it cancels to the last
+bit is what the check shows, not something the arithmetic guarantees, which
+is one more reason the switch is limited to the GPUs it was checked on.
+
 The check covers fragments that end up visible or are drawn with blending;
 a red fragment under a later opaque one would be hidden.
 
 ## What was implemented
 
-(d) with the default interpolation: `layer_shader_source` in `pipeline.rs`
-compiles `layer.wgsl` without `@interpolate(flat)` on its float varyings
-when the adapter is an Apple GPU on Metal. The integer `path_tile` stays
-flat, as WGSL requires. Every other adapter compiles the file as written:
+Both byte-identical alternatives, for Apple GPUs on Metal only
+(`layer_shader_source` in `pipeline.rs`):
+
+- **(d)** `layer.wgsl` is compiled without `@interpolate(flat)` on its
+  float varyings. The integer ones stay flat, as WGSL requires.
+- **(b)** the instance buffer is also bound as a storage buffer (binding 3
+  of the clips' group), the vertex shader passes the instance index, and
+  `fs_plain_rect` reads `rect`, `fill` and the opacity from the buffer.
+
+Every other adapter compiles the file as written and reads the varyings:
 that an interpolated constant comes back exact was only shown here, and
-flat is not known to be slow elsewhere.
+flat is not known to be slow elsewhere. The binding and the index are
+there on every adapter; only the shader's use of them differs.
 
-The built binary against the base binary, five alternating rounds with
-30 s rests:
+Three binaries (base, (d) alone, (d) and (b)), five alternating rounds
+with 30 s rests:
 
-| Overdraw scene, 60 frames | Base | Implemented | Change |
+| Overdraw scene, 60 frames | Base | (d) | (d) and (b) |
 | --- | ---: | ---: | ---: |
-| Render, median (range) | 5.00 s (4.93–5.09) | 4.45 s (4.43–4.93) | −11% |
-| Wall, median | 5.34 s | 4.77 s | −11% |
-
-The 4.93 s is the last run of the sitting; the other four were 4.43–4.47 s.
+| Render, median (range) | 4.99 s (4.95–5.09) | 4.51 s (4.44–4.59) | 4.27 s (4.26–4.45) |
+| Change | — | −10% | −14% |
+| Wall, median | 5.34 s | 4.92 s | 4.62 s |
 
 `celesta-bench run --frames 120 --size 1920x1080`, milliseconds per frame,
-the same two shaders in one binary, five alternating rounds with 25 s
-rests, median:
+base against (d) and (b), five alternating rounds with 25 s rests, median:
 
 | Workload | Base | Implemented | Change |
 | --- | ---: | ---: | ---: |
-| supernova | 23.72 | 23.11 | −2.6% |
-| nebula | 4.136 | 3.757 | −9.2% |
-| spectra | 2.813 | 2.652 | −5.7% |
-| rings | 0.911 | 0.916 | +0.5% |
-| blur | 4.379 | 4.289 | −2.1% |
-| ribbons | 0.457 | 0.446 | −2.4% |
-| text | 0.549 | 0.529 | −3.6% |
-| shapes | 1.058 | 1.056 | −0.2% |
-| masks | 0.906 | 0.889 | −1.9% |
-| images | 0.622 | 0.566 | −9.0% |
-| shaders | 1.114 | 1.069 | −4.0% |
-| shader-chain | 1.324 | 1.277 | −3.5% |
-| shader-nest | 1.689 | 1.496 | −11.4% |
-| color-filters | 1.312 | 1.276 | −2.7% |
+| supernova | 23.51 | 22.99 | −2.2% |
+| nebula | 4.118 | 3.706 | −10.0% |
+| spectra | 2.825 | 2.700 | −4.4% |
+| rings | 0.912 | 0.917 | +0.5% |
+| blur | 4.332 | 4.246 | −2.0% |
+| ribbons | 0.460 | 0.435 | −5.4% |
+| text | 0.566 | 0.520 | −8.1% |
+| shapes | 1.052 | 1.052 | 0.0% |
+| masks | 0.905 | 0.880 | −2.8% |
+| images | 0.625 | 0.550 | −12.0% |
+| shaders | 1.113 | 1.060 | −4.8% |
+| shader-chain | 1.327 | 1.259 | −5.1% |
+| shader-nest | 1.687 | 1.453 | −13.9% |
+| color-filters | 1.320 | 1.258 | −4.7% |
 
-rings' ranges overlap (0.908–0.912 against 0.913–0.920 ms); nothing is
+rings' ranges overlap (0.910–0.920 against 0.913–0.925 ms); nothing is
 slower beyond that.
 
 The built binary's dumps are byte-identical to the base's on all 14
 workloads and the three overdraw stills, and `cargo test -p
 celesta-gpu-renderer` passes (485 tests, with the GPU and CPU comparisons
-running on the interpolated shader).
-
-Not implemented: (b)'s pass-through read from the instance buffer. It is
-byte-identical too and would take the overdraw scene from −10% to about
-−14%, for a fourth storage binding, a `STORAGE` instance buffer whose bind
-group is rebuilt when the buffer grows, and a second way for `fs_plain_rect`
-to get its values. Worth it only if this scene matters more than that.
+running on the Apple path).
 
 The larger gain is still not shading what opaque particles hide (the
 constant-alpha observation above shows what the GPU does once it knows a
 draw is opaque: 0.85 s); see
 [the design](../superpowers/specs/2026-12-11-opaque-overdraw-design.md).
+The instance buffer's storage binding added here is the one that design
+asks for to read instances in reverse order.

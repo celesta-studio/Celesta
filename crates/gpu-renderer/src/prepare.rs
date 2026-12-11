@@ -146,9 +146,12 @@ impl GpuRenderer {
         }
         let root = CanvasRegion::scene(scene.width, scene.height);
         let mut groups = plan_groups(&items, root).into_iter();
+        // The bind group of the clips also binds the instances.
+        let mut rebind = false;
         if size > self.instances.size() {
             // In-flight frames keep the old buffer alive until they finish.
             self.instances = instance_buffer(&self.device, size.next_power_of_two());
+            rebind = true;
         }
         // Safe while earlier frames that read this buffer are still in
         // flight: queued writes land after previously submitted work.
@@ -350,7 +353,8 @@ impl GpuRenderer {
         if path_size > path_limit {
             return Err(GpuRenderError::PathsTooComplex(self.path_entries.len()));
         }
-        if clip_size > self.clips.size()
+        if rebind
+            || clip_size > self.clips.size()
             || paint_size > self.paints.size()
             || path_size > self.paths.size()
         {
@@ -370,6 +374,7 @@ impl GpuRenderer {
                 &self.clips,
                 &self.paints,
                 &self.paths,
+                &self.instances,
             );
         }
         if !self.path_entries.is_empty() {
