@@ -16,6 +16,7 @@ pub(crate) struct PreparedDraws {
     /// Only `GpuStep::Draw`s unless `composite` is set.
     pub(crate) steps: Vec<GpuStep>,
     pub(crate) composite: Option<CompositePlan>,
+    pub(crate) core_instances: Option<wgpu::BindGroup>,
 }
 
 /// How a frame that uses blend modes composites through canvases.
@@ -366,6 +367,7 @@ pub(crate) struct GpuDraw {
     /// covers.
     pub(crate) vertices: std::ops::Range<u32>,
     pub(crate) instances: std::ops::Range<u32>,
+    pub(crate) opaque_core: bool,
 }
 
 #[cfg(test)]

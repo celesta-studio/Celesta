@@ -129,6 +129,64 @@ fn vs_main(
     @builtin(instance_index) instance_index: u32,
     layer: LayerInstance,
 ) -> VertexOutput {
+    return layer_vertex(vertex_index, instance_index, layer, false, 0.0);
+}
+
+@group(1) @binding(0)
+var<storage, read> core_instances: array<vec4<f32>>;
+
+fn instance_depth(index: u32) -> f32 {
+    return f32(index + 1u) / 16777216.0;
+}
+
+@vertex
+fn vs_opaque_core(
+    @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) instance_index: u32,
+) -> VertexOutput {
+    // The first vertex encodes the sum of the first and last instance indices.
+    let index = vertex_index / 18u - instance_index;
+    let first = index * 9u;
+    let layer = LayerInstance(
+        core_instances[first], core_instances[first + 1u], core_instances[first + 2u],
+        core_instances[first + 3u], core_instances[first + 4u], core_instances[first + 5u],
+        core_instances[first + 6u], core_instances[first + 7u], core_instances[first + 8u],
+    );
+    return layer_vertex(vertex_index % 18u, index, layer, true, instance_depth(index));
+}
+
+@vertex
+fn vs_opaque_edges(
+    @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) instance_index: u32,
+    layer: LayerInstance,
+) -> VertexOutput {
+    return layer_vertex(vertex_index, instance_index, layer, false, instance_depth(instance_index));
+}
+
+fn core_corner(vertex_index: u32, half_size: vec2<f32>, radius: f32, margin: vec2<f32>) -> vec2<f32> {
+    let signs = array<vec2<f32>, 8>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0),
+        vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
+        vec2<f32>(-1.0, 1.0), vec2<f32>(-1.0, -1.0),
+    );
+    let triangle = vertex_index / 3u;
+    let slot = vertex_index % 3u;
+    let corner = select(triangle + slot, 0u, slot == 0u);
+    // Inset by twice the larger local pixel footprint. The convex
+    // hull of the inset points lies wholly inside the fully covered shape.
+    let inset = 2.0 * max(margin.x, margin.y);
+    let inset_radius = max(radius - inset, 0.0);
+    let extent = max(half_size - vec2<f32>(max(inset, radius)), vec2<f32>(0.0));
+    if any(half_size <= vec2<f32>(inset)) {
+        return vec2<f32>(0.0);
+    }
+    let axis = select(vec2<f32>(0.3826834, 0.9238795), vec2<f32>(0.9238795, 0.3826834), corner / 2u % 2u == 1u);
+    return signs[corner] * (extent + axis * inset_radius);
+}
+
+fn layer_vertex(vertex_index: u32, instance_index: u32, layer: LayerInstance, core: bool, depth: f32) -> VertexOutput {
     let coordinates = array<vec2<f32>, 6>(
         vec2<f32>(0.0, 0.0),
         vec2<f32>(1.0, 0.0),
@@ -155,6 +213,13 @@ fn vs_main(
         inverse = vec4<f32>(m.w, -m.y, -m.z, m.x) / (m.x * m.w - m.y * m.z);
         let margin = vec2<f32>(length(inverse.xz), length(inverse.yw));
         local = (corner - anchor) * size + (corner * 2.0 - 1.0) * margin;
+        if core {
+            if layer.anchor_opacity_kind.z == 1.0 && all(size > vec2<f32>(0.0)) {
+                local = core_corner(vertex_index, layer.rect.xy, layer.rect.z, margin);
+            } else {
+                local = vec2<f32>(0.0);
+            }
+        }
         let offset = -layer.translation_size.xy;
         let translation = vec2<f32>(
             inverse.x * offset.x + inverse.z * offset.y,
@@ -216,7 +281,7 @@ fn vs_main(
         inverse_translation_caps = vec4<f32>(layer.translation_size.xy, 0.0, 0.0);
     }
     return VertexOutput(
-        vec4<f32>(clip, 0.0, hom.z),
+        vec4<f32>(clip, depth, hom.z),
         uv,
         vec4<f32>(size, layer.anchor_opacity_kind.zw),
         layer.rect,

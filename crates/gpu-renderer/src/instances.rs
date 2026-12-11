@@ -115,6 +115,35 @@ impl PreparedInstances {
         self.count
     }
 
+    pub(crate) fn has_dense_opaque_cores(&self, canvas: CanvasRegion) -> bool {
+        let matrix = self.state.transform;
+        if self.count < 4096
+            || self.draw_content() != DrawContent::PlainRect
+            || self.state.opacity != 1.0
+            || matrix.b != 0.0
+            || matrix.c != 0.0
+            || self.columns.rotation.is_some()
+            || self.columns.widths.is_some()
+            || self.columns.heights.is_some()
+        {
+            return false;
+        }
+        let (width, height) = self.columns.size(0);
+        let width = width * f64::from(matrix.a.abs());
+        let height = height * f64::from(matrix.d.abs());
+        let area = (width - 4.0) * (height - 4.0) * f64::from(self.count);
+        width >= 8.0
+            && height >= 8.0
+            && area >= 8.0 * f64::from(canvas.width) * f64::from(canvas.height)
+            && self
+                .columns
+                .colors
+                .as_ref()
+                .map_or(self.columns.color[3] == 255.0, |colors| {
+                    colors.iter().skip(3).step_by(4).all(|&alpha| alpha == 255)
+                })
+    }
+
     /// The texture every particle samples; `None` for shaded shapes.
     pub(crate) const fn texture(&self) -> Option<&LayerTexture> {
         match &self.shape {
