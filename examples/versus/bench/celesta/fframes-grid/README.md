@@ -31,3 +31,24 @@ bitrate is not a claim of identical decoded images or quality.
 
 Run the upstream benchmark on the same host for a comparison. Keep the runs
 serial, use release builds, and report each renderer, encoder, and GPU/CPU.
+
+## Serial Linux release results
+
+Tesla T4 (driver 580.196.07), eight Intel Xeon Platinum 8259CL vCPUs.
+The runs did not overlap. All three outputs were verified as 300 H.264 frames
+at 3840×2160 and 30 fps (10 seconds), with no audio.
+
+| Pipeline | Encoder | Timed export |
+| --- | --- | ---: |
+| fframes Skia/Vulkan | libx264 | 47.774 s |
+| Celesta Vulkan | NVENC | 218.083 s |
+| Celesta Vulkan | libx264 | 226.826 s |
+
+Celesta was 4.6–4.7× slower on this workload. A separate 30-frame release
+profile found that CPU-side scene lint and React frame production/decoding
+were the dominant costs and overlapped. GPU completion and buffer mapping
+took about 3.2 s on the readback worker; copying the mapped pixels and
+submitting frames to the encoder each took about 0.1 s. These are overlapping
+stage totals, not an additive breakdown or isolated codec timings. See the
+[handoff note](../../../../../docs/handoff/2026-12-11-linux-hw-encode.md)
+for the stage table and diagnostic run. No performance changes were made.
