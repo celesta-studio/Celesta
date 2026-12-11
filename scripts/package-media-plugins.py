@@ -171,7 +171,7 @@ def distribution_release(os_release):
     return f"{fields['ID']} {fields['VERSION_ID']}"
 
 
-def linux_dependencies(plugin, program, prefixes):
+def linux_dependencies(plugin, program, prefixes, *, transitive=False):
     # FFmpeg itself is static on Linux; only the external codec libraries
     # (`prefixes`, such as libx264.so) are shared, and each must be linked and
     # is bundled. glibc, zlib and the platform runtime stay system-provided.
@@ -204,7 +204,9 @@ def linux_dependencies(plugin, program, prefixes):
         "source_instructions": "Retrieve the exact source_package=source_version from this distribution's source archive, including its Debian/Ubuntu patch set; request the matching materials through the bundled source notice.",
     }, indent=2) + "\n")
     if (plugin / "lib").exists():
-        run("patchelf", "--set-rpath", "$ORIGIN/../../lib", program)
+        # DT_RUNPATH is not inherited by shared libraries such as libva-drm.
+        flags = ("--force-rpath",) if transitive else ()
+        run("patchelf", *flags, "--set-rpath", "$ORIGIN/../../lib", program)
     resolved = run("ldd", program, capture=True)
     if "not found" in resolved:
         raise RuntimeError(f"Bundled plugin dependencies do not resolve: {resolved}")
