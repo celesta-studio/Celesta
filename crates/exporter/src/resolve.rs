@@ -502,11 +502,9 @@ pub fn resolve_preset_output(
         && choice.video.component.is_none()
         && base_video.is_none_or(|base| base.component.is_none())
         && let Some(video) = video
-        && video.reference.plugin == "ffmpeg"
-        && matches!(
-            video.reference.component.as_str(),
-            "h264_nvenc" | "h264_vaapi"
-        ) {
+        && linux_ffmpeg_encoder(video, "h264_nvenc")
+    {
+        let mut has_other_encoder = false;
         encoder_candidates(
             registry,
             &components,
@@ -519,6 +517,13 @@ pub fn resolve_preset_output(
         .skip(1)
         .filter_map(|candidate| {
             let description = descriptions.available(candidate).ok()?;
+            if linux_ffmpeg_encoder(candidate, "h264_vaapi") {
+                if has_other_encoder {
+                    return None;
+                }
+            } else {
+                has_other_encoder = true;
+            }
             let base = preset_options(base_video, &choice.video, candidate)
                 .map(|(base, portable)| (name, base, portable));
             let mut bitrate_choice;
@@ -913,12 +918,8 @@ fn default_encoder<'a>(
         match descriptions.available(candidate) {
             Ok(_) => return Ok(candidate),
             Err(error) => {
-                if !(cfg!(target_os = "linux")
-                    && candidate.reference.plugin == "ffmpeg"
-                    && matches!(
-                        candidate.reference.component.as_str(),
-                        "h264_nvenc" | "h264_vaapi"
-                    ))
+                if !linux_ffmpeg_encoder(candidate, "h264_nvenc")
+                    && !linux_ffmpeg_encoder(candidate, "h264_vaapi")
                 {
                     first_reason.get_or_insert(error);
                 }
@@ -946,6 +947,10 @@ fn default_encoder<'a>(
     )
 }
 
+fn linux_ffmpeg_encoder(info: &MediaComponentInfo, id: &str) -> bool {
+    cfg!(target_os = "linux") && info.reference.plugin == "ffmpeg" && info.reference.component == id
+}
+
 fn encoder_candidates<'a>(
     registry: &MediaRegistry,
     components: &'a [MediaComponentInfo],
@@ -966,7 +971,7 @@ fn encoder_candidates<'a>(
             info.kind == kind && rank(info).is_some() && writes_any_codec(info, &accepted)
         })
         .collect();
-    candidates.sort_by_key(|info| rank(info));
+    candidates.sort_by_key(|info| (linux_ffmpeg_encoder(info, "h264_vaapi"), rank(info)));
     candidates
 }
 
@@ -1440,6 +1445,59 @@ mod tests {
         let codec = &output.video_fallbacks[0];
         assert_eq!(codec.settings["rateControl"], string("vbr"));
         assert_eq!(codec.settings["bitrate"], num(8_000_000.0));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_vaapi_is_only_automatic_without_another_available_h264_encoder() {
+        let mut plugins = linux_h264().plugins().to_vec();
+        plugins[0]
+            .media
+            .video_encoders
+            .push(video_encoder("h264_vaapi", "VA-API", "avc1"));
+        let registry = registry(plugins);
+        let choice = OutputChoice::default();
+        let resolved = resolve(&registry, &choice, "film.mp4").unwrap();
+        assert_eq!(
+            resolved.video.unwrap().reference,
+            reference("ffmpeg/h264_nvenc")
+        );
+        assert_eq!(resolved.video_fallbacks.len(), 1);
+        assert_eq!(
+            resolved.video_fallbacks[0].reference,
+            reference("ffmpeg-x264/libx264")
+        );
+
+        for (unavailable, expected) in [
+            (
+                vec![("ffmpeg/h264_nvenc", "no NVENC")],
+                "ffmpeg-x264/libx264",
+            ),
+            (
+                vec![
+                    ("ffmpeg/h264_nvenc", "no NVENC"),
+                    ("ffmpeg-x264/libx264", "no x264"),
+                ],
+                "ffmpeg/h264_vaapi",
+            ),
+        ] {
+            let resolved = resolve_output(
+                &choice,
+                Path::new("film.mp4"),
+                &registry,
+                &PresetLookup::default(),
+                &mut describer(&registry, &unavailable),
+            )
+            .unwrap();
+            assert_eq!(resolved.video.unwrap().reference, reference(expected));
+            assert!(resolved.video_fallbacks.is_empty());
+        }
+        let explicit = resolve(&registry, &with_video("ffmpeg/h264_vaapi"), "film.mp4").unwrap();
+        assert_eq!(
+            explicit.video.unwrap().reference,
+            reference("ffmpeg/h264_vaapi")
+        );
+        assert!(explicit.video_fallbacks.is_empty());
     }
 
     fn with_audio(component: &str) -> OutputChoice {

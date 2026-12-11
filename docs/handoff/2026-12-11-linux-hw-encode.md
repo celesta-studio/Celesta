@@ -7,8 +7,9 @@ runtime render device. The macOS and Windows FFmpeg builds are unchanged.
 
 The plugin converts input to NV12 and, for VA-API, uploads it into a hardware
 frame pool. Both encoders produce H.264 config and length-prefixed packets
-for the existing MP4 muxer. Automatic exporter selection tries NVENC,
-VA-API and the optional `ffmpeg-x264/libx264`; a named encoder stays named.
+for the existing MP4 muxer. Automatic exporter selection prefers NVENC,
+then the optional `ffmpeg-x264/libx264`, and considers VA-API only if neither
+is available. A named encoder stays named.
 
 On the Tesla T4 (driver 580.196.07), an explicit NVENC Celesta export of
 `examples/path-motion/film.tsx` produced eight 1920×1080 H.264 frames

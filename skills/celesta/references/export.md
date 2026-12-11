@@ -60,14 +60,14 @@ Default components chosen by file extension:
 
 | Extension | Muxer | Default video encoder | Default audio encoder |
 | --- | --- | --- | --- |
-| `.mp4`, `.m4v` | `ffmpeg/mp4` | `avfoundation/h264` (macOS), `mediafoundation/h264` (Windows), `ffmpeg/h264_nvenc`, `ffmpeg/h264_vaapi`, then optional `ffmpeg-x264/libx264` (Linux) | `ffmpeg/aac` |
+| `.mp4`, `.m4v` | `ffmpeg/mp4` | `avfoundation/h264` (macOS), `mediafoundation/h264` (Windows), `ffmpeg/h264_nvenc`, optional `ffmpeg-x264/libx264`, then `ffmpeg/h264_vaapi` (Linux) | `ffmpeg/aac` |
 | `.mov` | `ffmpeg/mov` | `ffmpeg/prores` (`4444` with alpha) | `ffmpeg/pcm` (`s24le`) |
 | `.webm` | `ffmpeg/webm` | `ffmpeg/vp9` (`crf=20`, `alpha=true`) | `ffmpeg/opus` (`192000`) |
 | `.gif` | `builtin/gifFile` | `builtin/gif` | none |
 | `.m4a` / `.wav` | `ffmpeg/m4a` / `ffmpeg/wav` | none (audio only) | `ffmpeg/aac` / `ffmpeg/pcm` |
 | `.mp3` | `ffmpeg/mp3` | none (audio only) | `ffmpeg/libmp3lame` (LAME, `192000` CBR) |
 
-On Linux, a compatible GPU and driver are required for NVENC or VA-API. Automatic MP4 export falls back when a hardware encoder cannot open; an explicitly selected encoder does not.
+On Linux, a compatible GPU and driver are required for NVENC or VA-API. Automatic MP4 export falls back when NVENC cannot open; an explicitly selected encoder does not.
 
 Inspect exact keys on any host with `Celesta-export --list-components --check` and `Celesta-export --json --describe <plugin/id>`:
 

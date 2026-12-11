@@ -15,9 +15,11 @@ and WebM (VP9 and Opus) work without downloads. macOS also bundles
 `avfoundation/h264`, Windows `mediafoundation/h264`; when available, they
 provide default MP4 video and outrank downloaded x264. On Linux, standard
 `ffmpeg` offers `ffmpeg/h264_nvenc` and `ffmpeg/h264_vaapi` with a compatible
-GPU and driver. Automatic MP4 export tries NVENC, VA-API, then the optional
-**ffmpeg-x264** software encoder. An explicitly selected encoder does not
-fall back. Explicitly name `ffmpeg-x264/libx264` to select
+GPU and driver. Automatic MP4 export prefers NVENC, then the optional
+**ffmpeg-x264** software encoder, and considers VA-API only if neither
+is available. If automatically selected NVENC cannot open, export tries
+another compatible encoder. An explicitly selected encoder does not fall
+back. Explicitly name `ffmpeg-x264/libx264` to select
 it on any OS; see [Optional codec downloads](/en/docs/media-plugins/#optional-codec-downloads).
 
 With no saved export settings, the export page starts with a container whose default

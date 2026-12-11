@@ -67,7 +67,7 @@ Celesta links no codecs directly; media I/O runs in protocol-2 media plugin subp
 - **`ffmpeg`** (bundled LGPL): universal decoder (`ffmpeg/ffmpeg`), ProRes (`ffmpeg/prores`), VP9 (`ffmpeg/vp9`), AAC (`ffmpeg/aac`), Opus (`ffmpeg/opus`), PCM (`ffmpeg/pcm`), MP3 (`ffmpeg/libmp3lame`, LAME), and MP4/MOV/WebM/M4A/WAV/MP3 muxers.
 - **`avfoundation`** (bundled on macOS): hardware/software `h264`, `hevc`, `prores`, `aac`, `mp4`/`mov` muxers, and fallback decoder. Default MP4 H.264 encoder on macOS.
 - **`mediafoundation`** (bundled on Windows): hardware/software `h264`, `hevc`, `aac` (muxed via `ffmpeg/mp4`), and fallback decoder. Default MP4 H.264 encoder on Windows.
-- **`ffmpeg-x264`** (optional GPL download): provides `ffmpeg-x264/libx264`, the Linux software fallback when the bundled FFmpeg's NVENC and VA-API encoders are unavailable. Select it anywhere via `--video-encoder ffmpeg-x264/libx264`. Install from the matching GitHub release ZIP into the user plugin folder and allow it.
+- **`ffmpeg-x264`** (optional GPL download): provides `ffmpeg-x264/libx264`, the Linux software encoder preferred over VA-API for automatic MP4 exports. Select it anywhere via `--video-encoder ffmpeg-x264/libx264`. Install from the matching GitHub release ZIP into the user plugin folder and allow it.
 - **Source checkouts:** Build plugins before running video/audio workflows:
   ```sh
   node scripts/plugins/build.mts plugins/ffmpeg plugins/ffmpeg-x264 plugins/avfoundation plugins/mediafoundation
