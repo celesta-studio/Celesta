@@ -8,7 +8,7 @@ use crate::instances::{InstanceColumns, PreparedInstanceShape, PreparedInstances
 use crate::layer::{InstanceBytes, PreparedContent, PreparedItem, PreparedLayer};
 use crate::mask::MaskSpec;
 use crate::path::{PathEntries, PendingPath, path_entry_limit};
-use crate::pipeline::DrawContent;
+use crate::pipeline::{DrawContent, MAX_CORE_INSTANCES};
 use crate::plan::{CompositePlan, GpuDraw, GpuStep, GroupPlan, PreparedDraws, plan_groups};
 use crate::plane::{corners_to_scene, hit_clips};
 use crate::renderer::GpuRenderer;
@@ -145,6 +145,9 @@ impl GpuRenderer {
             return Err(GpuRenderError::TooManyLayers(instance_count));
         }
         let root = CanvasRegion::scene(scene.width, scene.height);
+        let allow_cores = !composited
+            && instance_count <= MAX_CORE_INSTANCES
+            && size <= self.device.limits().max_storage_buffer_binding_size;
         let mut groups = plan_groups(&items, root).into_iter();
         if size > self.instances.size() {
             // In-flight frames keep the old buffer alive until they finish.
@@ -179,13 +182,20 @@ impl GpuRenderer {
                 PreparedItem::Layer(layer) => layer,
                 PreparedItem::Instances(particles) => {
                     particles.write_instances(target, &mut instances);
-                    push_draw(
-                        &mut steps,
-                        particles.texture().unwrap_or(&self.placeholder_texture),
-                        particles.draw_content(),
-                        0..6,
-                        index..index + particles.count(),
-                    );
+                    let indices = index..index + particles.count();
+                    let texture = particles.texture().unwrap_or(&self.placeholder_texture);
+                    let content = particles.draw_content();
+                    if allow_cores && particles.has_dense_opaque_cores(target) {
+                        steps.push(GpuStep::Draw(GpuDraw {
+                            texture: texture.clone(),
+                            content,
+                            vertices: 0..6,
+                            instances: indices,
+                            opaque_core: true,
+                        }));
+                    } else {
+                        push_draw(&mut steps, texture, content, 0..6, indices);
+                    }
                     index += particles.count();
                     continue;
                 }
@@ -308,6 +318,7 @@ impl GpuRenderer {
                         content: layer.draw_content(),
                         vertices,
                         instances: index..index + 1,
+                        opaque_core: false,
                     },
                     blend_mode,
                     area,
@@ -394,11 +405,16 @@ impl GpuRenderer {
                 .collect();
             self.queue.write_buffer(&self.clips, 0, &bytes);
         }
+        let core_instances = steps
+            .iter()
+            .any(|step| matches!(step, GpuStep::Draw(draw) if draw.opaque_core))
+            .then(|| self.bind_core_instances(size));
         Ok(PreparedDraws {
             instances: self.instances.clone(),
             clips: self.clip_bind_group.clone(),
             steps,
             composite,
+            core_instances,
         })
     }
 }
@@ -1571,6 +1587,7 @@ fn push_draw(
     instances: std::ops::Range<u32>,
 ) {
     if let Some(GpuStep::Draw(last)) = steps.last_mut()
+        && !last.opaque_core
         && last.texture.same(texture)
         && last.vertices == (0..6)
         && vertices == (0..6)
@@ -1589,6 +1606,7 @@ fn push_draw(
         content,
         vertices,
         instances,
+        opaque_core: false,
     }));
 }
 

@@ -248,6 +248,74 @@ fn instances_are_one_draw() {
     assert_eq!(runs[0], 0..1002);
 }
 
+#[test]
+fn opaque_cores_match_painter_order() {
+    let Some(mut renderer) = black_renderer() else {
+        return;
+    };
+    let count = 4096;
+    let dense = |shape| {
+        let mut content = particles(shape, count, 58.0);
+        let LayerContent::Instances {
+            width,
+            height,
+            widths,
+            rotation,
+            colors,
+            ..
+        } = &mut content
+        else {
+            unreachable!("particles returns Instances");
+        };
+        *width = Some(23.0);
+        *height = Some(19.0);
+        *widths = None;
+        *rotation = None;
+        let mut opaque = colors.as_ref().unwrap().to_vec();
+        for alpha in opaque.iter_mut().skip(3).step_by(4) {
+            *alpha = 255;
+        }
+        *colors = Some(U8Column::from(opaque));
+        content
+    };
+    let mut scene = empty_scene(64, 64);
+    scene.layers = vec![
+        solid_rect("before", 64.0, 32.0, 32.0, "#ff0000"),
+        instances_layer("circles", dense(InstanceShape::Circle)),
+        solid_rect("between", 48.0, 28.0, 28.0, "#ffffff80"),
+        instances_layer("rounded", dense(InstanceShape::Rect { corner_radius: 5.0 })),
+        solid_rect("after", 18.0, 12.0, 12.0, "#00ff0080"),
+    ];
+    let draws = renderer.prepare_draws(&scene).unwrap();
+    assert_eq!(
+        draws
+            .steps
+            .iter()
+            .filter(|step| matches!(step, GpuStep::Draw(draw) if draw.opaque_core))
+            .count(),
+        2,
+        "both opaque runs use depth rejection",
+    );
+    let actual = renderer.render(&scene).unwrap();
+    for layer in &mut scene.layers {
+        if let LayerContent::Instances { rotation, .. } = &mut layer.content {
+            *rotation = Some(F32Column::from(vec![0.0; count]));
+        }
+    }
+    assert!(
+        renderer
+            .prepare_draws(&scene)
+            .unwrap()
+            .core_instances
+            .is_none()
+    );
+    let expected = renderer.render(&scene).unwrap();
+    assert!(
+        actual.pixels() == expected.pixels(),
+        "depth rejection changed the rendered scene"
+    );
+}
+
 /// The kind of content and the instances of each draw of `scene`.
 fn draw_runs(
     renderer: &mut GpuRenderer,

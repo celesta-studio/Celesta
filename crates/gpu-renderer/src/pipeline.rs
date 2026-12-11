@@ -23,6 +23,16 @@ pub(crate) enum DrawContent {
 }
 
 impl DrawContent {
+    fn fragment(self) -> &'static str {
+        match self {
+            Self::Texture => "fs_texture",
+            Self::Rect => "fs_rect",
+            Self::PlainRect => "fs_plain_rect",
+            Self::Path => "fs_path",
+            Self::Plane => "fs_plane",
+        }
+    }
+
     pub(crate) const ALL: [Self; 5] = [
         Self::Texture,
         Self::Rect,
@@ -48,6 +58,9 @@ impl DrawContent {
 pub(crate) enum PipelineKind {
     /// Source-over onto the target.
     Layer(DrawContent),
+    LayerWithDepth(DrawContent),
+    OpaqueCore,
+    OpaqueEdges,
     /// Replaces the target: copies a finished canvas onto it.
     Blit,
     /// Blends a layer drawn flat with a backdrop copy of the target
@@ -56,6 +69,10 @@ pub(crate) enum PipelineKind {
     /// `Blend` for a projective canvas (`fs_blend_plane`).
     BlendPlane,
 }
+
+pub(crate) const CORE_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const CORE_VERTICES: u32 = 18;
+pub(crate) const MAX_CORE_INSTANCES: usize = 1 << 24;
 
 impl PipelineKind {
     /// The pipeline that blends a draw of `content` through a blend mode.
@@ -80,14 +97,11 @@ pub(crate) fn create_pipeline(
     kind: PipelineKind,
 ) -> wgpu::RenderPipeline {
     let (entry_point, blend) = match kind {
-        PipelineKind::Layer(content) => (
-            match content {
-                DrawContent::Texture => "fs_texture",
-                DrawContent::Rect => "fs_rect",
-                DrawContent::PlainRect => "fs_plain_rect",
-                DrawContent::Path => "fs_path",
-                DrawContent::Plane => "fs_plane",
-            },
+        PipelineKind::Layer(content) | PipelineKind::LayerWithDepth(content) => {
+            (content.fragment(), Some(wgpu::BlendState::ALPHA_BLENDING))
+        }
+        PipelineKind::OpaqueCore | PipelineKind::OpaqueEdges => (
+            DrawContent::PlainRect.fragment(),
             Some(wgpu::BlendState::ALPHA_BLENDING),
         ),
         // The root canvas, drawn flat.
@@ -100,16 +114,39 @@ pub(crate) fn create_pipeline(
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some("vs_main"),
+            entry_point: Some(match kind {
+                PipelineKind::OpaqueCore => "vs_opaque_core",
+                PipelineKind::OpaqueEdges => "vs_opaque_edges",
+                _ => "vs_main",
+            }),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: LAYER_INSTANCE_SIZE,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &LAYER_INSTANCE_ATTRIBUTES,
-            })],
+            buffers: if kind == PipelineKind::OpaqueCore {
+                &[]
+            } else {
+                &[Some(wgpu::VertexBufferLayout {
+                    array_stride: LAYER_INSTANCE_SIZE,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &LAYER_INSTANCE_ATTRIBUTES,
+                })]
+            },
         },
         primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
+        depth_stencil: match kind {
+            PipelineKind::LayerWithDepth(_)
+            | PipelineKind::OpaqueCore
+            | PipelineKind::OpaqueEdges => Some(wgpu::DepthStencilState {
+                format: CORE_DEPTH_FORMAT,
+                depth_write_enabled: Some(kind == PipelineKind::OpaqueCore),
+                depth_compare: Some(if matches!(kind, PipelineKind::LayerWithDepth(_)) {
+                    wgpu::CompareFunction::Always
+                } else {
+                    wgpu::CompareFunction::Greater
+                }),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            _ => None,
+        },
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
