@@ -39,11 +39,11 @@ runs:
       env:
         # The versions and SHA-256s that ffmpeg-windows.yml reports in its job
         # summary and log; update each pair after publishing. From run
-        # 46896200196 (vcpkg 2026.07.29, FFmpeg 8.1.2).
-        STANDARD_PACKAGE_VERSION: '8.1.2-4'
-        STANDARD_PACKAGE_SHA256: 'e2a8ef3d9f70c0c16357a5497f2cf577930bb0891cf5c09478af0a284b9c1188'
-        X264_PACKAGE_VERSION: '8.1.2-3'
-        X264_PACKAGE_SHA256: '9bbff0f2532cdc1a1be480e6981e87c3fd6fa60a282bbc879caabb7ff29829fb'
+        # 48825312285 (vcpkg 2026.07.29, FFmpeg 8.1.4).
+        STANDARD_PACKAGE_VERSION: '8.1.4-5'
+        STANDARD_PACKAGE_SHA256: 'df7c63e0c2f0aa63c30b9c4853e4acd3a9232c7a51428f750fcb568915dd1f69'
+        X264_PACKAGE_VERSION: '8.1.4-5'
+        X264_PACKAGE_SHA256: '63d8abd4eb82008b121247e288b4c8f2cc58f7fb7e073e7597c55a0fdb7043bc'
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         # The progress bar slows down large downloads.
