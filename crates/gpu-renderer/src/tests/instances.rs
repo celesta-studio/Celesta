@@ -254,8 +254,8 @@ fn opaque_cores_match_painter_order() {
         return;
     };
     let count = 4096;
-    let dense = |shape| {
-        let mut content = particles(shape, count, 58.0);
+    let dense = |shape, spread| {
+        let mut content = particles(shape, count, spread);
         let LayerContent::Instances {
             width,
             height,
@@ -281,9 +281,12 @@ fn opaque_cores_match_painter_order() {
     let mut scene = empty_scene(64, 64);
     scene.layers = vec![
         solid_rect("before", 64.0, 32.0, 32.0, "#ff0000"),
-        instances_layer("circles", dense(InstanceShape::Circle)),
+        instances_layer("circles", dense(InstanceShape::Circle, 58.0)),
         solid_rect("between", 48.0, 28.0, 28.0, "#ffffff80"),
-        instances_layer("rounded", dense(InstanceShape::Rect { corner_radius: 5.0 })),
+        instances_layer(
+            "rounded",
+            dense(InstanceShape::Rect { corner_radius: 5.0 }, 32.0),
+        ),
         solid_rect("after", 18.0, 12.0, 12.0, "#00ff0080"),
     ];
     let draws = renderer.prepare_draws(&scene).unwrap();
@@ -314,8 +317,17 @@ fn opaque_cores_match_painter_order() {
         actual.pixels() == expected.pixels(),
         "depth rejection changed the rendered scene"
     );
+    for id in ["circles", "between", "after"] {
+        let mut without = scene.clone();
+        without.layers.retain(|layer| layer.id != id);
+        let pixels_without = renderer.render(&without).unwrap();
+        assert!(
+            pixels_without.pixels() != expected.pixels(),
+            "{id} must contribute visible pixels"
+        );
+    }
 
-    let mut squashed = instances_layer("squashed", dense(InstanceShape::Circle));
+    let mut squashed = instances_layer("squashed", dense(InstanceShape::Circle, 58.0));
     squashed.transform.scale = Point { x: 8.0, y: 0.5 };
     let LayerContent::Instances { width, .. } = &mut squashed.content else {
         unreachable!("dense returns Instances");

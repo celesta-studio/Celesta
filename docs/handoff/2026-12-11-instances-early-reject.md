@@ -45,6 +45,8 @@ Same-scene 4K captures: `~/.devin-files/instances-overdraw-before.png` and
 - The new exact GPU parity test exercises two qualifying runs, translucent
   draws between and above them, and the fallback path, including a dense
   non-uniformly scaled run whose cores would collapse.
+  Removing the lower run or either translucent draw from the reference
+  scene must change its pixels.
 - Repeated device creation within one test process lost the Vulkan adapter on
   the T4, even with serial tests. Running each test in a fresh process, as
   nextest does in CI, gave 475 passed / 10 failed / 2 ignored before and
