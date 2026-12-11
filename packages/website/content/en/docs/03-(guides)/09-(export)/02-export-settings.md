@@ -6,7 +6,7 @@ Celesta writes a video with three media components: a muxer, which writes the fi
 
 | Extension | Muxer | Video encoder | Audio encoder |
 | --- | --- | --- | --- |
-| `.mp4`, `.m4v` | `ffmpeg/mp4` | `avfoundation/h264` (macOS), `mediafoundation/h264` (Windows), `ffmpeg/h264_nvenc` or `ffmpeg/h264_vaapi` when available, otherwise `ffmpeg-x264/libx264` if installed (Linux) | `ffmpeg/aac` (AAC) |
+| `.mp4`, `.m4v` | `ffmpeg/mp4` | `avfoundation/h264` (macOS), `mediafoundation/h264` (Windows), or the first available of `ffmpeg/h264_nvenc`, `ffmpeg-x264/libx264`, and `ffmpeg/h264_vaapi` in that order (Linux) | `ffmpeg/aac` (AAC) |
 | `.mov` | `ffmpeg/mov` | `ffmpeg/prores` (ProRes 4444) | `ffmpeg/pcm` (24-bit PCM) |
 | `.webm` | `ffmpeg/webm` | `ffmpeg/vp9` (VP9 with alpha) | `ffmpeg/opus` (Opus, 48 kHz) |
 

@@ -6,7 +6,7 @@ Celesta は動画を 3 つのメディアコンポーネントで書き出しま
 
 | 拡張子 | マルチプレクサー | 映像エンコーダー | 音声エンコーダー |
 | --- | --- | --- | --- |
-| `.mp4`、`.m4v` | `ffmpeg/mp4` | `avfoundation/h264`（macOS）、`mediafoundation/h264`（Windows）、利用可能な `ffmpeg/h264_nvenc` または `ffmpeg/h264_vaapi`、どちらも使えない場合はインストール済みの `ffmpeg-x264/libx264`（Linux） | `ffmpeg/aac`（AAC） |
+| `.mp4`、`.m4v` | `ffmpeg/mp4` | `avfoundation/h264`（macOS）、`mediafoundation/h264`（Windows）、または `ffmpeg/h264_nvenc`、`ffmpeg-x264/libx264`、`ffmpeg/h264_vaapi` の順で最初に利用可能なもの（Linux） | `ffmpeg/aac`（AAC） |
 | `.mov` | `ffmpeg/mov` | `ffmpeg/prores`（ProRes 4444） | `ffmpeg/pcm`（24 bit PCM） |
 | `.webm` | `ffmpeg/webm` | `ffmpeg/vp9`（アルファ付き VP9） | `ffmpeg/opus`（Opus、48 kHz） |
 
