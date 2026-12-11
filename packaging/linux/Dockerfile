@@ -22,7 +22,7 @@ RUN apt-get update \
     build-essential ca-certificates curl libatomic1 libclang-dev libx264-dev nasm patchelf pkg-config python3 xz-utils \
   && rm -rf /var/lib/apt/lists/*
 
-ARG FFMPEG_VERSION=8.1.3
+ARG FFMPEG_VERSION=8.1.4
 ARG FFMPEG_URL
 ARG FFMPEG_SHA256
 ARG FFMPEG_JOBS
@@ -49,7 +49,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 # Override with --build-arg to pick another 8.1.x release or source mirror.
-ARG FFMPEG_VERSION=8.1.3
+ARG FFMPEG_VERSION=8.1.4
 ARG FFMPEG_URL
 ARG FFMPEG_SHA256
 ARG FFMPEG_JOBS

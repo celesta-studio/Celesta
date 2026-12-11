@@ -19,7 +19,7 @@ runs:
       shell: bash
       env:
         # Unix source builds track Renovate; Windows takes the packages' version.
-        FFMPEG_VERSION: '8.1.3'
+        FFMPEG_VERSION: '8.1.4'
       run: |
         if [[ "$RUNNER_OS" != Windows ]]; then
           echo "FFMPEG_VERSION=$FFMPEG_VERSION" >> "$GITHUB_ENV"

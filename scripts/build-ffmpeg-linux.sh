@@ -30,7 +30,7 @@
 # (FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676 58D8, ffmpeg.org/ffmpeg-devel.asc).
 set -euo pipefail
 
-version="${FFMPEG_VERSION:-8.1.3}"
+version="${FFMPEG_VERSION:-8.1.4}"
 case "$version" in
   8.1.3) known_sha256=7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3 ;;
   *) known_sha256= ;;
