@@ -1,6 +1,7 @@
 use crate::decode::DecodeAudioRequest;
 use crate::measure::MeasureTextRequest;
 use crate::occurrences::OccurrenceIndex;
+use crate::packed_rects::{RectRun, unpack_rects};
 use crate::probe::MediaProbeRequest;
 use crate::properties::{PropertyIssue, PropertyLayer};
 use crate::statics::StaticDefinition;
@@ -44,6 +45,8 @@ pub(crate) struct Request<'a> {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub(crate) compact_transforms: bool,
+    #[serde(rename = "packedRects", skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) packed_rects: bool,
     /// Asks for a frame past the composition's end, evaluated as if the
     /// video went on (see [`crate::ReactBridge::evaluate_past_end`]).
     #[serde(rename = "openEnd", skip_serializing_if = "std::ops::Not::not")]
@@ -211,6 +214,8 @@ pub(crate) struct RawResponse {
     pub(crate) measure_text: Option<Box<MeasureTextRequest>>,
     pub(crate) scene: Option<Scene>,
     #[serde(default)]
+    pub(crate) rect_runs: Vec<RectRun>,
+    #[serde(default)]
     pub(crate) audio: Vec<ReactAudioClipDescriptor>,
     #[serde(default)]
     pub(crate) subtitles: Vec<ReactSubtitleDescriptor>,
@@ -262,7 +267,8 @@ impl TryFrom<RawResponse> for Response {
             })
         } else if let Some(measure_text) = raw.measure_text {
             Ok(Self::MeasureText { measure_text })
-        } else if let Some(scene) = raw.scene {
+        } else if let Some(mut scene) = raw.scene {
+            unpack_rects(&mut scene.layers, raw.rect_runs)?;
             Ok(Self::Ok {
                 scene,
                 audio: raw.audio,
