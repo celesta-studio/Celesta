@@ -27,5 +27,6 @@ Checks on Linux: exporter unit tests (279), plugin-host tests (291), standard
 FFmpeg encoder tests (16), standard FFmpeg process tests (8), standard FFmpeg
 export tests (19), and x264 export tests (9). Exporter,
 plugin-host and both FFmpeg plugin packages passed Clippy. The exporter CLI
-integration suite could not locate the test codec beside Cargo's internal
-test executable. No macOS/Windows or visual checks were performed.
+integration suite passed all 75 tests with the debug `celesta-codec-test`
+fixture beside Cargo's test executable and with a private Xvfb display.
+No macOS/Windows or visual checks were performed.
