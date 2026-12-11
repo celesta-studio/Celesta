@@ -498,7 +498,7 @@ pub fn resolve_preset_output(
         }
     };
 
-    let video_fallbacks = if cfg!(target_os = "linux")
+    let mut alternatives = if cfg!(target_os = "linux")
         && choice.video.component.is_none()
         && base_video.is_none_or(|base| base.component.is_none())
         && let Some(video) = video
@@ -521,9 +521,13 @@ pub fn resolve_preset_output(
             let description = descriptions.available(candidate).ok()?;
             let base = preset_options(base_video, &choice.video, candidate)
                 .map(|(base, portable)| (name, base, portable));
-            resolved_encoder(candidate, description, &choice.video, base, &mut Vec::new()).ok()
+            let mut warnings = Vec::new();
+            let encoder =
+                resolved_encoder(candidate, description, &choice.video, base, &mut warnings)
+                    .ok()?;
+            Some((encoder, warnings))
         })
-        .collect()
+        .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
@@ -555,7 +559,24 @@ pub fn resolve_preset_output(
         .map(|(video, description)| {
             let base = preset_options(base_video, &choice.video, video)
                 .map(|(base, portable)| (name, base, portable));
-            resolved_encoder(video, description, &choice.video, base, &mut warnings)
+            let mut primary_warnings = Vec::new();
+            match resolved_encoder(
+                video,
+                description,
+                &choice.video,
+                base,
+                &mut primary_warnings,
+            ) {
+                Err(ExportError::InvalidOption { .. }) if !alternatives.is_empty() => {
+                    let (encoder, selected_warnings) = alternatives.remove(0);
+                    warnings.extend(selected_warnings);
+                    Ok(encoder)
+                }
+                result => {
+                    warnings.extend(primary_warnings);
+                    result
+                }
+            }
         })
         .transpose()?;
     let base_audio = match base_audio {
@@ -573,7 +594,10 @@ pub fn resolve_preset_output(
         muxer,
         video,
         audio,
-        video_fallbacks,
+        video_fallbacks: alternatives
+            .into_iter()
+            .map(|(encoder, _)| encoder)
+            .collect(),
         warnings,
     })
 }
@@ -1234,8 +1258,19 @@ mod tests {
         let mut description = ComponentDescription::unavailable(info.kind, info.entry.id(), "");
         description.available = true;
         description.reason = None;
-        if info.reference == reference("b/x264") {
+        if matches!(
+            info.reference.to_string().as_str(),
+            "b/x264" | "ffmpeg-x264/libx264"
+        ) {
             description.settings = x264_settings();
+        }
+        if info.reference == reference("ffmpeg/h264_nvenc") {
+            let mut bitrate = x264_settings()
+                .into_iter()
+                .find(|field| field.key == "bitrate")
+                .unwrap();
+            bitrate.visible_when.clear();
+            description.settings = vec![bitrate];
         }
         description
     }
@@ -1309,6 +1344,35 @@ mod tests {
             },
             ..OutputChoice::default()
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_h264() -> MediaRegistry {
+        let mut ffmpeg = bundled();
+        ffmpeg.id = "ffmpeg".into();
+        ffmpeg.media.video_encoders = vec![video_encoder("h264_nvenc", "NVENC", "avc1")];
+        let mut x264 = bundled();
+        x264.id = "ffmpeg-x264".into();
+        x264.media.muxers.clear();
+        x264.media.video_encoders = vec![video_encoder("libx264", "x264", "avc1")];
+        registry(vec![ffmpeg, x264])
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn automatic_linux_h264_selects_an_encoder_that_accepts_crf() {
+        let registry = linux_h264();
+        let mut choice = OutputChoice::default();
+        choice.video.options.insert("crf".into(), text("20"));
+        let output = resolve(&registry, &choice, "film.mp4").unwrap();
+        let video = output.video.unwrap();
+        assert_eq!(video.reference, reference("ffmpeg-x264/libx264"));
+        assert_eq!(video.settings["crf"], num(20.0));
+        choice.video.component = Some(reference("ffmpeg/h264_nvenc"));
+        assert!(matches!(
+            resolve(&registry, &choice, "film.mp4"),
+            Err(ExportError::InvalidOption { key, .. }) if key == "crf"
+        ));
     }
 
     fn with_audio(component: &str) -> OutputChoice {
