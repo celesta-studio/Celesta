@@ -468,7 +468,20 @@ impl ExportModel {
         selected: Option<(PresetSource, String)>,
         asked: Asked,
     ) {
-        let video = resolved.video.as_ref().map(pick);
+        let mut video = resolved.video.as_ref().map(pick);
+        if let Asked::Preset(base) = &asked
+            && let Some(base) = base.video.as_ref().filter(|base| base.component.is_none())
+            && let Some(encoder) = &resolved.video
+            && let Some(pick) = &mut video
+            && linux_ffmpeg_hardware(&pick.component)
+        {
+            pick.settings.extend(
+                base.options
+                    .iter()
+                    .filter(|(key, value)| encoder.settings.get(*key) == Some(*value))
+                    .map(|(key, value)| (key.clone(), value.clone())),
+            );
+        }
         let audio = resolved.audio.as_ref().map(pick);
         let takes_audio = takes_audio(&resolved.muxer.entry);
         let previous = self.choice.take();
@@ -766,13 +779,9 @@ impl ExportModel {
             Some(video) => self.encoder_choice(video, ComponentKind::VideoEncoder)?,
             None => EncoderChoice::default(),
         };
-        if cfg!(target_os = "linux")
-            && !self.chosen.video
+        if !self.chosen.video
             && !self.restored_video
-            && video.component.as_ref().is_some_and(|reference| {
-                reference.plugin == "ffmpeg"
-                    && matches!(reference.component.as_str(), "h264_nvenc" | "h264_vaapi")
-            })
+            && video.component.as_ref().is_some_and(linux_ffmpeg_hardware)
         {
             video.component = None;
         }
@@ -1093,6 +1102,12 @@ fn inputs(settings: &Settings) -> BTreeMap<String, SettingInput> {
         .collect()
 }
 
+fn linux_ffmpeg_hardware(reference: &ComponentRef) -> bool {
+    cfg!(target_os = "linux")
+        && reference.plugin == "ffmpeg"
+        && matches!(reference.component.as_str(), "h264_nvenc" | "h264_vaapi")
+}
+
 /// What a container change leaves of an audio encoder chosen before it
 /// (`chosen`): set aside while the new muxer takes no audio, still chosen
 /// when the resolve kept it, else the muxer's default.
@@ -1316,6 +1331,17 @@ mod tests {
                         }
                         if info.reference == reference("b/aac") {
                             description.settings = aac_settings();
+                        }
+                        if linux_ffmpeg_hardware(&info.reference) {
+                            description.settings = [
+                                json!({"key": "rateControl", "type": "select", "label": "Mode",
+                                    "options": [{"value": "bitrate", "label": "Average bitrate"}],
+                                    "default": "bitrate"}),
+                                json!({"key": "bitrate", "type": "number", "label": "Bitrate",
+                                    "default": 8000000}),
+                            ]
+                            .map(|field| serde_json::from_value(field).unwrap())
+                            .into();
                         }
                         description
                     }
@@ -1606,6 +1632,40 @@ mod tests {
         let vaapi = reference("ffmpeg/h264_vaapi");
         assert_eq!(model.pick(Track::Video).unwrap().component, vaapi);
         assert_eq!(model.output_choice().unwrap().video.component, Some(vaapi));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_portable_preset_keeps_default_equal_hardware_settings_for_fallback() {
+        let mut ffmpeg = bundled();
+        ffmpeg.id = "ffmpeg".into();
+        ffmpeg
+            .media
+            .video_encoders
+            .insert(0, video_encoder("h264_nvenc", "NVENC", "avc1"));
+        let registry = MediaRegistry::new(vec![ffmpeg]);
+        let mut model = resolved_model(&registry, "export.mp4");
+        let base: PresetOutput = serde_json::from_value(json!({
+            "video": { "options": { "rateControl": "bitrate", "bitrate": 8000000 } }
+        }))
+        .unwrap();
+        let resolved = resolve(
+            &registry,
+            &OutputChoice::default(),
+            Some(("YouTube 1080p", &base)),
+            "export.mp4",
+        );
+        model.apply(&resolved, None, Asked::Preset(Box::new(base)));
+        let video = model.output_choice().unwrap().video;
+        assert_eq!(video.component, None);
+        assert_eq!(
+            video.options["bitrate"],
+            SettingInput::Value(number(8_000_000.0))
+        );
+        assert_eq!(
+            video.options["rateControl"],
+            SettingInput::Value(string("bitrate"))
+        );
     }
 
     #[test]

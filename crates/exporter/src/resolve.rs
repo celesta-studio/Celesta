@@ -526,8 +526,13 @@ pub fn resolve_preset_output(
                 && candidate.reference.component == "libx264"
                 && base.is_none()
                 && choice.video.options.contains_key("bitrate")
-                && !choice.video.options.contains_key("rateControl")
-            {
+                && match choice.video.options.get("rateControl") {
+                    None => true,
+                    Some(
+                        SettingInput::Text(mode) | SettingInput::Value(SettingValue::String(mode)),
+                    ) => mode == "bitrate",
+                    Some(_) => false,
+                } {
                 bitrate_choice = choice.video.clone();
                 bitrate_choice
                     .options
@@ -1284,7 +1289,13 @@ mod tests {
                 .find(|field| field.key == "bitrate")
                 .unwrap();
             bitrate.visible_when.clear();
-            description.settings = vec![bitrate];
+            let mode = serde_json::from_value(json!({
+                "key": "rateControl", "type": "select", "label": "Mode",
+                "options": [{"value": "bitrate", "label": "Average bitrate"}],
+                "default": "bitrate"
+            }))
+            .unwrap();
+            description.settings = vec![mode, bitrate];
         }
         description
     }
@@ -1409,6 +1420,18 @@ mod tests {
         assert_eq!(fallback.reference, reference("ffmpeg-x264/libx264"));
         assert_eq!(fallback.settings["rateControl"], string("vbr"));
         assert_eq!(fallback.settings["bitrate"], num(5_000_000.0));
+        choice
+            .video
+            .options
+            .insert("rateControl".into(), SettingInput::Value(string("bitrate")));
+        choice
+            .video
+            .options
+            .insert("bitrate".into(), SettingInput::Value(num(8_000_000.0)));
+        let output = resolve(&registry, &choice, "film.mp4").unwrap();
+        let codec = &output.video_fallbacks[0];
+        assert_eq!(codec.settings["rateControl"], string("vbr"));
+        assert_eq!(codec.settings["bitrate"], num(8_000_000.0));
     }
 
     fn with_audio(component: &str) -> OutputChoice {
