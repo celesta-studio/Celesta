@@ -125,7 +125,7 @@ pixels differ), so they do test the geometry.
 
 - `cargo fmt --all -- --check`
 - `cargo clippy -p celesta-gpu-renderer --all-targets -- -D warnings`
-- `cargo test -p celesta-gpu-renderer`: 490 passed, 1 failed, 2 ignored.
+- `cargo test -p celesta-gpu-renderer`: 496 passed, 1 failed, 2 ignored, after the rebase onto `d2c3018c`.
   The failure is `tests::transform_3d::blurs_inside_a_plane_in_output_pixels`
   (`[254, 0, 0, 254]` where it expects `[255, 0, 0, 255]`), which fails
   the same way at `b1864626` on this GPU and draws no particles.
