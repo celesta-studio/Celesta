@@ -11,9 +11,27 @@ import { test } from 'vitest';
 
 import type { Layer } from '@celesta.studio/react';
 import type { FrameMessage, FrameRequest } from '../src/cli.js';
+import { packRects } from '../src/packed-rects.js';
 import { contentOf } from './layer-content.mjs';
 
 const cli = fileURLToPath(new URL('../bin/celesta-react-render.js', import.meta.url));
+
+test('packs only long runs of simple compact rects, retaining intervening layers', () => {
+  const layers = render({ time: { value: 0, timescale: 1 }, compactTransforms: true });
+  const rects = Array.from({ length: 32 }, (_, i) => ({
+    id: `円${i}`, transform: { position: { x: i, y: -i } },
+    content: { type: 'rect' as const, width: 8, height: 9, cornerRadius: 1, fill: { type: 'solid' as const, color: '#abcdef' } },
+  })) as Layer[];
+  const scene = {
+    width: 64, height: 64, time: { value: 0, timescale: 1 },
+    frameRate: { numerator: 30, denominator: 1 },
+    layers: [layers[0], ...rects, layers[1], ...rects.slice(1)],
+  };
+  const packed = packRects(scene);
+  assert.equal(scene.layers.length, 65);
+  assert.deepEqual(packed.scene.layers, [layers[0], layers[1], ...rects.slice(1)]);
+  assert.deepEqual(packed.rectRuns, [[[], 1, rects.map(({ id }, i) => [id, i, -i, 8, 9, 1, '#abcdef'])]]);
+});
 
 function render(request: FrameRequest): Layer[] {
   const dir = mkdtempSync(join(tmpdir(), 'celesta-compact-'));

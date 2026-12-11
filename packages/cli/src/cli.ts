@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { packRects } from './packed-rects';
 
 import { listProjectProperties } from '@celesta.studio/react';
 import type {
@@ -112,6 +113,8 @@ export interface FrameRequest {
    * fields, an opacity of 1, and a rect's corner radius of 0.
    */
   compactTransforms?: boolean;
+  /** Internal transport opt-in from the video export bridge. */
+  packedRects?: boolean;
   /**
    * Sent by bridges that keep `<Static>` subtrees: refer to them by key.
    * `decoded` is the `seq` of the last frame the bridge decoded.
@@ -230,6 +233,7 @@ function pluginRequirement(id: string): string {
 /** The answer to a `FrameRequest`. */
 export interface FrameMessage {
   scene: Scene;
+  rectRuns?: ReturnType<typeof packRects>['rectRuns'];
   audio: AudioClipDescriptor[];
   subtitles?: SubtitleDescriptor[];
   /**
@@ -460,7 +464,7 @@ async function main(): Promise<void> {
             : {}),
         });
         answer({
-          scene,
+          ...(request.packedRects === true && request.compactTransforms === true ? packRects(scene) : { scene }),
           audio,
           ...(subtitles.length > 0 ? { subtitles } : {}),
           ...(sceneErrors ? { sceneErrors } : {}),

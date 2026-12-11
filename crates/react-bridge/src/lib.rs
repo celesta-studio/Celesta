@@ -14,6 +14,7 @@ mod error;
 mod measure;
 mod nondeterminism;
 mod occurrences;
+mod packed_rects;
 mod probe;
 mod properties;
 mod protocol;

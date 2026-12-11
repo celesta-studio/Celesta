@@ -397,6 +397,7 @@ impl ReactBridge {
             runtime: None,
             components: None,
             compact_transforms: true,
+            packed_rects: false,
             open_end: true,
             debug_guides: self.debug_guides,
             preview: self.preview,
@@ -433,7 +434,16 @@ impl ReactBridge {
         time: Time,
         project: Option<ProjectFrame<'_>>,
     ) -> Result<(), ReactBridgeError> {
-        self.submit(time, project, &[])
+        self.submit(time, project, &[], false)
+    }
+
+    /// Like [`Self::submit_frame`], but allows compact rect runs on the wire.
+    pub fn submit_video_frame(
+        &mut self,
+        time: Time,
+        project: Option<ProjectFrame<'_>>,
+    ) -> Result<(), ReactBridgeError> {
+        self.submit(time, project, &[], true)
     }
 
     /// Same as [`Self::scene_at`], but the elements written at each
@@ -459,7 +469,7 @@ impl ReactBridge {
         time: Time,
         prop_overrides: &[PropOverride],
     ) -> Result<FrameEvaluation, ReactBridgeError> {
-        self.submit(time, None, prop_overrides)?;
+        self.submit(time, None, prop_overrides, false)?;
         let frame = self.receive_frame()?;
         self.decode_frame(frame)
     }
@@ -469,6 +479,7 @@ impl ReactBridge {
         time: Time,
         project: Option<ProjectFrame<'_>>,
         prop_overrides: &[PropOverride],
+        packed_rects: bool,
     ) -> Result<(), ReactBridgeError> {
         self.write_request(Request {
             time: Some(time),
@@ -479,6 +490,7 @@ impl ReactBridge {
             runtime: None,
             components: None,
             compact_transforms: true,
+            packed_rects,
             open_end: false,
             debug_guides: self.debug_guides,
             preview: self.preview,
@@ -624,6 +636,7 @@ impl ReactBridge {
                     .collect(),
             ),
             compact_transforms: false,
+            packed_rects: false,
             open_end: false,
             debug_guides: false,
             preview: false,

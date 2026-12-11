@@ -75,6 +75,50 @@ fn all_layers(layers: &[Layer]) -> Vec<&Layer> {
 }
 
 #[test]
+fn packed_rect_runs_match_normal_scene_layers() {
+    let (node, cli, package_root) = live_react_runtime();
+    let dir = tempfile::tempdir_in(&package_root).unwrap();
+    let entry = dir.path().join("packed.tsx");
+    std::fs::write(
+        &entry,
+        r##"
+        import { Composition, Group, Rect, Static, useCurrentFrame } from '@celesta.studio/react';
+        function Run({ prefix, dx }) {
+          return Array.from({ length: 32 }, (_, i) => <Rect key={i} id={prefix + i}
+            x={i ? i / 7 + dx : 0} y={i / 11} width={5} height={6} cornerRadius={i % 2}
+            anchorX={0.5} anchorY={0.5} fill={i % 2 ? "#ab1234" : "#98765432"} />);
+        }
+        export default function Film() {
+          const dx = useCurrentFrame();
+          return <Composition width={64} height={64} fps={30} durationInFrames={2}>
+            <Run prefix="前" dx={dx} />
+            <Group scale={2}>
+              <Run prefix="nested" dx={dx} />
+              <Rect id="stroke" width={7} height={5} stroke="#ffffff" strokeWidth={1} />
+              <Run prefix="last" dx={dx} />
+            </Group>
+            <Static><Rect width={4} height={5} /></Static>
+          </Composition>;
+        }
+        "##,
+    )
+    .unwrap();
+    let mut baseline = Bridge::spawn(&node, &cli, &entry).unwrap();
+    let mut packed = Bridge::spawn(&node, &cli, &entry).unwrap();
+    for i in 0..2 {
+        let time = Time::frames(i, baseline.metadata().frame_rate).unwrap();
+        baseline.submit_frame(time, None).unwrap();
+        packed.submit_video_frame(time, None).unwrap();
+        let before = baseline.receive_frame().unwrap();
+        let after = packed.receive_frame().unwrap();
+        assert_eq!(
+            baseline.decode_frame(before).unwrap().scene,
+            packed.decode_frame(after).unwrap().scene,
+        );
+    }
+}
+
+#[test]
 fn evaluates_the_example_composition() {
     let (node, cli_script, package_root) = live_react_runtime();
 

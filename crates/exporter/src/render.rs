@@ -132,6 +132,7 @@ impl Exporter {
         // Asks Node for a frame, after evaluating the project layers its
         // entry embeds. The scene is collected later (see the evaluator
         // thread below).
+        let hardware = !renderer.is_software();
         let submit = |bridge: &mut ReactBridge, offset: u64| -> Result<(), ExportError> {
             let frame_index =
                 i64::try_from(start_frame + offset).map_err(|_| ExportError::TimelineTooLong)?;
@@ -146,8 +147,13 @@ impl Exporter {
                 .transpose()
                 .map_err(ExportError::Evaluation)
                 .map_err(at_frame)?;
-            bridge
-                .submit_frame(time, project_frame.as_ref().map(ProjectLayers::as_frame))
+            let project_frame = project_frame.as_ref().map(ProjectLayers::as_frame);
+            let submit_frame = if hardware {
+                ReactBridge::submit_video_frame
+            } else {
+                ReactBridge::submit_frame
+            };
+            submit_frame(bridge, time, project_frame)
                 .map_err(ExportError::React)
                 .map_err(at_frame)
         };
