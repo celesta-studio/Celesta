@@ -887,11 +887,12 @@ fn check_writes(
     })
 }
 
-/// The first available `kind` encoder writing `codec`: the muxer's own
-/// plugin's first, then by [`default_rank`] and search order; a project's
-/// only when it is the muxer's. When none is
-/// available, the first candidate's reason; with none at all, the muxer
-/// is unavailable.
+/// The first available `kind` encoder writing `codec`: Linux FFmpeg VA-API
+/// sorts last; otherwise the muxer's own plugin comes first, then
+/// [`default_rank`] and search order. A project encoder is eligible only
+/// when it belongs to the muxer's plugin. If no encoder is available,
+/// report the first failure other than an optional Linux hardware probe,
+/// or report that the muxer has no default encoder.
 fn default_encoder<'a>(
     registry: &MediaRegistry,
     components: &'a [MediaComponentInfo],
