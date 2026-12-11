@@ -62,8 +62,14 @@ struct Particle {
 }
 
 impl Particle {
-    /// About the scene pixels of the particle's core (`vs_plain_rect_core`
-    /// in `layer.wgsl`): its box less two pixels on every side.
+    /// An upper estimate of the scene pixels of the particle's core
+    /// (`vs_plain_rect_core` in `layer.wgsl`): its box less two pixels on
+    /// every side. The core is smaller where corners are rounded (a
+    /// circle's octagon is about 0.71 of this) and where a turn or a shear
+    /// widens the inset, so `OCCLUDED_COVER` is reached by a run of circles
+    /// whose cores cover about 0.71 of it. The threshold was chosen with
+    /// this estimate; it decides only which path draws the run, not its
+    /// pixels.
     fn core_area(&self) -> f64 {
         let t = self.transform;
         let across = f64::from((t.a * t.a + t.b * t.b).sqrt()) * self.width - 4.0;

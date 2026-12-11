@@ -15,7 +15,8 @@ use std::collections::HashMap;
 pub(crate) const OCCLUDED_RUN: u32 = 1024;
 
 /// How many times over the cores of a run's opaque instances must cover
-/// their canvas for the run to be drawn this way.
+/// their canvas for the run to be drawn this way, by the estimate of
+/// `Particle::core_area`, which counts a circle's core about 1.4 times.
 pub(crate) const OCCLUDED_COVER: f64 = 4.0;
 
 /// The frame's instances a run drawn this way must end within:
