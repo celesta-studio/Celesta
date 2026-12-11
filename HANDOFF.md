@@ -36,8 +36,9 @@ Per-task specifications, implementation details, and validation results live in
   standard and `FFMPEG_X264_VCPKG_ROOT` the x264 build. CI downloads both as
   the pinned NuGet packages `Celesta.FFmpeg.Windows.Standard` and
   `Celesta.FFmpeg.Windows.X264` (`.github/actions/setup-ffmpeg`), which
-  `.github/workflows/ffmpeg-windows.yml` builds with the vcpkg release it
-  names and publishes to GitHub Packages. Non-macOS builds enable `ez-ffmpeg`'s `static` feature.
+  `.github/workflows/ffmpeg-windows.yml` builds with the vcpkg release and
+  FFmpeg version it names and publishes to GitHub Packages; setup-ffmpeg
+  refuses packages of another FFmpeg version than the Unix builds. Non-macOS builds enable `ez-ffmpeg`'s `static` feature.
   Also needed there:
   - Git for Windows with `git config --global core.autocrlf false` before
     cloning (the repository has no `.gitattributes`, and CRLF files fail
