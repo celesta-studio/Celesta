@@ -14,7 +14,7 @@ use celesta_codec_ffmpeg::{FfmpegBackend, FfmpegCodec};
 use celesta_composition::{Rational, Time};
 use celesta_exporter::report::{self, HintStyle};
 use celesta_exporter::{
-    AudioChoice, EncoderChoice, ExportError, ExportOptions, LoudnessTarget, OutputChoice,
+    AudioChoice, EncoderChoice, ExportError, ExportOptions, Exporter, LoudnessTarget, OutputChoice,
 };
 use celesta_gpu_renderer::GpuRenderError;
 use celesta_media::{AudioDecoder, ComponentKind, MediaProvider, measure_loudness};
@@ -520,27 +520,28 @@ fn prores_and_webm_export_without_the_x264_plugin() {
 /// says to install an encoder or write another format.
 #[test]
 fn an_mp4_without_the_x264_plugin_hints_at_installing_an_encoder() {
+    let _gpu = gpu();
+    let is_hardware = |id: &str| matches!(id, "h264_nvenc" | "h264_vaapi");
+    let mut plugin = celesta_codec_ffmpeg::registered();
     if FfmpegCodec::new()
         .describe()
         .unwrap()
         .iter()
-        .any(|component| {
-            component.available && matches!(component.id.as_str(), "h264_nvenc" | "h264_vaapi")
-        })
+        .any(|component| component.available && is_hardware(&component.id))
     {
-        eprintln!("skipping: a Linux hardware H.264 encoder is available");
-        return;
+        plugin
+            .media
+            .video_encoders
+            .retain(|encoder| !is_hardware(&encoder.id));
     }
-    let _gpu = gpu();
     let directory = tempfile::tempdir().unwrap();
     let project = transparent_project(directory.path());
     let path = directory.path().join("without-x264.mp4");
-    // `exporter` registers `celesta_codec_ffmpeg::registered()` alone.
-    let error = match exporter(ExportOptions::default()).export_project(
-        &project,
-        directory.path(),
-        &path,
-    ) {
+    let exporter = Exporter::with_media(
+        ExportOptions::default(),
+        celesta_exporter::with_builtin(vec![plugin]),
+    );
+    let error = match exporter.export_project(&project, directory.path(), &path) {
         Ok(()) => panic!("an MP4 exported without an H.264 encoder"),
         Err(ExportError::Render(GpuRenderError::RequestAdapter(error))) => {
             skip_without_gpu(&error);
