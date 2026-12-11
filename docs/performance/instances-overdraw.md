@@ -69,6 +69,12 @@ For scale, a Skia and Metal renderer draws an equivalent scene in about
 
 ## Where the time goes
 
+[`flat-varyings.md`](flat-varyings.md) followed this up and corrects two
+rows below: the constant-colour variants were not overdrawn at all (a
+constant alpha of 1 lets the GPU skip hidden fragments), so 0.86 s is not
+the floor and interpolated values are not free. It also found an
+interpolation that is byte-identical, which is now used on Apple GPUs.
+
 Variants of the fragment shader, each timed on the same 60 frames (render
 seconds, stroke-free rect pipeline unless noted). The first two rows are
 medians of three alternating rounds; the others are single runs in one

@@ -81,6 +81,10 @@ const PATH_TILE_ROWS: i32 = 8;
 // Mirrors `MAX_CLIP_DEPTH` in lib.rs.
 const MAX_CLIP_DEPTH: i32 = 8;
 
+// The values marked `flat` are an instance's own, equal at its four corners.
+// On Apple GPUs the float ones are compiled without the mark, interpolated,
+// which costs a fragment less and returns the same value (see
+// `layer_shader_source` in pipeline.rs).
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,

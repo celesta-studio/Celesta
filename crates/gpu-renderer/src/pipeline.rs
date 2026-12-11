@@ -72,6 +72,46 @@ impl PipelineKind {
     }
 }
 
+/// `blend.wgsl` and `layer.wgsl` as the adapter of `info` compiles them.
+pub(crate) fn layer_shader_source(info: &wgpu::AdapterInfo) -> String {
+    let layer = include_str!("layer.wgsl");
+    let layer = if interpolates_instance_values(info) {
+        with_interpolated_instance_values(layer)
+    } else {
+        layer.to_owned()
+    };
+    format!("{}{layer}", include_str!("blend.wgsl"))
+}
+
+/// Whether `layer.wgsl`'s per-instance values reach the fragments
+/// interpolated rather than `flat`: on Apple GPUs, where a fragment pays
+/// about a third less for an interpolated float than for a flat one, and
+/// where interpolating a value that is equal at every vertex returns that
+/// value exactly (see docs/performance/flat-varyings.md). Neither is known
+/// of other GPUs, which keep `flat`.
+fn interpolates_instance_values(info: &wgpu::AdapterInfo) -> bool {
+    info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple")
+}
+
+/// `source` with every `@interpolate(flat)` float varying left to the
+/// default, perspective-correct interpolation. Integers stay `flat`, as
+/// WGSL requires. Not `@interpolate(linear)`: on Apple GPUs that does not
+/// return a constant value exactly.
+fn with_interpolated_instance_values(source: &str) -> String {
+    const FLAT: &str = "@interpolate(flat) ";
+    source
+        .lines()
+        .map(|line| {
+            if line.contains(FLAT) && !line.contains("u32") {
+                line.replace(FLAT, "")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub(crate) fn create_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -124,4 +164,53 @@ pub(crate) fn create_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(backend: wgpu::Backend, name: &str) -> wgpu::AdapterInfo {
+        wgpu::AdapterInfo {
+            name: name.to_owned(),
+            ..wgpu::AdapterInfo::new(wgpu::DeviceType::IntegratedGpu, backend)
+        }
+    }
+
+    fn flat_varyings(source: &str) -> Vec<&str> {
+        source
+            .lines()
+            .filter(|line| line.contains("@interpolate(flat)"))
+            .map(str::trim)
+            .collect()
+    }
+
+    #[test]
+    fn apple_gpus_interpolate_the_float_instance_values() {
+        let source = layer_shader_source(&info(wgpu::Backend::Metal, "Apple M4"));
+        assert_eq!(
+            flat_varyings(&source),
+            ["@location(9) @interpolate(flat) path_tile: u32,"],
+        );
+        // Still a module naga accepts: an integer varying must be flat.
+        let module = naga::front::wgsl::parse_str(&source).expect("layer.wgsl parses");
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .expect("layer.wgsl validates");
+    }
+
+    #[test]
+    fn other_gpus_keep_the_instance_values_flat() {
+        for info in [
+            info(wgpu::Backend::Metal, "AMD Radeon Pro 5500M"),
+            info(wgpu::Backend::Vulkan, "Apple M4"),
+            info(wgpu::Backend::Vulkan, "llvmpipe"),
+        ] {
+            let source = layer_shader_source(&info);
+            assert_eq!(flat_varyings(&source).len(), 11, "{}", info.name);
+        }
+    }
 }

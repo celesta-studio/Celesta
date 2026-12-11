@@ -8,7 +8,7 @@ use crate::mask::MaskPipelines;
 #[cfg(target_os = "macos")]
 use crate::native_preview;
 use crate::path::PendingPath;
-use crate::pipeline::{DrawContent, PipelineKind, create_pipeline};
+use crate::pipeline::{DrawContent, PipelineKind, create_pipeline, layer_shader_source};
 use crate::plane::PlaneEntry;
 use crate::quantize::{QuantizeOutput, Quantizer};
 use crate::readback::{ReadbackLayout, ReadbackSlot, ReadbackWorker, SlotReadback, rgba_texture};
@@ -320,9 +320,7 @@ impl GpuRenderer {
             });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Celesta layer shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("blend.wgsl"), include_str!("layer.wgsl")).into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(layer_shader_source(&adapter_info).into()),
         });
         let canvas_format = canvas_format(&adapter);
         let scene_target = scene_target(|format| adapter.get_texture_format_features(format));
