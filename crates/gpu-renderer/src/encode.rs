@@ -113,12 +113,10 @@ impl GpuRenderer {
         }
         // Without canvases, the layers draw straight onto the target, each
         // run with the pipeline of its kind of content.
-        let cores = draws
-            .core_instances
-            .as_ref()
-            .filter(|_| (target.width, target.height) == (scene.width, scene.height));
+        let cores =
+            draws.has_opaque_cores && (target.width, target.height) == (scene.width, scene.height);
         let kind = |step: &GpuStep| match step {
-            GpuStep::Draw(draw) if cores.is_none() => PipelineKind::Layer(draw.content),
+            GpuStep::Draw(draw) if !cores => PipelineKind::Layer(draw.content),
             GpuStep::Draw(draw) if draw.opaque_core => PipelineKind::OpaqueEdges,
             GpuStep::Draw(draw) => PipelineKind::LayerWithDepth(draw.content),
             _ => unreachable!("a frame with blend steps is composited"),
@@ -130,7 +128,7 @@ impl GpuRenderer {
                 self.ensure_pipeline(target.format, kind(step));
             }
         }
-        let depth = if cores.is_some() {
+        let depth = if cores {
             self.ensure_pipeline(target.format, PipelineKind::OpaqueCore);
             Some(self.core_depth_view(target.view.texture().size()).clone())
         } else {
@@ -168,7 +166,6 @@ impl GpuRenderer {
             pass.set_bind_group(0, &draw.texture.bind_group, &[]);
             if pipeline == PipelineKind::OpaqueEdges {
                 pass.set_pipeline(&self.pipelines[&(target.format, PipelineKind::OpaqueCore)]);
-                pass.set_bind_group(1, cores, &[]);
                 let first = (draw.instances.start + draw.instances.end - 1) * CORE_VERTICES;
                 pass.draw(first..first + CORE_VERTICES, draw.instances.clone());
                 current = None;
@@ -242,50 +239,6 @@ impl GpuRenderer {
 }
 
 impl GpuRenderer {
-    pub(crate) fn bind_core_instances(&mut self, size: u64) -> wgpu::BindGroup {
-        let (bind, _) = self.core_layout.get_or_insert_with(|| {
-            let bind = self
-                .device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some("Celesta opaque core instance layout"),
-                    entries: &[wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    }],
-                });
-            let pipeline = self
-                .device
-                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("Celesta opaque core pipeline layout"),
-                    bind_group_layouts: &[
-                        Some(&self.texture_bind_group_layout),
-                        Some(&bind),
-                        Some(&self.clip_bind_group_layout),
-                    ],
-                    immediate_size: 0,
-                });
-            (bind, pipeline)
-        });
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Celesta opaque core instances"),
-            layout: bind,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &self.instances,
-                    offset: 0,
-                    size: std::num::NonZeroU64::new(size),
-                }),
-            }],
-        })
-    }
-
     fn core_depth_view(&mut self, size: wgpu::Extent3d) -> &wgpu::TextureView {
         if self
             .core_depth
@@ -314,13 +267,7 @@ impl GpuRenderer {
 
     pub(crate) fn ensure_pipeline(&mut self, format: wgpu::TextureFormat, kind: PipelineKind) {
         self.pipelines.entry((format, kind)).or_insert_with(|| {
-            let layout = if kind == PipelineKind::OpaqueCore {
-                &self
-                    .core_layout
-                    .as_ref()
-                    .expect("opaque core instances are bound")
-                    .1
-            } else if kind.reads_backdrop() {
+            let layout = if kind.reads_backdrop() {
                 &self.blend_pipeline_layout
             } else {
                 &self.pipeline_layout

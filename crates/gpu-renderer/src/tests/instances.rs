@@ -305,13 +305,7 @@ fn opaque_cores_match_painter_order() {
             *rotation = Some(F32Column::from(vec![0.0; count]));
         }
     }
-    assert!(
-        renderer
-            .prepare_draws(&scene)
-            .unwrap()
-            .core_instances
-            .is_none()
-    );
+    assert!(!renderer.prepare_draws(&scene).unwrap().has_opaque_cores);
     let expected = renderer.render(&scene).unwrap();
     assert!(
         actual.pixels() == expected.pixels(),
@@ -335,13 +329,84 @@ fn opaque_cores_match_painter_order() {
     *width = Some(4.0);
     scene.layers = vec![squashed];
     assert!(
-        renderer
-            .prepare_draws(&scene)
-            .unwrap()
-            .core_instances
-            .is_none(),
+        !renderer.prepare_draws(&scene).unwrap().has_opaque_cores,
         "the shared local inset collapses the opaque core despite large screen-space bounds"
     );
+}
+
+#[test]
+fn opaque_core_fragment_reads_the_particle_it_shades() {
+    let Some(mut renderer) = black_renderer() else {
+        return;
+    };
+    let mut info = renderer.adapter_info().clone();
+    info.name.clear();
+    let source = crate::pipeline::layer_shader_source(&info);
+    let source = source
+        .strip_prefix("const INSTANCE_VALUES_FROM_BUFFER: bool = false;")
+        .expect("the ordinary shader leaves fragment buffer reads disabled");
+    let (before, after) = source
+        .split_once("return saturate(vec4<f32>(color.rgb, color.a * opacity));")
+        .expect("the buffer-backed fragment return");
+    let source = format!(
+        "const INSTANCE_VALUES_FROM_BUFFER: bool = true;{before}
+        return vec4<f32>(1.0, select(0.0, 1.0, all(fill == input.fill)), 0.0, 1.0);{after}"
+    );
+    renderer.shader = renderer
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Celesta instance-values lookup test"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+    renderer.pipelines.clear();
+    let mut scene = empty_scene(64, 64);
+    let count = 4096;
+    let mut content = particles(InstanceShape::Circle, count, 0.0);
+    let LayerContent::Instances {
+        width,
+        height,
+        widths,
+        rotation,
+        colors,
+        ..
+    } = &mut content
+    else {
+        unreachable!("particles returns Instances");
+    };
+    *width = Some(32.0);
+    *height = Some(32.0);
+    *widths = None;
+    *rotation = None;
+    *colors = Some(U8Column::from(
+        (0..count)
+            .flat_map(|i| [i as u8, (i >> 8) as u8, 0, 255])
+            .collect::<Vec<_>>(),
+    ));
+    scene.layers = vec![
+        solid_rect("before", 4.0, 48.0, 48.0, "#000000"),
+        instances_layer("circles", content),
+    ];
+    for use_core in [true, false] {
+        if !use_core && let LayerContent::Instances { rotation, .. } = &mut scene.layers[1].content
+        {
+            *rotation = Some(F32Column::from(vec![0.0; count]));
+        }
+        assert_eq!(
+            renderer.prepare_draws(&scene).unwrap().has_opaque_cores,
+            use_core
+        );
+        let image = renderer.render(&scene).unwrap();
+        let center = (5 * 64 + 5) * 4;
+        assert_eq!(&image.pixels()[center..center + 4], &[255, 255, 0, 255]);
+        let mismatch = image
+            .pixels()
+            .chunks_exact(4)
+            .position(|p| p == [255, 0, 0, 255]);
+        assert_eq!(
+            mismatch, None,
+            "fragment fill did not match vertex fill (core: {use_core})"
+        );
+    }
 }
 
 /// The kind of content and the instances of each draw of `scene`.

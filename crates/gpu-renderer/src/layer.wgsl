@@ -75,9 +75,8 @@ var<storage, read> paints: array<vec4<f32>>;
 var<storage, read> paths: array<vec4<f32>>;
 
 // The frame's instances themselves, nine vec4s each in `LayerInstance`'s
-// order: the buffer the draws take their instances from, for a fragment
-// shader to read an instance's values by `VertexOutput.instance` (see
-// `fs_plain_rect`).
+// order: used by the reversed core vertex shader and by `fs_plain_rect`
+// when it reads an instance's values by `VertexOutput.instance`.
 @group(2) @binding(3)
 var<storage, read> instance_values: array<vec4<f32>>;
 
@@ -132,9 +131,6 @@ fn vs_main(
     return layer_vertex(vertex_index, instance_index, layer, false, 0.0);
 }
 
-@group(1) @binding(0)
-var<storage, read> core_instances: array<vec4<f32>>;
-
 fn instance_depth(index: u32) -> f32 {
     return f32(index + 1u) / 16777216.0;
 }
@@ -148,9 +144,9 @@ fn vs_opaque_core(
     let index = vertex_index / 18u - instance_index;
     let first = index * 9u;
     let layer = LayerInstance(
-        core_instances[first], core_instances[first + 1u], core_instances[first + 2u],
-        core_instances[first + 3u], core_instances[first + 4u], core_instances[first + 5u],
-        core_instances[first + 6u], core_instances[first + 7u], core_instances[first + 8u],
+        instance_values[first], instance_values[first + 1u], instance_values[first + 2u],
+        instance_values[first + 3u], instance_values[first + 4u], instance_values[first + 5u],
+        instance_values[first + 6u], instance_values[first + 7u], instance_values[first + 8u],
     );
     return layer_vertex(vertex_index % 18u, index, layer, true, instance_depth(index));
 }

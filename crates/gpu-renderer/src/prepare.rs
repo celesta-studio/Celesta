@@ -417,16 +417,15 @@ impl GpuRenderer {
                 }
             }
         }
-        let core_instances = steps
+        let has_opaque_cores = steps
             .iter()
-            .any(|step| matches!(step, GpuStep::Draw(draw) if draw.opaque_core))
-            .then(|| self.bind_core_instances(size));
+            .any(|step| matches!(step, GpuStep::Draw(draw) if draw.opaque_core));
         Ok(PreparedDraws {
             instances: self.instances.clone(),
             clips: self.clip_bind_group.clone(),
             steps,
             composite,
-            core_instances,
+            has_opaque_cores,
         })
     }
 

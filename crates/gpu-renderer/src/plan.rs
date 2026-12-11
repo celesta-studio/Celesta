@@ -16,7 +16,7 @@ pub(crate) struct PreparedDraws {
     /// Only `GpuStep::Draw`s unless `composite` is set.
     pub(crate) steps: Vec<GpuStep>,
     pub(crate) composite: Option<CompositePlan>,
-    pub(crate) core_instances: Option<wgpu::BindGroup>,
+    pub(crate) has_opaque_cores: bool,
 }
 
 /// How a frame that uses blend modes composites through canvases.

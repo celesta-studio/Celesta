@@ -40,7 +40,26 @@ Same-scene 4K captures: `~/.devin-files/instances-overdraw-before.png` and
 `~/.devin-files/instances-overdraw-after.png`. They are byte-identical
 (SHA-256 `0423aa823c9fb353a334ec3c0dacb347cac4cc8e8d0d31bbeafd4d0c3b7f7a2c`).
 
+After rebasing, frame 0 of the same scene on the T4 is byte-identical
+between the updated base (`d2c3018c`) and this branch:
+`~/.devin-files/instances-overdraw-rebase-before.png` and
+`~/.devin-files/instances-overdraw-rebase-after.png`
+(SHA-256 `555a576f2e780d59eea6c8aa8072a66b2fe6f0453831ddd4f2faea490c47255e`).
+
 ## Validation limits
+
+- Rebasing onto #1009 with #1011 keeps the Apple buffer-backed fragment
+  lookup and its varying-based fallback. The reversed core pass forwards
+  the same particle index it uses for vertex storage loads to the fragment
+  shader. A test forces fragment-side buffer reads with flat varyings and
+  compares the fragment and vertex fills for distinct particles, with
+  and without core rejection. On the T4, the baseline painter path had
+  zero mismatches; before the fix, the split path had 168. Affected
+  fragments had the expected index but read zero for the indexed fill.
+  The core vertex shader now uses the existing instance-values binding
+  and the same pipeline layout as the edge and painter draws. The forced
+  lookup test passes on the T4 and lavapipe. Parity on actual Apple Metal
+  hardware is still unverified.
 
 - The new exact GPU parity test exercises two qualifying runs, translucent
   draws between and above them, and the fallback path, including a dense
@@ -56,8 +75,3 @@ Same-scene 4K captures: `~/.devin-files/instances-overdraw-before.png` and
   adapter: actual `[254, 0, 0, 254]`, expected `[255, 0, 0, 255]`.
 - The full GPU renderer suite on CI's Linux software Vulkan driver
   (lavapipe) reported 486 passed, 0 failed, 2 ignored after the change.
-- No Apple GPU was available. #1011 branches from the same #1009 base and
-  overlaps in `draw.rs` and `layer.wgsl`; a trial merge flagged both files.
-  When integrating, keep #1011's interpolated varyings and fragment-side
-  instance loads. The core vertex entry point must forward the reversed
-  instance's index, not the draw's forward instance index, to those loads.

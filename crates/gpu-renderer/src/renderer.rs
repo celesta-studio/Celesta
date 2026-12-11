@@ -46,7 +46,6 @@ pub struct GpuRenderer {
     pub(crate) options: GpuRenderOptions,
     pub(crate) shader: wgpu::ShaderModule,
     pub(crate) pipeline_layout: wgpu::PipelineLayout,
-    pub(crate) core_layout: Option<(wgpu::BindGroupLayout, wgpu::PipelineLayout)>,
     pub(crate) core_depth: Option<wgpu::TextureView>,
     /// Layout of the pipelines that blend (`PipelineKind::Blend` and
     /// `BlendPlane`): the layer texture, then the backdrop.
@@ -380,7 +379,6 @@ impl GpuRenderer {
             options,
             shader,
             pipeline_layout,
-            core_layout: None,
             core_depth: None,
             blend_pipeline_layout,
             pipelines,
