@@ -7,6 +7,7 @@ use ffmpeg_sys_next::{
 };
 use std::ffi::{CStr, CString};
 use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::ptr::{NonNull, null, null_mut};
 
 struct Buffer(NonNull<AVBufferRef>);
@@ -47,7 +48,7 @@ fn open_device(path: Option<&CStr>) -> Result<Buffer, MediaError> {
     ))
 }
 
-fn render_nodes(directory: &std::path::Path) -> Vec<std::path::PathBuf> {
+fn render_nodes(directory: &Path) -> Vec<PathBuf> {
     let Ok(entries) = directory.read_dir() else {
         return Vec::new();
     };
@@ -65,14 +66,21 @@ fn render_nodes(directory: &std::path::Path) -> Vec<std::path::PathBuf> {
     nodes
 }
 
-pub(super) fn configure(context: &CodecContext) -> Result<(), MediaError> {
-    let device = open_device(None).or_else(|default_error| {
-        render_nodes(std::path::Path::new("/dev/dri"))
+pub(super) fn try_devices<T>(
+    directory: &Path,
+    mut attempt: impl FnMut(Option<&CStr>) -> Result<T, MediaError>,
+) -> Result<T, MediaError> {
+    attempt(None).or_else(|default_error| {
+        render_nodes(directory)
             .into_iter()
             .filter_map(|path| CString::new(path.as_os_str().as_bytes()).ok())
-            .find_map(|path| open_device(Some(&path)).ok())
+            .find_map(|path| attempt(Some(&path)).ok())
             .ok_or(default_error)
-    })?;
+    })
+}
+
+pub(super) fn configure(context: &CodecContext, path: Option<&CStr>) -> Result<(), MediaError> {
+    let device = open_device(path)?;
     // SAFETY: the caller has configured a fresh encoder. The pool retains
     // a reference to the device and the encoder takes ownership of the pool.
     unsafe {
@@ -137,6 +145,24 @@ mod tests {
         assert_eq!(
             render_nodes(path),
             [path.join("renderD128"), path.join("renderD129")]
+        );
+        let mut tried = Vec::new();
+        let opened = try_devices(path, |device| {
+            tried.push(device.map(|device| device.to_owned()));
+            if device.is_some_and(|device| device.to_bytes().ends_with(b"renderD129")) {
+                Ok(())
+            } else {
+                Err(MediaError::Codec("H.264 unsupported".into()))
+            }
+        });
+        assert!(opened.is_ok());
+        assert_eq!(
+            tried,
+            [
+                None,
+                Some(CString::new(path.join("renderD128").as_os_str().as_bytes()).unwrap()),
+                Some(CString::new(path.join("renderD129").as_os_str().as_bytes()).unwrap())
+            ]
         );
     }
 }

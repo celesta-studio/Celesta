@@ -400,7 +400,6 @@ pub(crate) fn open(
     let name = CString::new(codec.encoder()).expect("encoder names have no NUL");
     // SAFETY: `name` is NUL-terminated and outlives the call.
     let encoder = unsafe { avcodec_find_encoder_by_name(name.as_ptr()) };
-    let context = CodecContext::new(encoder)?;
     let options = plan
         .options
         .iter()
@@ -410,53 +409,64 @@ pub(crate) fn open(
             Ok((CString::new(*key).expect("option names have no NUL"), text))
         })
         .collect::<Result<Vec<_>, MediaError>>()?;
-    // SAFETY: `context` is a fresh context of `encoder`, configured before
-    // `avcodec_open2`; the dictionary is freed whatever it returns.
-    unsafe {
-        let raw = context.as_ptr();
-        (*raw).width = width;
-        (*raw).height = height;
-        (*raw).pix_fmt = plan.format;
-        (*raw).time_base = frame_base;
-        (*raw).framerate = AVRational {
-            num: numerator,
-            den: denominator,
-        };
-        (*raw).flags |= AV_CODEC_FLAG_GLOBAL_HEADER as c_int;
-        // Automatic threading, as the `ffmpeg` command line has it.
-        (*raw).thread_count = 0;
-        if let Some(bit_rate) = plan.bit_rate {
-            (*raw).bit_rate = bit_rate;
-        }
-        if let Some(gop) = whole(&settings, "keyframeInterval") {
-            (*raw).gop_size = gop as c_int;
-        }
-        color.apply_to_codec(raw);
-        #[cfg(target_os = "linux")]
-        if codec == VideoCodec::Vaapi {
-            crate::vaapi::configure(&context)?;
-        }
-        let mut dictionary: *mut AVDictionary = null_mut();
-        for (key, value) in &options {
-            let result = av_dict_set(&mut dictionary, key.as_ptr(), value.as_ptr(), 0);
+    let open_context = |_device: Option<&std::ffi::CStr>| {
+        let context = CodecContext::new(encoder)?;
+        // SAFETY: this context is fresh and the dictionary is freed after use.
+        unsafe {
+            let raw = context.as_ptr();
+            (*raw).width = width;
+            (*raw).height = height;
+            (*raw).pix_fmt = plan.format;
+            (*raw).time_base = frame_base;
+            (*raw).framerate = AVRational {
+                num: numerator,
+                den: denominator,
+            };
+            (*raw).flags |= AV_CODEC_FLAG_GLOBAL_HEADER as c_int;
+            // Automatic threading, as the `ffmpeg` command line has it.
+            (*raw).thread_count = 0;
+            if let Some(bit_rate) = plan.bit_rate {
+                (*raw).bit_rate = bit_rate;
+            }
+            if let Some(gop) = whole(&settings, "keyframeInterval") {
+                (*raw).gop_size = gop as c_int;
+            }
+            color.apply_to_codec(raw);
+            #[cfg(target_os = "linux")]
+            if codec == VideoCodec::Vaapi {
+                crate::vaapi::configure(&context, _device)?;
+            }
+            let mut dictionary: *mut AVDictionary = null_mut();
+            for (key, value) in &options {
+                let result = av_dict_set(&mut dictionary, key.as_ptr(), value.as_ptr(), 0);
+                if result < 0 {
+                    av_dict_free(&mut dictionary);
+                    return Err(av_error(result, "set an encoder option"));
+                }
+            }
+            let result = avcodec_open2(raw, encoder, &mut dictionary);
+            let unused = av_dict_count(dictionary);
+            av_dict_free(&mut dictionary);
             if result < 0 {
-                av_dict_free(&mut dictionary);
-                return Err(av_error(result, "set an encoder option"));
+                return Err(av_error(result, &format!("open {}", codec.encoder())));
+            }
+            if unused > 0 {
+                return Err(MediaError::Codec(format!(
+                    "{} did not take every option given",
+                    codec.encoder()
+                )));
             }
         }
-        let result = avcodec_open2(raw, encoder, &mut dictionary);
-        let unused = av_dict_count(dictionary);
-        av_dict_free(&mut dictionary);
-        if result < 0 {
-            return Err(av_error(result, &format!("open {}", codec.encoder())));
-        }
-        if unused > 0 {
-            return Err(MediaError::Codec(format!(
-                "{} did not take every option given",
-                codec.encoder()
-            )));
-        }
-    }
+        Ok(context)
+    };
+    #[cfg(target_os = "linux")]
+    let context = if codec == VideoCodec::Vaapi {
+        crate::vaapi::try_devices(std::path::Path::new("/dev/dri"), open_context)?
+    } else {
+        open_context(None)?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let context = open_context(None)?;
     let config = match plan.codec {
         Some(codec) => Some(TrackConfig {
             codec: codec.to_owned(),
