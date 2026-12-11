@@ -30,11 +30,12 @@
       "versioningTemplate": "node"
     },
     {
-      "description": "FFmpeg built from source for Linux, in CI and in the Dockerfile. A bump also needs the new tarball's SHA-256 in scripts/build-ffmpeg-linux.sh, whose build fails without it",
+      "description": "FFmpeg built from source for macOS and Linux, in CI and in the Dockerfile, and for the Windows packages. A bump also needs the new tarball's SHA-256 in scripts/build-ffmpeg-linux.sh, whose build fails without it, and the tag archive's SHA-512 in .github/workflows/ffmpeg-windows.yml, whose packages must then be published and pinned in setup-ffmpeg before Windows CI passes",
       "customType": "regex",
       "managerFilePatterns": [
         "/^packaging/linux/Dockerfile$/",
         "/^\\.github/actions/setup-ffmpeg/action\\.yml$/",
+        "/^\\.github/workflows/ffmpeg-windows\\.yml$/",
         "/^scripts/build-ffmpeg-linux\\.sh$/"
       ],
       "matchStrings": [

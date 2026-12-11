@@ -18,11 +18,12 @@ runs:
     - name: Name FFmpeg builds
       shell: bash
       env:
-        # Unix source builds track Renovate; Windows takes the packages' version.
-        FFMPEG_VERSION: '8.1.3'
+        # Unix builds this release from source. Windows checks that its
+        # packages hold it, then replaces FFMPEG_VERSION with their versions.
+        FFMPEG_VERSION: '8.1.4'
       run: |
+        echo "FFMPEG_VERSION=$FFMPEG_VERSION" >> "$GITHUB_ENV"
         if [[ "$RUNNER_OS" != Windows ]]; then
-          echo "FFMPEG_VERSION=$FFMPEG_VERSION" >> "$GITHUB_ENV"
           echo "FFMPEG_PREFIX=$RUNNER_TEMP/ffmpeg-variants" >> "$GITHUB_ENV"
         fi
         echo "FFMPEG_FEATURES=standard[zlib,opus,vpx,mp3lame],x264" >> "$GITHUB_ENV"
@@ -38,11 +39,11 @@ runs:
       env:
         # The versions and SHA-256s that ffmpeg-windows.yml reports in its job
         # summary and log; update each pair after publishing. From run
-        # 46896200196 (vcpkg 2026.07.29, FFmpeg 8.1.2).
-        STANDARD_PACKAGE_VERSION: '8.1.2-4'
-        STANDARD_PACKAGE_SHA256: 'e2a8ef3d9f70c0c16357a5497f2cf577930bb0891cf5c09478af0a284b9c1188'
-        X264_PACKAGE_VERSION: '8.1.2-3'
-        X264_PACKAGE_SHA256: '9bbff0f2532cdc1a1be480e6981e87c3fd6fa60a282bbc879caabb7ff29829fb'
+        # 48825312285 (vcpkg 2026.07.29, FFmpeg 8.1.4).
+        STANDARD_PACKAGE_VERSION: '8.1.4-5'
+        STANDARD_PACKAGE_SHA256: 'df7c63e0c2f0aa63c30b9c4853e4acd3a9232c7a51428f750fcb568915dd1f69'
+        X264_PACKAGE_VERSION: '8.1.4-5'
+        X264_PACKAGE_SHA256: '63d8abd4eb82008b121247e288b4c8f2cc58f7fb7e073e7597c55a0fdb7043bc'
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         # The progress bar slows down large downloads.
@@ -60,6 +61,11 @@ runs:
           $id = "celesta.ffmpeg.windows.$($package.Variant.ToLowerInvariant())"
           if (-not $package.Version -or -not $package.Sha256) {
             throw "Pin the $id version and SHA-256 that ffmpeg-windows.yml reports."
+          }
+          # A package's version is FFmpeg's, then the run number. Windows would
+          # otherwise keep an older FFmpeg after Renovate bumps the rest.
+          if (-not $package.Version.StartsWith("$env:FFMPEG_VERSION-")) {
+            throw "$id $($package.Version) is not FFmpeg ${env:FFMPEG_VERSION}: run ffmpeg-windows.yml and pin what it publishes."
           }
           $version = $package.Version.ToLowerInvariant()
           $nupkg = Join-Path $env:RUNNER_TEMP "$id.$version.nupkg"

@@ -16,8 +16,9 @@ name: FFmpeg for Windows
 # package keeps working on newer images: MSVC links static libraries that an
 # older MSVC built.
 #
-# Run it after changing the vcpkg release or FFmpeg's features, then pin the
-# versions and hashes it reports in .github/actions/setup-ffmpeg.
+# Run it after changing the vcpkg release, FFmpeg's version, or FFmpeg's
+# features, then pin the versions and hashes it reports in
+# .github/actions/setup-ffmpeg.
 
 on:
   workflow_dispatch:
@@ -30,6 +31,13 @@ env:
   # A vcpkg release whose ffmpeg port is 8.1.x; vcpkg master ships FFmpeg 9,
   # which Celesta does not support yet. The only place the tag is given.
   VCPKG_TAG: '2026.07.29'
+  # vcpkg packaged no 8.1 release after 8.1.2, so the build points that
+  # release's ffmpeg port at this FFmpeg release, keeping the port's patches.
+  # Renovate bumps it with the Unix builds; a bump also needs the SHA-512 of
+  # GitHub's archive of the tag, https://github.com/FFmpeg/FFmpeg/archive/n<version>.tar.gz,
+  # which vcpkg downloads, and setup-ffmpeg refuses packages of another version.
+  FFMPEG_VERSION: '8.1.4'
+  FFMPEG_SHA512: '81e823efa7ea4174daf7e882fa7081ab96b222cbd72190f8c04d183ce4df6d3d4a41ffdb550744be98a64181615cae95312b3bd710565942de20a57e757f8a30'
 
 jobs:
   build:
@@ -73,6 +81,20 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'vcpkg'
           git clone --quiet --depth 1 --branch $env:VCPKG_TAG https://github.com/microsoft/vcpkg $root
           if ($LASTEXITCODE -ne 0) { throw 'git clone failed' }
+          # Point the port at FFMPEG_VERSION. Each edit must hit exactly one
+          # line, so a vcpkg release that rewrote the port stops the build.
+          # The checkout may have CRLF line endings, hence the \r?.
+          $port = Join-Path $root 'ports/ffmpeg'
+          foreach ($edit in @(
+              @{ File = 'vcpkg.json'; Pattern = '(?m)^  "version": "[^"]+",(?=\r?$)'; Replacement = "  `"version`": `"$env:FFMPEG_VERSION`"," },
+              @{ File = 'vcpkg.json'; Pattern = '(?m)^  "port-version": \d+,\r?\n'; Replacement = '' },
+              @{ File = 'portfile.cmake'; Pattern = '(?m)^    SHA512 [0-9a-f]{128}(?=\r?$)'; Replacement = "    SHA512 $env:FFMPEG_SHA512" })) {
+            $path = Join-Path $port $edit.File
+            $text = Get-Content -Raw -LiteralPath $path
+            $count = [regex]::Matches($text, $edit.Pattern).Count
+            if ($count -ne 1) { throw "$($edit.File) has $count lines matching $($edit.Pattern), not 1" }
+            [IO.File]::WriteAllText($path, [regex]::Replace($text, $edit.Pattern, $edit.Replacement))
+          }
           & "$root/bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
           & "$root/vcpkg.exe" install --clean-after-build `
