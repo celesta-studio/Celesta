@@ -6,6 +6,7 @@ use crate::layer::{
     AFFINE, InstanceBytes, InstanceFields, layer_instance, level_of_detail,
     pixel_aligned_translation,
 };
+use crate::pipeline::DrawContent;
 use crate::texture::LayerTexture;
 use crate::transform::{Affine, LayerState};
 use celesta_composition::{BlendMode, F32Column, Point, U8Column, instance_size};
@@ -122,6 +123,17 @@ impl PreparedInstances {
         }
     }
 
+    /// What every particle's instance holds: a shaded particle is a rect
+    /// without a stroke (`rect_fields`), an image particle a texture, and
+    /// `write_instances` gives a particle it leaves out the layer's kind.
+    pub(crate) const fn draw_content(&self) -> DrawContent {
+        match (&self.shape, self.state.clip) {
+            (PreparedInstanceShape::Image(_), _) => DrawContent::Texture,
+            (_, None) => DrawContent::PlainRect,
+            (_, Some(_)) => DrawContent::Rect,
+        }
+    }
+
     /// Scene pixels the particles can touch, grown by two pixels as
     /// `PreparedLayer::bounds` grows a layer's (a rect's quad reaches one
     /// pixel past its edge, within that growth).
@@ -185,18 +197,22 @@ impl PreparedInstances {
                     self.image_fields(i, &particle, texture, target)
                 }
                 (Some(particle), _) => self.rect_fields(i, &particle, target),
-                (None, _) => InstanceFields {
-                    opacity: 0.0,
-                    ..self.rect_fields(
-                        i,
-                        &Particle {
-                            transform: self.state.transform,
-                            width: 0.0,
-                            height: 0.0,
+                (None, shape) => {
+                    let nothing = Particle {
+                        transform: self.state.transform,
+                        width: 0.0,
+                        height: 0.0,
+                    };
+                    InstanceFields {
+                        opacity: 0.0,
+                        // Of the kind its draw's entry point shades.
+                        kind: match shape {
+                            PreparedInstanceShape::Image(_) => 3.0,
+                            _ => 1.0,
                         },
-                        target,
-                    )
-                },
+                        ..self.rect_fields(i, &nothing, target)
+                    }
+                }
             };
             output.push(&layer_instance(&fields));
         }

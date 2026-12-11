@@ -4,6 +4,7 @@ use crate::effect::EffectSpec;
 use crate::instances::PreparedInstances;
 use crate::mask::MaskSpec;
 use crate::path::ShadedPath;
+use crate::pipeline::DrawContent;
 use crate::texture::LayerTexture;
 use crate::transform::{Affine, LayerState};
 use celesta_composition::{BlendMode, Matrix3, Point};
@@ -170,6 +171,23 @@ impl PreparedLayer {
     pub(crate) fn is_projective(&self) -> bool {
         let [g, h, _] = self.projection();
         g != 0.0 || h != 0.0
+    }
+
+    /// What the layer's instance holds: the entry point that shades it.
+    pub(crate) fn draw_content(&self) -> DrawContent {
+        match &self.content {
+            PreparedContent::Texture(_) => DrawContent::Texture,
+            // `rect_color` draws a stroke for a positive width only.
+            PreparedContent::Rect(rect)
+                if rect.stroke_width <= 0.0 && self.state.clip.is_none() =>
+            {
+                DrawContent::PlainRect
+            }
+            PreparedContent::Rect(_) => DrawContent::Rect,
+            PreparedContent::Path(_) => DrawContent::Path,
+            PreparedContent::Canvas { .. } if self.is_projective() => DrawContent::Plane,
+            PreparedContent::Canvas { .. } => DrawContent::Texture,
+        }
     }
 
     /// The map from the layer's quad units to its target: the rows of

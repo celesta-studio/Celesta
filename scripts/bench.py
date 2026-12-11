@@ -34,6 +34,10 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCH_CRATE = "crates/bench/Cargo.toml"
+# Plugins the React workloads' compositions import, and the script that
+# builds them into plugin directories.
+REACT_PLUGINS = ["plugins/code"]
+PLUGIN_BUILD = "scripts/plugins/build.mts"
 # Cachegrind's `summary:` line holds the total instruction count.
 SUMMARY = re.compile(r"^summary:\s+(\d+)", re.MULTILINE)
 
@@ -101,12 +105,41 @@ def build(revision, label, target_dir, worktrees, workloads):
         for arguments in (["install", "--frozen-lockfile", "--silent"],
                           ["--dir", "packages/react", "run", "--silent", "codegen", "--locked"],
                           build):
-            subprocess.run([pnpm, *arguments],
+            # Turbo shares its cache between worktrees, and revisions whose
+            # React build declared no outputs cached only its log: a hit
+            # would restore no dist/. Always run the tasks.
+            subprocess.run([pnpm, *arguments], check=True, cwd=source,
+                           env={**env, "TURBO_FORCE": "true"}, stdout=subprocess.DEVNULL)
+        # The plugins the React workloads import (SPECTRA: `code`), built
+        # from this revision beside its binary, where `plugin_env` finds
+        # them. Revisions from before the plugins have none to build.
+        plugins = [plugin for plugin in REACT_PLUGINS if (source / plugin / "plugin.json").is_file()]
+        if plugins and (source / PLUGIN_BUILD).is_file():
+            node = shutil.which("node") or sys.exit("the selected React workloads need Node.js")
+            out = plugin_directory(target_dir / "bench-bin", label)
+            shutil.rmtree(out, ignore_errors=True)
+            subprocess.run([node, PLUGIN_BUILD, *plugins, "--out", str(out)],
                            check=True, cwd=source, env=env, stdout=subprocess.DEVNULL)
     binary = target_dir / "bench-bin" / f"celesta-bench-{label}{suffix}"
     binary.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(built, binary)
     return binary
+
+
+def plugin_directory(directory, label):
+    return directory / f"plugins-{label}"
+
+
+def plugin_env(binary, env=None):
+    """`env` (default: this process's) with the plugins `build` built for
+    `binary` first on CELESTA_PLUGIN_PATH, when it built any."""
+    env = dict(os.environ if env is None else env)
+    label = Path(binary).stem.removeprefix("celesta-bench-")
+    plugins = plugin_directory(Path(binary).parent, label)
+    if plugins.is_dir():
+        env["CELESTA_PLUGIN_PATH"] = os.pathsep.join(
+            filter(None, [str(plugins), env.get("CELESTA_PLUGIN_PATH")]))
+    return env
 
 
 def describe(revision):
@@ -119,7 +152,7 @@ def describe(revision):
 def run_bench(binary, arguments, env=None):
     output = subprocess.run(
         [str(binary), "run", *arguments], check=True, text=True,
-        stdout=subprocess.PIPE, env=env,
+        stdout=subprocess.PIPE, env=plugin_env(binary, env),
     ).stdout
     return [json.loads(line) for line in output.splitlines() if line.startswith("{")]
 
@@ -200,7 +233,7 @@ def count_instructions(binary, workload, options, out):
          "--instr-at-start=no", "--smc-check=all-non-file", f"--cachegrind-out-file={out}",
          str(binary), "run", "--frames", str(options.frames), "--warmup", str(options.warmup),
          "--size", options.size, workload],
-        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        env=plugin_env(binary, env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     if result.returncode != 0:
         sys.exit(f"{binary.name} {workload} failed under valgrind:\n{result.stderr[-4000:]}")

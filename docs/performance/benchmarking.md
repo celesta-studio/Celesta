@@ -35,14 +35,17 @@ every scene before it starts timing, so only rendering is measured.
 The synthetic workloads are laid out at 1920x1080 and scaled to `--size`;
 `nebula`, `spectra` and `supernova` are wrapped in a scaling group, with their blur,
 shadow, and glow radii scaled to match. `--size` must be 16:9. `nebula`,
-`spectra` and `supernova` need Node.js and a built `packages/react`: `scripts/bench.py
-compare` builds it at both revisions, but before running `celesta-bench`
-directly, build it yourself:
+`spectra` and `supernova` need Node.js and a built `packages/react`, and
+`spectra` the `code` plugin: `scripts/bench.py compare` builds both at both
+revisions and points each binary at its own revision's plugin, but before
+running `celesta-bench` directly, build them yourself:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm --dir packages/react run codegen --locked
 pnpm run build:runtime
+node scripts/plugins/build.mts plugins/code
+export CELESTA_PLUGIN_PATH="$PWD/plugins/dist"
 ```
 
 ```sh

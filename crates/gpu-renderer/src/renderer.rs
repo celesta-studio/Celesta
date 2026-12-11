@@ -8,7 +8,7 @@ use crate::mask::MaskPipelines;
 #[cfg(target_os = "macos")]
 use crate::native_preview;
 use crate::path::PendingPath;
-use crate::pipeline::{PipelineKind, create_pipeline};
+use crate::pipeline::{DrawContent, PipelineKind, create_pipeline, layer_shader_source};
 use crate::plane::PlaneEntry;
 use crate::quantize::{QuantizeOutput, Quantizer};
 use crate::readback::{ReadbackLayout, ReadbackSlot, ReadbackWorker, SlotReadback, rgba_texture};
@@ -40,11 +40,14 @@ pub struct GpuRenderer {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) adapter_info: wgpu::AdapterInfo,
+    /// The most bytes of the instance buffer a storage binding holds: the
+    /// device's `max_storage_buffer_binding_size`.
+    pub(crate) instance_values_limit: u64,
     pub(crate) options: GpuRenderOptions,
     pub(crate) shader: wgpu::ShaderModule,
     pub(crate) pipeline_layout: wgpu::PipelineLayout,
-    /// Layout of `PipelineKind::Blend` pipelines: the layer texture, then
-    /// the backdrop.
+    /// Layout of the pipelines that blend (`PipelineKind::Blend` and
+    /// `BlendPlane`): the layer texture, then the backdrop.
     pub(crate) blend_pipeline_layout: wgpu::PipelineLayout,
     pub(crate) pipelines: HashMap<(wgpu::TextureFormat, PipelineKind), wgpu::RenderPipeline>,
     pub(crate) texture_bind_group_layout: wgpu::BindGroupLayout,
@@ -283,9 +286,9 @@ impl GpuRenderer {
         let clip_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Celesta layer clip bind group layout"),
-                // The clips, the gradient paints, then the path edges.
-                // `vs_main` reads a path's tiles to place them.
-                entries: &[0, 1, 2].map(|binding| wgpu::BindGroupLayoutEntry {
+                // The clips, the gradient paints, the path edges, then the
+                // instances. `vs_main` reads a path's tiles to place them.
+                entries: &[0, 1, 2, 3].map(|binding| wgpu::BindGroupLayoutEntry {
                     binding,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
@@ -298,7 +301,8 @@ impl GpuRenderer {
             });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Celesta layer pipeline layout"),
-            // Group 1 is the backdrop, which only `fs_blend` reads; group 2
+            // Group 1 is the backdrop, which only the blends (`fs_blend` and
+            // `fs_blend_plane`) read; group 2
             // holds the clips every pipeline reads.
             bind_group_layouts: &[
                 Some(&texture_bind_group_layout),
@@ -319,9 +323,7 @@ impl GpuRenderer {
             });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Celesta layer shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("blend.wgsl"), include_str!("layer.wgsl")).into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(layer_shader_source(&adapter_info).into()),
         });
         let canvas_format = canvas_format(&adapter);
         let scene_target = scene_target(|format| adapter.get_texture_format_features(format));
@@ -330,21 +332,33 @@ impl GpuRenderer {
         let masks = MaskPipelines::new(&device, &texture_bind_group_layout, canvas_format);
         let averages = AveragePipeline::new(&device, &texture_bind_group_layout, canvas_format);
         let quantizer = Quantizer::new(&device, &texture_bind_group_layout);
-        let pipeline = create_pipeline(
-            &device,
-            &pipeline_layout,
-            &shader,
-            canvas_format,
-            PipelineKind::Layer,
-        );
-        let mut pipelines = HashMap::new();
-        pipelines.insert((canvas_format, PipelineKind::Layer), pipeline);
+        // The pipelines that draw layers onto a canvas, one per kind of
+        // content, so the first frame that holds a kind does not wait for
+        // its pipeline. The others (the blends, another target format) are
+        // created when a frame first draws with them.
+        let pipelines = DrawContent::ALL
+            .into_iter()
+            .map(|content| {
+                let kind = PipelineKind::Layer(content);
+                let pipeline =
+                    create_pipeline(&device, &pipeline_layout, &shader, canvas_format, kind);
+                ((canvas_format, kind), pipeline)
+            })
+            .collect();
         let instances = instance_buffer(&device, 1024 * LAYER_INSTANCE_SIZE);
+        let instance_values_limit = device.limits().max_storage_buffer_binding_size;
         let clips = clip_buffer(&device, 64 * CLIP_ENTRY_SIZE);
         let paints = clip_buffer(&device, 64 * 16);
         let paths = clip_buffer(&device, 1024 * 16);
-        let clip_bind_group =
-            clip_bind_group(&device, &clip_bind_group_layout, &clips, &paints, &paths);
+        let clip_bind_group = clip_bind_group(
+            &device,
+            &clip_bind_group_layout,
+            &clips,
+            &paints,
+            &paths,
+            &instances,
+            instance_values_limit,
+        );
         let placeholder_texture = upload_texture(
             &device,
             &queue,
@@ -360,6 +374,7 @@ impl GpuRenderer {
             device,
             queue,
             adapter_info,
+            instance_values_limit,
             options,
             shader,
             pipeline_layout,

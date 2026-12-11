@@ -1683,6 +1683,26 @@ fn solid(color: &str) -> Paint {
 }
 
 #[test]
+fn instance_values_bind_whole_instances_within_the_storage_binding_limit() {
+    use crate::draw::{LAYER_INSTANCE_SIZE, instance_values_size};
+    let limit = wgpu::Limits::default().max_storage_buffer_binding_size;
+    // The first buffer, and one a frame grew to a power of two.
+    assert_eq!(
+        instance_values_size(1024 * LAYER_INSTANCE_SIZE, limit),
+        1024 * LAYER_INSTANCE_SIZE
+    );
+    assert_eq!(
+        instance_values_size(1 << 20, limit),
+        7281 * LAYER_INSTANCE_SIZE
+    );
+    // The largest buffer the device creates is twice what it binds.
+    assert_eq!(
+        instance_values_size(wgpu::Limits::default().max_buffer_size, limit),
+        932_067 * LAYER_INSTANCE_SIZE
+    );
+}
+
+#[test]
 fn path_entry_limits_respect_binding_buffer_and_float_precision() {
     let mut limits = wgpu::Limits::default();
     assert_eq!(path_entry_limit(&limits), 1 << 23);

@@ -33,7 +33,7 @@ struct LayerInstance {
     @location(8) origin: vec4<f32>,
 };
 
-// Read with `textureLoad` only: `layer_color` filters by hand.
+// Read with `textureLoad` only: `texture_color` filters by hand.
 @group(0) @binding(0)
 var source_texture: texture_2d<f32>;
 
@@ -74,6 +74,13 @@ var<storage, read> paints: array<vec4<f32>>;
 @group(2) @binding(2)
 var<storage, read> paths: array<vec4<f32>>;
 
+// The frame's instances themselves, nine vec4s each in `LayerInstance`'s
+// order: the buffer the draws take their instances from, for a fragment
+// shader to read an instance's values by `VertexOutput.instance` (see
+// `fs_plain_rect`).
+@group(2) @binding(3)
+var<storage, read> instance_values: array<vec4<f32>>;
+
 // Mirrors `PATH_TILE_COLUMNS` and `PATH_TILE_ROWS` in lib.rs.
 const PATH_TILE_COLUMNS: i32 = 8;
 const PATH_TILE_ROWS: i32 = 8;
@@ -81,6 +88,10 @@ const PATH_TILE_ROWS: i32 = 8;
 // Mirrors `MAX_CLIP_DEPTH` in lib.rs.
 const MAX_CLIP_DEPTH: i32 = 8;
 
+// The values marked `flat` are an instance's own, equal at its four corners.
+// On Apple GPUs the float ones are compiled without the mark, interpolated,
+// which costs a fragment less and was observed to return the same bits
+// there (see `reads_instance_values` in pipeline.rs).
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -107,10 +118,17 @@ struct VertexOutput {
     @location(11) @interpolate(flat) inverse_translation_caps: vec4<f32>,
     // A projective layer's `projection`, completing its forward map.
     @location(12) @interpolate(flat) projection: vec4<f32>,
+    // The instance's index in the frame: its values start at
+    // `instance_values[instance * 9u]`.
+    @location(13) @interpolate(flat) instance: u32,
 };
 
 @vertex
-fn vs_main(@builtin(vertex_index) vertex_index: u32, layer: LayerInstance) -> VertexOutput {
+fn vs_main(
+    @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) instance_index: u32,
+    layer: LayerInstance,
+) -> VertexOutput {
     let coordinates = array<vec2<f32>, 6>(
         vec2<f32>(0.0, 0.0),
         vec2<f32>(1.0, 0.0),
@@ -212,6 +230,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, layer: LayerInstance) -> Ve
         inverse,
         inverse_translation_caps,
         vec4<f32>(projection, 0.0),
+        instance_index,
     );
 }
 
@@ -384,6 +403,26 @@ fn rect_color(input: VertexOutput) -> vec4<f32> {
             color = vec4<f32>(0.0);
         }
     }
+    return vec4<f32>(color.rgb, color.a * outer) / 255.0;
+}
+
+// `rect_color` for a rect without a stroke: the same expressions, without
+// the stroke's. `rect` and `fill` are the instance's (`LayerInstance`).
+fn plain_rect_color(input: VertexOutput, rect: vec4<f32>, fill: vec4<f32>) -> vec4<f32> {
+    let pixel = input.world;
+    let point = vec2<f32>(
+        input.inverse.x * pixel.x + input.inverse.z * pixel.y,
+        input.inverse.y * pixel.x + input.inverse.w * pixel.y,
+    ) + input.inverse_translation_caps.xy;
+    let half_size = rect.xy;
+    let radius = rect.z;
+    let p = point - half_size;
+    let outer = coverage_steps(clamp(
+        0.5 - rect_distance(p, half_size, radius, input.inverse),
+        0.0,
+        input.inverse_translation_caps.z,
+    ));
+    let color = paint_color(fill, point);
     return vec4<f32>(color.rgb, color.a * outer) / 255.0;
 }
 
@@ -573,20 +612,9 @@ fn bilinear(input: VertexOutput, uv: vec2<f32>, level: i32) -> vec4<f32> {
     return mix(top, bottom, weight.y);
 }
 
-// The layer's non-premultiplied color under `input.uv`.
-fn layer_color(input: VertexOutput) -> vec4<f32> {
-    // Paths are already outlined in canvas pixels and never filtered. Keep
-    // their coverage loops out of `texel`, which is inlined for every tap
-    // of the image filter by DX12's FXC compiler.
-    if input.size_opacity_kind.w == 2.0 {
-        let size = texel_size(input, 0);
-        let coordinate = min(vec2<i32>(floor(input.uv * vec2<f32>(size))), size - vec2<i32>(1));
-        return path_texel(input, coordinate);
-    }
-    // Rects are shaded per pixel and never filtered.
-    if input.size_opacity_kind.w == 1.0 {
-        return rect_color(input);
-    }
+// A texture layer's non-premultiplied color under `input.uv`: an image, a
+// text or video texture, an image particle, or a canvas drawn flat.
+fn texture_color(input: VertexOutput) -> vec4<f32> {
     if input.sampling.x == 0.0 {
         // Texels land one to one on pixels: copy the one under the pixel.
         let size = texel_size(input, 0);
@@ -609,6 +637,32 @@ fn layer_color(input: VertexOutput) -> vec4<f32> {
         return vec4<f32>(0.0);
     }
     return vec4<f32>(color.rgb / color.a, color.a);
+}
+
+// The path's non-premultiplied color under `input.uv`. Paths are already
+// outlined in canvas pixels and never filtered. Their coverage loops stay
+// out of `texel`, which is inlined for every tap of the image filter by
+// DX12's FXC compiler.
+fn path_color(input: VertexOutput) -> vec4<f32> {
+    let size = texel_size(input, 0);
+    let coordinate = min(vec2<i32>(floor(input.uv * vec2<f32>(size))), size - vec2<i32>(1));
+    return path_texel(input, coordinate);
+}
+
+// The layer's non-premultiplied color under `input.uv`, whatever its kind.
+// Only `flat_source_color` calls it, for `fs_blend`, which draws every
+// kind: a source-over draw of one kind runs that kind's entry point, and
+// the projective entry points (`fs_plane` and `fs_blend_plane`) only draw
+// canvases, through `source_color`'s footprint branch.
+fn layer_color(input: VertexOutput) -> vec4<f32> {
+    if input.size_opacity_kind.w == 2.0 {
+        return path_color(input);
+    }
+    // Rects are shaded per pixel and never filtered.
+    if input.size_opacity_kind.w == 1.0 {
+        return rect_color(input);
+    }
+    return texture_color(input);
 }
 
 // Mirrors `NEAR_W` in plane.rs: the least `w` a projective layer is drawn at.
@@ -686,20 +740,15 @@ fn footprint_color(input: VertexOutput, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f3
 // The layer's non-premultiplied color, with its opacity applied to alpha;
 // `dx` and `dy` are the screen derivatives of `input.uv`.
 fn source_color(input: VertexOutput, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
-    var color: vec4<f32>;
-    var world = input.world;
     if input.sampling.x == 2.0 {
-        color = footprint_color(input, dx, dy);
-        world = projected_world(input, input.uv);
-    } else {
-        color = layer_color(input);
+        var color = footprint_color(input, dx, dy);
+        if input.size_opacity_kind.w == 3.0 {
+            // An image particle: its texels times the particle's colour.
+            color *= input.fill / 255.0;
+        }
+        return clipped(input, color, projected_world(input, input.uv));
     }
-    if input.size_opacity_kind.w == 3.0 {
-        // An image particle: its texels times the particle's colour.
-        color *= input.fill / 255.0;
-    }
-    let coverage = clip_coverage(world, input.clip);
-    return vec4<f32>(color.rgb, color.a * input.size_opacity_kind.z * coverage);
+    return flat_source_color(input);
 }
 
 // A float canvas keeps what a fragment writes outside 0-1, where an 8-bit
@@ -708,10 +757,91 @@ fn saturate(color: vec4<f32>) -> vec4<f32> {
     return clamp(color, vec4<f32>(0.0), vec4<f32>(1.0));
 }
 
-// Derivatives need uniform control flow, so every entry point takes them
-// first.
+// `color`, a layer's non-premultiplied color, with the layer's opacity and
+// its clips' coverage at `world` applied to alpha.
+fn clipped(input: VertexOutput, color: vec4<f32>, world: vec2<f32>) -> vec4<f32> {
+    let coverage = clip_coverage(world, input.clip);
+    return vec4<f32>(color.rgb, color.a * input.size_opacity_kind.z * coverage);
+}
+
+// A layer drawn flat (not a projective one): its non-premultiplied color,
+// with its opacity applied to alpha. It needs no derivatives.
+fn flat_source_color(input: VertexOutput) -> vec4<f32> {
+    var color = layer_color(input);
+    if input.size_opacity_kind.w == 3.0 {
+        color *= input.fill / 255.0;
+    }
+    return clipped(input, color, input.world);
+}
+
+// One fragment entry point per kind of content a draw holds (`DrawContent`
+// in pipeline.rs), so a draw only pays for what its kind needs. A fragment
+// pays for every per-instance (`flat`) value its entry point reads, more
+// than for the arithmetic: on an Apple M4, a fragment of the one entry
+// point that drew every kind, and could discard, cost about twice
+// `fs_plain_rect`'s. Each
+// computes what `source_color` does for its kind, from the same
+// expressions. A compiler that reorders floating-point arithmetic (Metal's)
+// can still round them differently from one entry point to the next, so a
+// few pixels of a frame can differ by one code between two of them (see
+// docs/performance/instances-overdraw.md).
+
+// Kinds 0 and 3, drawn flat: textures, image particles, and canvases.
 @fragment
-fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+fn fs_texture(input: VertexOutput) -> @location(0) vec4<f32> {
+    var color = texture_color(input);
+    if input.size_opacity_kind.w == 3.0 {
+        color *= input.fill / 255.0;
+    }
+    return saturate(clipped(input, color, input.world));
+}
+
+// Kind 1: rects, with any paint, stroke, and clip.
+@fragment
+fn fs_rect(input: VertexOutput) -> @location(0) vec4<f32> {
+    return saturate(clipped(input, rect_color(input), input.world));
+}
+
+// Kind 1 without a stroke or a clip: what most rects and every unclipped
+// shaded particle are. Where `INSTANCE_VALUES_FROM_BUFFER` is set (see
+// `layer_shader_source` in pipeline.rs, which declares it), the values the
+// vertex shader only passes on are read from the instance buffer instead:
+// the same bits, for less than as many varyings cost a fragment there.
+// `instance_values` only binds as much of the buffer as a storage binding
+// can; the instances past that draw with `fs_plain_rect_varyings`.
+@fragment
+fn fs_plain_rect(input: VertexOutput) -> @location(0) vec4<f32> {
+    var rect = input.rect;
+    var fill = input.fill;
+    var opacity = input.size_opacity_kind.z;
+    if INSTANCE_VALUES_FROM_BUFFER {
+        let first = input.instance * 9u;
+        rect = instance_values[first + 4u];
+        fill = instance_values[first + 5u];
+        opacity = instance_values[first + 2u].z;
+    }
+    let color = plain_rect_color(input, rect, fill);
+    return saturate(vec4<f32>(color.rgb, color.a * opacity));
+}
+
+// `fs_plain_rect` from the varyings on every adapter.
+@fragment
+fn fs_plain_rect_varyings(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = plain_rect_color(input, input.rect, input.fill);
+    return saturate(vec4<f32>(color.rgb, color.a * input.size_opacity_kind.z));
+}
+
+// Kind 2: paths.
+@fragment
+fn fs_path(input: VertexOutput) -> @location(0) vec4<f32> {
+    return saturate(clipped(input, path_color(input), input.world));
+}
+
+// A projective layer (a plane's canvas), the only one whose quad holds
+// fragments that are not drawn. Derivatives need uniform control flow, so
+// it takes them first.
+@fragment
+fn fs_plane(input: VertexOutput) -> @location(0) vec4<f32> {
     let dx = dpdx(input.uv);
     let dy = dpdy(input.uv);
     if behind_near_clip(input) || outside_band(input) {
@@ -722,19 +852,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
 // `blend` and its helpers are in `blend.wgsl`, compiled in front of this.
 
-// Blends the layer with the backdrop under this fragment and replaces the
-// canvas pixel with the result, as `celesta_renderer`'s `blend_with_mode`
-// does, keeping the canvas premultiplied.
-@fragment
-fn fs_blend(input: VertexOutput) -> @location(0) vec4<f32> {
-    let dx = dpdx(input.uv);
-    let dy = dpdy(input.uv);
-    // Discarded rather than drawn transparent: this pass replaces the
-    // pixel with the backdrop, which is only copied where the layer lands.
-    if behind_near_clip(input) || outside_band(input) {
-        discard;
-    }
-    let source = source_color(input, dx, dy);
+// `source`, a layer's color from `source_color`, blended with the backdrop
+// under this fragment, as `celesta_renderer`'s `blend_with_mode` does,
+// keeping the canvas premultiplied.
+fn blended(input: VertexOutput, source: vec4<f32>) -> vec4<f32> {
     let backdrop = textureLoad(backdrop_texture, vec2<i32>(floor(input.position.xy)), 0);
     var backdrop_color = vec3<f32>(0.0);
     if backdrop.a > 0.0 {
@@ -747,4 +868,24 @@ fn fs_blend(input: VertexOutput) -> @location(0) vec4<f32> {
         source.a * mixed + backdrop.rgb * (1.0 - source.a),
         source.a + backdrop.a * (1.0 - source.a),
     ));
+}
+
+// Blends a layer drawn flat, of any kind, with the backdrop and replaces
+// the canvas pixel with the result.
+@fragment
+fn fs_blend(input: VertexOutput) -> @location(0) vec4<f32> {
+    return blended(input, flat_source_color(input));
+}
+
+// `fs_blend` for a projective layer.
+@fragment
+fn fs_blend_plane(input: VertexOutput) -> @location(0) vec4<f32> {
+    let dx = dpdx(input.uv);
+    let dy = dpdy(input.uv);
+    // Discarded rather than drawn transparent: this pass replaces the
+    // pixel with the backdrop, which is only copied where the layer lands.
+    if behind_near_clip(input) || outside_band(input) {
+        discard;
+    }
+    return blended(input, source_color(input, dx, dy));
 }

@@ -1,4 +1,4 @@
-use crate::compositor::{Compositor, begin_pass};
+use crate::compositor::{Compositor, begin_pass, canvas_pipelines};
 use crate::effect::PASSES_PER_FILTER;
 use crate::error::GpuRenderError;
 use crate::pipeline::{PipelineKind, create_pipeline};
@@ -111,13 +111,19 @@ impl GpuRenderer {
         if draws.composite.is_some() {
             self.encode_composited(encoder, scene, draws);
         }
-        let kind = if draws.composite.is_some() {
-            PipelineKind::Blit
-        } else {
-            PipelineKind::Layer
+        // Without canvases, the layers draw straight onto the target, each
+        // run with the pipeline of its kind of content.
+        let content = |step: &GpuStep| match step {
+            GpuStep::Draw(draw) => draw.content,
+            _ => unreachable!("a frame with blend steps is composited"),
         };
-        self.ensure_pipeline(target.format, kind);
-        let pipeline = &self.pipelines[&(target.format, kind)];
+        if draws.composite.is_some() {
+            self.ensure_pipeline(target.format, PipelineKind::Blit);
+        } else {
+            for step in &draws.steps {
+                self.ensure_pipeline(target.format, PipelineKind::Layer(content(step)));
+            }
+        }
         let mut pass = begin_pass(encoder, target.view, wgpu::LoadOp::Clear(background));
         pass.set_viewport(
             viewport.x,
@@ -127,19 +133,25 @@ impl GpuRenderer {
             0.0,
             1.0,
         );
-        pass.set_pipeline(pipeline);
         pass.set_vertex_buffer(0, draws.instances.slice(..));
         pass.set_bind_group(2, &draws.clips, &[]);
         if let Some(plan) = &draws.composite {
             let canvas = self.canvas.as_ref().expect("encode_composited creates it");
+            pass.set_pipeline(&self.pipelines[&(target.format, PipelineKind::Blit)]);
             pass.set_bind_group(0, &canvas.bind_group, &[]);
             pass.draw(0..6, plan.blit_instance..plan.blit_instance + 1);
             return Ok(());
         }
+        let mut current = None;
         for step in &draws.steps {
             let GpuStep::Draw(draw) = step else {
                 unreachable!("a frame with blend steps is composited");
             };
+            if current != Some(draw.content) {
+                let kind = PipelineKind::Layer(draw.content);
+                pass.set_pipeline(&self.pipelines[&(target.format, kind)]);
+                current = Some(draw.content);
+            }
             pass.set_bind_group(0, &draw.texture.bind_group, &[]);
             pass.draw(draw.vertices.clone(), draw.instances.clone());
         }
@@ -164,8 +176,14 @@ impl GpuRenderer {
             self.max_texture_dimension,
         );
         self.prepare_canvases(scene.width, scene.height, backdrop);
-        self.ensure_pipeline(format, PipelineKind::Layer);
-        self.ensure_pipeline(format, PipelineKind::Blend);
+        let kinds = canvas_pipelines(&draws.steps);
+        for kind in &kinds {
+            self.ensure_pipeline(format, *kind);
+        }
+        let pipelines = kinds
+            .into_iter()
+            .map(|kind| (kind, &self.pipelines[&(format, kind)]))
+            .collect();
         // Each effect filters its shadow, glow and blur through at most
         // `PASSES_PER_FILTER` passes each.
         let effects = draws
@@ -180,8 +198,7 @@ impl GpuRenderer {
         let mut compositor = Compositor {
             device: &self.device,
             texture_layout: &self.texture_bind_group_layout,
-            layer_pipeline: &self.pipelines[&(format, PipelineKind::Layer)],
-            blend_pipeline: &self.pipelines[&(format, PipelineKind::Blend)],
+            pipelines: &pipelines,
             backdrop: self.backdrop.as_ref().expect("prepare_canvases creates it"),
             draws,
             effects: &mut self.effects,
@@ -203,9 +220,10 @@ impl GpuRenderer {
 impl GpuRenderer {
     pub(crate) fn ensure_pipeline(&mut self, format: wgpu::TextureFormat, kind: PipelineKind) {
         self.pipelines.entry((format, kind)).or_insert_with(|| {
-            let layout = match kind {
-                PipelineKind::Blend => &self.blend_pipeline_layout,
-                PipelineKind::Layer | PipelineKind::Blit => &self.pipeline_layout,
+            let layout = if kind.reads_backdrop() {
+                &self.blend_pipeline_layout
+            } else {
+                &self.pipeline_layout
             };
             create_pipeline(&self.device, layout, &self.shader, format, kind)
         });

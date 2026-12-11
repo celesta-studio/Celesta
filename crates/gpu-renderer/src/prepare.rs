@@ -1,6 +1,9 @@
 use crate::bounds::CanvasRegion;
 use crate::compositor::BackdropTexture;
-use crate::draw::{LAYER_INSTANCE_SIZE, RectShape, clip_bind_group, clip_buffer, instance_buffer};
+use crate::draw::{
+    LAYER_INSTANCE_SIZE, RectShape, clip_bind_group, clip_buffer, instance_buffer,
+    instance_values_size,
+};
 use crate::effect::EffectSpec;
 use crate::error::GpuRenderError;
 use crate::hit::{HitLeaf, HitRegion};
@@ -8,6 +11,7 @@ use crate::instances::{InstanceColumns, PreparedInstanceShape, PreparedInstances
 use crate::layer::{InstanceBytes, PreparedContent, PreparedItem, PreparedLayer};
 use crate::mask::MaskSpec;
 use crate::path::{PathEntries, PendingPath, path_entry_limit};
+use crate::pipeline::{DrawContent, reads_instance_values};
 use crate::plan::{CompositePlan, GpuDraw, GpuStep, GroupPlan, PreparedDraws, plan_groups};
 use crate::plane::{corners_to_scene, hit_clips};
 use crate::renderer::GpuRenderer;
@@ -148,6 +152,9 @@ impl GpuRenderer {
         if size > self.instances.size() {
             // In-flight frames keep the old buffer alive until they finish.
             self.instances = instance_buffer(&self.device, size.next_power_of_two());
+            // The bind group of the clips also binds the instances. Rebuilt
+            // here, so no early return below leaves it on the old buffer.
+            self.rebuild_clip_bind_group();
         }
         // Safe while earlier frames that read this buffer are still in
         // flight: queued writes land after previously submitted work.
@@ -181,6 +188,7 @@ impl GpuRenderer {
                     push_draw(
                         &mut steps,
                         particles.texture().unwrap_or(&self.placeholder_texture),
+                        particles.draw_content(),
                         0..6,
                         index..index + particles.count(),
                     );
@@ -256,6 +264,7 @@ impl GpuRenderer {
                     layer.write_instance(target, group.canvas, &mut instances);
                     steps.push(GpuStep::EndGroup {
                         instance: index,
+                        content: layer.draw_content(),
                         blend_mode: layer.blend_mode,
                         area: group.area(target),
                     });
@@ -302,6 +311,7 @@ impl GpuRenderer {
                 steps.push(GpuStep::Blend {
                     draw: GpuDraw {
                         texture: texture.clone(),
+                        content: layer.draw_content(),
                         vertices,
                         instances: index..index + 1,
                     },
@@ -309,7 +319,13 @@ impl GpuRenderer {
                     area,
                 });
             } else {
-                push_draw(&mut steps, texture, vertices, index..index + 1);
+                push_draw(
+                    &mut steps,
+                    texture,
+                    layer.draw_content(),
+                    vertices,
+                    index..index + 1,
+                );
             }
             index += 1;
         }
@@ -354,13 +370,7 @@ impl GpuRenderer {
                 self.paths =
                     clip_buffer(&self.device, path_size.next_power_of_two().min(path_limit));
             }
-            self.clip_bind_group = clip_bind_group(
-                &self.device,
-                &self.clip_bind_group_layout,
-                &self.clips,
-                &self.paints,
-                &self.paths,
-            );
+            self.rebuild_clip_bind_group();
         }
         if !self.path_entries.is_empty() {
             self.queue
@@ -384,12 +394,36 @@ impl GpuRenderer {
                 .collect();
             self.queue.write_buffer(&self.clips, 0, &bytes);
         }
+        // Where `fs_plain_rect` reads the instance buffer, it only reaches
+        // the instances the storage binding holds.
+        if reads_instance_values(&self.adapter_info) {
+            let values = instance_values_size(self.instances.size(), self.instance_values_limit);
+            for step in &mut steps {
+                if let GpuStep::Draw(draw) = step {
+                    draw.content = draw
+                        .content
+                        .within_instance_values(draw.instances.end, values);
+                }
+            }
+        }
         Ok(PreparedDraws {
             instances: self.instances.clone(),
             clips: self.clip_bind_group.clone(),
             steps,
             composite,
         })
+    }
+
+    fn rebuild_clip_bind_group(&mut self) {
+        self.clip_bind_group = clip_bind_group(
+            &self.device,
+            &self.clip_bind_group_layout,
+            &self.clips,
+            &self.paints,
+            &self.paths,
+            &self.instances,
+            self.instance_values_limit,
+        );
     }
 }
 
@@ -1540,31 +1574,46 @@ fn largest_stretch(m: Affine) -> f64 {
     ((x + y + ((x - y).powi(2) + 4.0 * dot * dot).sqrt()) / 2.0).sqrt()
 }
 
+/// The instances a run of rects holds from which it is not joined with a
+/// run of the other kind of rect (`DrawContent::Rect` and `PlainRect`):
+/// below it, a draw call costs more than shading its plain rects as `Rect`
+/// does.
+const PLAIN_RECT_RUN: u32 = 256;
+
 /// Appends a source-over `draw`, joining it to the previous draw when both
-/// sample the same texture with one quad per instance: a dense scene has
-/// thousands of layers, and consecutive rects all share the placeholder.
-/// The texture is cloned only for a new draw.
+/// sample the same texture with one quad per instance and one entry point
+/// shades both: a dense scene has thousands of layers, and consecutive
+/// rects all share the placeholder. Rects with and without a stroke or a
+/// clip join as `DrawContent::Rect`, so mixing them adds no draws, unless
+/// either run has `PLAIN_RECT_RUN` instances. The texture is cloned only
+/// for a new draw.
 fn push_draw(
     steps: &mut Vec<GpuStep>,
     texture: &LayerTexture,
+    content: DrawContent,
     vertices: std::ops::Range<u32>,
     instances: std::ops::Range<u32>,
 ) {
-    match steps.last_mut() {
-        Some(GpuStep::Draw(last))
-            if last.texture.same(texture)
-                && last.vertices == (0..6)
-                && vertices == (0..6)
-                && last.instances.end == instances.start =>
-        {
-            last.instances.end = instances.end;
-        }
-        _ => steps.push(GpuStep::Draw(GpuDraw {
-            texture: texture.clone(),
-            vertices,
-            instances,
-        })),
+    if let Some(GpuStep::Draw(last)) = steps.last_mut()
+        && last.texture.same(texture)
+        && last.vertices == (0..6)
+        && vertices == (0..6)
+        && last.instances.end == instances.start
+        && let Some(joined) = last.content.joined(content)
+        && (last.content == content
+            || (last.instances.len() as u32) < PLAIN_RECT_RUN
+                && (instances.len() as u32) < PLAIN_RECT_RUN)
+    {
+        last.content = joined;
+        last.instances.end = instances.end;
+        return;
     }
+    steps.push(GpuStep::Draw(GpuDraw {
+        texture: texture.clone(),
+        content,
+        vertices,
+        instances,
+    }));
 }
 
 /// A pending path flattened, and its entries for `paths` unless it needs
