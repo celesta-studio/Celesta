@@ -79,7 +79,8 @@ a frame, which is the hardware encoder.
   `fs_plain_rect` and source-over blending, as the ordinary draw does.
 - **`pipeline.rs`.** `PipelineKind::PlainRectCores` (depth test `Greater`,
   depth write) and `PlainRectOccluded` (depth test `Greater`, no write).
-  `reads_instance_values` is `pub(crate)`.
+  The renderer turns the passes off where `draws_occluded_runs`
+  (`occlusion.rs`) says so: on Apple GPUs.
 - **`instances.rs`.** `write_instances` returns about how many pixels the
   cores of the layer's opaque particles cover (`Particle::core_area`).
 - **`plan.rs`, `prepare.rs`.** `GpuDraw::occluded`. A qualifying
@@ -115,8 +116,19 @@ bytes:
   through canvases, on the root canvas and on a faded group's.
 - `occluded_particles_draw_through_a_fitted_preview_viewport`: into
   targets the scene is shrunk and enlarged to fit.
+- `two_occluded_runs_draw_around_translucent_layers`: two runs on one
+  canvas with translucent layers under, between and over them, each of
+  which changes the frame when removed.
+
+And what keeps the ordinary path:
+
 - `few_or_small_or_translucent_particles_draw_without_a_depth_buffer`:
-  what does not qualify.
+  too few, clipped, too small, translucent, or faded.
+- `particles_past_the_storage_binding_draw_without_a_depth_buffer`: a run
+  past the instances `instance_values` binds.
+
+On an adapter that draws no occluded runs (Apple GPUs) these return early
+and print a line starting with `skipping`.
 
 With the core's inset set to zero the first three fail (919 to 2,125
 pixels differ), so they do test the geometry.
@@ -129,7 +141,7 @@ pixels differ), so they do test the geometry.
   The failure is `tests::transform_3d::blurs_inside_a_plane_in_output_pixels`
   (`[254, 0, 0, 254]` where it expects `[255, 0, 0, 255]`), which fails
   the same way at `b1864626` on this GPU and draws no particles.
-- The five tests above also pass with `CELESTA_TEST_DRIVER=dx12`.
+- The seven tests above also pass with `CELESTA_TEST_DRIVER=dx12`.
 - `cargo test -p celesta-exporter` (after `cargo build -p celesta-codec-test`):
   275 unit tests passed. The 74 integration tests passed with
   `--test-threads=1` (104 s). Run in parallel under `cargo test` they

@@ -7,11 +7,9 @@ use crate::hit::{HitLeaf, HitRegion};
 use crate::mask::MaskPipelines;
 #[cfg(target_os = "macos")]
 use crate::native_preview;
-use crate::occlusion::DepthTargets;
+use crate::occlusion::{DepthTargets, draws_occluded_runs};
 use crate::path::PendingPath;
-use crate::pipeline::{
-    DrawContent, PipelineKind, create_pipeline, layer_shader_source, reads_instance_values,
-};
+use crate::pipeline::{DrawContent, PipelineKind, create_pipeline, layer_shader_source};
 use crate::plane::PlaneEntry;
 use crate::quantize::{QuantizeOutput, Quantizer};
 use crate::readback::{ReadbackLayout, ReadbackSlot, ReadbackWorker, SlotReadback, rgba_texture};
@@ -250,7 +248,7 @@ impl GpuRenderer {
             .await
             .map_err(GpuRenderError::RequestAdapter)?;
         let adapter_info = adapter.get_info();
-        let occlusion = !reads_instance_values(&adapter_info);
+        let occlusion = draws_occluded_runs(&adapter_info);
         let descriptor = wgpu::DeviceDescriptor {
             label: Some("Celesta GPU Renderer"),
             ..Default::default()

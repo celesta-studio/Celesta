@@ -1003,16 +1003,19 @@ fn pile(shape: InstanceShape, count: usize, size: f32) -> LayerContent {
     }
 }
 
+/// How many runs of rects `scene` draws through a depth buffer.
+fn occluded_runs(renderer: &mut GpuRenderer, scene: &Scene) -> usize {
+    let draws = renderer.prepare_draws(scene).unwrap();
+    draws
+        .steps
+        .iter()
+        .filter(|step| matches!(step, GpuStep::Draw(draw) if draw.occluded))
+        .count()
+}
+
 /// Whether `scene` has a run of rects drawn through a depth buffer.
 fn has_occluded_run(renderer: &mut GpuRenderer, scene: &Scene) -> bool {
-    fn occluded(draw: &crate::plan::GpuDraw) -> bool {
-        draw.occluded
-    }
-    let draws = renderer.prepare_draws(scene).unwrap();
-    draws.steps.iter().any(|step| match step {
-        GpuStep::Draw(draw) => occluded(draw),
-        _ => false,
-    })
+    occluded_runs(renderer, scene) > 0
 }
 
 /// Renders `scene` with and without the depth buffer that skips what its
@@ -1041,7 +1044,12 @@ fn assert_occlusion_keeps_pixels(renderer: &mut GpuRenderer, scene: &Scene) {
 /// A renderer that draws occluded runs; `None` where there is no GPU or
 /// the adapter does not draw them.
 fn occluding_renderer() -> Option<TestRenderer> {
-    black_renderer().filter(|renderer| renderer.occlusion)
+    let renderer = black_renderer()?;
+    if !renderer.occlusion {
+        eprintln!("skipping occlusion test: the adapter draws no occluded runs");
+        return None;
+    }
+    Some(renderer)
 }
 
 /// A pile between a backdrop and a translucent layer over it.
@@ -1132,7 +1140,41 @@ fn occluded_particles_draw_onto_a_groups_canvas() {
         faded,
         blend_rect("screen", 20.0, 30.0, 90.0, "#80402080", BlendMode::Screen),
     ];
+    // The root pile and the group's.
+    assert_eq!(occluded_runs(&mut renderer, &scene), 2);
     assert_occlusion_keeps_pixels(&mut renderer, &scene);
+}
+
+/// Two runs on one canvas share its depth buffer, each in a pass of its
+/// own, with translucent draws under, between and over them.
+#[test]
+fn two_occluded_runs_draw_around_translucent_layers() {
+    let Some(mut renderer) = occluding_renderer() else {
+        return;
+    };
+    let mut scene = empty_scene(128, 128);
+    scene.layers = vec![
+        solid_rect("under", 40.0, 70.0, 128.0, "#33669980"),
+        instances_layer("lower", pile(InstanceShape::Circle, 3_000, 60.0)),
+        solid_rect("between", 60.0, 60.0, 110.0, "#ff000080"),
+        instances_layer(
+            "upper",
+            pile(InstanceShape::Rect { corner_radius: 3.0 }, 3_000, 40.0),
+        ),
+        solid_rect("over", 90.0, 50.0, 100.0, "#ffcc0080"),
+    ];
+    assert_eq!(occluded_runs(&mut renderer, &scene), 2);
+    assert_occlusion_keeps_pixels(&mut renderer, &scene);
+    // Each layer is in the frame: without it the pixels differ.
+    let whole = renderer.render(&scene).unwrap().pixels().to_vec();
+    for dropped in 0..scene.layers.len() {
+        let mut partial = scene.clone();
+        partial.layers.remove(dropped);
+        assert!(
+            renderer.render(&partial).unwrap().pixels() != whole,
+            "layer {dropped} changes nothing"
+        );
+    }
 }
 
 #[test]
@@ -1148,6 +1190,13 @@ fn few_or_small_or_translucent_particles_draw_without_a_depth_buffer() {
     // Too few to be worth a second pass.
     let few = pile(InstanceShape::Circle, 1_000, 120.0);
     assert!(!has_occluded_run(&mut renderer, &scene(few)));
+    // Clipped: the quads of a run are shaded without their clips.
+    let mut clipped = empty_scene(128, 128);
+    clipped.layers = vec![clipped_by_nothing(vec![instances_layer(
+        "clipped",
+        pile(InstanceShape::Circle, 3_000, 120.0),
+    )])];
+    assert!(!has_occluded_run(&mut renderer, &clipped));
     // Too small to have cores.
     let mut small = pile(InstanceShape::Circle, 3_000, 120.0);
     if let LayerContent::Instances {
@@ -1264,6 +1313,8 @@ fn occluded_particles_draw_through_a_fitted_preview_viewport() {
     // A 128x128 scene letterboxed into targets it is shrunk and enlarged
     // to fit: a target pixel is not a scene pixel in either.
     let scene = pile_scene(InstanceShape::Circle, top_left());
+    let mut bare = scene.clone();
+    bare.layers.remove(1);
     for (width, height) in [(96, 64), (300, 200)] {
         assert!(has_occluded_run(&mut renderer, &scene));
         let skipping = render_fitted(&mut renderer, &scene, width, height);
@@ -1271,7 +1322,7 @@ fn occluded_particles_draw_through_a_fitted_preview_viewport() {
         let painted = render_fitted(&mut renderer, &scene, width, height);
         renderer.occlusion = true;
         assert!(skipping == painted, "a {width}x{height} target differs");
-        // Not the background alone: the pile is drawn inside the viewport.
-        assert!(skipping.as_chunks::<4>().0.iter().any(|pixel| pixel[0] > 0));
+        // The pile is drawn: the scene without it has other pixels.
+        assert!(skipping != render_fitted(&mut renderer, &bare, width, height));
     }
 }

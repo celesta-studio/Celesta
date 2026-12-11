@@ -26,6 +26,12 @@ pub(crate) const OCCLUDED_COVER: f64 = 4.0;
 /// which the cores read (`prepare_draws` checks that).
 pub(crate) const OCCLUDED_INSTANCE_LIMIT: u32 = 1 << 22;
 
+/// Whether the adapter of `info` draws occluded runs: every one but Apple
+/// GPUs, where the two passes were not measured.
+pub(crate) fn draws_occluded_runs(info: &wgpu::AdapterInfo) -> bool {
+    !(info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple"))
+}
+
 /// Vertices `vs_plain_rect_core` draws per instance.
 const CORE_VERTICES: u32 = 18;
 
@@ -47,8 +53,13 @@ pub(crate) struct DepthTargets {
 
 struct DepthTarget {
     view: wgpu::TextureView,
-    used: bool,
+    /// Frames encoded since one last used it.
+    idle: u32,
 }
+
+/// Frames a depth buffer outlives its last use, so a run that qualifies
+/// in one frame and not the next does not allocate one each time.
+const DEPTH_IDLE_FRAMES: u32 = 2;
 
 impl DepthTargets {
     /// A depth buffer for a color target of `width` by `height` pixels.
@@ -75,18 +86,19 @@ impl DepthTargets {
             });
             DepthTarget {
                 view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
-                used: true,
+                idle: 0,
             }
         });
-        target.used = true;
+        target.idle = 0;
         target.view.clone()
     }
 
-    /// Drops the buffers the frame just encoded did not use.
+    /// Drops the buffers no frame used for `DEPTH_IDLE_FRAMES` frames.
     pub(crate) fn end_frame(&mut self) {
-        self.views.retain(|_, target| target.used);
+        self.views
+            .retain(|_, target| target.idle < DEPTH_IDLE_FRAMES);
         for target in self.views.values_mut() {
-            target.used = false;
+            target.idle += 1;
         }
     }
 }

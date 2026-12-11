@@ -216,7 +216,9 @@ fn vs_plain_rect_core(
     let footprint = rect_footprint(inverse);
     let inset = footprint.x + footprint.y;
     let radius = max(layer.rect.z - inset, 0.0);
-    let inner = half_size - vec2<f32>(inset + radius);
+    // `inset + radius`, without rounding: a circle's is its half size, and
+    // a sum rounded up would leave it no core.
+    let inner = half_size - vec2<f32>(max(layer.rect.z, inset));
     let opaque = layer.anchor_opacity_kind.z == 1.0
         && layer.anchor_opacity_kind.w == 1.0
         && layer.fill.w == 255.0

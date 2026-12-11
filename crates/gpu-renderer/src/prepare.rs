@@ -185,7 +185,11 @@ impl GpuRenderer {
             lands: Some(root.bounds()),
         }];
         for item in items {
-            let target = open.last().expect("the root canvas is always open").canvas;
+            let group = open.last().expect("the root canvas is always open");
+            let target = group.canvas;
+            // A group that is not drawn has a placeholder canvas of one
+            // pixel, which any run would cover.
+            let drawn = group.drawn;
             let layer = match item {
                 PreparedItem::Layer(layer) => layer,
                 PreparedItem::Instances(particles) => {
@@ -193,6 +197,7 @@ impl GpuRenderer {
                     let end = index + particles.count();
                     let canvas_area = f64::from(target.width) * f64::from(target.height);
                     if self.occlusion
+                        && drawn
                         && particles.draw_content() == DrawContent::PlainRect
                         && occludes(particles.count(), end, covered, canvas_area)
                         && u64::from(end) * LAYER_INSTANCE_SIZE <= instance_values

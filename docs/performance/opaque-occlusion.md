@@ -32,7 +32,9 @@ about 155 times over.
 ## Method
 
 Intel Core i7-13700F, NVIDIA GeForce RTX 4070 (driver 621.47), Windows 11,
-Node v26.15.0, release builds. Before is `b1864626`; after is this change.
+Node v26.15.0, release builds. Before is `b1864626`; after is this change as it stood on that commit.
+The timings were not repeated after the rebase onto `d2c3018c`, which
+adds one commit below this change, nor after the review fixes.
 The two `celesta-exporter` binaries are kept side by side and run
 alternately, before first, with 5 s of rest before each run. Medians are
 shown, with the range in brackets. "Render" is the renderer's share of the
