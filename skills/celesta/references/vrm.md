@@ -8,6 +8,7 @@ Renders VRM 1.0 avatars (`.vrm`) as MToon-shaded 3D layers with `.vrma` animatio
 - [Expressions, lip sync, blinking, lookAt, and lights](#expressions-lip-sync-blinking-lookat-and-lights)
 - [VRMA motions and procedural humanoid bone tracks](#vrma-motions-and-procedural-humanoid-bone-tracks)
 - [Spring bones, caching, notices, and limits](#spring-bones-caching-notices-and-limits)
+- [Several avatars in one 3D space](#several-avatars-in-one-3d-space)
 
 ## Basic Vrm component and framing
 
@@ -69,3 +70,25 @@ Keep `motion`, `motions`, and `tracks` **constant across frames** (spring-bone s
 - **License notices:** Opening a `.vrm` emits the model's VRM 1.0 usage permissions as `note:` / `warning:` messages—always relay restrictive license warnings (commercial use, credit, redistribution) to the user.
 - **Limits & cache:** VRM 0.x is refused (convert to VRM 1.0 first). Max `.vrm` size `1 GiB`, glTF JSON `64 MiB`, max `256` distinct `.vrma` clips per layer. Extracted textures cache in the user cache dir (override with absolute, user-owned `CELESTA_VRM_TEXTURE_CACHE`; outside Windows the plugin makes that folder private, mode `700`, and removes the cached images in it if others could write there, so point it at a dedicated folder).
 - **MToon UV transforms:** The shared base color transform still applies when a resolved base image is skipped (e.g. over the decode limit or with an unsupported MIME type). A KTX2 base texture with no core image source does not supply a transform.
+
+## Several avatars in one 3D space
+
+A `<Vrm>` alone is a flat layer with its own camera; two of them only stack. To make models occlude each other by position, wrap them in `<Scene3D>` from `@celesta.studio/react`. The space is the layer; each `<Vrm>` inside is a member.
+
+```tsx
+import { Scene3D } from '@celesta.studio/react';
+import { Vrm } from '@celesta-plugin/vrm';
+
+<Scene3D width={1920} height={1080} camera={{ position: [0, 1.2, 4.5], target: [0, 0.9, 0] }}>
+  <Vrm src="./host.vrm" lookAt="camera" />
+  <Vrm src="./guest.vrm" position={[1, 0, -0.5]} rotation={[0, -30, 0]} scale={0.9} />
+</Scene3D>
+```
+
+- **`<Scene3D>` props:** `width`, `height` (required), `camera` `{ position, target, up?, fov?: 30, height?, near?: 0.01, far?: 100 }` (`height` in meters makes it orthographic; not with `fov`), `lights` `{ directional: [{ direction, color?: '#ffffff', intensity?: 1 }], ambient?: '#000000' }` (max 4), `shadows` (`true` or `{ size?: 2048, projection? }`, size max 4096; off by default), `blendSpace` (`'linear'` | `'encoded'`; VRM-only spaces blend linear), plus the common layer props, which apply to the whole space.
+- **Member props on `<Vrm>`:** `position` `[x, y, z]` meters, `rotation` `[x, y, z]` degrees (applied z, then x, then y) or quaternion `[x, y, z, w]`, `scale` (one number > 0), `visible`, `drawOrder` (integer; lower draws first among see-through parts), `id`.
+- **Not allowed on a member:** `width`/`height`/`aspect` and layer props (`x`, `y`, `opacity`, effects, `blendMode`, …) throw. Put them on `<Scene3D>`.
+- **Camera and lights:** the space's own win. Without them the space takes those of the first member given a `camera` / `lights` prop (`<Vrm camera="bust" />` frames the whole space on that avatar). No camera anywhere throws; no lights gives one default light. `lookAt="camera"` looks at the space's camera.
+- **Timing:** only `<Sequence>`, `<Loop>`, `<FreezeFrame>` may wrap a member (timing props only). Any other element inside `<Scene3D>` throws. Max 16 members.
+- **Physics:** spring bones run in the avatar's own coordinates. Animating `position` does not swing hair; move the avatar with a motion or `tracks` for that.
+- **Shadows:** with `shadows` on the space, every VRM material that is not blended casts (cut-out ones as whole polygons) and MToon materials receive (a shadowed surface shows its shade color) under the main light, the first directional light. The map is fitted around what casts; `shadows.projection` (a 4×4 matrix to the light's clip space) overrides the fit. A `<Vrm>` alone is never shadowed.

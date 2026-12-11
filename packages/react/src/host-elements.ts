@@ -30,6 +30,15 @@ export interface HostWalk extends HostVisit {
   resolveAsset(src: unknown): ResolvedAsset;
   /** The layers `node` renders as here, with `path` as its id unless it has an authored one. */
   layers(node: HostNode, path: string): Layer[];
+  /**
+   * The layer id `node` has at `path`, for an element that builds `node`
+   * into its own content instead of into a layer: its authored `id`, else
+   * `path`. An authored id is prefixed with `idPrefix` when it is given, as
+   * the layers inside a `<FreezeFrame>` are with the freeze's id and `/`,
+   * else with the walk's own prefix. Unless `record` is false, the node is
+   * recorded under it, as a layer's is.
+   */
+  memberId(node: HostNode, path: string, idPrefix?: string, record?: boolean): string;
   /** Plays `props` (`src`, `startFrom`, `playbackRate`, `volume`, `muted`) as `<Audio>` would here. */
   collectAudio(props: Record<string, unknown>): void;
   /**

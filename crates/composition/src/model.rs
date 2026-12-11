@@ -621,6 +621,34 @@ pub enum LayerContent {
         #[serde(default, skip_serializing_if = "Value::is_null")]
         data: Value,
     },
+    /// A shared 3D space: its members' 3D scenes drawn together on one
+    /// `canvas`, placed by coordinates, seen through one camera, and lit by
+    /// the same lights, so that they hide each other by where they stand.
+    /// The layer is the canvas's size. Without a `camera` or `lights` of its
+    /// own, the space takes them from the first member that offers them.
+    /// Only the GPU renderer draws it. See
+    /// `docs/superpowers/specs/2026-12-09-shared-3d-space-design.md`.
+    Space {
+        /// The layer's size in pixels, each side at least 1.
+        canvas: [f32; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        camera: Option<SpaceCamera>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lights: Option<SpaceLights>,
+        /// The values the space blends its members' colours in. Without it,
+        /// the one all its members' materials return, or linear when they
+        /// differ.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blend_space: Option<BlendSpace>,
+        /// The main light's shadow map, which the members' materials cast
+        /// into and read. Without it nothing shadows anything. Boxed, as few
+        /// layers are spaces with shadows and every layer stays small.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shadows: Option<Box<SpaceShadows>>,
+        /// At most [`MAX_SPACE_MEMBERS`], in drawing order where depth does
+        /// not decide.
+        members: Vec<SpaceMember>,
+    },
     /// A `<Static>` subtree the React bridge already sent under `key`. It
     /// only travels inside the bridge, which replaces it with a `Group` of
     /// that subtree's layers before handing the scene on; renderers refuse
@@ -638,6 +666,7 @@ impl<'de> Deserialize<'de> for LayerContent {
         if let Some(error) = content
             .instance_column_error()
             .or_else(|| content.line_dash_error())
+            .or_else(|| content.space_error())
         {
             return Err(serde::de::Error::custom(error));
         }
@@ -645,7 +674,241 @@ impl<'de> Deserialize<'de> for LayerContent {
     }
 }
 
+/// The most members a `LayerContent::Space` has.
+pub const MAX_SPACE_MEMBERS: usize = 16;
+
+/// Where a shared 3D space is seen from: metres, +Y up, right-handed, the
+/// camera at `position` looking at `target`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "codegen", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceCamera {
+    pub position: [f32; 3],
+    /// Not `position`.
+    pub target: [f32; 3],
+    #[serde(default = "up", skip_serializing_if = "is_up")]
+    pub up: [f32; 3],
+    pub projection: SpaceProjection,
+}
+
+fn up() -> [f32; 3] {
+    [0.0, 1.0, 0.0]
+}
+
+fn is_up(value: &[f32; 3]) -> bool {
+    *value == up()
+}
+
+/// A space camera's lens; the aspect is the canvas's. `fov` is the vertical
+/// field of view in degrees, and `height` what the canvas's height shows in
+/// metres.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "codegen", ts(export))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SpaceProjection {
+    Perspective { fov: f32, near: f32, far: f32 },
+    Orthographic { height: f32, near: f32, far: f32 },
+}
+
+/// What lights a shared 3D space, in linear colour. The first directional
+/// light is the main one.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "codegen", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceLights {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub directional: Vec<SpaceLight>,
+    /// Light from every direction alike. Default black.
+    #[serde(default, skip_serializing_if = "is_black")]
+    pub ambient: [f32; 3],
+}
+
+fn is_black(value: &[f32; 3]) -> bool {
+    *value == [0.0; 3]
+}
+
+/// Light from far away, travelling along `direction`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "codegen", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceLight {
+    pub direction: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+}
+
+/// The values a shared 3D space blends colours in: linear, as light adds
+/// up, or sRGB-encoded, as a renderer that never leaves gamma space blends.
+/// Opaque colours are the same in both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "codegen", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub enum BlendSpace {
+    Linear,
+    Encoded,
+}
+
+/// A shared 3D space's shadow map. Its projection is the space's own;
+/// else that of the first member that offers one; else Celesta fits a box
+/// around the members along the main light.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "codegen", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceShadows {
+    /// The map's side in texels, at least 1. 2048 without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u32>,
+    /// What takes a point of the space to the light's clip space, depth 0
+    /// nearest the light: a column-major 4x4 matrix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<[f32; 16]>,
+}
+
+/// One of a shared 3D space's members and where it stands.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "codegen", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceMember {
+    /// The member's layer id, which errors and notices about it name.
+    pub id: String,
+    pub content: SpaceMemberContent,
+    /// In metres.
+    #[serde(default, skip_serializing_if = "is_black")]
+    pub position: [f32; 3],
+    /// A quaternion, `x, y, z, w`.
+    #[serde(default = "no_rotation", skip_serializing_if = "is_no_rotation")]
+    pub rotation: [f32; 4],
+    /// The same on every axis, and above 0.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub scale: f32,
+    /// Among transparent draws, a lower member's are drawn before a higher
+    /// one's, whatever their distance.
+    #[serde(default, skip_serializing_if = "is_zero_order")]
+    pub draw_order: i32,
+    /// What the member supplies the space with when the space names none
+    /// of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offers: Vec<SpaceOffer>,
+}
+
+fn no_rotation() -> [f32; 4] {
+    [0.0, 0.0, 0.0, 1.0]
+}
+
+fn is_no_rotation(value: &[f32; 4]) -> bool {
+    *value == no_rotation()
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+fn is_one(value: &f32) -> bool {
+    *value == 1.0
+}
+
+fn is_zero_order(value: &i32) -> bool {
+    *value == 0
+}
+
+/// What a member of a shared 3D space draws. Members are typed so that
+/// other kinds can join later.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "codegen", ts(export))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SpaceMemberContent {
+    /// A plugin's 3D scene, as `LayerContent::Plugin`'s.
+    Plugin {
+        plugin: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        assets: BTreeMap<String, ResolvedAsset>,
+        time: f64,
+        #[serde(default, skip_serializing_if = "Value::is_null")]
+        data: Value,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "codegen", derive(ts_rs::TS))]
+#[cfg_attr(feature = "codegen", ts(export))]
+#[serde(rename_all = "camelCase")]
+pub enum SpaceOffer {
+    Camera,
+    Lights,
+    /// The shadow map's projection.
+    Shadow,
+}
+
 impl LayerContent {
+    /// Why a `Space` layer cannot be drawn: a canvas side below 1, too many
+    /// members, two members with one id, or a member whose placement is not
+    /// finite, has no rotation, or does not scale above 0.
+    fn space_error(&self) -> Option<String> {
+        let LayerContent::Space {
+            canvas,
+            members,
+            shadows,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if shadows.as_ref().and_then(|shadows| shadows.size) == Some(0) {
+            return Some("a space's shadow map has a size of at least 1".to_owned());
+        }
+        if !canvas.iter().all(|side| side.is_finite() && *side >= 1.0) {
+            return Some(format!(
+                "a space's canvas sides must be at least 1, got {canvas:?}"
+            ));
+        }
+        if members.len() > MAX_SPACE_MEMBERS {
+            return Some(format!(
+                "a space has at most {MAX_SPACE_MEMBERS} members, got {}",
+                members.len()
+            ));
+        }
+        for (index, member) in members.iter().enumerate() {
+            let id = &member.id;
+            if members[..index].iter().any(|earlier| earlier.id == *id) {
+                return Some(format!("two members of a space have the id \"{id}\""));
+            }
+            if !member.position.iter().all(|value| value.is_finite()) {
+                return Some(format!(
+                    "space member \"{id}\" has a position that is not finite"
+                ));
+            }
+            let length: f32 = member.rotation.iter().map(|value| value * value).sum();
+            if !(length.is_finite() && length > 0.0) {
+                return Some(format!(
+                    "space member \"{id}\" has a rotation that is not a quaternion"
+                ));
+            }
+            if !(member.scale.is_finite() && member.scale > 0.0) {
+                return Some(format!(
+                    "space member \"{id}\" has scale {}; it must be above 0",
+                    member.scale
+                ));
+            }
+        }
+        None
+    }
+
     /// Why a `Path` layer's dash pattern cannot be drawn: a negative or
     /// non-finite length, or a non-finite offset.
     fn line_dash_error(&self) -> Option<String> {
@@ -819,6 +1082,18 @@ enum LayerContentDef {
         time: f64,
         #[serde(default)]
         data: Value,
+    },
+    Space {
+        canvas: [f32; 2],
+        #[serde(default)]
+        camera: Option<SpaceCamera>,
+        #[serde(default)]
+        lights: Option<SpaceLights>,
+        #[serde(default)]
+        blend_space: Option<BlendSpace>,
+        #[serde(default)]
+        shadows: Option<Box<SpaceShadows>>,
+        members: Vec<SpaceMember>,
     },
     StaticRef {
         key: u32,

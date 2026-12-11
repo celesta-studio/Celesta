@@ -9,7 +9,7 @@
 
 use crate::wgsl;
 pub(crate) use celesta_plugin::scene::{
-    MAX_MATERIAL_PARAMS, MAX_MATERIAL_TEXTURES, MAX_SHADER_BYTES,
+    MAX_MATERIAL_PARAMS, MAX_MATERIAL_TEXTURES, MAX_SHADER_BYTES, MAX_VERTEX_ATTRIBUTES,
 };
 use std::fmt::Write as _;
 
@@ -21,7 +21,15 @@ const OUTLINE_ENTRY: &str = include_str!("scene_material_outline_entry.wgsl");
 const PRELUDE_HINT: &str = "(a material declares `struct Params`, the layout of its parameters)";
 
 /// Follows errors in the entry points, which call the material.
-const ENTRY_HINT: &str = "(a material defines `fn material_fragment(fragment: Fragment) -> vec4f` and may define `fn material_vertex(vertex: Vertex) -> VertexOffset`, `fn material_outline_fragment(fragment: Fragment) -> vec4f`, and `fn material_outline_vertex(vertex: Vertex) -> VertexOffset`)";
+const ENTRY_HINT: &str = "(a material defines `fn material_fragment(fragment: Fragment) -> vec4f` and may define `fn material_vertex(vertex: Vertex) -> VertexOffset`, `fn material_varyings(vertex: Vertex) -> array<vec4f, 4>`, `fn material_outline_fragment(fragment: Fragment) -> vec4f`, and `fn material_outline_vertex(vertex: Vertex) -> VertexOffset`)";
+
+/// The vectors a material's `material_varyings` hands from its vertex
+/// stage to its fragment stage: the prelude's `Fragment::varyings`.
+const MATERIAL_VARYINGS: u32 = 4;
+
+/// The hook a material that hands nothing on gets: its fragments read
+/// zeros, and no varying is made for them.
+const DEFAULT_VARYINGS: &str = "fn material_varyings(vertex: Vertex) -> array<vec4f, 4> {\n    return array<vec4f, 4>(vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0));\n}\n";
 
 /// The vertex hook a material that defines none gets: no offset.
 const DEFAULT_VERTEX: &str = "fn material_vertex(vertex: Vertex) -> VertexOffset {\n    return VertexOffset(vec3f(0.0), vec2f(0.0));\n}\n";
@@ -44,7 +52,11 @@ pub(crate) struct CheckedMaterial {
 
 /// Assembles and checks a material's `wgsl` with `textures` slots, or says
 /// why it breaks the interface. CPU only.
-pub(crate) fn check_material(wgsl: &str, textures: usize) -> Result<CheckedMaterial, String> {
+pub(crate) fn check_material(
+    wgsl: &str,
+    textures: usize,
+    attributes: u32,
+) -> Result<CheckedMaterial, String> {
     if wgsl.len() > MAX_SHADER_BYTES {
         return Err(format!(
             "is {} bytes of WGSL, more than {MAX_SHADER_BYTES}",
@@ -54,6 +66,11 @@ pub(crate) fn check_material(wgsl: &str, textures: usize) -> Result<CheckedMater
     if textures > MAX_MATERIAL_TEXTURES {
         return Err(format!(
             "has {textures} texture slots, more than {MAX_MATERIAL_TEXTURES}"
+        ));
+    }
+    if attributes as usize > MAX_VERTEX_ATTRIBUTES {
+        return Err(format!(
+            "reads {attributes} attributes, more than {MAX_VERTEX_ATTRIBUTES}"
         ));
     }
     let mut code = String::from(PRELUDE);
@@ -152,6 +169,11 @@ pub(crate) fn check_material(wgsl: &str, textures: usize) -> Result<CheckedMater
     if outline && !defines("material_outline_vertex") {
         assembled.push_str(DEFAULT_OUTLINE_VERTEX);
     }
+    let varyings = defines("material_varyings");
+    if !varyings {
+        assembled.push_str(DEFAULT_VARYINGS);
+    }
+    assembled.push_str(&entry_streams(attributes, varyings));
     assembled.push_str(ENTRY);
     if outline {
         assembled.push('\n');
@@ -208,6 +230,112 @@ pub(crate) fn check_material(wgsl: &str, textures: usize) -> Result<CheckedMater
     })
 }
 
+/// What the entry points read a vertex from and pass to the fragment
+/// stage, for a material that reads `attributes` streams: each stream is a
+/// vertex input and a varying of its own, at locations 4 and up, and the
+/// rest of the prelude's `attributes` are zero. A material that defines
+/// `material_varyings` (`varyings`) has four more varyings after those,
+/// for what the hook returns; another has none, and its fragments read
+/// zeros.
+fn entry_streams(attributes: u32, varyings: bool) -> String {
+    let handed = if varyings { MATERIAL_VARYINGS } else { 0 };
+    let varying_fields: String = (0..handed)
+        .map(|index| {
+            format!(
+                "    @location({}) varying{index}: vec4f,\n",
+                4 + attributes + index
+            )
+        })
+        .collect();
+    let varying_list = |from: &str| -> String {
+        (0..MATERIAL_VARYINGS)
+            .map(|index| {
+                if index < handed {
+                    format!("{from}{index}")
+                } else {
+                    "vec4f(0.0)".to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let varyings_passed: String = (0..handed)
+        .map(|index| format!(", varyings[{index}]"))
+        .collect();
+    let fields = |prefix: &str| -> String {
+        (0..attributes)
+            .map(|stream| format!("    @location({}) {prefix}{stream}: vec4f,\n", 4 + stream))
+            .collect()
+    };
+    let list = |from: &str| -> String {
+        (0..MAX_VERTEX_ATTRIBUTES as u32)
+            .map(|stream| {
+                if stream < attributes {
+                    format!("{from}{stream}")
+                } else {
+                    "vec4f(0.0)".to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let passed: String = (0..attributes)
+        .map(|stream| format!(", attributes[{stream}]"))
+        .collect();
+    format!(
+        "// The skinned vertex (buffer 0), the geometry's first texture
+// coordinates (buffer 1), and the attribute streams the material reads
+// (a buffer each).
+struct CelestaVertexInput {{
+    @location(0) position: vec4f,
+    @location(1) normal: vec4f,
+    @location(2) tangent: vec4f,
+    @location(3) uv: vec2f,
+{inputs}}};
+
+struct CelestaVarying {{
+    @builtin(position) clip: vec4f,
+    @location(0) position: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) tangent: vec4f,
+    @location(3) uv: vec2f,
+{varyings}{varying_fields}}};
+
+fn celesta_input_attributes(input: CelestaVertexInput) -> array<vec4f, {max}> {{
+    return array<vec4f, {max}>({from_input});
+}}
+
+fn celesta_varying_attributes(input: CelestaVarying) -> array<vec4f, {max}> {{
+    return array<vec4f, {max}>({from_varying});
+}}
+
+fn celesta_varying_varyings(input: CelestaVarying) -> array<vec4f, {handed_max}> {{
+    return array<vec4f, {handed_max}>({from_handed});
+}}
+
+fn celesta_varying(
+    clip: vec4f,
+    position: vec3f,
+    normal: vec3f,
+    tangent: vec4f,
+    uv: vec2f,
+    attributes: array<vec4f, {max}>,
+    varyings: array<vec4f, {handed_max}>,
+) -> CelestaVarying {{
+    return CelestaVarying(clip, position, normal, tangent, uv{passed}{varyings_passed});
+}}
+
+",
+        inputs = fields("attribute"),
+        varyings = fields("attribute"),
+        max = MAX_VERTEX_ATTRIBUTES,
+        handed_max = MATERIAL_VARYINGS,
+        from_input = list("input.attribute"),
+        from_varying = list("input.attribute"),
+        from_handed = varying_list("input.varying"),
+    )
+}
+
 /// Whether the prelude or the slots of a material with `textures` slots
 /// declare the resource `name`.
 fn prelude_resource(name: &str, textures: usize) -> bool {
@@ -216,7 +344,16 @@ fn prelude_resource(name: &str, textures: usize) -> bool {
             .and_then(|slot| slot.parse::<usize>().ok())
             .is_some_and(|slot| slot < textures && name == format!("{prefix}{slot}"))
     };
-    matches!(name, "frame" | "draw" | "params") || slot("texture_") || slot("sampler_")
+    matches!(
+        name,
+        "frame"
+            | "draw"
+            | "params"
+            | "celesta_shadow"
+            | "celesta_shadow_map"
+            | "celesta_shadow_sampler"
+    ) || slot("texture_")
+        || slot("sampler_")
 }
 
 /// The size of the type of `module`'s `params`, which must be a struct.
@@ -241,7 +378,12 @@ fn params_size(module: &naga::Module) -> Result<u32, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::check_material;
+    use super::CheckedMaterial;
+
+    /// A material that reads no attribute streams.
+    fn check_material(wgsl: &str, textures: usize) -> Result<CheckedMaterial, String> {
+        super::check_material(wgsl, textures, 0)
+    }
 
     const FRAGMENT: &str =
         "fn material_fragment(fragment: Fragment) -> vec4f {\n    return params.color;\n}\n";
@@ -326,6 +468,58 @@ mod tests {
             error.contains("fn material_vertex(vertex: Vertex) -> VertexOffset"),
             "{error}"
         );
+
+        let error = check_material(
+            &with_params(&format!(
+                "{FRAGMENT}fn material_varyings(vertex: Vertex) -> array<vec4f, 2> {{\n    return array<vec4f, 2>(vec4f(0.0), vec4f(0.0));\n}}\n"
+            )),
+            0,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("fn material_varyings(vertex: Vertex) -> array<vec4f, 4>"),
+            "{error}"
+        );
+    }
+
+    /// The locations of what the surface's vertex entry point hands its
+    /// fragment ones.
+    fn varying_locations(checked: &CheckedMaterial) -> Vec<u32> {
+        let vertex = checked
+            .module
+            .entry_points
+            .iter()
+            .find(|entry| entry.name == "celesta_surface_vertex")
+            .unwrap();
+        let result = vertex.function.result.as_ref().unwrap();
+        let naga::TypeInner::Struct { members, .. } = &checked.module.types[result.ty].inner else {
+            panic!("the vertex entry point returns a struct");
+        };
+        members
+            .iter()
+            .filter_map(|member| match member.binding {
+                Some(naga::Binding::Location { location, .. }) => Some(location),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn varyings_follow_the_attributes_only_for_a_material_that_hands_them_on() {
+        const VARYINGS: &str = "fn material_varyings(vertex: Vertex) -> array<vec4f, 4> {\n    return array<vec4f, 4>(vec4f(vertex.normal, 0.0), vec4f(0.0), vec4f(0.0), vec4f(1.0));\n}\n";
+        const READING: &str = "fn material_fragment(fragment: Fragment) -> vec4f {\n    return params.color + fragment.varyings[3];\n}\n";
+        let checked = |code: &str, attributes: u32| {
+            super::check_material(&with_params(code), 0, attributes).unwrap()
+        };
+        // Position, normal, tangent, and texture coordinates, then the
+        // attributes, then the four.
+        let handed = checked(&format!("{READING}{VARYINGS}"), 2);
+        assert_eq!(varying_locations(&handed), (0..10).collect::<Vec<_>>());
+        let handed = checked(&format!("{READING}{VARYINGS}"), 6);
+        assert_eq!(varying_locations(&handed), (0..14).collect::<Vec<_>>());
+        // A material without the hook pays for none, and reads zeros.
+        let plain = checked(READING, 2);
+        assert_eq!(varying_locations(&plain), (0..6).collect::<Vec<_>>());
     }
 
     #[test]

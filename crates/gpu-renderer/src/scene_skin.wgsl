@@ -21,7 +21,8 @@ struct Params {
     // vertices; the draw's first skinning matrix in `frame`, in elements;
     // its first morph pair in `frame`; how many morph pairs it has
     counts: vec4<u32>,
-    // skinned, has tangents, has morph target normals, unused (0 or 1)
+    // skinned, has tangents, has morph target normals (0 or 1); the
+    // skin's joints, which only a deformer reads (`scene_deform_prelude.wgsl`)
     flags: vec4<u32>,
 };
 

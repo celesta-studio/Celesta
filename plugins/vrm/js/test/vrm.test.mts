@@ -10,7 +10,7 @@ import * as React from 'react';
 
 import { blinkPhase } from '@celesta.studio/character';
 import type { LipSyncTrack, MouthShape } from '@celesta.studio/character';
-import { Composition, Sequence } from '@celesta.studio/react';
+import { Composition, Scene3D, Sequence } from '@celesta.studio/react';
 import { mount } from '@celesta.studio/react/internal';
 import { Vrm, vrmData, vrmElementProps } from '../src/index.ts';
 import type { VrmProps } from '../src/index.ts';
@@ -437,4 +437,74 @@ test('the_layer_opens_each_clip_once', () => {
     { clip: 'motion0', from: 1 },
     { clip: 'motion2', from: 2 },
   ]);
+});
+
+/** The members of the space `<Scene3D>` renders around `vrms`. */
+function membersOf(...vrms: React.ReactElement[]) {
+  const h = React.createElement;
+  const mounted = mount(() =>
+    h(
+      Composition,
+      { width: 1920, height: 1080, fps: 30, durationInFrames: 90 },
+      h(Scene3D, { width: 1280, height: 720, camera: { position: [0, 1, 4], target: [0, 1, 0] } }, ...vrms),
+    ),
+  );
+  const { scene } = mounted.renderAt({ value: 15, timescale: 30 }, null);
+  const content = scene.layers[0].content;
+  assert.equal(content.type, 'space');
+  return content.type === 'space' ? content.members : [];
+}
+
+test('in_a_space_the_avatar_is_a_member_with_a_placement', () => {
+  const h = React.createElement;
+  const [member] = membersOf(
+    h(Vrm, { src: './a.vrm', blink: false, position: [1, 0, -2], rotation: [0, 180, 0], scale: 1.5, drawOrder: 1, id: 'guest' }),
+  );
+  assert.equal(member.id, 'guest');
+  assert.deepEqual(member.position, [1, 0, -2]);
+  assert.equal(member.scale, 1.5);
+  assert.equal(member.drawOrder, 1);
+  assert.equal(member.rotation?.length, 4);
+  // The space sets the canvas, and the avatar offers nothing it was not asked to.
+  assert.deepEqual(member.content, {
+    type: 'plugin',
+    plugin: 'vrm',
+    assets: { model: { id: './a.vrm', location: { type: 'file', path: './a.vrm' } } },
+    time: 0.5,
+  });
+  assert.equal(member.offers, undefined);
+});
+
+test('in_a_space_a_camera_or_lights_prop_is_an_offer', () => {
+  const h = React.createElement;
+  const [camera, lights, both] = membersOf(
+    h(Vrm, { key: 'a', src: './a.vrm', blink: false, camera: 'bust' }),
+    h(Vrm, { key: 'b', src: './a.vrm', blink: false, lights: { ambient: '#ffffff' } }),
+    h(Vrm, { key: 'c', src: './a.vrm', blink: false, camera: 'face', lights: {}, lookAt: 'camera' }),
+  );
+  assert.deepEqual(camera.offers, ['camera']);
+  assert.deepEqual(camera.content.data, { camera: 'bust' });
+  assert.deepEqual(lights.offers, ['lights']);
+  assert.deepEqual(lights.content.data, { lights: { directional: [], ambient: [1, 1, 1] } });
+  assert.deepEqual(both.offers, ['camera', 'lights']);
+  assert.deepEqual(both.content.data, { lookAt: 'camera', camera: 'face', lights: { directional: [] } });
+});
+
+test('in_a_space_the_avatar_takes_no_layer_props_or_canvas', () => {
+  const h = React.createElement;
+  assert.throws(() => membersOf(h(Vrm, { src: './a.vrm', width: 640 })), /Vrm width, height, and aspect do not apply inside <Scene3D>/);
+  assert.throws(() => membersOf(h(Vrm, { src: './a.vrm', opacity: 0.5 })), /member does not take "opacity"/);
+});
+
+test('outside_a_space_the_avatar_takes_no_placement', () => {
+  const h = React.createElement;
+  const alone = (props: Partial<VrmProps>) =>
+    mount(() => h(Composition, { width: 1920, height: 1080, fps: 30, durationInFrames: 90 }, h(Vrm, { src: './a.vrm', ...props }))).renderAt(
+      { value: 0, timescale: 30 },
+      null,
+    );
+  assert.throws(() => alone({ position: [1, 0, 0] }), /position applies inside <Scene3D>/);
+  assert.throws(() => alone({ drawOrder: 1 }), /drawOrder applies inside <Scene3D>/);
+  // A layer's own rotation and scale are untouched.
+  assert.equal(alone({ rotation: 30, scale: 2 }).scene.layers[0].transform.rotation, 30);
 });

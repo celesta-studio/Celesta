@@ -31,16 +31,22 @@
 use crate::error::GpuRenderError;
 use crate::mesh::{OUTPUT_FORMAT, texture_image};
 use crate::renderer::GpuRenderer;
+use crate::scene_deformer::check_deformer;
 use crate::scene_material::{
     MAX_MATERIAL_PARAMS, MAX_MATERIAL_TEXTURES, MAX_SHADER_BYTES, check_material,
 };
 use crate::texture::LayerTexture;
 use crate::wgsl;
-use celesta_plugin::scene::{MAX_DIRECTIONAL_LIGHTS, MAX_SCENE_CANVAS_SIDE, MAX_SCENE_SHADERS};
+use celesta_composition::BlendSpace;
+use celesta_plugin::SceneDeformer;
+use celesta_plugin::scene::{MAX_DEFORMER_STREAMS, MAX_SCENE_DEFORMERS, MAX_VERTEX_ATTRIBUTES};
+use celesta_plugin::scene::{
+    MAX_DIRECTIONAL_LIGHTS, MAX_SCENE_CANVAS_SIDE, MAX_SCENE_SHADERS, MAX_SHADOW_MAP_SIZE,
+};
 use celesta_plugin::{
-    AlphaMode, Camera, ColorSpace, CullFace, DrawState, EmptyTexel, Filter, Material, MaterialKind,
-    MaterialOverrides, ModelId, Projection, SceneFrame, SceneModel, SceneShader, UnlitMaterial,
-    Wrap,
+    AlphaMode, Bounds, Camera, ColorOutput, ColorSpace, CullFace, DrawState, EmptyTexel, Filter,
+    Lights, Material, MaterialKind, MaterialOverrides, ModelId, Projection, SceneFrame, SceneModel,
+    SceneShader, ShadowProjection, UnlitMaterial, Wrap,
 };
 use celesta_renderer::resample::Coverage;
 use sha2::{Digest, Sha256};
@@ -167,7 +173,9 @@ pub(crate) fn invalid_frame_canvas(frame: &SceneFrame) -> Option<String> {
 /// A scene model and its copy on the GPU.
 pub(crate) struct LoadedScene {
     pub(crate) id: ModelId,
-    pub(crate) model: SceneModel,
+    /// Boxed, so that a loaded scene is not much larger than loaded
+    /// meshes.
+    pub(crate) model: Box<SceneModel>,
     /// The canvas its last frame was drawn on, which a layer marks used
     /// before the plugin is asked for the next frame.
     pub(crate) last_canvas: [f32; 2],
@@ -182,8 +190,16 @@ pub(crate) struct LoadedScene {
     /// `ScenePipelines` keeps them while the model is loaded; a draw finds
     /// its pipeline by key.
     _pipelines: Vec<Arc<wgpu::RenderPipeline>>,
-    /// One per `model.draws` entry.
-    pub(crate) draws: Vec<DrawBuffers>,
+    /// One per `model.deformers` entry: the pipeline that skins the
+    /// geometries that name it.
+    deformers: Vec<Arc<wgpu::ComputePipeline>>,
+    /// By instance, then one per `model.draws` entry: a model drawn by
+    /// several members of one space has an instance for each, and always
+    /// at least one.
+    pub(crate) instances: Vec<Vec<DrawBuffers>>,
+    /// The most instances a space drew it with in this render, which
+    /// `trim_instances` keeps as the render ends.
+    instances_drawn: usize,
 }
 
 /// A geometry's vertex streams and triangles, laid out to be read as
@@ -195,6 +211,9 @@ pub(crate) struct GeometryBuffers {
     /// The centre of the rest positions' bounds, which a blended draw
     /// without its own `center` is sorted by.
     pub(crate) center: [f32; 3],
+    /// The rest positions' bounds, least corner then greatest; `None`
+    /// without vertices.
+    pub(crate) bounds: Option<([f32; 3], [f32; 3])>,
     /// `vec4<f32>`: the position, `w` 1.
     pub(crate) positions: wgpu::Buffer,
     /// `vec4<f32>`: the normal, `w` 0.
@@ -213,9 +232,82 @@ pub(crate) struct GeometryBuffers {
     /// Normal offsets laid out as `morph_positions`, zero for a target that
     /// leaves the normals as they are; absent when every target does.
     pub(crate) morph_normals: Option<wgpu::Buffer>,
+    /// The custom attribute streams, one after another: stream `k`'s
+    /// `vec4<f32>` for vertex `v` is element `k × vertices + v`. Absent
+    /// without streams.
+    pub(crate) attributes: Option<wgpu::Buffer>,
+    /// The model's deformer that skins the geometry, in place of the
+    /// built-in blend. `skin` then holds its streams after each vertex's
+    /// joints and weights.
+    pub(crate) deformer: Option<usize>,
+    /// The targets' offsets of the texture coordinates, when a target has
+    /// any.
+    pub(crate) uv_deltas: Option<StreamDeltas>,
+    /// The targets' offsets of the attribute streams, when a target has
+    /// any.
+    pub(crate) attribute_deltas: Option<StreamDeltas>,
     /// `u32`, three per triangle.
     pub(crate) indices: wgpu::Buffer,
     pub(crate) index_count: u32,
+}
+
+/// The offsets a geometry's morph targets have for streams its skinning
+/// does not touch: the texture coordinates (one stream, two floats a
+/// vertex), or the attribute streams (four floats a vertex each). Only
+/// the targets that move a stream have a row of offsets for it.
+pub(crate) struct StreamDeltas {
+    /// The rows, one after another: a row is one offset per vertex.
+    deltas: wgpu::Buffer,
+    /// For each target, for each stream, the element its row starts at
+    /// (the row's place times the geometry's vertices), or `None` where
+    /// the target leaves the stream as it is.
+    rows: Vec<Vec<Option<u32>>>,
+    /// The streams some target moves, a bit each.
+    streams: u32,
+}
+
+impl StreamDeltas {
+    /// The rows of `width` floats a vertex that `moved` gives for each
+    /// target and stream of `streams`, or `None` when it gives none.
+    fn of<'a>(
+        targets: usize,
+        streams: usize,
+        vertices: usize,
+        moved: impl Fn(usize, usize) -> Option<&'a [f32]>,
+        buffer: impl FnOnce(&[u8]) -> Result<wgpu::Buffer, GpuRenderError>,
+    ) -> Result<Option<Self>, GpuRenderError> {
+        let mut floats: Vec<f32> = Vec::new();
+        let mut row = 0_u32;
+        let mut bits = 0;
+        let rows: Vec<Vec<Option<u32>>> = (0..targets)
+            .map(|target| {
+                (0..streams)
+                    .map(|stream| {
+                        let offsets = moved(target, stream)?;
+                        floats.extend_from_slice(offsets);
+                        bits |= 1 << stream;
+                        row += 1;
+                        Some((row - 1) * vertices as u32)
+                    })
+                    .collect()
+            })
+            .collect();
+        if bits == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            deltas: buffer(bytemuck::cast_slice(&floats))?,
+            rows,
+            streams: bits,
+        }))
+    }
+}
+
+/// A draw's own copy of a stream its morph targets move, and the bind
+/// group that morphs it (`scene_stream_morph.wgsl`'s group 0).
+struct StreamMorph {
+    morphed: wgpu::Buffer,
+    group: wgpu::BindGroup,
 }
 
 /// What one draw's vertices are skinned into, and the bind group that
@@ -227,6 +319,12 @@ pub(crate) struct DrawBuffers {
     skinned: wgpu::Buffer,
     /// The geometry's streams and `skinned`, as `scene_skin.wgsl`'s group 0.
     skin_group: wgpu::BindGroup,
+    /// The draw's morphed texture coordinates, for a geometry whose
+    /// targets move them; read in place of the geometry's.
+    uvs: Option<StreamMorph>,
+    /// Its morphed attribute streams, laid out as the geometry's; only the
+    /// streams some target moves are written and read.
+    attributes: Option<StreamMorph>,
 }
 
 /// What scene frames draw with, kept from frame to frame: the canvases of
@@ -256,6 +354,11 @@ pub(crate) struct SceneFrameResources {
     view: GrowingBuffer,
     /// What binds the buffers above, made again when one of them is.
     groups: Option<FrameGroups>,
+    /// The main light's shadow maps, by side in texels: those the last
+    /// frame drew into.
+    shadow_maps: HashMap<u32, wgpu::TextureView>,
+    /// The sides of the shadow maps this frame drew into.
+    used_shadow_maps: HashSet<u32>,
     /// The textures and buffers created, ever.
     pub(crate) allocations: u64,
 }
@@ -271,14 +374,17 @@ impl Default for SceneFrameResources {
             draws: GrowingBuffer::default(),
             view: GrowingBuffer::default(),
             groups: None,
+            shadow_maps: HashMap::new(),
+            used_shadow_maps: HashSet::new(),
             allocations: 0,
         }
     }
 }
 
 impl SceneFrameResources {
-    /// Starts a frame: the canvases of sizes the last frame did not draw
-    /// are dropped, and everything else too when it drew no scene.
+    /// Starts a frame: the canvases and shadow maps of sizes the last frame
+    /// did not draw are dropped, and everything else too when it drew no
+    /// scene.
     pub(crate) fn begin_frame(&mut self) {
         if self.used.is_empty() {
             *self = Self {
@@ -290,6 +396,9 @@ impl SceneFrameResources {
         }
         self.targets.retain(|size, _| self.used.contains(size));
         self.used.clear();
+        self.shadow_maps
+            .retain(|size, _| self.used_shadow_maps.contains(size));
+        self.used_shadow_maps.clear();
     }
 
     /// Keeps the canvas of `size`, and the buffers, past the next
@@ -299,6 +408,14 @@ impl SceneFrameResources {
     /// and the size of its frame's canvas once the frame says it.
     pub(crate) fn mark_used(&mut self, size: (u32, u32)) {
         self.used.insert(size);
+    }
+
+    /// The sides of the shadow maps kept, smallest first.
+    #[cfg(test)]
+    pub(crate) fn cached_shadow_sizes(&self) -> Vec<u32> {
+        let mut sizes: Vec<_> = self.shadow_maps.keys().copied().collect();
+        sizes.sort_unstable();
+        sizes
     }
 
     /// The canvas sizes kept, smallest first.
@@ -353,8 +470,6 @@ struct SceneTargets {
 struct FrameGroups {
     /// `frame_data` and `skin_params`, as `scene_skin.wgsl`'s group 1.
     frame: wgpu::BindGroup,
-    /// `view`, as the material interface's group 0.
-    view: wgpu::BindGroup,
     /// `draws`, as the material interface's group 1.
     draws: wgpu::BindGroup,
 }
@@ -418,6 +533,8 @@ pub(crate) struct CompiledShader {
     textures: usize,
     /// Whether it has the outline pass's entry points.
     outline: bool,
+    /// How many attribute streams it reads: a vertex buffer each.
+    attributes: u32,
 }
 
 /// A plugin's material shader as the shader cache knows it: its WGSL's
@@ -428,6 +545,7 @@ struct ShaderKey {
     digest: [u8; 32],
     len: usize,
     textures: usize,
+    attributes: u32,
 }
 
 impl ShaderKey {
@@ -436,6 +554,7 @@ impl ShaderKey {
             digest: Sha256::digest(shader.wgsl.as_bytes()).into(),
             len: shader.wgsl.len(),
             textures: shader.textures.len(),
+            attributes: shader.attributes,
         }
     }
 }
@@ -458,9 +577,10 @@ impl CompiledShader {
         id: ShaderId,
         wgsl: &str,
         textures: usize,
+        attributes: u32,
         label: &str,
     ) -> Result<Self, ShaderFailure> {
-        let checked = check_material(wgsl, textures).map_err(ShaderFailure::Refused)?;
+        let checked = check_material(wgsl, textures, attributes).map_err(ShaderFailure::Refused)?;
         let module = wgsl::scoped(device, || {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -477,6 +597,7 @@ impl CompiledShader {
             params_size: checked.params_size,
             textures,
             outline: checked.outline,
+            attributes,
         })
     }
 }
@@ -740,8 +861,8 @@ struct FrameUniform {
     eye: [f32; 4],
     /// The camera's +Z, towards the viewer, in world space.
     forward: [f32; 4],
-    /// The frame's time in seconds.
-    time: f32,
+    /// Nothing: the time is each draw's (`DrawUniform::time`).
+    reserved0: f32,
     /// The canvas's height over its width.
     height_over_width: f32,
     /// How many of `lights` there are.
@@ -765,12 +886,132 @@ struct DrawUniform {
     handedness: f32,
     /// A mask material's cutoff, else 0.
     alpha_cutoff: f32,
-    reserved: [f32; 2],
+    /// The time of the frame the draw is from, in seconds: its member's.
+    time: f32,
+    /// `CONVERT_NONE`, `CONVERT_ENCODE`, or `CONVERT_DECODE`: how the entry
+    /// points take the material's colour to the canvas's values.
+    convert: f32,
+    /// 1 when the material receives shadows, else 0: to a material that
+    /// does not, the frame has no shadow map.
+    receive_shadow: f32,
+    /// Kept at 0.
+    reserved: [f32; 3],
 }
 
 // The sizes of the material interface's `Frame` and `Draw`.
 const _: () = assert!(std::mem::size_of::<FrameUniform>() == 512);
-const _: () = assert!(std::mem::size_of::<DrawUniform>() == 128);
+const _: () = assert!(std::mem::size_of::<DrawUniform>() == 144);
+
+/// What the material interface reads as `CelestaShadow`, and the shadow
+/// map's pass as `Shadow`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ShadowUniform {
+    /// The scene to the light's clip space.
+    view_projection: [f32; 16],
+    /// `x`: 1 when the frame has a map, else 0. `y`: `shadow_bias`.
+    params: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<ShadowUniform>() == 80);
+
+/// How many deformers the cache holds before those no loaded model holds
+/// are dropped.
+const MAX_CACHED_DEFORMERS: usize = 64;
+
+/// The bytes of one vertex of an attribute stream: a `vec4<f32>`.
+const ATTRIBUTE_STRIDE: u64 = 16;
+
+/// The vertex location of attribute stream 0, after the skinned vertex's
+/// three and the texture coordinates; the streams' varyings start there
+/// too (`scene_material.rs`).
+const FIRST_ATTRIBUTE_LOCATION: u32 = 4;
+
+/// How much nearer the light a point must be than the map holds to count
+/// as lit, in the map's texels: the depth a surface facing the light at 45°
+/// crosses over this many of them.
+const SHADOW_BIAS_TEXELS: f32 = 1.5;
+
+/// How much farther from the light a caster is drawn into the map, for
+/// each texel's worth of depth its slope crosses: what keeps a face turned
+/// far from the light from shadowing itself.
+const SHADOW_SLOPE_BIAS: f32 = 2.0;
+
+/// The most `shadow_bias` gives, of the map's depth range.
+const MAX_SHADOW_BIAS: f32 = 0.01;
+
+/// `SHADOW_BIAS_TEXELS` as depth in `shadow`'s map, `size` texels a side:
+/// a texel's width in the scene, by the depth a unit of the scene is. Rows
+/// 0 and 2 of the matrix say both for an orthographic projection; a
+/// perspective one's are what it has at `w` = 1.
+fn shadow_bias(shadow: &ShadowProjection, size: u32) -> f32 {
+    let row = |row: usize| {
+        let m = &shadow.view_projection;
+        (m[row].powi(2) + m[4 + row].powi(2) + m[8 + row].powi(2)).sqrt()
+    };
+    let texel = 2.0 / (size as f32 * row(0));
+    let bias = SHADOW_BIAS_TEXELS * texel * row(2);
+    if bias.is_finite() {
+        bias.min(MAX_SHADOW_BIAS)
+    } else {
+        MAX_SHADOW_BIAS
+    }
+}
+
+fn shadow_uniform(shadow: Option<(&ShadowProjection, u32)>) -> ShadowUniform {
+    match shadow {
+        Some((shadow, size)) => ShadowUniform {
+            view_projection: shadow.view_projection,
+            params: [1.0, shadow_bias(shadow, size), 0.0, 0.0],
+        },
+        None => ShadowUniform {
+            view_projection: IDENTITY,
+            params: [0.0; 4],
+        },
+    }
+}
+
+/// What is wrong with `shadow`, if anything: no size, a number that is not
+/// finite, or a projection that flattens the scene to nothing.
+pub(crate) fn invalid_shadow(shadow: &ShadowProjection) -> Option<String> {
+    if shadow.size == 0 {
+        return Some("the shadow map has no size".to_owned());
+    }
+    if !finite(&shadow.view_projection) {
+        return Some("the shadow projection is not finite".to_owned());
+    }
+    let determinant = determinant(&shadow.view_projection);
+    if !(determinant.is_finite() && determinant != 0.0) {
+        return Some("the shadow projection cannot be inverted: it shows nothing".to_owned());
+    }
+    None
+}
+
+/// The side a shadow map is drawn at: what `shadow` asks for, at most
+/// `MAX_SHADOW_MAP_SIZE` and the GPU's largest texture.
+fn shadow_map_size(shadow: &ShadowProjection, max_dimension: u32) -> u32 {
+    shadow.size.clamp(1, MAX_SHADOW_MAP_SIZE.min(max_dimension))
+}
+
+/// A shadow map `size` texels a side.
+fn shadow_map(device: &wgpu::Device, size: u32) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("Celesta scene shadow map"),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
 
 /// The built-in unlit material's shader, of one slot: its base color
 /// texture.
@@ -828,6 +1069,11 @@ pub(crate) struct ScenePipelines {
     /// another, and none is keyed by it.
     target: SceneTarget,
     geometry_layout: wgpu::BindGroupLayout,
+    /// `scene_stream_morph.wgsl`'s group 0: a stream's rest values, its
+    /// targets' offsets, and what they are morphed into.
+    stream_layout: wgpu::BindGroupLayout,
+    /// Morphs a draw's texture coordinates or attribute streams.
+    stream_morph: wgpu::ComputePipeline,
     frame_layout: wgpu::BindGroupLayout,
     skin: wgpu::ComputePipeline,
     /// The built-in unlit material's shader.
@@ -839,6 +1085,10 @@ pub(crate) struct ScenePipelines {
     /// `MAX_CACHED_SHADERS`, those no loaded model holds are dropped, with
     /// their pipelines.
     shaders: HashMap<ShaderKey, Result<Arc<CompiledShader>, String>>,
+    /// Plugins' deformers by their WGSL and stream count, each the
+    /// skinning pipeline made from it or why it was refused. Past
+    /// `MAX_CACHED_DEFORMERS`, those no loaded model holds are dropped.
+    deformers: HashMap<ShaderKey, Result<Arc<wgpu::ComputePipeline>, String>>,
     /// The `ShaderId` the next plugin shader that compiles gets.
     next_shader: u32,
     /// Whether the last `prepare` failed for running out of memory, which
@@ -878,6 +1128,16 @@ pub(crate) struct ScenePipelines {
     refused: HashMap<Stages, String>,
     convert_layout: wgpu::BindGroupLayout,
     convert: wgpu::RenderPipeline,
+    /// The same for a canvas of sRGB-encoded values.
+    convert_encoded: wgpu::RenderPipeline,
+    /// Group 0 of the shadow map's pass: the `ShadowUniform`.
+    caster_layout: wgpu::BindGroupLayout,
+    /// Draws a caster's depth into the shadow map.
+    caster: wgpu::RenderPipeline,
+    /// A 1x1 map, bound when a frame has none.
+    no_shadow: wgpu::TextureView,
+    /// Compares a depth against the map's, over four texels.
+    shadow_sampler: wgpu::Sampler,
     /// Zeros, bound in place of a stream a geometry lacks.
     empty: wgpu::Buffer,
     /// 1x1 `Rgba8Unorm` texels, bound in place of a texture a material
@@ -935,6 +1195,7 @@ impl ScenePipelines {
                 ShaderId(0),
                 UNLIT_SHADER,
                 1,
+                0,
                 "Celesta scene unlit material",
             )
             .expect("the built-in material passes the material checks"),
@@ -977,23 +1238,78 @@ impl ScenePipelines {
             compilation_options: Default::default(),
             cache: None,
         });
+        let stream_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Celesta scene stream morph layout"),
+            entries: &[
+                storage_entry(0, true),
+                storage_entry(1, true),
+                storage_entry(2, false),
+            ],
+        });
+        let stream_morph = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("Celesta scene stream morph"),
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Celesta scene stream morph layout"),
+                    bind_group_layouts: &[Some(&stream_layout), Some(&frame_layout)],
+                    immediate_size: 0,
+                }),
+            ),
+            module: &device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Celesta scene stream morph shader"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("scene_stream_morph.wgsl").into()),
+            }),
+            entry_point: Some("cs_stream_morph"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
 
+        let both = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
+        let uniform_entry = |binding, visibility, size: usize| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(size as u64),
+            },
+            count: None,
+        };
+        // The frame, then the main light's shadow map: its projection, its
+        // depths, and the sampler that compares against them.
         let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Celesta scene frame layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(
-                        std::mem::size_of::<FrameUniform>() as u64
-                    ),
+            entries: &[
+                uniform_entry(0, both, std::mem::size_of::<FrameUniform>()),
+                uniform_entry(1, both, std::mem::size_of::<ShadowUniform>()),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: both,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: both,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
         });
-        let both = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
+        // What the shadow map is drawn with: its projection alone, since
+        // the map cannot be read while it is drawn into.
+        let caster_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Celesta scene shadow caster layout"),
+            entries: &[uniform_entry(
+                0,
+                wgpu::ShaderStages::VERTEX,
+                std::mem::size_of::<ShadowUniform>(),
+            )],
+        });
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Celesta scene draw layout"),
             entries: &[
@@ -1016,36 +1332,97 @@ impl ScenePipelines {
                 count: None,
             }],
         });
-        let convert = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Celesta scene convert"),
+        let convert_pipeline = |fragment: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Celesta scene convert"),
+                layout: Some(
+                    &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("Celesta scene convert layout"),
+                        bind_group_layouts: &[Some(&convert_layout)],
+                        immediate_size: 0,
+                    }),
+                ),
+                vertex: wgpu::VertexState {
+                    module: &convert_shader,
+                    entry_point: Some("vs_full"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &convert_shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: OUTPUT_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let convert = convert_pipeline("fs_convert");
+        let convert_encoded = convert_pipeline("fs_convert_encoded");
+
+        // The shadow map's pipeline: the casters' depth from the light,
+        // every face of them, since what faces away from the light shades
+        // what is behind it as well.
+        let caster_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Celesta scene shadow caster shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("scene_shadow.wgsl").into()),
+        });
+        let caster = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Celesta scene shadow caster"),
             layout: Some(
                 &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("Celesta scene convert layout"),
-                    bind_group_layouts: &[Some(&convert_layout)],
+                    label: Some("Celesta scene shadow caster layout"),
+                    bind_group_layouts: &[Some(&caster_layout), Some(&draw_layout)],
                     immediate_size: 0,
                 }),
             ),
             vertex: wgpu::VertexState {
-                module: &convert_shader,
-                entry_point: Some("vs_full"),
+                module: &caster_shader,
+                entry_point: Some("vs_caster"),
                 compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &convert_shader,
-                entry_point: Some("fs_convert"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: OUTPUT_FORMAT,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: SKINNED_STRIDE,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4],
                 })],
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: 0,
+                    slope_scale: SHADOW_SLOPE_BIAS,
+                    clamp: 0.0,
+                },
             }),
-            primitive: Default::default(),
-            depth_stencil: None,
             multisample: Default::default(),
             multiview_mask: None,
             cache: None,
+        });
+        // Bound when a frame has no map: its depth is never read, since
+        // the prelude's functions ask whether a map exists first.
+        let no_shadow = shadow_map(device, 1);
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Celesta scene shadow sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
         });
 
         let empty = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1079,10 +1456,13 @@ impl ScenePipelines {
         let mut pipelines = Self {
             target,
             geometry_layout,
+            stream_layout,
+            stream_morph,
             frame_layout,
             skin,
             unlit,
             shaders: HashMap::new(),
+            deformers: HashMap::new(),
             next_shader: 1,
             ran_out_of_memory: false,
             #[cfg(test)]
@@ -1100,6 +1480,11 @@ impl ScenePipelines {
             refused: HashMap::new(),
             convert_layout,
             convert,
+            convert_encoded,
+            caster_layout,
+            caster,
+            no_shadow,
+            shadow_sampler,
             empty,
             white: texel("Celesta scene white texel", [255; 4]),
             black: texel("Celesta scene black texel", [0, 0, 0, 255]),
@@ -1170,6 +1555,72 @@ impl ScenePipelines {
         compiled
     }
 
+    /// The skinning pipeline of `deformer`, checked and compiled once for
+    /// every model that brings the same WGSL and stream count, or why it
+    /// cannot be: it breaks the interface, or the device refuses it.
+    fn deformer(
+        &mut self,
+        device: &wgpu::Device,
+        deformer: &SceneDeformer,
+    ) -> Result<Arc<wgpu::ComputePipeline>, String> {
+        let key = ShaderKey {
+            digest: Sha256::digest(deformer.wgsl.as_bytes()).into(),
+            len: deformer.wgsl.len(),
+            textures: 0,
+            attributes: deformer.streams,
+        };
+        if let Some(made) = self.deformers.get(&key) {
+            return made.clone();
+        }
+        let made = check_deformer(&deformer.wgsl, deformer.streams).and_then(|module| {
+            wgsl::scoped(device, || {
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(
+                        deformer
+                            .name
+                            .as_deref()
+                            .unwrap_or("Celesta scene plugin deformer"),
+                    ),
+                    source: wgpu::ShaderSource::Naga(Cow::Owned(module)),
+                });
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("Celesta scene deformer"),
+                    layout: Some(
+                        &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                            label: Some("Celesta scene deformer layout"),
+                            bind_group_layouts: &[
+                                Some(&self.geometry_layout),
+                                Some(&self.frame_layout),
+                            ],
+                            immediate_size: 0,
+                        }),
+                    ),
+                    module: &module,
+                    entry_point: Some("celesta_main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
+            })
+            .map(Arc::new)
+            .map_err(|error| {
+                if matches!(error, wgpu::Error::OutOfMemory { .. }) {
+                    self.ran_out_of_memory = true;
+                }
+                error.to_string()
+            })
+        });
+        // Running out of memory is not the deformer's verdict.
+        if self.ran_out_of_memory {
+            return made;
+        }
+        if self.deformers.len() >= MAX_CACHED_DEFORMERS {
+            self.deformers
+                .retain(|_, made| matches!(made, Ok(pipeline) if Arc::strong_count(pipeline) > 1));
+        }
+        self.deformers.insert(key, made.clone());
+        made
+    }
+
     /// Drops the cached shaders no loaded model holds (every refusal, and
     /// every compiled shader the cache alone holds) and the pipelines made
     /// or refused with them. `ShaderId`s are not given out again, so no
@@ -1223,6 +1674,7 @@ impl ScenePipelines {
             ShaderId(self.next_shader),
             &shader.wgsl,
             shader.textures.len(),
+            shader.attributes,
             shader
                 .name
                 .as_deref()
@@ -1390,11 +1842,21 @@ impl ScenePipelines {
         target: SceneTarget,
     ) -> wgpu::RenderPipeline {
         debug_assert_eq!(key.shader, shader.id);
-        // The skinned vertices, then the geometry's texture coordinates.
+        // The skinned vertices, then the geometry's texture coordinates,
+        // then each attribute stream the shader reads.
         let skinned_attributes =
             wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
         let uv_attributes = wgpu::vertex_attr_array![3 => Float32x2];
-        let vertex_buffers = [
+        let stream_attributes: Vec<[wgpu::VertexAttribute; 1]> = (0..shader.attributes)
+            .map(|stream| {
+                [wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 0,
+                    shader_location: FIRST_ATTRIBUTE_LOCATION + stream,
+                }]
+            })
+            .collect();
+        let mut vertex_buffers = vec![
             Some(wgpu::VertexBufferLayout {
                 array_stride: SKINNED_STRIDE,
                 step_mode: wgpu::VertexStepMode::Vertex,
@@ -1406,6 +1868,13 @@ impl ScenePipelines {
                 attributes: &uv_attributes,
             }),
         ];
+        vertex_buffers.extend(stream_attributes.iter().map(|attributes| {
+            Some(wgpu::VertexBufferLayout {
+                array_stride: ATTRIBUTE_STRIDE,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes,
+            })
+        }));
         let (vertex_entry, fragment_entry) = key.entry_points();
         // A mask covers as many samples as there are
         // (`scene_material_entry.wgsl`).
@@ -1563,6 +2032,14 @@ fn shader_named(index: usize, shader: &SceneShader) -> String {
     }
 }
 
+/// The model's deformer `index` in a message, as `shader_named`.
+fn deformer_named(index: usize, deformer: &SceneDeformer) -> String {
+    match &deformer.name {
+        Some(name) => format!("deformer {index} ({name})"),
+        None => format!("deformer {index}"),
+    }
+}
+
 fn finite(values: &[f32]) -> bool {
     values.iter().all(|value| value.is_finite())
 }
@@ -1602,6 +2079,20 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
             {
                 return Some(format!(
                     "geometry {index} has {length} {name} for {vertices} vertices"
+                ));
+            }
+        }
+        if geometry.attributes.len() > MAX_VERTEX_ATTRIBUTES {
+            return Some(format!(
+                "geometry {index} has {} attribute streams, more than {MAX_VERTEX_ATTRIBUTES}",
+                geometry.attributes.len()
+            ));
+        }
+        for (stream, values) in geometry.attributes.iter().enumerate() {
+            if values.len() != vertices {
+                return Some(format!(
+                    "geometry {index} has {} attribute {stream} values for {vertices} vertices",
+                    values.len()
                 ));
             }
         }
@@ -1653,10 +2144,44 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
                 ));
             }
         }
+        for (stream, values) in geometry.attributes.iter().enumerate() {
+            if let Some(vertex) = non_finite_vertex(values) {
+                return Some(format!(
+                    "geometry {index}'s attribute {stream} values are not finite at vertex {vertex}"
+                ));
+            }
+        }
         for (target, offsets) in geometry.targets.iter().enumerate() {
+            if !(offsets.uvs.is_empty() || offsets.uvs.len() == vertices) {
+                return Some(format!(
+                    "geometry {index}'s target {target} has {} uvs for {vertices} vertices",
+                    offsets.uvs.len()
+                ));
+            }
+            if offsets.attributes.len() > geometry.attributes.len() {
+                return Some(format!(
+                    "geometry {index}'s target {target} moves {} attribute streams, of the geometry's {}",
+                    offsets.attributes.len(),
+                    geometry.attributes.len()
+                ));
+            }
+            for (stream, values) in offsets.attributes.iter().enumerate() {
+                if !(values.is_empty() || values.len() == vertices) {
+                    return Some(format!(
+                        "geometry {index}'s target {target} has {} attribute {stream} offsets for {vertices} vertices",
+                        values.len()
+                    ));
+                }
+                if let Some(vertex) = non_finite_vertex(values) {
+                    return Some(format!(
+                        "geometry {index}'s target {target}'s attribute {stream} offsets are not finite at vertex {vertex}"
+                    ));
+                }
+            }
             let streams = [
                 ("positions", non_finite_vertex(&offsets.positions)),
                 ("normals", non_finite_vertex(&offsets.normals)),
+                ("uvs", non_finite_vertex(&offsets.uvs)),
             ];
             for (name, vertex) in streams {
                 if let Some(vertex) = vertex {
@@ -1664,6 +2189,66 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
                         "geometry {index}'s target {target}'s {name} are not finite at vertex {vertex}"
                     ));
                 }
+            }
+        }
+    }
+    if model.deformers.len() > MAX_SCENE_DEFORMERS {
+        return Some(format!(
+            "the scene has {} deformers, more than {MAX_SCENE_DEFORMERS}",
+            model.deformers.len()
+        ));
+    }
+    for (index, deformer) in model.deformers.iter().enumerate() {
+        let named = deformer_named(index, deformer);
+        if deformer.wgsl.len() > MAX_SHADER_BYTES {
+            return Some(format!(
+                "{named} is {} bytes of WGSL, more than {MAX_SHADER_BYTES}",
+                deformer.wgsl.len()
+            ));
+        }
+        if deformer.streams as usize > MAX_DEFORMER_STREAMS {
+            return Some(format!(
+                "{named} reads {} streams, more than {MAX_DEFORMER_STREAMS}",
+                deformer.streams
+            ));
+        }
+    }
+    for (index, geometry) in model.geometries.iter().enumerate() {
+        let vertices = geometry.positions.len();
+        let streams = geometry.deformer_streams.len();
+        match geometry.deformer {
+            None if streams > 0 => {
+                return Some(format!(
+                    "geometry {index} has {streams} deformer streams, but names no deformer"
+                ));
+            }
+            None => {}
+            Some(deformer) => {
+                let Some(reads) = model.deformers.get(deformer as usize) else {
+                    return Some(format!(
+                        "geometry {index} uses deformer {deformer}, of {}",
+                        model.deformers.len()
+                    ));
+                };
+                if streams != reads.streams as usize {
+                    return Some(format!(
+                        "geometry {index} has {streams} deformer streams, but deformer {deformer} reads {}",
+                        reads.streams
+                    ));
+                }
+            }
+        }
+        for (stream, values) in geometry.deformer_streams.iter().enumerate() {
+            if values.len() != vertices {
+                return Some(format!(
+                    "geometry {index} has {} deformer stream {stream} values for {vertices} vertices",
+                    values.len()
+                ));
+            }
+            if let Some(vertex) = non_finite_vertex(values) {
+                return Some(format!(
+                    "geometry {index}'s deformer stream {stream} values are not finite at vertex {vertex}"
+                ));
             }
         }
     }
@@ -1686,6 +2271,12 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
             return Some(format!(
                 "{named} has {} texture slots, more than {MAX_MATERIAL_TEXTURES}",
                 shader.textures.len()
+            ));
+        }
+        if shader.attributes as usize > MAX_VERTEX_ATTRIBUTES {
+            return Some(format!(
+                "{named} reads {} attributes, more than {MAX_VERTEX_ATTRIBUTES}",
+                shader.attributes
             ));
         }
     }
@@ -1790,6 +2381,20 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
                 model.materials.len()
             ));
         }
+        // A shader reads no more attribute streams than the geometry has.
+        if let MaterialKind::Custom(custom) = &model.materials[draw.material].kind
+            && let Some(shader) = model.shaders.get(custom.shader)
+            && geometry.attributes.len() < shader.attributes as usize
+        {
+            return Some(format!(
+                "draw {index}'s geometry {} has {} attribute streams, but material {}'s {} reads {}",
+                draw.geometry,
+                geometry.attributes.len(),
+                draw.material,
+                shader_named(custom.shader, shader),
+                shader.attributes
+            ));
+        }
         // A custom material that requires them needs the geometry's
         // tangents: none are made up.
         if let MaterialKind::Custom(custom) = &model.materials[draw.material].kind
@@ -1846,7 +2451,7 @@ pub(crate) fn invalid_scene(model: &SceneModel) -> Option<String> {
 /// draws name geometries it has: each geometry's streams, morph targets,
 /// and triangles, and each draw's skinned vertices. An empty stream still
 /// takes a 32-byte element. Saturates rather than overflowing.
-fn scene_buffer_bytes(model: &SceneModel) -> u64 {
+pub(crate) fn scene_buffer_bytes(model: &SceneModel) -> u64 {
     let stream = |elements: usize, size: u64| {
         (elements as u64)
             .saturating_mul(size)
@@ -1865,8 +2470,17 @@ fn scene_buffer_bytes(model: &SceneModel) -> u64 {
         if geometry.tangents.is_some() {
             streams.push(stream(vertices, 16));
         }
-        if geometry.joints.is_some() {
-            streams.push(stream(vertices, SKIN_VERTEX_STRIDE));
+        if geometry.joints.is_some() || geometry.deformer.is_some() {
+            streams.push(stream(
+                vertices,
+                SKIN_VERTEX_STRIDE + 16 * geometry.deformer_streams.len() as u64,
+            ));
+        }
+        if !geometry.attributes.is_empty() {
+            streams.push(stream(
+                vertices.saturating_mul(geometry.attributes.len()),
+                16,
+            ));
         }
         if !geometry.targets.is_empty() {
             streams.push(stream(morphs, 16));
@@ -1878,15 +2492,72 @@ fn scene_buffer_bytes(model: &SceneModel) -> u64 {
         {
             streams.push(stream(morphs, 16));
         }
+        // A row of offsets for each stream a target moves.
+        let uv_rows = geometry
+            .targets
+            .iter()
+            .filter(|target| !target.uvs.is_empty())
+            .count();
+        let attribute_rows: usize = geometry
+            .targets
+            .iter()
+            .map(|target| {
+                target
+                    .attributes
+                    .iter()
+                    .filter(|offsets| !offsets.is_empty())
+                    .count()
+            })
+            .sum();
+        if uv_rows > 0 {
+            streams.push(stream(vertices.saturating_mul(uv_rows), 8));
+        }
+        if attribute_rows > 0 {
+            streams.push(stream(vertices.saturating_mul(attribute_rows), 16));
+        }
         for bytes in streams {
             total = total.saturating_add(bytes);
         }
     }
+    total.saturating_add(skinned_bytes(model))
+}
+
+/// The bytes one instance of `model` skins its draws' vertices into.
+pub(crate) fn skinned_bytes(model: &SceneModel) -> u64 {
+    let mut total = 0_u64;
     for draw in &model.draws {
-        let vertices = model.geometries[draw.geometry].positions.len().max(1);
-        total = total.saturating_add((vertices as u64).saturating_mul(SKINNED_STRIDE));
+        let geometry = &model.geometries[draw.geometry];
+        let vertices = geometry.positions.len().max(1) as u64;
+        total = total.saturating_add(vertices.saturating_mul(SKINNED_STRIDE));
+        // Its own copy of the streams its targets move.
+        if geometry.targets.iter().any(|target| !target.uvs.is_empty()) {
+            total = total.saturating_add(vertices.saturating_mul(8));
+        }
+        if geometry
+            .targets
+            .iter()
+            .any(|target| target.attributes.iter().any(|offsets| !offsets.is_empty()))
+        {
+            total = total.saturating_add(
+                vertices
+                    .saturating_mul(ATTRIBUTE_STRIDE)
+                    .saturating_mul(geometry.attributes.len() as u64),
+            );
+        }
     }
     total
+}
+
+/// The bytes a space's models hold between them: for each distinct model,
+/// its `scene_buffer_bytes`, one instance's `skinned_bytes`, and how many
+/// members draw it. A model's first instance is in its own bytes.
+pub(crate) fn space_buffer_bytes(models: &[(u64, u64, usize)]) -> u64 {
+    models
+        .iter()
+        .fold(0_u64, |total, &(bytes, skinned, instances)| {
+            let extra = skinned.saturating_mul(instances.saturating_sub(1) as u64);
+            total.saturating_add(bytes).saturating_add(extra)
+        })
 }
 
 /// Why the uniforms of a frame of `draws` queued draws cannot be written:
@@ -1913,7 +2584,7 @@ fn oversized_uniforms(draws: usize, alignment: u32, largest: u64) -> Option<Stri
 
 /// Why `camera` cannot see anything: a lens without depth or angle, or a
 /// view that is projective or cannot be undone.
-fn invalid_camera(camera: &Camera) -> Option<String> {
+pub(crate) fn invalid_camera(camera: &Camera) -> Option<String> {
     if !finite(&camera.view) {
         return Some(format!("the camera's view {:?} is not finite", camera.view));
     }
@@ -1974,6 +2645,31 @@ fn determinant(m: &[f32; 16]) -> f64 {
         + low(0, 2, 3) * low(2, 0, 1)
 }
 
+/// What is wrong with `lights`, if anything: a number that is not finite,
+/// too many directional lights, or one without a direction.
+pub(crate) fn invalid_lights(lights: &Lights) -> Option<String> {
+    if !finite(lights.ambient.as_flattened()) {
+        return Some("the ambient light is not finite".to_owned());
+    }
+    let count = lights.directional.len();
+    if count > MAX_DIRECTIONAL_LIGHTS {
+        return Some(format!(
+            "the frame has {count} directional lights, more than {MAX_DIRECTIONAL_LIGHTS}"
+        ));
+    }
+    for (index, light) in lights.directional.iter().enumerate() {
+        // The color times the intensity too, which the shader reads.
+        let color = light.color.map(|value| value * light.intensity);
+        if !(finite(&light.direction) && finite(&color) && light.intensity.is_finite()) {
+            return Some(format!("directional light {index} is not finite"));
+        }
+        if to_light(light.direction).is_none() {
+            return Some(format!("directional light {index} has no direction"));
+        }
+    }
+    None
+}
+
 /// Why `frame` does not fit `model` (which `invalid_scene` passed), whose
 /// materials are drawn with `shaders`, one each: a canvas of its own that
 /// `invalid_frame_canvas` refuses, a draw it lacks or lists twice, morph
@@ -1991,29 +2687,29 @@ pub(crate) fn invalid_scene_frame(
     if let Some(message) = invalid_frame_canvas(frame) {
         return Some(message);
     }
-    if let Some(message) = invalid_camera(&frame.camera) {
+    // Whether they are drawn with or only offered to a space.
+    if let Some(message) = frame.camera.as_ref().and_then(invalid_camera) {
         return Some(message);
     }
     if !frame.time.is_finite() {
         return Some(format!("the frame's time is {}", frame.time));
     }
-    if !finite(frame.lights.ambient.as_flattened()) {
-        return Some("the ambient light is not finite".to_owned());
+    if let Some(message) = frame.lights.as_ref().and_then(invalid_lights) {
+        return Some(message);
     }
-    let lights = frame.lights.directional.len();
-    if lights > MAX_DIRECTIONAL_LIGHTS {
-        return Some(format!(
-            "the frame has {lights} directional lights, more than {MAX_DIRECTIONAL_LIGHTS}"
-        ));
-    }
-    for (index, light) in frame.lights.directional.iter().enumerate() {
-        // The color times the intensity too, which the shader reads.
-        let color = light.color.map(|value| value * light.intensity);
-        if !(finite(&light.direction) && finite(&color) && light.intensity.is_finite()) {
-            return Some(format!("directional light {index} is not finite"));
-        }
-        if to_light(light.direction).is_none() {
-            return Some(format!("directional light {index} has no direction"));
+    if let Some(bounds) = &frame.bounds {
+        let finite = bounds.min.iter().chain(&bounds.max).all(|v| v.is_finite());
+        if !finite
+            || bounds
+                .min
+                .iter()
+                .zip(&bounds.max)
+                .any(|(min, max)| min > max)
+        {
+            return Some(format!(
+                "the frame's bounds, {:?} to {:?}, hold nothing",
+                bounds.min, bounds.max
+            ));
         }
     }
     if frame.skins.len() != model.skins.len() {
@@ -2241,18 +2937,60 @@ fn material_textures(material: &Material) -> Vec<usize> {
 /// The midpoint of `positions`' bounding box; the origin when there are
 /// none.
 fn bounds_center(positions: &[[f32; 3]]) -> [f32; 3] {
-    let Some(first) = positions.first() else {
+    let Some((low, high)) = bounds_of(positions) else {
         return [0.0; 3];
     };
-    let (low, high) = positions
-        .iter()
-        .fold((*first, *first), |(low, high), position| {
-            (
-                std::array::from_fn(|axis| low[axis].min(position[axis])),
-                std::array::from_fn(|axis| high[axis].max(position[axis])),
-            )
-        });
     std::array::from_fn(|axis| (low[axis] + high[axis]) * 0.5)
+}
+
+/// The least and greatest corners of the box that holds `positions`;
+/// `None` without any.
+fn bounds_of(positions: &[[f32; 3]]) -> Option<([f32; 3], [f32; 3])> {
+    let first = positions.first()?;
+    Some(
+        positions
+            .iter()
+            .fold((*first, *first), |(low, high), position| {
+                (
+                    std::array::from_fn(|axis| low[axis].min(position[axis])),
+                    std::array::from_fn(|axis| high[axis].max(position[axis])),
+                )
+            }),
+    )
+}
+
+impl LoadedScene {
+    /// The box that holds what `frame` draws of the model into a shadow
+    /// map, in the model's own coordinates: the frame's `bounds`, or else
+    /// the box of each casting draw's geometry at rest moved by its
+    /// `world`, which a skinned pose may reach out of. `None` when no
+    /// visible draw's material casts: what only receives does not widen
+    /// the map.
+    pub(crate) fn caster_bounds(&self, frame: &SceneFrame) -> Option<Bounds> {
+        let mut casters = frame.draws.iter().filter(|state| {
+            state.visible
+                && self.model.materials[self.model.draws[state.index].material].cast_shadow
+        });
+        if let Some(bounds) = frame.bounds {
+            return casters.next().map(|_| bounds);
+        }
+        let mut held: Option<Bounds> = None;
+        for state in casters {
+            let geometry = &self.geometries[self.model.draws[state.index].geometry];
+            let Some((min, max)) = geometry.bounds else {
+                continue;
+            };
+            let moved = crate::space::bounds_to_space(&Bounds { min, max }, &state.world);
+            held = Some(match held {
+                Some(held) => Bounds {
+                    min: std::array::from_fn(|axis| held.min[axis].min(moved.min[axis])),
+                    max: std::array::from_fn(|axis| held.max[axis].max(moved.max[axis])),
+                },
+                None => moved,
+            });
+        }
+        held
+    }
 }
 
 fn address_mode(wrap: Wrap) -> wgpu::AddressMode {
@@ -2293,6 +3031,16 @@ impl LoadedScene {
             return Err(invalid(message));
         }
         let prepared = pipelines.prepare(device, &model).map_err(invalid)?;
+        let deformers = model
+            .deformers
+            .iter()
+            .enumerate()
+            .map(|(index, deformer)| {
+                pipelines.deformer(device, deformer).map_err(|error| {
+                    invalid(format!("{}: {error}", deformer_named(index, deformer)))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let pipelines = &*pipelines;
         let limits = device.limits();
         let largest_buffer = limits
@@ -2349,19 +3097,26 @@ impl LoadedScene {
                         })
                         .collect()
                 });
-            // Each vertex's four joints, then the bits of their four weights.
-            let skin: Option<Vec<u32>> = geometry
-                .joints
-                .as_ref()
-                .zip(geometry.weights.as_ref())
-                .map(|(joints, weights)| {
-                    joints
-                        .iter()
-                        .zip(weights)
-                        .flat_map(|(joints, weights)| {
-                            let joints = joints.map(u32::from);
-                            let weights = weights.map(f32::to_bits);
-                            joints.into_iter().chain(weights)
+            // Each vertex's four joints, then the bits of their four
+            // weights, then, for a geometry with a deformer, of its
+            // deformer streams: such a geometry has them without joints
+            // too, which are then zero.
+            let skinned = geometry.joints.as_ref().zip(geometry.weights.as_ref());
+            let skin: Option<Vec<u32>> =
+                (skinned.is_some() || geometry.deformer.is_some()).then(|| {
+                    (0..vertices)
+                        .flat_map(|vertex| {
+                            let (joints, weights) = skinned.map_or(([0; 4], [0; 4]), |skinned| {
+                                (
+                                    skinned.0[vertex].map(u32::from),
+                                    skinned.1[vertex].map(f32::to_bits),
+                                )
+                            });
+                            let streams = geometry
+                                .deformer_streams
+                                .iter()
+                                .flat_map(move |stream| stream[vertex].map(f32::to_bits));
+                            joints.into_iter().chain(weights).chain(streams)
                         })
                         .collect()
                 });
@@ -2371,9 +3126,39 @@ impl LoadedScene {
                     vertices as u64 * SKINNED_STRIDE
                 )));
             }
+            let attributes: Vec<f32> = geometry
+                .attributes
+                .iter()
+                .flat_map(|stream| stream.as_flattened().iter().copied())
+                .collect();
+            let targets = &geometry.targets;
+            let uv_deltas = StreamDeltas::of(
+                targets.len(),
+                1,
+                vertices,
+                |target, _| Some(targets[target].uvs.as_flattened()).filter(|uvs| !uvs.is_empty()),
+                |bytes| buffer("morph target uvs", bytes, stream),
+            )?;
+            let attribute_deltas = StreamDeltas::of(
+                targets.len(),
+                geometry.attributes.len(),
+                vertices,
+                |target, stream| {
+                    let offsets = targets[target].attributes.get(stream)?;
+                    Some(offsets.as_flattened()).filter(|offsets| !offsets.is_empty())
+                },
+                |bytes| buffer("morph target attributes", bytes, stream),
+            )?;
             geometries.push(GeometryBuffers {
+                deformer: geometry.deformer.map(|deformer| deformer as usize),
+                uv_deltas,
+                attribute_deltas,
+                attributes: (!geometry.attributes.is_empty())
+                    .then(|| buffer("attributes", bytemuck::cast_slice(&attributes), stream))
+                    .transpose()?,
                 vertices: vertices as u32,
                 center: bounds_center(&geometry.positions),
+                bounds: bounds_of(&geometry.positions),
                 positions: buffer(
                     "positions",
                     bytemuck::cast_slice(&vec4(&geometry.positions, 1.0)),
@@ -2479,6 +3264,10 @@ impl LoadedScene {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: match texture.color_space {
+                        // An encoded model reads the bytes as they are.
+                        ColorSpace::Srgb if model.color_output == ColorOutput::Encoded => {
+                            wgpu::TextureFormat::Rgba8Unorm
+                        }
                         ColorSpace::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
                         ColorSpace::Linear => wgpu::TextureFormat::Rgba8Unorm,
                     },
@@ -2514,69 +3303,148 @@ impl LoadedScene {
             })
             .collect();
 
-        let draws = model
-            .draws
-            .iter()
-            .map(|draw| {
-                let geometry = &geometries[draw.geometry];
-                let skinned = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Celesta scene skinned vertices"),
-                    size: u64::from(geometry.vertices.max(1)) * SKINNED_STRIDE,
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
-                    mapped_at_creation: false,
-                });
-                let or_empty = |stream: &Option<wgpu::Buffer>| {
-                    stream.as_ref().unwrap_or(&pipelines.empty).clone()
-                };
-                let (tangents, skin, morph_positions, morph_normals) = (
-                    or_empty(&geometry.tangents),
-                    or_empty(&geometry.skin),
-                    or_empty(&geometry.morph_positions),
-                    or_empty(&geometry.morph_normals),
-                );
-                let streams = [
-                    geometry.positions.as_entire_binding(),
-                    geometry.normals.as_entire_binding(),
-                    tangents.as_entire_binding(),
-                    skin.as_entire_binding(),
-                    morph_positions.as_entire_binding(),
-                    morph_normals.as_entire_binding(),
-                    skinned.as_entire_binding(),
-                ];
-                let entries: Vec<wgpu::BindGroupEntry> = streams
-                    .into_iter()
-                    .enumerate()
-                    .map(|(binding, resource)| wgpu::BindGroupEntry {
-                        binding: binding as u32,
-                        resource,
-                    })
-                    .collect();
-                let skin_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("Celesta scene geometry"),
-                    layout: &pipelines.geometry_layout,
-                    entries: &entries,
-                });
-                DrawBuffers {
-                    skinned,
-                    skin_group,
-                }
-            })
-            .collect();
+        let instances = vec![draw_buffers(device, pipelines, &model, &geometries)];
         Ok(Self {
             id,
             last_canvas: model.canvas,
-            model,
+            model: Box::new(model),
             geometries,
             materials,
             shaders: prepared.shaders,
             _pipelines: prepared.pipelines,
-            draws,
+            deformers,
+            instances,
+            instances_drawn: 0,
         })
+    }
+
+    /// Makes the model's per-draw buffers exist for at least the instances
+    /// `0..count` (at least one): as many as the members of one space that
+    /// draw the model, each of which skins its own pose. Nothing is let go
+    /// here, so that two spaces drawing the model with different numbers of
+    /// members in one render do not make buffers again each time:
+    /// `trim_instances` does that as the render ends.
+    pub(crate) fn ensure_instances(
+        &mut self,
+        device: &wgpu::Device,
+        pipelines: &ScenePipelines,
+        count: usize,
+    ) {
+        let count = count.max(1);
+        self.instances_drawn = self.instances_drawn.max(count);
+        while self.instances.len() < count {
+            self.instances.push(draw_buffers(
+                device,
+                pipelines,
+                &self.model,
+                &self.geometries,
+            ));
+        }
+    }
+
+    /// Lets go of the instances no space of this render drew, keeping at
+    /// least one, and starts counting for the next render.
+    pub(crate) fn trim_instances(&mut self) {
+        self.instances.truncate(self.instances_drawn.max(1));
+        self.instances_drawn = 0;
     }
 }
 
+/// One instance of a model's per-draw buffers: for each draw, what its
+/// vertices are skinned into and the bind group that skins them.
+fn draw_buffers(
+    device: &wgpu::Device,
+    pipelines: &ScenePipelines,
+    model: &SceneModel,
+    geometries: &[GeometryBuffers],
+) -> Vec<DrawBuffers> {
+    model
+        .draws
+        .iter()
+        .map(|draw| {
+            let geometry = &geometries[draw.geometry];
+            let skinned = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Celesta scene skinned vertices"),
+                size: u64::from(geometry.vertices.max(1)) * SKINNED_STRIDE,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+                mapped_at_creation: false,
+            });
+            let or_empty =
+                |stream: &Option<wgpu::Buffer>| stream.as_ref().unwrap_or(&pipelines.empty).clone();
+            let (tangents, skin, morph_positions, morph_normals) = (
+                or_empty(&geometry.tangents),
+                or_empty(&geometry.skin),
+                or_empty(&geometry.morph_positions),
+                or_empty(&geometry.morph_normals),
+            );
+            let streams = [
+                geometry.positions.as_entire_binding(),
+                geometry.normals.as_entire_binding(),
+                tangents.as_entire_binding(),
+                skin.as_entire_binding(),
+                morph_positions.as_entire_binding(),
+                morph_normals.as_entire_binding(),
+                skinned.as_entire_binding(),
+            ];
+            let entries: Vec<wgpu::BindGroupEntry> = streams
+                .into_iter()
+                .enumerate()
+                .map(|(binding, resource)| wgpu::BindGroupEntry {
+                    binding: binding as u32,
+                    resource,
+                })
+                .collect();
+            let skin_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Celesta scene geometry"),
+                layout: &pipelines.geometry_layout,
+                entries: &entries,
+            });
+            let stream_morph = |base: &wgpu::Buffer, deltas: &StreamDeltas| {
+                let morphed = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Celesta scene morphed stream"),
+                    size: base.size(),
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+                    mapped_at_creation: false,
+                });
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("Celesta scene stream morph"),
+                    layout: &pipelines.stream_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: base.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: deltas.deltas.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: morphed.as_entire_binding(),
+                        },
+                    ],
+                });
+                StreamMorph { morphed, group }
+            };
+            DrawBuffers {
+                skinned,
+                skin_group,
+                uvs: geometry
+                    .uv_deltas
+                    .as_ref()
+                    .map(|deltas| stream_morph(&geometry.uvs, deltas)),
+                attributes: geometry
+                    .attribute_deltas
+                    .as_ref()
+                    .zip(geometry.attributes.as_ref())
+                    .map(|(deltas, base)| stream_morph(base, deltas)),
+            }
+        })
+        .collect()
+}
+
 /// `a × b`, both column-major.
-fn multiply(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
+pub(crate) fn multiply(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
     std::array::from_fn(|index| {
         let (column, row) = (index / 4, index % 4);
         (0..4).map(|k| a[k * 4 + row] * b[column * 4 + k]).sum()
@@ -2586,7 +3454,7 @@ fn multiply(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
 /// The projection of `projection` onto a canvas `aspect` times as wide as
 /// it is high: right-handed, the camera looking down −Z, with depth 0 at
 /// `near` and 1 at `far`. An orthographic camera sees `height` metres.
-fn projection_matrix(projection: &Projection, aspect: f32) -> [f32; 16] {
+pub(crate) fn projection_matrix(projection: &Projection, aspect: f32) -> [f32; 16] {
     match *projection {
         Projection::Perspective { yfov, near, far } => {
             let y = 1.0 / (yfov * 0.5).tan();
@@ -2702,7 +3570,7 @@ fn normal_matrix(world: &[f32; 16]) -> [[f32; 4]; 3] {
 /// 3×3 `M` and translation `t`, that is `−M⁻¹t`, which the view takes to
 /// the origin, whatever scale the view has. `view` is affine and
 /// invertible, as `invalid_camera` checks, so `M` has an inverse.
-fn camera_position(view: &[f32; 16]) -> [f64; 3] {
+pub(crate) fn camera_position(view: &[f32; 16]) -> [f64; 3] {
     let (cofactor, determinant) = cofactor(view);
     let t = [view[12], view[13], view[14]].map(f64::from);
     // `M⁻¹t`'s entry `k` is cofactor column `k` dotted with `t`.
@@ -2711,16 +3579,16 @@ fn camera_position(view: &[f32; 16]) -> [f64; 3] {
 
 /// What `frame` reads as `Frame` on a canvas `aspect` times as wide as it
 /// is high, its lights checked by `invalid_scene_frame`.
-fn frame_uniform(frame: &SceneFrame, aspect: f32) -> FrameUniform {
-    let camera = &frame.camera;
+fn frame_uniform(camera: &Camera, lights: &Lights, aspect: f32) -> FrameUniform {
+    let given = lights;
     let projection = projection_matrix(&camera.projection, aspect);
     // The camera's +Z is the view's third row, in direction (which the
     // shader normalises) for a view of uniform scale.
     let eye = camera_position(&camera.view);
     let perspective = matches!(camera.projection, Projection::Perspective { .. });
     let mut lights = [bytemuck::Zeroable::zeroed(); MAX_DIRECTIONAL_LIGHTS];
-    for (uniform, light) in lights.iter_mut().zip(&frame.lights.directional) {
-        let [x, y, z] = to_light(light.direction).expect("checked by invalid_scene_frame");
+    for (uniform, light) in lights.iter_mut().zip(&given.directional) {
+        let [x, y, z] = to_light(light.direction).expect("checked by invalid_lights");
         let [r, g, b] = light.color.map(|value| value * light.intensity);
         *uniform = LightUniform {
             to_light: [x, y, z, 0.0],
@@ -2738,17 +3606,17 @@ fn frame_uniform(frame: &SceneFrame, aspect: f32) -> FrameUniform {
             if perspective { 1.0 } else { 0.0 },
         ],
         forward: [camera.view[2], camera.view[6], camera.view[10], 0.0],
-        time: frame.time as f32,
+        reserved0: 0.0,
         height_over_width: 1.0 / aspect,
-        light_count: frame.lights.directional.len() as u32,
+        light_count: given.directional.len() as u32,
         reserved: 0,
         lights,
-        ambient: frame.lights.ambient.map(|[r, g, b]| [r, g, b, 0.0]),
+        ambient: given.ambient.map(|[r, g, b]| [r, g, b, 0.0]),
     }
 }
 
 /// `matrix × (point, 1)`, `matrix` column-major.
-fn transform_point(matrix: &[f32; 16], point: [f32; 3]) -> [f32; 3] {
+pub(crate) fn transform_point(matrix: &[f32; 16], point: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|row| {
         (0..3)
             .map(|column| matrix[column * 4 + row] * point[column])
@@ -2757,55 +3625,148 @@ fn transform_point(matrix: &[f32; 16], point: [f32; 3]) -> [f32; 3] {
     })
 }
 
+/// `DrawUniform::convert`: the material returns the canvas's values.
+const CONVERT_NONE: f32 = 0.0;
+/// `DrawUniform::convert`: linear colour onto a canvas of encoded values.
+const CONVERT_ENCODE: f32 = 1.0;
+/// `DrawUniform::convert`: encoded colour onto a canvas of linear values.
+const CONVERT_DECODE: f32 = 2.0;
+
+/// A matrix that moves nothing, column-major.
+pub(crate) const IDENTITY: [f32; 16] = [
+    1.0, 0.0, 0.0, 0.0, //
+    0.0, 1.0, 0.0, 0.0, //
+    0.0, 0.0, 1.0, 0.0, //
+    0.0, 0.0, 0.0, 1.0,
+];
+
 /// The first queue Unity sorts back to front: both kinds of blend.
 const TRANSPARENT_QUEUES: u32 = 2501;
 
-/// The draws of `frame` to draw, in Unity's order: by their material's
-/// `render_queue`. Draws in the transparent queues go back to front, as
-/// Unity sorts them, by their `center`, or else their geometry's rest
-/// bounds centre moved by `world`: farthest from the camera first through
-/// a perspective camera, lowest view-space z first through an orthographic
-/// one. Ties go by draw index. Hidden draws, and draws without triangles,
-/// are left out.
-fn draw_queue<'a>(scene: &LoadedScene, frame: &'a SceneFrame) -> Vec<&'a DrawState> {
-    let perspective = matches!(frame.camera.projection, Projection::Perspective { .. });
-    let eye = camera_position(&frame.camera.view);
-    let mut queue: Vec<(u32, f64, &DrawState)> = frame
-        .draws
-        .iter()
-        .filter_map(|state| {
+/// One member's part of a space's frame: a scene, its frame, and where the
+/// member stands. A scene drawn alone is the one member of its own space,
+/// at the identity.
+pub(crate) struct MemberDraws<'a> {
+    /// The layer id errors about the member name.
+    pub(crate) layer: &'a str,
+    pub(crate) scene: &'a LoadedScene,
+    pub(crate) frame: &'a SceneFrame,
+    /// The member's coordinates to the space's.
+    pub(crate) placement: [f32; 16],
+    /// Among transparent draws, a lower member's go first.
+    pub(crate) draw_order: i32,
+    /// Which copy of the model's per-draw buffers the member writes.
+    pub(crate) instance: usize,
+}
+
+/// A draw waiting to be ordered: draw `draw` of member `member`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Queued {
+    member: usize,
+    draw: usize,
+    /// Its material's `render_queue`.
+    queue: u32,
+    /// Its member's draw order.
+    draw_order: i32,
+    /// `sort_depth` in the transparent queues, where lower is farther;
+    /// 0 in the others.
+    depth: f64,
+}
+
+/// Puts `queue` in drawing order, Unity's with members added: by render
+/// queue; within the opaque queues by member, then draw index; within the
+/// transparent ones by the member's draw order, then back to front, then
+/// member, then draw index. So a member that gives all its draws one centre
+/// keeps them together and in their own order.
+fn sort_queue(queue: &mut [Queued]) {
+    queue.sort_by(|a, b| {
+        let transparent = a.queue >= TRANSPARENT_QUEUES;
+        a.queue
+            .cmp(&b.queue)
+            .then(if transparent {
+                a.draw_order
+                    .cmp(&b.draw_order)
+                    .then(a.depth.total_cmp(&b.depth))
+            } else {
+                std::cmp::Ordering::Equal
+            })
+            .then(a.member.cmp(&b.member))
+            .then(a.draw.cmp(&b.draw))
+    });
+}
+
+/// What a transparent draw is sorted back to front by, lower for farther:
+/// its `center`, or else its geometry's rest bounds centre `rest` moved by
+/// `world`, then moved by its member's `placement`. Through a perspective
+/// camera that is minus the squared distance from the eye, and through an
+/// orthographic one the view-space z, which is lower the farther.
+fn sort_depth(
+    camera: &Camera,
+    placement: &[f32; 16],
+    world: &[f32; 16],
+    center: Option<[f32; 3]>,
+    rest: [f32; 3],
+) -> f64 {
+    let center = transform_point(
+        placement,
+        center.unwrap_or_else(|| transform_point(world, rest)),
+    );
+    if matches!(camera.projection, Projection::Perspective { .. }) {
+        let eye = camera_position(&camera.view);
+        -(0..3)
+            .map(|axis| (f64::from(center[axis]) - eye[axis]).powi(2))
+            .sum::<f64>()
+    } else {
+        f64::from(transform_point(&camera.view, center)[2])
+    }
+}
+
+/// The draws of every member to draw, as (member, draw state), in
+/// `sort_queue`'s order. Hidden draws, and draws without triangles, are
+/// left out.
+fn space_queue<'a>(members: &[MemberDraws<'a>], camera: &Camera) -> Vec<(usize, &'a DrawState)> {
+    let mut queue = Vec::new();
+    for (index, member) in members.iter().enumerate() {
+        let scene = member.scene;
+        for state in &member.frame.draws {
             let info = &scene.model.draws[state.index];
             let geometry = &scene.geometries[info.geometry];
             if !state.visible || geometry.index_count == 0 {
-                return None;
+                continue;
             }
-            let queue = render_queue(&scene.model.materials[info.material].alpha_mode);
-            // Lower draws first.
-            let order = if queue >= TRANSPARENT_QUEUES {
-                let center = state
-                    .center
-                    .unwrap_or_else(|| transform_point(&state.world, geometry.center));
-                if perspective {
-                    -(0..3)
-                        .map(|axis| (f64::from(center[axis]) - eye[axis]).powi(2))
-                        .sum::<f64>()
+            let render_queue = render_queue(&scene.model.materials[info.material].alpha_mode);
+            queue.push(Queued {
+                member: index,
+                draw: state.index,
+                queue: render_queue,
+                draw_order: member.draw_order,
+                depth: if render_queue >= TRANSPARENT_QUEUES {
+                    sort_depth(
+                        camera,
+                        &member.placement,
+                        &state.world,
+                        state.center,
+                        geometry.center,
+                    )
                 } else {
-                    // The camera looks down −Z: the farther, the lower its z.
-                    f64::from(transform_point(&frame.camera.view, center)[2])
-                }
-            } else {
-                0.0
-            };
-            Some((queue, order, state))
+                    0.0
+                },
+            });
+        }
+    }
+    sort_queue(&mut queue);
+    queue
+        .into_iter()
+        .map(|queued| {
+            let state = members[queued.member]
+                .frame
+                .draws
+                .iter()
+                .find(|state| state.index == queued.draw)
+                .expect("queued from this frame");
+            (queued.member, state)
         })
-        .collect();
-    queue.sort_by(|(a_queue, a_order, a), (b_queue, b_order, b)| {
-        a_queue
-            .cmp(b_queue)
-            .then(a_order.total_cmp(b_order))
-            .then(a.index.cmp(&b.index))
-    });
-    queue.into_iter().map(|(_, _, state)| state).collect()
+        .collect()
 }
 
 /// One `size`-byte element of `buffer`, bound at a dynamic offset.
@@ -2843,16 +3804,27 @@ fn strided<T: bytemuck::Pod>(values: &[T], stride: usize) -> Vec<u8> {
 /// What `state` draws its `material` with, besides the material's
 /// parameters: its world matrix, normal matrix, and handedness, and a mask
 /// material's cutoff.
-fn draw_uniform(material: &Material, state: &DrawState) -> DrawUniform {
+fn draw_uniform(
+    material: &Material,
+    state: &DrawState,
+    placement: &[f32; 16],
+    time: f64,
+    convert: f32,
+) -> DrawUniform {
+    // The member's placement after the draw's own world.
+    let world = multiply(placement, &state.world);
     DrawUniform {
-        world: state.world,
-        normal_matrix: normal_matrix(&state.world),
-        handedness: handedness(&state.world) as f32,
+        world,
+        normal_matrix: normal_matrix(&world),
+        handedness: handedness(&world) as f32,
         alpha_cutoff: match material.alpha_mode {
             AlphaMode::Mask { cutoff } => cutoff,
             AlphaMode::Opaque | AlphaMode::Blend { .. } => 0.0,
         },
-        reserved: [0.0; 2],
+        time: time as f32,
+        convert,
+        receive_shadow: if material.receive_shadow { 1.0 } else { 0.0 },
+        reserved: [0.0; 3],
     }
 }
 
@@ -2893,26 +3865,41 @@ fn unlit_params(unlit: &UnlitMaterial, overrides: &MaterialOverrides) -> [u8; UN
 }
 
 impl GpuRenderer {
-    /// `frame` of `scene` on a `width` by `height` canvas, once the frame is
-    /// checked against the model, drawn with and into `resources`, where
-    /// the caller has marked that size used.
-    pub(crate) fn scene_texture(
+    /// Every member's frame on one `width` by `height` canvas (`canvas` in
+    /// layer pixels, whose aspect the camera's is), seen through `camera`
+    /// and lit by `lights`, both in the space's coordinates. Each frame is
+    /// checked against its model here, and drawn with and into `resources`,
+    /// where the caller has marked that size used. `layer` is the space's
+    /// layer, or the scene's own when it is drawn alone.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn space_texture(
         &self,
         layer: &str,
-        scene: &LoadedScene,
-        frame: &SceneFrame,
+        members: &[MemberDraws<'_>],
+        camera: &Camera,
+        lights: &Lights,
+        canvas: [f32; 2],
+        blend: BlendSpace,
+        shadow: Option<&ShadowProjection>,
         width: u32,
         height: u32,
         resources: &mut SceneFrameResources,
     ) -> Result<LayerTexture, GpuRenderError> {
-        let invalid = |message| GpuRenderError::InvalidPluginContent {
+        let invalid_in = |layer: &str, message| GpuRenderError::InvalidPluginContent {
             layer: layer.to_owned(),
             message,
         };
-        if let Some(message) = invalid_scene_frame(&scene.model, &scene.shaders, frame) {
+        let invalid = |message| invalid_in(layer, message);
+        for member in members {
+            let scene = member.scene;
+            if let Some(message) = invalid_scene_frame(&scene.model, &scene.shaders, member.frame) {
+                return Err(invalid_in(member.layer, message));
+            }
+        }
+        if let Some(message) = shadow.and_then(invalid_shadow) {
             return Err(invalid(message));
         }
-        let queue = draw_queue(scene, frame);
+        let queue = space_queue(members, camera);
         if queue.is_empty() {
             // A new texture, which reads as transparent black.
             let output = self.plugin_canvas(width, height);
@@ -2923,7 +3910,6 @@ impl GpuRenderer {
             .scene_pipelines
             .as_ref()
             .expect("created when the scene was opened");
-        let model = &scene.model;
         let limits = self.device.limits();
         let largest_buffer = limits
             .max_buffer_size
@@ -2933,25 +3919,36 @@ impl GpuRenderer {
             return Err(invalid(message));
         }
 
-        // Every skin's matrices, then each queued draw's morph pairs.
+        // Every member's skins' matrices, then each queued draw's morph
+        // pairs.
         let mut frame_data: Vec<[u32; 4]> = Vec::new();
-        let mut first_matrix = Vec::with_capacity(frame.skins.len());
-        for matrices in &frame.skins {
-            first_matrix.push(frame_data.len() as u32);
-            for matrix in matrices {
-                for column in matrix.as_chunks::<4>().0 {
-                    frame_data.push(column.map(f32::to_bits));
+        let mut first_matrix: Vec<Vec<u32>> = Vec::with_capacity(members.len());
+        for member in members {
+            let mut firsts = Vec::with_capacity(member.frame.skins.len());
+            for matrices in &member.frame.skins {
+                firsts.push(frame_data.len() as u32);
+                for matrix in matrices {
+                    for column in matrix.as_chunks::<4>().0 {
+                        frame_data.push(column.map(f32::to_bits));
+                    }
                 }
             }
+            first_matrix.push(firsts);
         }
         let params_stride = aligned(std::mem::size_of::<SkinParams>(), alignment);
         let (params_at, draw_stride) = draw_slot(alignment);
         let mut skin_params = Vec::with_capacity(queue.len());
+        // The streams morphed outside the skinning: each one's parameters,
+        // which follow the draws' in the buffer, and whose it is.
+        let mut stream_params: Vec<SkinParams> = Vec::new();
+        let mut stream_morphs: Vec<(usize, bool)> = Vec::new();
         // Every byte of every slot is written: a slot shows nothing of an
         // earlier frame or another draw.
         let mut draw_slots = vec![0; queue.len() * draw_stride];
-        for (state, slot) in queue.iter().zip(draw_slots.chunks_exact_mut(draw_stride)) {
-            let info = &model.draws[state.index];
+        for (&(index, state), slot) in queue.iter().zip(draw_slots.chunks_exact_mut(draw_stride)) {
+            let member = &members[index];
+            let scene = member.scene;
+            let info = &scene.model.draws[state.index];
             let geometry = &scene.geometries[info.geometry];
             let first_morph = frame_data.len() as u32;
             for (morph, weight) in state.morph_weights.iter().enumerate() {
@@ -2962,7 +3959,7 @@ impl GpuRenderer {
             skin_params.push(SkinParams {
                 counts: [
                     geometry.vertices,
-                    info.skin.map_or(0, |skin| first_matrix[skin]),
+                    info.skin.map_or(0, |skin| first_matrix[index][skin]),
                     first_morph,
                     frame_data.len() as u32 - first_morph,
                 ],
@@ -2970,11 +3967,52 @@ impl GpuRenderer {
                     u32::from(info.skin.is_some()),
                     u32::from(geometry.tangents.is_some()),
                     u32::from(geometry.morph_normals.is_some()),
-                    0,
+                    info.skin.map_or(0, |skin| scene.model.skins[skin].joints),
                 ],
             });
-            let material = &model.materials[info.material];
-            let uniform = draw_uniform(material, state);
+            // Its texture coordinates and attribute streams that targets
+            // move, also when no weight does this frame: the draw reads
+            // its own copy, which has to hold the rest values then.
+            let moved = [
+                (geometry.uv_deltas.as_ref(), 2, false),
+                (geometry.attribute_deltas.as_ref(), 4, true),
+            ];
+            for (deltas, width, attributes) in moved {
+                let Some(deltas) = deltas else { continue };
+                for stream in (0..u32::BITS).filter(|stream| deltas.streams >> stream & 1 != 0) {
+                    let first = frame_data.len() as u32;
+                    for (morph, weight) in state.morph_weights.iter().enumerate() {
+                        if *weight != 0.0
+                            && let Some(row) = deltas.rows[morph][stream as usize]
+                        {
+                            frame_data.push([row, weight.to_bits(), 0, 0]);
+                        }
+                    }
+                    stream_params.push(SkinParams {
+                        counts: [
+                            geometry.vertices,
+                            width,
+                            first,
+                            frame_data.len() as u32 - first,
+                        ],
+                        flags: [stream * geometry.vertices * width, 0, 0, 0],
+                    });
+                    stream_morphs.push((skin_params.len() - 1, attributes));
+                }
+            }
+            let material = &scene.model.materials[info.material];
+            let convert = match (scene.model.color_output, blend) {
+                (ColorOutput::Linear, BlendSpace::Encoded) => CONVERT_ENCODE,
+                (ColorOutput::Encoded, BlendSpace::Linear) => CONVERT_DECODE,
+                _ => CONVERT_NONE,
+            };
+            let uniform = draw_uniform(
+                material,
+                state,
+                &member.placement,
+                member.frame.time,
+                convert,
+            );
             let params = material_params(material, state);
             debug_assert!(
                 params[scene.shaders[info.material].params_size as usize..]
@@ -2990,6 +4028,13 @@ impl GpuRenderer {
         if frame_data.is_empty() {
             frame_data.push([0; 4]);
         }
+        let stream_bytes = (queue.len() + stream_params.len()) as u64 * params_stride as u64;
+        if stream_bytes > largest_buffer {
+            return Err(invalid(format!(
+                "the frame's draws and their {} morphed streams' parameters take {stream_bytes} bytes, more than this GPU's {largest_buffer}",
+                stream_params.len()
+            )));
+        }
         let frame_bytes = std::mem::size_of_val(frame_data.as_slice()) as u64;
         if frame_bytes > largest_buffer {
             return Err(invalid(format!(
@@ -2997,8 +4042,19 @@ impl GpuRenderer {
             )));
         }
 
-        let canvas = frame_canvas(model, frame);
-        let frame_uniform = frame_uniform(frame, canvas[0] / canvas[1]);
+        let frame_uniform = frame_uniform(camera, lights, canvas[0] / canvas[1]);
+        // The frame, then the shadow map's projection where a binding may start.
+        let shadow_at = aligned(std::mem::size_of::<FrameUniform>(), alignment);
+        let mut view_bytes = vec![0; shadow_at + std::mem::size_of::<ShadowUniform>()];
+        view_bytes[..std::mem::size_of::<FrameUniform>()]
+            .copy_from_slice(bytemuck::bytes_of(&frame_uniform));
+        let sized = shadow.map(|shadow| {
+            (
+                shadow,
+                shadow_map_size(shadow, limits.max_texture_dimension_2d),
+            )
+        });
+        view_bytes[shadow_at..].copy_from_slice(bytemuck::bytes_of(&shadow_uniform(sized)));
         // Each queue write lands before this layer's commands, which are
         // submitted below, and after any earlier layer's.
         let SceneFrameResources {
@@ -3010,6 +4066,8 @@ impl GpuRenderer {
             draws: draw_buffer,
             view: view_buffer,
             groups,
+            shadow_maps,
+            used_shadow_maps,
             allocations,
         } = resources;
         let (device, gpu_queue) = (&self.device, &self.queue);
@@ -3027,7 +4085,14 @@ impl GpuRenderer {
                 device,
                 gpu_queue,
                 uniform,
-                &strided(&skin_params, params_stride),
+                &strided(
+                    &skin_params
+                        .iter()
+                        .chain(&stream_params)
+                        .copied()
+                        .collect::<Vec<_>>(),
+                    params_stride,
+                ),
                 largest_buffer,
                 allocations,
             ),
@@ -3043,7 +4108,7 @@ impl GpuRenderer {
                 device,
                 gpu_queue,
                 uniform,
-                bytemuck::bytes_of(&frame_uniform),
+                &view_bytes,
                 largest_buffer,
                 allocations,
             ),
@@ -3067,14 +4132,6 @@ impl GpuRenderer {
                         },
                     ],
                 }),
-                view: device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("Celesta scene frame uniform"),
-                    layout: &pipelines.view_layout,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: view_buffer.buffer().as_entire_binding(),
-                    }],
-                }),
                 draws: device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("Celesta scene draws"),
                     layout: &pipelines.draw_layout,
@@ -3096,9 +4153,63 @@ impl GpuRenderer {
         }
         let FrameGroups {
             frame: frame_group,
-            view: view_group,
             draws: draw_group,
         } = groups.as_ref().expect("made above");
+        // The shadow map of this frame, kept by size, or the empty one.
+        let shadow_view = match shadow {
+            Some(shadow) => {
+                let size = shadow_map_size(shadow, limits.max_texture_dimension_2d);
+                used_shadow_maps.insert(size);
+                &*shadow_maps.entry(size).or_insert_with(|| {
+                    *allocations += 1;
+                    shadow_map(device, size)
+                })
+            }
+            None => &pipelines.no_shadow,
+        };
+        let shadow_binding = || {
+            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: view_buffer.buffer(),
+                offset: shadow_at as u64,
+                size: wgpu::BufferSize::new(std::mem::size_of::<ShadowUniform>() as u64),
+            })
+        };
+        // Made each frame: the map it binds is this frame's.
+        let view_group = &device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Celesta scene frame uniform"),
+            layout: &pipelines.view_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_binding(
+                        view_buffer.buffer(),
+                        std::mem::size_of::<FrameUniform>(),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: shadow_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&pipelines.shadow_sampler),
+                },
+            ],
+        });
+        let caster_group = shadow.map(|_| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Celesta scene shadow projection"),
+                layout: &pipelines.caster_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: shadow_binding(),
+                }],
+            })
+        });
 
         // The caller marked `size` used, so `make_room` keeps it.
         let size = (width, height);
@@ -3196,14 +4307,89 @@ impl GpuRenderer {
             });
             pass.set_pipeline(&pipelines.skin);
             let most = limits.max_compute_workgroups_per_dimension;
-            for (slot, state) in queue.iter().enumerate() {
+            for (slot, &(index, state)) in queue.iter().enumerate() {
                 let vertices = skin_params[slot].counts[0];
-                pass.set_bind_group(0, &scene.draws[state.index].skin_group, &[]);
+                let scene = members[index].scene;
+                let geometry = &scene.geometries[scene.model.draws[state.index].geometry];
+                pass.set_pipeline(match geometry.deformer {
+                    Some(deformer) => &scene.deformers[deformer],
+                    None => &pipelines.skin,
+                });
+                pass.set_bind_group(
+                    0,
+                    &scene.instances[members[index].instance][state.index].skin_group,
+                    &[],
+                );
                 pass.set_bind_group(1, frame_group, &[(slot * params_stride) as u32]);
                 // Rows of workgroups when one row cannot hold them.
                 let groups = vertices.div_ceil(WORKGROUP);
                 let columns = groups.min(most);
                 pass.dispatch_workgroups(columns, groups.div_ceil(columns), 1);
+            }
+            // Then the streams the skinning does not touch.
+            if !stream_morphs.is_empty() {
+                pass.set_pipeline(&pipelines.stream_morph);
+            }
+            for (at, (&(slot, attributes), params)) in
+                stream_morphs.iter().zip(&stream_params).enumerate()
+            {
+                let (index, state) = queue[slot];
+                let buffers = &members[index].scene.instances[members[index].instance][state.index];
+                let morph = if attributes {
+                    &buffers.attributes
+                } else {
+                    &buffers.uvs
+                };
+                let morph = morph.as_ref().expect("made for a geometry with offsets");
+                pass.set_bind_group(0, &morph.group, &[]);
+                pass.set_bind_group(
+                    1,
+                    frame_group,
+                    &[((queue.len() + at) * params_stride) as u32],
+                );
+                let groups = params.counts[0].div_ceil(WORKGROUP);
+                let columns = groups.min(most);
+                pass.dispatch_workgroups(columns, groups.div_ceil(columns), 1);
+            }
+        }
+        // The shadow map: every draw whose material casts, from the same
+        // skinned vertices, seen from the light. Cleared to the farthest
+        // depth, so that where nothing casts everything is lit.
+        if let Some(caster_group) = &caster_group {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Celesta scene shadow map"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: shadow_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&pipelines.caster);
+            pass.set_bind_group(0, caster_group, &[]);
+            for (slot, &(index, state)) in queue.iter().enumerate() {
+                let scene = members[index].scene;
+                let info = &scene.model.draws[state.index];
+                if !scene.model.materials[info.material].cast_shadow {
+                    continue;
+                }
+                let geometry = &scene.geometries[info.geometry];
+                let at = slot * draw_stride;
+                pass.set_bind_group(1, draw_group, &[at as u32, (at + params_at) as u32]);
+                pass.set_vertex_buffer(
+                    0,
+                    scene.instances[members[index].instance][state.index]
+                        .skinned
+                        .slice(..),
+                );
+                pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..geometry.index_count, 0, 0..1);
             }
         }
         {
@@ -3245,11 +4431,14 @@ impl GpuRenderer {
             // A mirroring view turns every front face clockwise on screen,
             // as a mirroring world turns its draw's; both together turn
             // them back.
-            let view_mirrors = handedness(&frame.camera.view) < 0.0;
-            for (slot, state) in queue.iter().enumerate() {
-                let info = &model.draws[state.index];
+            let view_mirrors = handedness(&camera.view) < 0.0;
+            for (slot, &(index, state)) in queue.iter().enumerate() {
+                let scene = members[index].scene;
+                let info = &scene.model.draws[state.index];
                 let geometry = &scene.geometries[info.geometry];
-                let material = &model.materials[info.material];
+                let material = &scene.model.materials[info.material];
+                // A member's placement scales by one number above 0, so it
+                // mirrors nothing.
                 let clockwise = (handedness(&state.world) < 0.0) != view_mirrors;
                 let pipeline = |key| {
                     pipelines
@@ -3264,8 +4453,36 @@ impl GpuRenderer {
                 let at = slot * draw_stride;
                 pass.set_bind_group(1, draw_group, &[at as u32, (at + params_at) as u32]);
                 pass.set_bind_group(2, &scene.materials[info.material], &[]);
-                pass.set_vertex_buffer(0, scene.draws[state.index].skinned.slice(..));
-                pass.set_vertex_buffer(1, geometry.uvs.slice(..));
+                pass.set_vertex_buffer(
+                    0,
+                    scene.instances[members[index].instance][state.index]
+                        .skinned
+                        .slice(..),
+                );
+                // The draw's own copy of what its targets move, else the
+                // geometry's.
+                let buffers = &scene.instances[members[index].instance][state.index];
+                let uvs = buffers.uvs.as_ref().map(|morph| &morph.morphed);
+                pass.set_vertex_buffer(1, uvs.unwrap_or(&geometry.uvs).slice(..));
+                // `invalid_scene` checked that the geometry has every
+                // stream the shader reads.
+                if let Some(attributes) = &geometry.attributes {
+                    let stream = u64::from(geometry.vertices) * ATTRIBUTE_STRIDE;
+                    let moved = geometry
+                        .attribute_deltas
+                        .as_ref()
+                        .map_or(0, |deltas| deltas.streams);
+                    for slot in 0..u64::from(shader.attributes) {
+                        let source = match &buffers.attributes {
+                            Some(morph) if moved >> slot & 1 != 0 => &morph.morphed,
+                            _ => attributes,
+                        };
+                        pass.set_vertex_buffer(
+                            2 + slot as u32,
+                            source.slice(slot * stream..(slot + 1) * stream),
+                        );
+                    }
+                }
                 pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..geometry.index_count, 0, 0..1);
                 // The outline follows in the same queue slot, from the same
@@ -3294,7 +4511,10 @@ impl GpuRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&pipelines.convert);
+            pass.set_pipeline(match blend {
+                BlendSpace::Linear => &pipelines.convert,
+                BlendSpace::Encoded => &pipelines.convert_encoded,
+            });
             pass.set_bind_group(0, convert_group, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -3306,6 +4526,126 @@ impl GpuRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn queued(member: usize, draw: usize, queue: u32, draw_order: i32, depth: f64) -> Queued {
+        Queued {
+            member,
+            draw,
+            queue,
+            draw_order,
+            depth,
+        }
+    }
+
+    fn order(mut queue: Vec<Queued>) -> Vec<(usize, usize)> {
+        sort_queue(&mut queue);
+        queue
+            .into_iter()
+            .map(|queued| (queued.member, queued.draw))
+            .collect()
+    }
+
+    #[test]
+    fn opaque_draws_go_member_by_member_and_transparent_ones_by_order_then_distance() {
+        // `depth` is lower the farther a draw is. Members 0 and 1 have an
+        // opaque draw (0) and a blended one (1); member 2 one blended draw,
+        // nearest of all, with a lower draw order.
+        let queue = vec![
+            queued(1, 1, 3000, 0, -5.0),
+            queued(2, 0, 3000, -1, -1.0),
+            queued(0, 1, 3000, 0, -2.0),
+            queued(1, 0, 2000, 0, 0.0),
+            queued(0, 0, 2000, 0, 0.0),
+        ];
+        assert_eq!(order(queue), [(0, 0), (1, 0), (2, 0), (1, 1), (0, 1)]);
+        // A draw order never moves a draw out of its queue.
+        let queue = vec![queued(0, 0, 3000, -5, 0.0), queued(1, 0, 2000, 5, 0.0)];
+        assert_eq!(order(queue), [(1, 0), (0, 0)]);
+    }
+
+    #[test]
+    fn a_member_with_one_centre_keeps_its_draws_in_order() {
+        // Three depth-writing blends of one member at one depth, around
+        // another member's draw that is farther.
+        let queue = vec![
+            queued(0, 2, 2501, 0, -3.0),
+            queued(1, 0, 2501, 0, -9.0),
+            queued(0, 0, 2501, 0, -3.0),
+            queued(0, 1, 2501, 0, -3.0),
+        ];
+        assert_eq!(order(queue), [(1, 0), (0, 0), (0, 1), (0, 2)]);
+        // At one depth, members go in their own order.
+        let queue = vec![queued(1, 0, 2501, 0, -3.0), queued(0, 0, 2501, 0, -3.0)];
+        assert_eq!(order(queue), [(0, 0), (1, 0)]);
+    }
+
+    fn perspective() -> Camera {
+        Camera {
+            view: IDENTITY,
+            projection: Projection::Perspective {
+                yfov: 1.0,
+                near: 0.1,
+                far: 100.0,
+            },
+        }
+    }
+
+    #[test]
+    fn placement_moves_the_sort_centre() {
+        let camera = perspective();
+        let back = |z: f32| crate::space::placement([0.0, 0.0, z], [0.0, 0.0, 0.0, 1.0], 1.0);
+        let rest = [0.0, 0.0, -1.0];
+        // The geometry's rest centre, moved by the draw's world and then by
+        // the member's placement: 2 and 5 metres from the eye.
+        let near = sort_depth(&camera, &back(-1.0), &IDENTITY, None, rest);
+        let far = sort_depth(&camera, &back(-4.0), &IDENTITY, None, rest);
+        assert_eq!((near, far), (-4.0, -25.0));
+        // A centre the draw gives is in the member's coordinates too.
+        let given = sort_depth(&camera, &back(-4.0), &IDENTITY, Some([0.0, 0.0, 1.0]), rest);
+        assert_eq!(given, -9.0);
+        // Through an orthographic camera, by view-space z.
+        let ortho = Camera {
+            view: IDENTITY,
+            projection: Projection::Orthographic {
+                height: 2.0,
+                near: 0.1,
+                far: 100.0,
+            },
+        };
+        assert_eq!(sort_depth(&ortho, &back(-4.0), &IDENTITY, None, rest), -5.0);
+    }
+
+    #[test]
+    fn the_draw_uniform_carries_the_members_time_and_placed_world() {
+        let material = Material {
+            cast_shadow: false,
+            receive_shadow: false,
+            alpha_mode: AlphaMode::Mask { cutoff: 0.25 },
+            double_sided: false,
+            kind: MaterialKind::Unlit(UnlitMaterial {
+                base_color: [1.0; 4],
+                base_color_texture: None,
+            }),
+        };
+        let mut world = IDENTITY;
+        world[13] = 2.0;
+        let state = DrawState {
+            index: 0,
+            visible: true,
+            world,
+            morph_weights: vec![],
+            center: None,
+            overrides: Default::default(),
+            params: None,
+        };
+        let placed = crate::space::placement([1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], 1.0);
+        let uniform = draw_uniform(&material, &state, &placed, 1.5, CONVERT_DECODE);
+        assert_eq!(uniform.world[12..], [1.0, 2.0, 0.0, 1.0]);
+        assert_eq!(uniform.time, 1.5);
+        assert_eq!(uniform.convert, 2.0);
+        assert_eq!(uniform.alpha_cutoff, 0.25);
+        assert_eq!(uniform.handedness, 1.0);
+    }
 
     #[test]
     fn render_queue_clamps_blend_offsets() {
@@ -3500,6 +4840,8 @@ mod tests {
     /// triangles, drawn `draws` times.
     fn bare_model(vertices: usize, draws: usize) -> SceneModel {
         SceneModel {
+            deformers: Vec::new(),
+            color_output: Default::default(),
             canvas: [1.0, 1.0],
             textures: vec![],
             geometries: vec![celesta_plugin::Geometry {
@@ -3511,10 +4853,13 @@ mod tests {
                 weights: None,
                 targets: vec![],
                 indices: vec![],
+                ..Default::default()
             }],
             skins: vec![],
             shaders: vec![],
             materials: vec![celesta_plugin::Material {
+                cast_shadow: false,
+                receive_shadow: false,
                 alpha_mode: AlphaMode::Opaque,
                 double_sided: false,
                 kind: MaterialKind::Unlit(celesta_plugin::UnlitMaterial {
@@ -3583,6 +4928,7 @@ mod tests {
             celesta_plugin::MorphTarget {
                 positions: vec![[0.0; 3]; 100],
                 normals: vec![[0.0; 3]; 100],
+                ..Default::default()
             };
             2
         ];
@@ -3599,6 +4945,19 @@ mod tests {
     }
 
     #[test]
+    fn extra_instances_are_counted_once_each() {
+        // 48 bytes a vertex for each of a model's 3 draws.
+        assert_eq!(skinned_bytes(&bare_model(100, 3)), 3 * 4800);
+        // (a model's bytes, one instance's skinned bytes, its instances).
+        assert_eq!(
+            space_buffer_bytes(&[(1000, 100, 1), (2000, 300, 3)]),
+            1000 + 2000 + 2 * 300
+        );
+        assert_eq!(space_buffer_bytes(&[]), 0);
+        assert_eq!(space_buffer_bytes(&[(u64::MAX, 1, 2)]), u64::MAX);
+    }
+
+    #[test]
     fn vertex_streams_and_morph_offsets_must_be_finite() {
         // Skinned, with tangents and a morph target that moves normals: a
         // model with every stream.
@@ -3612,6 +4971,7 @@ mod tests {
         geometry.targets.push(celesta_plugin::MorphTarget {
             positions: vec![[0.0; 3]; 3],
             normals: vec![[0.0; 3]; 3],
+            ..Default::default()
         });
         assert_eq!(invalid_scene(&model), None);
 
@@ -3707,21 +5067,16 @@ mod tests {
 
     #[test]
     fn shading_eye_is_where_the_view_takes_the_origin_from() {
-        let frame = |view: [f32; 16]| SceneFrame {
-            canvas: None,
-            camera: Camera {
-                view,
-                projection: Projection::Perspective {
-                    yfov: 1.0,
-                    near: 0.1,
-                    far: 100.0,
-                },
+        let frame = |view: [f32; 16]| Camera {
+            view,
+            projection: Projection::Perspective {
+                yfov: 1.0,
+                near: 0.1,
+                far: 100.0,
             },
-            lights: Default::default(),
-            time: 0.0,
-            draws: vec![],
-            skins: vec![],
         };
+        let frame_uniform =
+            |camera: &Camera, aspect| frame_uniform(camera, &Lights::default(), aspect);
         // Scaled ×2 and moved 4 back: the camera is 2 m from the origin
         // (`−Rᵀt` would put it at 8).
         let scaled = [
@@ -3766,7 +5121,7 @@ mod tests {
 
     #[test]
     fn frame_and_draw_uniforms_match_the_prelude() {
-        let checked = check_material(UNLIT_SHADER, 1).unwrap();
+        let checked = check_material(UNLIT_SHADER, 1, 0).unwrap();
         let module = &checked.module;
         let mut layouter = naga::proc::Layouter::default();
         layouter.update(module.to_ctx()).unwrap();
@@ -3792,20 +5147,26 @@ mod tests {
         assert_eq!(offset(frame_type, "light_count"), 232);
         assert_eq!(offset(frame_type, "ambient"), 368);
         let (draw, draw_type) = named("Draw");
-        assert_eq!(layouter[draw].size, 128);
+        assert_eq!(layouter[draw].size, 144);
         assert_eq!(offset(draw_type, "alpha_cutoff"), 116);
+        assert_eq!(offset(draw_type, "time"), 120);
+        assert_eq!(offset(draw_type, "celesta_convert"), 124);
+        assert_eq!(offset(draw_type, "celesta_receive_shadow"), 128);
 
         assert_eq!(std::mem::size_of::<FrameUniform>(), 512);
         assert_eq!(std::mem::offset_of!(FrameUniform, light_count), 232);
         assert_eq!(std::mem::offset_of!(FrameUniform, ambient), 368);
-        assert_eq!(std::mem::size_of::<DrawUniform>(), 128);
+        assert_eq!(std::mem::size_of::<DrawUniform>(), 144);
+        assert_eq!(std::mem::offset_of!(DrawUniform, receive_shadow), 128);
         assert_eq!(std::mem::offset_of!(DrawUniform, handedness), 112);
         assert_eq!(std::mem::offset_of!(DrawUniform, alpha_cutoff), 116);
+        assert_eq!(std::mem::offset_of!(DrawUniform, time), 120);
+        assert_eq!(std::mem::offset_of!(DrawUniform, convert), 124);
     }
 
     #[test]
     fn built_in_materials_pass_the_material_checks() {
-        let unlit = check_material(UNLIT_SHADER, 1).unwrap();
+        let unlit = check_material(UNLIT_SHADER, 1, 0).unwrap();
         assert_eq!((unlit.params_size, unlit.outline), (48, false));
         assert_eq!(unlit.params_size as usize, UNLIT_PARAMS);
     }
@@ -3935,10 +5296,10 @@ mod tests {
     #[test]
     fn uniforms_past_the_largest_buffer_are_refused() {
         // 256-byte aligned, 1,000 draws' skinning parameters take 256,000
-        // bytes, and their draw slots (a 128-byte draw uniform and 512
+        // bytes, and their draw slots (a 144-byte draw uniform and 512
         // bytes of parameters, each aligned) three times that.
         assert_eq!(draw_slot(256), (256, 768));
-        assert_eq!(draw_slot(64), (128, 640));
+        assert_eq!(draw_slot(64), (192, 704));
         assert_eq!(oversized_uniforms(1000, 256, 768_000), None);
         let message = oversized_uniforms(1000, 256, 767_999).expect("too large");
         assert!(

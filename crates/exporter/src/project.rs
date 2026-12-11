@@ -1,7 +1,8 @@
 use crate::DEFAULT_REACT_AUDIO_SAMPLE_RATE;
 use crate::error::ExportError;
 use celesta_composition::{
-    AssetLocation, AudioGraph, InstanceShape, Layer, LayerContent, ResolvedAsset, Time,
+    AssetLocation, AudioGraph, InstanceShape, Layer, LayerContent, ResolvedAsset,
+    SpaceMemberContent, Time,
 };
 use celesta_evaluator::{EvaluationError, Evaluator};
 use celesta_project::Project;
@@ -111,6 +112,14 @@ pub(crate) fn absolutize_layer_content(content: &mut LayerContent, asset_root: &
                 absolutize_asset(asset, asset_root);
             }
         }
+        LayerContent::Space { members, .. } => {
+            for member in members {
+                let SpaceMemberContent::Plugin { assets, .. } = &mut member.content;
+                for asset in assets.values_mut() {
+                    absolutize_asset(asset, asset_root);
+                }
+            }
+        }
         LayerContent::Group {
             layers,
             clip: _,
@@ -157,5 +166,35 @@ pub(crate) fn absolutize_asset(asset: &mut ResolvedAsset, asset_root: &Path) {
         if candidate.is_relative() {
             *path = asset_root.join(candidate).to_string_lossy().into_owned();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_space_members_assets_are_made_absolute() {
+        let mut content: LayerContent = serde_json::from_value(serde_json::json!({
+            "type": "space",
+            "canvas": [640, 360],
+            "members": [{
+                "id": "a",
+                "content": {
+                    "type": "plugin",
+                    "plugin": "p",
+                    "assets": { "model": { "id": "a.vrm", "location": { "type": "file", "path": "a.vrm" } } },
+                    "time": 0,
+                },
+            }],
+        }))
+        .unwrap();
+        let root = std::env::temp_dir();
+        absolutize_layer_content(&mut content, &root);
+        let json = serde_json::to_value(&content).unwrap();
+        assert_eq!(
+            json["members"][0]["content"]["assets"]["model"]["location"]["path"],
+            root.join("a.vrm").to_string_lossy().as_ref()
+        );
     }
 }

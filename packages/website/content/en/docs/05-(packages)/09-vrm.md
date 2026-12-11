@@ -71,6 +71,56 @@ The plugin writes the model's textures as image files to a cache, and Celesta re
 
 In the desktop app's Add menu, **VRM avatar** asks for a `.vrm` file and draws its box at 16:9.
 
+## Several models in one space
+
+A `<Vrm>` on its own is a layer: it has a camera and lights of its own, and two of them only stack as pictures. To make models share one 3D space, put them inside `<Scene3D>` from `@celesta.studio/react`. The space is the layer, and each model inside it is a **member**, placed by coordinates and drawn through the space's camera under the space's lights, so that the members hide each other by where they stand.
+
+```tsx
+import { Composition, Scene3D } from '@celesta.studio/react';
+import { Vrm } from '@celesta-plugin/vrm';
+
+export default function Root() {
+  return (
+    <Composition width={1920} height={1080} fps={30} durationInFrames={180}>
+      <Scene3D width={1920} height={1080} camera={{ position: [0, 1.2, 4.5], target: [0, 0.9, 0] }}>
+        <Vrm src="./host.vrm" lookAt="camera" />
+        <Vrm src="./guest.vrm" position={[1, 0, -0.5]} rotation={[0, -30, 0]} />
+      </Scene3D>
+    </Composition>
+  );
+}
+```
+
+`<Scene3D>` takes the common layer props (position, opacity, effects, and so on), which apply to the space as a whole, and:
+
+| Prop | What it does |
+| --- | --- |
+| `width`, `height` | The layer's size in pixels. |
+| `camera` | `{ position, target, up?, fov?, height?, near?, far? }` in the space: metres, +Y up. `fov` is the vertical field of view in degrees (30 by default); give `height` instead, in metres, for an orthographic camera. `near` and `far` default to 0.01 and 100. |
+| `lights` | `{ directional: [{ direction, color?, intensity? }], ambient? }`, up to four lights, colors as `#rgb` or `#rrggbb`. |
+| `shadows` | `true`, or `{ size?, projection? }`: the members shadow each other under the main light (the first directional light). `size` is the shadow map's side in texels (2048 by default, up to 4096). `projection` is a 4×4 matrix (16 numbers, column by column) from the space to the light's clip space, depth 0 at the side the light comes from, for when you want to choose what the map covers yourself; without it Celesta fits the map around what casts. Off by default. |
+| `blendSpace` | `'linear'` or `'encoded'`: the values the space blends see-through parts and antialiased edges in. Without it, what all its members are made for (VRM: linear), or linear when they differ. Opaque colors are the same in both. |
+
+Inside a space, `<Vrm>` takes a placement in place of the layer props:
+
+| Prop | What it does |
+| --- | --- |
+| `position` | Where the member stands, `[x, y, z]` in metres. |
+| `rotation` | Three angles in degrees about x, y, and z (applied about z first, then x, then y), or a quaternion `[x, y, z, w]`. `[0, 180, 0]` turns the avatar to face away. |
+| `scale` | The member's size, one number above 0. |
+| `visible` | `false` leaves the member out. |
+| `drawOrder` | Among see-through parts, a member with a lower number is drawn before one with a higher, whatever their distance. An integer, 0 by default. |
+
+- **The camera and the lights** are the space's `camera` and `lights` when it has them. Otherwise the space takes them from the first member that offers them: a `<Vrm>` offers its camera when you give it `camera`, and its lights when you give it `lights`. So `<Vrm camera="bust" />` inside a space frames that avatar's bust for everyone. A space with no camera from either is an error; a space with no lights gets one default light.
+- **`lookAt="camera"`** looks at the space's camera.
+- **What a member does not take:** `width`, `height`, and `aspect` (the space sets the canvas), and the layer props such as `x`, `opacity`, or effects. Put those on `<Scene3D>`.
+- **Timing:** `<Sequence>`, `<Loop>`, and `<FreezeFrame>` may wrap a member to give it its own clock or range. Nothing else may stand between the space and its members.
+- **Physics stays with the avatar:** spring bones run in the avatar's own coordinates. Animating `position` moves the avatar without swinging its hair; to make hair and clothes follow, move the avatar with a motion or with `tracks`.
+- **Shadows:** with `shadows` on the space, every VRM material that is not blended casts into the shadow map (a blended one, such as a lens or a blush, casts nothing), and MToon materials receive it: where another member (or the avatar itself) stands between a surface and the main light, the surface shows its shade color. Celesta fits the map around what casts, so a large floor or backdrop that only receives does not blur the shadows. A cut-out material casts as its whole polygons, not only its visible part. Without `shadows`, and for a `<Vrm>` on its own, nothing is shadowed, as before.
+- A space holds up to 16 members, and only 3D plugin content: other layers inside it are an error.
+
+[`plugins/vrm/demo-space.tsx`](https://github.com/celesta-studio/Celesta/blob/main/plugins/vrm/demo-space.tsx) is a demo of two avatars, one walking a circle around the other.
+
 ## Motion, constraints, and spring bones
 
 Use `motion` to play a single clip. It is shorthand for `motions={[{ src: './wave.vrma' }]}`.

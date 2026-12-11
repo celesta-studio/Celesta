@@ -27,8 +27,10 @@ mod quantize;
 mod readback;
 mod renderer;
 mod scene;
+mod scene_deformer;
 mod scene_material;
 mod shader;
+mod space;
 #[cfg(test)]
 mod tests;
 mod text;

@@ -52,15 +52,15 @@ fn data(value: Value) -> PerformanceData {
 fn numbers(frame: &SceneFrame) -> Vec<f32> {
     let mut numbers = Vec::new();
     numbers.extend(frame.canvas.into_iter().flatten());
-    numbers.extend(frame.camera.view);
-    match frame.camera.projection {
+    numbers.extend(frame.camera.unwrap().view);
+    match frame.camera.unwrap().projection {
         Projection::Perspective { yfov, near, far } => numbers.extend([yfov, near, far]),
         Projection::Orthographic { height, near, far } => numbers.extend([height, near, far]),
     }
     let Lights {
         directional,
         ambient,
-    } = &frame.lights;
+    } = frame.lights.as_ref().unwrap();
     for light in directional {
         numbers.extend(light.direction);
         numbers.extend(light.color);

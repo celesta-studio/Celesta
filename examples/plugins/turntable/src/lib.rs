@@ -9,7 +9,11 @@
 //! - no assets;
 //! - `time`: seconds on the layer's clock;
 //! - `data`: `{ speed }`, optional: turns of the cube each second, default
-//!   0.5.
+//!   0.5; and, for a member of a shared 3D space, `{ camera, lights }`:
+//!   `true` to answer with the scene's own camera or light, which the
+//!   component also declares as offers;
+//! - `space`: the shared 3D space the layer is a member of, when it is one.
+//!   Its camera and lights draw the scene then, not the scene's own.
 //!
 //! A frame depends on nothing else, as Celesta requires: the cube's turn is
 //! a function of the time.
@@ -23,7 +27,7 @@ use celesta_plugin::{
     AlphaMode, Camera, ColorSpace, ContentFrame, ContentProvider, CustomMaterial, DirectionalLight,
     DrawInfo, DrawState, EmptyTexel, Filter, Geometry, Lights, Material, MaterialKind, ModelId,
     Opened, OutlinePass, PluginError, Projection, Sampler, SceneFrame, SceneModel, SceneShader,
-    SceneTexture, ShaderTexture, TextureRef, TextureSource, UnlitMaterial,
+    SceneTexture, ShaderTexture, SpaceInputs, TextureRef, TextureSource, UnlitMaterial,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -150,6 +154,7 @@ fn cube() -> Geometry {
         weights: None,
         targets: Vec::new(),
         indices: Vec::new(),
+        ..Default::default()
     };
     for (face, (normal, right, up)) in faces.into_iter().enumerate() {
         // Bottom-left, bottom-right, top-right, top-left; `v` counts down.
@@ -189,6 +194,7 @@ fn square() -> Geometry {
         weights: None,
         targets: Vec::new(),
         indices: vec![0, 1, 2, 0, 2, 3],
+        ..Default::default()
     }
 }
 
@@ -252,6 +258,8 @@ fn leaf() -> SceneTexture {
 
 fn unlit(alpha_mode: AlphaMode, double_sided: bool, base_color: [f32; 4]) -> Material {
     Material {
+        cast_shadow: false,
+        receive_shadow: false,
         alpha_mode,
         double_sided,
         kind: MaterialKind::Unlit(UnlitMaterial {
@@ -271,6 +279,7 @@ fn toon_shader() -> SceneShader {
             name: Some("checker".into()),
             empty: EmptyTexel::White,
         }],
+        ..Default::default()
     }
 }
 
@@ -303,6 +312,8 @@ fn toon_params() -> Vec<u8> {
 /// pixels wide.
 fn toon() -> Material {
     Material {
+        cast_shadow: false,
+        receive_shadow: false,
         alpha_mode: AlphaMode::Opaque,
         double_sided: false,
         kind: MaterialKind::Custom(CustomMaterial {
@@ -350,6 +361,8 @@ fn model() -> SceneModel {
         skin: None,
     };
     SceneModel {
+        deformers: Vec::new(),
+        color_output: Default::default(),
         canvas: CANVAS,
         textures: vec![checker(), leaf()],
         geometries: vec![cube(), square()],
@@ -406,11 +419,18 @@ impl ContentProvider for TurntableProvider {
         model: ModelId,
         time: f64,
         data: &Value,
+        space: Option<&SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         if !self.models.contains(&model) {
             return Err(failed(format!("no model {}", model.0)));
         }
         let speed = data["speed"].as_f64().unwrap_or(SPEED);
+        // Drawn alone, the scene is seen through its own camera under its
+        // own light. As a member of a shared 3D space it is drawn with the
+        // space's, and answers with its own only where the component
+        // declared the offer, which `data` repeats.
+        let alone = space.is_none();
+        let offers = |what: &str| alone || data[what] == true;
         let draw = |index, world| DrawState {
             index,
             visible: true,
@@ -432,16 +452,18 @@ impl ContentProvider for TurntableProvider {
         .iter()
         .fold(IDENTITY, |world, step| multiply(&world, step));
         Ok(SceneFrame {
+            shadow: None,
+            bounds: None,
             canvas: None,
-            camera: Camera {
+            camera: offers("camera").then(|| Camera {
                 view: look_at_origin(EYE),
                 projection: Projection::Perspective {
                     yfov: YFOV,
                     near: 0.1,
                     far: 100.0,
                 },
-            },
-            lights: lights(),
+            }),
+            lights: offers("lights").then(lights),
             time,
             draws: vec![
                 draw(CUBE, rotation_y(TAU * speed * time)),
@@ -537,10 +559,37 @@ mod tests {
     }
 
     #[test]
+    fn a_member_of_a_space_offers_only_what_its_data_asks_for() {
+        let mut provider = TurntableProvider::default();
+        let (id, _) = opened(&mut provider);
+        let space = SpaceInputs {
+            canvas: [1280.0, 720.0],
+            camera: None,
+            lights: None,
+        };
+        let mut frame = |data: Value, space: Option<&SpaceInputs>| {
+            scene(provider.frame(id, 0.0, &data, space).unwrap())
+        };
+        // Alone, the scene brings its own camera and light.
+        let alone = frame(Value::Null, None);
+        assert!(alone.camera.is_some() && alone.lights.is_some());
+        // In a space, the space's are used unless the member offers its own.
+        let member = frame(Value::Null, Some(&space));
+        assert!(member.camera.is_none() && member.lights.is_none());
+        assert_eq!(member.draws, alone.draws);
+        let offering = frame(serde_json::json!({ "camera": true }), Some(&space));
+        assert_eq!(offering.camera, alone.camera);
+        assert!(offering.lights.is_none());
+        let lit = frame(serde_json::json!({ "lights": true }), Some(&space));
+        assert_eq!(lit.lights, alone.lights);
+        assert!(lit.camera.is_none());
+    }
+
+    #[test]
     fn the_leaf_is_half_in_the_cube_at_every_turn() {
         let mut provider = TurntableProvider::default();
         let (id, _) = opened(&mut provider);
-        let frame = scene(provider.frame(id, 0.0, &Value::Null).unwrap());
+        let frame = scene(provider.frame(id, 0.0, &Value::Null, None).unwrap());
         let leaf = &frame.draws[LEAF].world;
         let (stem, tip) = (
             transform(leaf, [0.0, -0.5, 0.0]),
@@ -562,7 +611,7 @@ mod tests {
         assert_eq!(model.canvas, [640.0, 360.0]);
         assert_eq!(model.draws.len(), 3);
         let cube_at = |provider: &mut TurntableProvider, time, data: &Value| {
-            scene(provider.frame(id, time, data).unwrap()).draws[CUBE].world
+            scene(provider.frame(id, time, data, None).unwrap()).draws[CUBE].world
         };
         // Half a turn a second by default: +X is at −X after a second.
         let world = cube_at(&mut provider, 1.0, &Value::Null);
@@ -573,11 +622,11 @@ mod tests {
         assert!(near(transform(&world, [1.0, 0.0, 0.0]), [0.0, 0.0, -1.0]));
         // Asked again, a time gives the same frame.
         assert_eq!(
-            provider.frame(id, 0.7, &data).unwrap(),
-            provider.frame(id, 0.7, &data).unwrap()
+            provider.frame(id, 0.7, &data, None).unwrap(),
+            provider.frame(id, 0.7, &data, None).unwrap()
         );
         provider.close(id);
-        assert!(provider.frame(id, 0.0, &data).is_err());
+        assert!(provider.frame(id, 0.0, &data, None).is_err());
     }
 
     #[test]
@@ -630,7 +679,9 @@ mod tests {
         let mut provider = TurntableProvider::default();
         let (id, _) = opened(&mut provider);
         for time in [0.0, 1.3] {
-            let lights = scene(provider.frame(id, time, &Value::Null).unwrap()).lights;
+            let lights = scene(provider.frame(id, time, &Value::Null, None).unwrap())
+                .lights
+                .unwrap();
             assert_eq!(lights.directional.len(), 1, "at {time} s");
             // A flat ambient: the constant coefficient alone.
             for (k, coefficient) in lights.ambient.iter().enumerate() {

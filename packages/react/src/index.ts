@@ -45,6 +45,8 @@ export { MotionBlur, Trail } from './motion-blur';
 export type { MomentChildren, MotionBlurProps, TrailProps } from './motion-blur';
 export { PluginLayer } from './plugin-layer';
 export type { PluginLayerProps } from './plugin-layer';
+export { Scene3D, linearColor, useScene3D } from './scene3d';
+export type { Scene3DCamera, Scene3DLights, Scene3DMemberProps, Scene3DProps } from './scene3d';
 export { googleFont } from './google-font';
 export type { GoogleFontOptions } from './google-font';
 export type {

@@ -167,6 +167,7 @@ impl ContentProvider for Fixed {
         _model: ModelId,
         _time: f64,
         _data: &serde_json::Value,
+        _space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         Ok(self.frame.clone().into())
     }
@@ -926,6 +927,7 @@ impl ContentProvider for Frames {
         _model: ModelId,
         time: f64,
         _data: &serde_json::Value,
+        _space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         Ok(self.frames[time as usize].clone().into())
     }

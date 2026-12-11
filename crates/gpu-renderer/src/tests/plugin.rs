@@ -84,6 +84,7 @@ impl ContentProvider for Quads {
         model: ModelId,
         time: f64,
         data: &serde_json::Value,
+        _space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         assert_eq!(model, ModelId(7));
         let shift = time as f32;
@@ -396,8 +397,9 @@ impl ContentProvider for Counting {
         _model: ModelId,
         time: f64,
         data: &serde_json::Value,
+        space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
-        self.quads.frame(ModelId(7), time, data)
+        self.quads.frame(ModelId(7), time, data, space)
     }
 
     fn close(&mut self, model: ModelId) {
@@ -484,8 +486,9 @@ impl<P: ContentProvider> ContentProvider for Counted<P> {
         model: ModelId,
         time: f64,
         data: &serde_json::Value,
+        space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
-        self.provider.frame(model, time, data)
+        self.provider.frame(model, time, data, space)
     }
 
     fn close(&mut self, model: ModelId) {
@@ -517,6 +520,7 @@ impl ContentProvider for Refusing {
         _model: ModelId,
         _time: f64,
         _data: &serde_json::Value,
+        _space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         unreachable!("nothing was opened")
     }

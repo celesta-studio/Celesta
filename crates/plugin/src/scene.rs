@@ -22,6 +22,17 @@ pub const MAX_MATERIAL_TEXTURES: usize = 12;
 /// The most bytes a scene shader's `Params` takes.
 pub const MAX_MATERIAL_PARAMS: usize = 512;
 
+/// The most deformers one scene model has.
+pub const MAX_SCENE_DEFORMERS: usize = 8;
+
+/// The most streams one deformer reads, and one geometry has for it.
+pub const MAX_DEFORMER_STREAMS: usize = 4;
+
+/// The most attribute streams one geometry has, and one scene shader
+/// reads: each is a vertex buffer, of WebGPU's default 8, beside the two
+/// Celesta draws with.
+pub const MAX_VERTEX_ATTRIBUTES: usize = 6;
+
 /// The longest side, in pixels, of a scene's canvas: the model's, or the
 /// one a frame sets. Each side is also at least 1.
 pub const MAX_SCENE_CANVAS_SIDE: f32 = 16_384.0;
@@ -29,6 +40,59 @@ pub const MAX_SCENE_CANVAS_SIDE: f32 = 16_384.0;
 /// The most directional lights a frame has: Unity's default pixel light
 /// count.
 pub const MAX_DIRECTIONAL_LIGHTS: usize = 4;
+
+/// The most members a shared 3D space has.
+pub const MAX_SPACE_MEMBERS: usize = 16;
+
+/// The largest shadow map, a side in texels: a larger one asked for is
+/// drawn at this size.
+pub const MAX_SHADOW_MAP_SIZE: u32 = 4096;
+
+/// A shadow map's side in texels when nothing says.
+pub const DEFAULT_SHADOW_MAP_SIZE: u32 = 2048;
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// A box along the axes, from its least corner to its greatest.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bounds {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+/// How the main light's shadow map is drawn: what takes a point of the
+/// scene to the light's clip space, where `x` and `y` from −1 to 1 span the
+/// map and depth runs from 0 nearest the light to 1 farthest, and the
+/// map's side in texels. A matrix, so that a plugin can reproduce the
+/// projection of the renderer it follows.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShadowProjection {
+    pub view_projection: [f32; 16],
+    /// At least 1; above [`MAX_SHADOW_MAP_SIZE`] it is that.
+    pub size: u32,
+}
+
+/// What a member of a shared 3D space is told with a frame request: the
+/// space several scenes are drawn into together, with one camera and one
+/// set of lights. A scene drawn alone is told nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceInputs {
+    /// The space's canvas in pixels. The camera's aspect is this canvas's.
+    pub canvas: [f32; 2],
+    /// The space's camera in the member's own coordinates, once it is
+    /// settled: the member that supplies it is asked before it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<Camera>,
+    /// The space's lights in the member's own coordinates, once they are
+    /// settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lights: Option<Lights>,
+}
 
 /// A scene's fixed part, sent once when its assets are opened.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +110,51 @@ pub struct SceneModel {
     /// What can be drawn, each a geometry with a material: the units frames
     /// place and Celesta sorts transparent draws by.
     pub draws: Vec<DrawInfo>,
+    /// Which values the model's materials return.
+    pub color_output: ColorOutput,
+    /// WGSL that skins the geometries that name one, in place of Celesta's
+    /// four-joint linear blend. At most `MAX_SCENE_DEFORMERS`.
+    pub deformers: Vec<SceneDeformer>,
+}
+
+/// WGSL that takes a geometry's morphed vertices to their skinned places,
+/// in place of Celesta's four-joint linear blend. It defines
+/// `fn deform(vertex: DeformVertex) -> Deformed`, reads the skin's matrices
+/// with `joint_matrix(joint)`, may call `linear_blend(vertex)`, and binds
+/// nothing of its own; names starting with `celesta` are Celesta's. At most
+/// `MAX_SHADER_BYTES` of WGSL.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneDeformer {
+    /// What Celesta's messages call the deformer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub wgsl: String,
+    /// How many deformer streams it reads, as `vertex.streams[0]` up to
+    /// this: a geometry that names it has exactly as many. At most
+    /// `MAX_DEFORMER_STREAMS`.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub streams: u32,
+}
+
+/// The values a model's materials return and read from its `srgb`
+/// textures, for a model whose shading was made for one or the other.
+///
+/// A scene is blended in one of the two. Drawn alone it is blended in its
+/// own; in a shared 3D space, in the space's, and Celesta converts what a
+/// material returns when the two differ, so that an opaque colour is the
+/// same either way and only what is blended can differ.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ColorOutput {
+    /// Linear colour: `srgb` textures are decoded when sampled, and what
+    /// the materials return is blended as light adds up.
+    #[default]
+    Linear,
+    /// sRGB-encoded colour, as a renderer that never leaves gamma space
+    /// works in: `srgb` textures are sampled as their bytes are, and what
+    /// the materials return is blended as those bytes are.
+    Encoded,
 }
 
 /// A texture's pixels, straight alpha, and how materials sample it.
@@ -113,7 +222,7 @@ pub enum Filter {
 ///
 /// Every number in its streams and morph targets is finite: Celesta
 /// refuses a model with a NaN or an infinity there.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Geometry {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -126,6 +235,17 @@ pub struct Geometry {
     /// much each does. A skinned geometry has both.
     pub joints: Option<Vec<[u16; 4]>>,
     pub weights: Option<Vec<[f32; 4]>>,
+    /// Up to `MAX_VERTEX_ATTRIBUTES` streams of four numbers a vertex, with
+    /// no meaning to Celesta: a custom material reads stream `k` as
+    /// `attributes[k]`, in both its stages.
+    pub attributes: Vec<Vec<[f32; 4]>>,
+    /// The model's deformer that skins the geometry, in place of the
+    /// four-joint linear blend.
+    pub deformer: Option<u32>,
+    /// Streams of four numbers a vertex for the geometry's deformer, with
+    /// no meaning to Celesta: as many as the deformer reads, and none
+    /// without one.
+    pub deformer_streams: Vec<Vec<[f32; 4]>>,
     /// Morph targets, which a frame's morph weights blend in.
     pub targets: Vec<MorphTarget>,
     /// Triangles, three vertex indices each, counter-clockwise when they
@@ -134,11 +254,18 @@ pub struct Geometry {
 }
 
 /// A morph target's offsets from the rest pose, one per vertex. `normals`
-/// is empty when the target leaves the normals as they are.
-#[derive(Clone, Debug, PartialEq)]
+/// is empty when the target leaves the normals as they are, and so is
+/// `uvs` for the texture coordinates.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MorphTarget {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
+    /// Offsets of the texture coordinates.
+    pub uvs: Vec<[f32; 2]>,
+    /// Offsets of the geometry's attribute streams: entry `k` for stream
+    /// `k`, empty for a stream the target leaves as it is, and no entries
+    /// past the last stream it moves.
+    pub attributes: Vec<Vec<[f32; 4]>>,
 }
 
 /// A skin's joint count. The plugin keeps the inverse bind matrices and
@@ -157,6 +284,17 @@ pub struct Material {
     pub alpha_mode: AlphaMode,
     /// Back faces are drawn too.
     pub double_sided: bool,
+    /// Its draws are drawn into the main light's shadow map, when a frame
+    /// has one, whatever their alpha, where skinning and morphs put their
+    /// vertices: a `material_vertex` that moves them is not run there, so
+    /// such a material's shadow stays where its vertices were.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cast_shadow: bool,
+    /// Its shader reads the shadow map. To a material that does not
+    /// receive there is no map, whatever its shader asks: it is lit as if
+    /// nothing stood between it and the light.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub receive_shadow: bool,
     #[serde(flatten)]
     pub kind: MaterialKind,
 }
@@ -219,14 +357,16 @@ pub enum MaterialKind {
 /// The WGSL declares `struct Params`, the layout of its materials'
 /// parameters, at most `MAX_MATERIAL_PARAMS` bytes, and defines
 /// `fn material_fragment(fragment: Fragment) -> vec4f`. It may define
-/// `fn material_vertex(vertex: Vertex) -> VertexOffset`, and, for materials
-/// with an `outline`, `fn material_outline_fragment(fragment: Fragment) ->
+/// `fn material_vertex(vertex: Vertex) -> VertexOffset`,
+/// `fn material_varyings(vertex: Vertex) -> array<vec4f, 4>` (four vectors
+/// for each vertex, which its fragment functions read interpolated as
+/// `fragment.varyings`), and, for materials with an `outline`, `fn material_outline_fragment(fragment: Fragment) ->
 /// vec4f` and `fn material_outline_vertex(vertex: Vertex) -> VertexOffset`.
 /// Slot `k` of `textures` is its `texture_k` and `sampler_k`. It reads
 /// Celesta's `frame`, `draw`, and `params` and binds nothing of its own,
 /// and names starting with `celesta` are Celesta's. At most
 /// `MAX_SHADER_BYTES` of WGSL and `MAX_MATERIAL_TEXTURES` slots.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SceneShader {
     /// What Celesta's messages call the shader.
@@ -236,6 +376,15 @@ pub struct SceneShader {
     /// The shader's texture slots: slot `k` is `texture_k` and `sampler_k`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub textures: Vec<ShaderTexture>,
+    /// How many of a geometry's attribute streams the shader reads, as
+    /// `attributes[0]` up to this. A geometry drawn with it has at least as
+    /// many. At most `MAX_VERTEX_ATTRIBUTES`.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub attributes: u32,
+}
+
+pub(crate) fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 /// A shader's texture slot.
@@ -427,8 +576,23 @@ pub struct SceneFrame {
     /// camera's aspect is this canvas's. Each side is at least 1 and at most
     /// `MAX_SCENE_CANVAS_SIDE`, as the model's.
     pub canvas: Option<[f32; 2]>,
-    pub camera: Camera,
-    pub lights: Lights,
+    /// Where the scene is seen from. A scene drawn alone needs one. In a
+    /// shared 3D space it is an offer, in the member's own coordinates,
+    /// which the space takes only from a member that declared it; a member
+    /// may leave it out.
+    pub camera: Option<Camera>,
+    /// What lights the scene; nothing does when a scene drawn alone has
+    /// none. In a shared 3D space it is an offer, as `camera` is.
+    pub lights: Option<Lights>,
+    /// The main light's shadow map for this frame, in the scene's own
+    /// coordinates. A scene drawn alone has a map exactly when it gives
+    /// one; in a shared 3D space it is an offer, as `camera` is.
+    pub shadow: Option<ShadowProjection>,
+    /// The box that holds what the frame draws, in the scene's own
+    /// coordinates, for a shared 3D space that fits its shadow map around
+    /// its members. Without it Celesta takes the box of the model at rest
+    /// under each draw's `world`, which a skinned pose may reach out of.
+    pub bounds: Option<Bounds>,
     /// Seconds, for materials that animate their texture coordinates.
     pub time: f64,
     /// Every draw to place, in any order: Celesta draws opaque draws first
@@ -574,6 +738,8 @@ mod tests {
     #[test]
     fn alpha_mode_json() {
         let material = |alpha_mode| Material {
+            cast_shadow: false,
+            receive_shadow: false,
             alpha_mode,
             double_sided: false,
             kind: MaterialKind::Unlit(UnlitMaterial {
@@ -606,6 +772,8 @@ mod tests {
         assert_eq!(material.alpha_mode, AlphaMode::BLEND);
 
         let blend = |alpha_mode| Material {
+            cast_shadow: false,
+            receive_shadow: false,
             alpha_mode,
             double_sided: false,
             kind: MaterialKind::Unlit(UnlitMaterial {
@@ -635,6 +803,8 @@ mod tests {
     #[test]
     fn custom_material_json_names() {
         let custom = |params| Material {
+            cast_shadow: false,
+            receive_shadow: false,
             alpha_mode: AlphaMode::Opaque,
             double_sided: false,
             kind: MaterialKind::Custom(CustomMaterial {
@@ -739,12 +909,14 @@ mod tests {
                         empty: EmptyTexel::White,
                     },
                 ],
+                ..Default::default()
             }
         );
         let named = SceneShader {
             name: Some("toon".into()),
             wgsl: "x".into(),
             textures: Vec::new(),
+            ..Default::default()
         };
         let json = serde_json::to_string(&named).unwrap();
         assert_eq!(json, r#"{"name":"toon","wgsl":"x"}"#);

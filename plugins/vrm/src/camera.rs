@@ -115,7 +115,11 @@ pub const REFERENCE_AMBIENT: [f32; 3] = [0.0368895, 0.0423114, 0.0544803];
 /// in degrees.
 const FOV: f32 = 30.0;
 const NEAR: f32 = 0.01;
-const FAR: f32 = 100.0;
+/// How far a preset and an explicit camera without `far` see, in metres.
+pub(crate) const FAR: f32 = 100.0;
+/// How far a preset sees when the avatar is a member of a shared 3D space,
+/// whose other members may stand well behind it.
+pub(crate) const SPACE_FAR: f32 = 1000.0;
 /// How much larger than the span a preset frames.
 const MARGIN: f32 = 1.1;
 
@@ -150,29 +154,33 @@ pub(crate) fn frame_canvas(canvas: Option<[f32; 2]>) -> Result<[f32; 2], FrameEr
 
 /// The camera `data` asks for, and its eye: a preset framed on a canvas of
 /// `aspect` (width over height) from `framing` and the humanoid's bones at
-/// `rest` (world matrices by node), or an explicit camera.
+/// `rest` (world matrices by node), seeing `preset_far` metres, or an
+/// explicit camera.
 pub(crate) fn camera(
     data: Option<&CameraData>,
     framing: &Framing,
     humanoid: &Humanoid,
     rest: &[Mat4],
     aspect: f32,
+    preset_far: f32,
 ) -> Result<(Camera, Vec3), FrameError> {
+    let preset = |name| preset(name, framing, humanoid, rest, aspect, preset_far);
     match data {
-        None => preset(CameraPreset::Full, framing, humanoid, rest, aspect),
-        Some(CameraData::Preset(name)) => preset(*name, framing, humanoid, rest, aspect),
+        None => preset(CameraPreset::Full),
+        Some(CameraData::Preset(name)) => preset(*name),
         Some(CameraData::Explicit(camera)) => explicit(camera),
     }
 }
 
 /// A preset's camera: the span it frames, from the bones at rest, fit
-/// on a canvas of `aspect`.
+/// on a canvas of `aspect`, seeing `far` metres.
 fn preset(
     name: CameraPreset,
     framing: &Framing,
     humanoid: &Humanoid,
     rest: &[Mat4],
     aspect: f32,
+    far: f32,
 ) -> Result<(Camera, Vec3), FrameError> {
     let at = |bone: HumanBone| rest[humanoid.required(bone)].w_axis.truncate();
     let (min, max) = (framing.bounds_min, framing.bounds_max);
@@ -211,7 +219,7 @@ fn preset(
     Ok((
         Camera {
             view: Mat4::from_translation(-eye).to_cols_array(),
-            projection: projection(FOV, NEAR, FAR),
+            projection: projection(FOV, NEAR, far),
         },
         eye,
     ))
@@ -360,7 +368,7 @@ mod tests {
     }
 
     fn view(frame: &SceneFrame) -> Mat4 {
-        Mat4::from_cols_array(&frame.camera.view)
+        Mat4::from_cols_array(&frame.camera.unwrap().view)
     }
 
     /// The eye of a view that only translates, as the presets' do.
@@ -373,6 +381,60 @@ mod tests {
 
     fn near(actual: Vec3, expected: Vec3, tolerance: f32) -> bool {
         (actual - expected).abs().max_element() < tolerance
+    }
+
+    #[test]
+    fn a_member_of_a_space_offers_a_camera_and_lights_only_when_asked() {
+        use celesta_plugin::{Projection, SpaceInputs};
+        let mut model = avatar();
+        let space = SpaceInputs {
+            canvas: [640.0, 640.0],
+            camera: None,
+            lights: None,
+        };
+        let mut member = |value: Value| model.frame_in(0.0, &data(value), Some(&space)).unwrap();
+        let plain = member(json!({}));
+        assert!(plain.camera.is_none() && plain.lights.is_none());
+        // A preset is framed for the space's canvas, and reaches past the
+        // avatar, where the space's other members may stand.
+        let bust = member(json!({ "camera": "bust" })).camera.unwrap();
+        // An explicit camera keeps the range it gives, or the default.
+        let explicit = json!({ "camera": { "position": [0, 1, 3], "target": [0, 1, 0] } });
+        let explicit = member(explicit).camera.unwrap();
+        let lit = member(json!({ "lights": { "ambient": [1, 1, 1] } }));
+        assert!(lit.camera.is_none());
+        assert_eq!(lit.lights.unwrap().ambient[3], [1.0; 3]);
+
+        let mut model = avatar();
+        let alone = frame(&mut model, json!({}));
+        assert_eq!(plain.draws, alone.draws);
+        assert_eq!(plain.skins, alone.skins);
+        let square = frame(
+            &mut model,
+            json!({ "camera": "bust", "canvas": [640, 640] }),
+        );
+        let square = square.camera.unwrap();
+        assert_eq!(bust.view, square.view);
+        let Projection::Perspective { yfov, near, far } = square.projection else {
+            panic!("a preset is a perspective camera");
+        };
+        assert_eq!(far, 100.0);
+        assert_eq!(
+            bust.projection,
+            Projection::Perspective {
+                yfov,
+                near,
+                far: 1000.0
+            }
+        );
+        assert_eq!(
+            explicit.projection,
+            Projection::Perspective {
+                yfov,
+                near,
+                far: 100.0
+            }
+        );
     }
 
     #[test]
@@ -415,7 +477,7 @@ mod tests {
                 let actual = preset_eye(&frame);
                 assert!(near(actual, eye, 1e-4), "{preset} at {canvas:?}: {actual}");
                 assert_eq!(
-                    frame.camera.projection,
+                    frame.camera.unwrap().projection,
                     Projection::Perspective {
                         // 0.5235988, 30°.
                         yfov: std::f32::consts::FRAC_PI_6,
@@ -461,7 +523,7 @@ mod tests {
             view(&frame)
         );
         assert_eq!(
-            frame.camera.projection,
+            frame.camera.unwrap().projection,
             Projection::Perspective {
                 yfov: 0.6981317,
                 near: 0.01,
@@ -478,7 +540,7 @@ mod tests {
         let down = view.transform_vector3(Vec3::NEG_Y);
         assert!(near(down, Vec3::NEG_Z, 1e-6), "{down}");
         assert_eq!(
-            frame.camera.projection,
+            frame.camera.unwrap().projection,
             Projection::Perspective {
                 yfov: std::f32::consts::FRAC_PI_6,
                 near: 0.5,
@@ -595,9 +657,11 @@ mod tests {
         }
         // Through a frame.
         let mut model = avatar();
-        assert_eq!(frame(&mut model, json!({})).lights, reference);
+        assert_eq!(frame(&mut model, json!({})).lights, Some(reference));
         let light = json!({ "direction": [0, -1, 0], "color": [1, 0.5, 0.25], "intensity": 2 });
-        let lit = frame(&mut model, json!({ "lights": { "directional": [light] } })).lights;
+        let lit = frame(&mut model, json!({ "lights": { "directional": [light] } }))
+            .lights
+            .unwrap();
         assert_eq!(
             lit.directional,
             [DirectionalLight {
@@ -632,7 +696,7 @@ mod tests {
             Vec3::new(0.0, 1.45, 0.6157884),
             1e-4
         ));
-        assert_eq!(frame.lights.ambient[3], [1.0; 3]);
+        assert_eq!(frame.lights.unwrap().ambient[3], [1.0; 3]);
         let message = match serde_json::from_value::<PerformanceData>(json!({ "camera": "side" })) {
             Ok(_) => panic!("the data was read"),
             Err(error) => error.to_string(),

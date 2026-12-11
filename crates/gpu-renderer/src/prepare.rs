@@ -1160,6 +1160,40 @@ impl GpuRenderer {
                     blend_mode,
                 )));
             }
+            LayerContent::Space {
+                canvas,
+                camera,
+                lights,
+                blend_space,
+                shadows,
+                members,
+            } => {
+                let (texture, canvas) = self.space_layer_texture(
+                    &layer.id,
+                    *canvas,
+                    camera.as_ref(),
+                    lights.as_ref(),
+                    *blend_space,
+                    shadows.as_deref(),
+                    members,
+                    largest_stretch(state.transform),
+                )?;
+                // The layer is the canvas's size in layer units, whatever
+                // its texture's, as a plugin layer is.
+                let mut state = state;
+                let x = canvas[0] / texture.width as f32;
+                let y = canvas[1] / texture.height as f32;
+                state.transform.a *= x;
+                state.transform.b *= x;
+                state.transform.c *= y;
+                state.transform.d *= y;
+                output.push(PreparedItem::Layer(PreparedLayer::new(
+                    texture,
+                    layer.transform.anchor,
+                    state,
+                    blend_mode,
+                )));
+            }
             LayerContent::MissingComponent { .. } => {
                 return Err(GpuRenderError::UnsupportedContent {
                     layer: layer.id.clone(),

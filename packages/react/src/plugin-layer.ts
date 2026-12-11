@@ -14,8 +14,21 @@ import type { HostWalk } from './host-elements';
 import { useCurrentFrame, useVideoConfig } from './hooks';
 import type { HostNode } from './reconciler';
 import type { LayerContent } from './scene';
+import { PLACEMENT_PROPS, useScene3D } from './scene3d';
+import type { Scene3DMemberProps } from './scene3d';
 
-export interface PluginLayerProps extends CommonProps {
+export interface PluginLayerProps extends Omit<CommonProps, 'rotation'>, Omit<Scene3DMemberProps, 'rotation' | 'scale'> {
+  /**
+   * As a layer: the rotation in degrees, like any layer's. As a member of
+   * a `<Scene3D>`: three angles in degrees about x, y, and z, or a
+   * quaternion `[x, y, z, w]`.
+   */
+  rotation?: number | Scene3DMemberProps['rotation'];
+  /**
+   * As a layer: the layer's scale, like any layer's. As a member of a
+   * `<Scene3D>`: the member's size in the space, above 0.
+   */
+  scale?: number;
   /** The id of the plugin that draws the layer, as its manifest gives it. */
   plugin: string;
   /** The files the plugin reads, by the names it knows them by. */
@@ -46,6 +59,17 @@ export function PluginLayer(props: PluginLayerProps): React.ReactElement {
   }
   if (time !== undefined && !Number.isFinite(time)) {
     throw new Error('<PluginLayer> time is a finite number of seconds');
+  }
+  // Inside a `<Scene3D>` the layer is a member: the space builds it, and
+  // checks its props. Outside one it has no placement to take.
+  if (useScene3D() === null) {
+    for (const name of PLACEMENT_PROPS) {
+      // A layer's own `rotation` is a number of degrees.
+      const given = name === 'rotation' ? Array.isArray(props.rotation) : props[name] !== undefined;
+      if (given) {
+        throw new Error(`<PluginLayer> ${name} applies inside <Scene3D>, where the layer is a member of the space`);
+      }
+    }
   }
   return React.createElement(ELEMENT, { ...props, time: time ?? frame / fps } satisfies ElementProps);
 }

@@ -171,6 +171,7 @@ impl ContentProvider for FlagProvider {
         model: ModelId,
         time: f64,
         data: &Value,
+        _space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         let flag = self
             .flags
@@ -257,8 +258,9 @@ mod tests {
         let mut provider = FlagProvider::default();
         let (id, _, _directory) = opened(&mut provider);
         let data = serde_json::json!({ "amplitude": 0.1 });
-        let at =
-            |provider: &mut FlagProvider, time| meshes(provider.frame(id, time, &data).unwrap());
+        let at = |provider: &mut FlagProvider, time| {
+            meshes(provider.frame(id, time, &data, None).unwrap())
+        };
         let (first, later) = (at(&mut provider, 0.0), at(&mut provider, 0.3));
         // The pole's top vertex, then the free edge's.
         let pole = |frame: &MeshFrame| frame.meshes[0].positions[0];

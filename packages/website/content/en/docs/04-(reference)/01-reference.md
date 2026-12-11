@@ -15,6 +15,7 @@ Celesta is split into packages, like Remotion. The core APIs come from `@celesta
 | `pixelate`, `halftone`, `chromaticAberration`, `wave`, `noise`, `scanlines`, `zoomBlur`, `chromaKey` | `@celesta.studio/shader` | Stylize effects and a chroma key to place in a `shader` array. Every layer also takes them as props of the same names; see [Shapes & layout](/en/docs/layout/). |
 | `Font` | `@celesta.studio/react` | Loads a font file or web-font stylesheet through `src` so `Text` can use the family. See [Text & fonts](/en/docs/text-fonts/). |
 | `PluginLayer` | `@celesta.studio/react` | A layer a content plugin's program draws: `plugin` (its id), `assets` (files by name), `data` (JSON for the frame), and `time` (the enclosing sequence's by default). For plugin modules; see [Plugins](/en/docs/plugin-development/). |
+| `Scene3D` | `@celesta.studio/react` | A shared 3D space: a layer (`width`, `height`) whose children are 3D plugin layers, drawn together through one `camera` under the same `lights` (with `shadows` and a `blendSpace` if given), each placed by `position`, `rotation`, and `scale` so that they hide each other by where they stand. `useScene3D()` gives a component the canvas of the space it is inside, or `null`. See [Several models in one space](/en/docs/vrm/#several-models-in-one-space). |
 
 **Time and motion**
 

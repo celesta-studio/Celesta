@@ -86,6 +86,7 @@ impl ContentProvider for FixedScene {
         model: ModelId,
         _time: f64,
         _data: &serde_json::Value,
+        _space: Option<&celesta_plugin::SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         assert_eq!(model, ModelId(9));
         Ok(self.frame.clone().into())
@@ -114,6 +115,10 @@ impl Scenes {
         model.materials = materials
             .iter()
             .map(|material| celesta_plugin::Material {
+                // As the plugin flags its own: everything casts, and MToon
+                // reads the map.
+                cast_shadow: true,
+                receive_shadow: matches!(material.kind, Kind::Mtoon(_)),
                 alpha_mode: material.alpha_mode,
                 double_sided: material.double_sided,
                 kind: match &material.kind {
@@ -160,8 +165,10 @@ fn square() -> Geometry {
         targets: vec![MorphTarget {
             positions: vec![[0.5, 0.0, 0.0]; 4],
             normals: vec![],
+            ..Default::default()
         }],
         indices: vec![0, 1, 2, 0, 2, 3],
+        ..Default::default()
     }
 }
 
@@ -196,6 +203,8 @@ fn plain(color: [f32; 4]) -> Material {
 fn one_square() -> Scenes {
     Scenes {
         model: SceneModel {
+            deformers: Vec::new(),
+            color_output: Default::default(),
             canvas: [64.0, 64.0],
             textures: vec![],
             geometries: vec![square()],
@@ -210,15 +219,17 @@ fn one_square() -> Scenes {
         },
         materials: vec![plain([1.0; 4])],
         frame: SceneFrame {
-            camera: Camera {
+            shadow: None,
+            bounds: None,
+            camera: Some(Camera {
                 view: translation(0.0, 0.0, -2.0),
                 projection: Projection::Orthographic {
                     height: 2.0,
                     near: 0.1,
                     far: 100.0,
                 },
-            },
-            lights: Lights::default(),
+            }),
+            lights: Some(Lights::default()),
             time: 0.0,
             draws: vec![DrawState {
                 index: 0,
@@ -393,7 +404,7 @@ const HALF_LIT: [f32; 3] = [0.0, -0.866_025_4, -0.5];
 fn toon_square(mtoon: Mtoon, lights: Vec<DirectionalLight>) -> Scenes {
     let mut scenes = one_square();
     scenes.materials = vec![toon(mtoon)];
-    scenes.frame.lights.directional = lights;
+    scenes.frame.lights.as_mut().unwrap().directional = lights;
     scenes
 }
 
@@ -509,7 +520,7 @@ fn lit_flat_ambient_is_the_constant_term() {
         },
         vec![],
     );
-    scenes.frame.lights.ambient[3] = [0.2; 3];
+    scenes.frame.lights.as_mut().unwrap().ambient[3] = [0.2; 3];
     assert_centre(scenes, grey(124));
     // Nor any ambient: black, opaque.
     assert_centre(toon_square(flat_toon(), vec![]), BLACK);
@@ -522,7 +533,8 @@ fn lit_ambient_terms_follow_shade_sh9() {
     let expected = [134, 149, 153, 188, 106, 121, 125, 109, 72];
     for (k, expected) in expected.into_iter().enumerate() {
         let mut scenes = with_normals(toon_square(flat_toon(), vec![]), [0.48, 0.6, 0.64]);
-        scenes.frame.lights.ambient[k] = if k == 8 { [-0.5; 3] } else { [0.5; 3] };
+        scenes.frame.lights.as_mut().unwrap().ambient[k] =
+            if k == 8 { [-0.5; 3] } else { [0.5; 3] };
         let Some(actual) = centre(scenes) else {
             return;
         };
@@ -544,8 +556,8 @@ fn lit_gi_equalization_blends_toward_the_vertical_average() {
             ),
             [0.0, 1.0, 0.0],
         );
-        scenes.frame.lights.ambient[1] = [0.5; 3];
-        scenes.frame.lights.ambient[3] = [0.25; 3];
+        scenes.frame.lights.as_mut().unwrap().ambient[1] = [0.5; 3];
+        scenes.frame.lights.as_mut().unwrap().ambient[3] = [0.25; 3];
         let Some(actual) = centre(scenes) else {
             return;
         };
@@ -748,7 +760,7 @@ fn shading_parametric_rim_follows_lift_power_and_mix() {
     // half the mix 0.5 × 1.125.
     for (mix, expected) in [(1.0, 207), (0.5, 198)] {
         let mut scenes = toon_square(rim(mix), vec![light(HALF_LIT, [1.0; 3], 1.0)]);
-        scenes.frame.lights.ambient[3] = [0.25; 3];
+        scenes.frame.lights.as_mut().unwrap().ambient[3] = [0.25; 3];
         let Some(actual) = centre(scenes) else {
             return;
         };
@@ -762,7 +774,7 @@ fn shading_parametric_rim_follows_lift_power_and_mix() {
             light([0.0, -1.0, 0.0], [1.0; 3], 1.0),
         ],
     );
-    scenes.frame.lights.ambient[3] = [0.25; 3];
+    scenes.frame.lights.as_mut().unwrap().ambient[3] = [0.25; 3];
     assert_centre(scenes, grey(240));
     // At half the mix, with a black main light and no ambient, the main
     // light's 0.5 × (1 − 0.5) and the second light's 0.5 × 0.5 × 0.5 make
@@ -783,7 +795,7 @@ fn shading_parametric_rim_sees_the_eye_in_perspective() {
     // towards the eye, +Z: `dot(N, V)` 1, the rim 0.5. Away from the eye,
     // it would be −1 and the rim 1.
     let mut scenes = toon_square(rim(0.0), vec![]);
-    scenes.frame.camera.projection = Projection::Perspective {
+    scenes.frame.camera.as_mut().unwrap().projection = Projection::Perspective {
         yfov: 1.0,
         near: 0.1,
         far: 100.0,
@@ -890,7 +902,7 @@ fn shading_matcap_looking_straight_down_is_finite() {
     // is the view's x axis. The square is turned to face +Y.
     let down = |normal: [f32; 3], texture: SceneTexture| {
         let mut scenes = with_normals(toon_square(matcap(), vec![]), normal);
-        scenes.frame.camera.view = [
+        scenes.frame.camera.as_mut().unwrap().view = [
             1.0, 0.0, 0.0, 0.0, //
             0.0, 0.0, 1.0, 0.0, //
             0.0, -1.0, 0.0, 0.0, //
@@ -998,7 +1010,7 @@ fn animated(
         vec![],
     );
     scenes.model.textures = vec![nearest(2, 2, &[RED, GREEN, BLUE, WHITE])];
-    scenes.frame.lights.ambient[3] = [1.0; 3];
+    scenes.frame.lights.as_mut().unwrap().ambient[3] = [1.0; 3];
     scenes.frame.time = time;
     scenes
 }
@@ -1256,10 +1268,10 @@ fn near_and_far(projection: Projection) -> Scenes {
         see_through(SEE_RED, 0.5, false, 0),
         see_through(SEE_BLUE, 0.5, false, 0),
     );
-    scenes.frame.camera = Camera {
+    scenes.frame.camera = Some(Camera {
         view: IDENTITY,
         projection,
-    };
+    });
     scenes.frame.draws[0].world = translation(0.0, 0.0, -4.0);
     // `translation(3, 0, −3.5) × scaling(10, 10, 1)`.
     let mut blue = scaling(10.0, 10.0, 1.0);
@@ -1347,6 +1359,7 @@ fn shell() -> Geometry {
     geometry.targets = vec![MorphTarget {
         positions: vec![[0.0; 3]; 8],
         normals: vec![],
+        ..Default::default()
     }];
     geometry.indices = vec![0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6];
     geometry
@@ -1461,7 +1474,7 @@ fn outline_is_drawn_at_width_zero() {
     // main pass culls its back face, and the outline, 0 wide, draws it.
     let mut scenes = shell_scene(outlined(OutlineWidthMode::WorldCoordinates, 0.0), vec![]);
     scenes.model.geometries = vec![radial_square()];
-    scenes.frame.camera.view = [
+    scenes.frame.camera.as_mut().unwrap().view = [
         -1.0, 0.0, 0.0, 0.0, //
         0.0, 1.0, 0.0, 0.0, //
         0.0, 0.0, -1.0, 0.0, //
@@ -1495,7 +1508,7 @@ fn outline_screen_width_is_a_share_of_the_height() {
     // A camera 4 m high: `P[1][1]` 0.5 caps `clip.w` 1, halving the ring
     // around the square at 24..40 to 2 px.
     let mut scenes = shell_scene(material(), vec![]);
-    scenes.frame.camera.projection = Projection::Orthographic {
+    scenes.frame.camera.as_mut().unwrap().projection = Projection::Orthographic {
         height: 4.0,
         near: 0.1,
         far: 100.0,
@@ -1517,14 +1530,14 @@ fn outline_screen_width_stops_growing_past_p11() {
             outlined(OutlineWidthMode::ScreenCoordinates, FOUR_PX_OF_SCREEN),
             vec![],
         );
-        scenes.frame.camera = Camera {
+        scenes.frame.camera = Some(Camera {
             view: translation(0.0, 0.0, -distance),
             projection: Projection::Perspective {
                 yfov: 2.0 * 0.5_f32.atan(),
                 near: 0.1,
                 far: 100.0,
             },
-        };
+        });
         render_scenes(scenes)
     };
     // d 4, past `P[1][1]`: the square's half-width is 0.5 × 2 / 4 NDC,
@@ -1677,7 +1690,7 @@ fn outline_surface_follows_the_uv_animation() {
             vec![],
         );
         scenes.model.textures = vec![nearest(2, 1, &[RED, GREEN])];
-        scenes.frame.lights.ambient[3] = [1.0; 3];
+        scenes.frame.lights.as_mut().unwrap().ambient[3] = [1.0; 3];
         scenes.frame.time = time;
         let Some(frame) = render_scenes(scenes) else {
             return;
@@ -1938,7 +1951,7 @@ fn override_replaces_mtoon_colors() {
             },
             vec![],
         );
-        scenes.frame.lights.ambient[3] = [1.0; 3];
+        scenes.frame.lights.as_mut().unwrap().ambient[3] = [1.0; 3];
         bound(
             scenes,
             MtoonOverrides {
@@ -1961,4 +1974,87 @@ fn override_replaces_mtoon_colors() {
         let actual = pixel(&frame, x, y);
         assert!(near(actual, GREEN), "{name}: {actual:?}");
     }
+}
+
+// The main light's shadow map, which a shared 3D space's `shadows` turns
+// on: MToon's `atten`.
+
+/// A light travelling along (−1, 0, −1) as a shadow projection: seen from
+/// (3, 0, 3) through an orthographic box 6 m across, 0.1 to 10 m deep.
+fn shadow_from_the_right() -> celesta_plugin::ShadowProjection {
+    use glam::{Mat4, Vec3};
+    let view = glam::camera::rh::view::look_to_mat4(
+        Vec3::new(3.0, 0.0, 3.0),
+        Vec3::new(-1.0, 0.0, -1.0).normalize(),
+        Vec3::Y,
+    );
+    // Right-handed, depth 0 at `near` and 1 at `far`.
+    let (half, near, far) = (3.0, 0.1, 10.0);
+    let projection = Mat4::from_cols_array(&[
+        1.0 / half,
+        0.0,
+        0.0,
+        0.0, //
+        0.0,
+        1.0 / half,
+        0.0,
+        0.0, //
+        0.0,
+        0.0,
+        -1.0 / (far - near),
+        0.0, //
+        0.0,
+        0.0,
+        -near / (far - near),
+        1.0,
+    ]);
+    celesta_plugin::ShadowProjection {
+        view_projection: (projection * view).to_cols_array(),
+        size: 1024,
+    }
+}
+
+#[test]
+fn shadow_the_main_light_does_not_reach_shows_the_shade() {
+    // A red-lit, blue-shaded square 4 m wide, under a light from the right
+    // and in front; a small square 1 m in front of it casts onto it 1 m to
+    // the left of itself, at the canvas's left edge.
+    let towards = [
+        -std::f32::consts::FRAC_1_SQRT_2,
+        0.0,
+        -std::f32::consts::FRAC_1_SQRT_2,
+    ];
+    let scenes = |shadow| {
+        let mut scenes = toon_square(red_and_blue(0.0, 0.0), vec![light(towards, [1.0; 3], 1.0)]);
+        scenes.materials.push(plain([0.0, 1.0, 0.0, 1.0]));
+        scenes.model.draws.push(DrawInfo {
+            geometry: 0,
+            material: 1,
+            skin: None,
+        });
+        scenes.frame.draws[0].world = scaling(4.0, 4.0, 1.0);
+        let mut caster = scenes.frame.draws[0].clone();
+        caster.index = 1;
+        caster.world = IDENTITY;
+        caster.world[0] = 0.5;
+        caster.world[5] = 0.5;
+        caster.world[14] = 1.0;
+        scenes.frame.draws.push(caster);
+        scenes.frame.shadow = shadow;
+        scenes
+    };
+    // `dot(N, L)` is 0.7071: 0.8536 of the way from shade to lit, linear
+    // (0.8536, 0, 0.1464).
+    let lit = [238, 0, 107, 255];
+    let Some(frame) = render_scenes(scenes(Some(shadow_from_the_right()))) else {
+        return;
+    };
+    assert_pixel(&frame, 32, 32, GREEN);
+    assert_pixel(&frame, 48, 32, lit);
+    // In the caster's shadow the step is taken to nothing: the shade.
+    assert_pixel(&frame, 4, 32, BLUE);
+    assert_pixel(&frame, 4, 8, lit);
+    // Without a map, as every scene had it before, nothing is shadowed.
+    let frame = render_scenes(scenes(None)).unwrap();
+    assert_pixel(&frame, 4, 32, lit);
 }

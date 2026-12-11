@@ -1,25 +1,13 @@
 // The entry points every scene material is assembled with
 // (`scene_material.rs`), after the material's code: the surface pass's
 // vertex, which places a skinned vertex in the world and calls the
-// material's `material_vertex`, and a fragment entry point for each alpha
-// mode, which calls its `material_fragment`.
+// material's `material_vertex` and `material_varyings`, and a fragment
+// entry point for each alpha mode, which calls its `material_fragment`.
 
-// The skinned vertex (buffer 0) and the geometry's first texture
-// coordinates (buffer 1).
-struct CelestaVertexInput {
-    @location(0) position: vec4f,
-    @location(1) normal: vec4f,
-    @location(2) tangent: vec4f,
-    @location(3) uv: vec2f,
-};
-
-struct CelestaVarying {
-    @builtin(position) clip: vec4f,
-    @location(0) position: vec3f,
-    @location(1) normal: vec3f,
-    @location(2) tangent: vec4f,
-    @location(3) uv: vec2f,
-};
+// `CelestaVertexInput`, `CelestaVarying`, and what reads and makes their
+// attribute streams and the material's own varyings are written for each
+// material before this (`scene_material.rs`'s `entry_streams`): how many
+// streams there are is the material's, as is whether it hands anything on.
 
 // A mask material's color and the samples it covers.
 struct CelestaCovered {
@@ -43,6 +31,7 @@ fn celesta_vertex(input: CelestaVertexInput) -> Vertex {
         vec4f(safe_normalize(world * input.tangent.xyz), sign(input.tangent.w) * draw.handedness),
         input.uv,
         frame.view_projection * position,
+        celesta_input_attributes(input),
     );
 }
 
@@ -53,12 +42,15 @@ fn celesta_place(vertex: Vertex, offset: VertexOffset) -> CelestaVarying {
     let position = vertex.position + offset.world;
     let moved = frame.view_projection * vec4f(position, 1.0);
     let clip = select(moved, vertex.clip, all(offset.world == vec3f(0.0)));
-    return CelestaVarying(
+    let varyings: array<vec4f, 4> = material_varyings(vertex);
+    return celesta_varying(
         vec4f(clip.xy + offset.clip, clip.zw),
         position,
         vertex.normal,
         vertex.tangent,
         vertex.uv,
+        vertex.attributes,
+        varyings,
     );
 }
 
@@ -79,6 +71,8 @@ fn celesta_fragment(input: CelestaVarying, front_facing: bool) -> Fragment {
         view,
         front_facing,
         input.clip.xy,
+        celesta_varying_attributes(input),
+        celesta_varying_varyings(input),
     );
 }
 
@@ -90,6 +84,34 @@ fn celesta_coverage(alpha: f32) -> u32 {
     let sharpened = (alpha - draw.alpha_cutoff) / max(fwidth(alpha), 1e-5) + 0.5;
     let samples = u32(clamp(sharpened, 0.0, 1.0) * CELESTA_SAMPLES + 0.5);
     return (1u << samples) - 1u;
+}
+
+fn celesta_encode(linear: vec3f) -> vec3f {
+    let value = max(linear, vec3f(0.0));
+    let low = value * 12.92;
+    let high = 1.055 * pow(value, vec3f(1.0 / 2.4)) - 0.055;
+    return select(high, low, value <= vec3f(0.0031308));
+}
+
+fn celesta_decode(encoded: vec3f) -> vec3f {
+    let value = max(encoded, vec3f(0.0));
+    let low = value / 12.92;
+    let high = pow((value + 0.055) / 1.055, vec3f(2.4));
+    return select(high, low, value <= vec3f(0.04045));
+}
+
+// A material's colour in the values the canvas blends: as it is when the
+// model returns those, else encoded to sRGB for a canvas of encoded values
+// or decoded for a linear one (`draw.celesta_convert`). The alpha is the
+// same either way.
+fn celesta_output(color: vec4f) -> vec4f {
+    if draw.celesta_convert == 1.0 {
+        return vec4f(celesta_encode(color.rgb), color.a);
+    }
+    if draw.celesta_convert == 2.0 {
+        return vec4f(celesta_decode(color.rgb), color.a);
+    }
+    return color;
 }
 
 @vertex
@@ -105,7 +127,7 @@ fn celesta_surface_opaque(
     input: CelestaVarying,
     @builtin(front_facing) front_facing: bool,
 ) -> @location(0) vec4f {
-    let color: vec4f = material_fragment(celesta_fragment(input, front_facing));
+    let color: vec4f = celesta_output(material_fragment(celesta_fragment(input, front_facing)));
     return vec4f(color.rgb, 1.0);
 }
 
@@ -116,7 +138,7 @@ fn celesta_surface_mask(
     input: CelestaVarying,
     @builtin(front_facing) front_facing: bool,
 ) -> CelestaCovered {
-    let color: vec4f = material_fragment(celesta_fragment(input, front_facing));
+    let color: vec4f = celesta_output(material_fragment(celesta_fragment(input, front_facing)));
     return CelestaCovered(vec4f(color.rgb, 1.0), celesta_coverage(color.a));
 }
 
@@ -130,7 +152,7 @@ fn celesta_surface_blend(
     input: CelestaVarying,
     @builtin(front_facing) front_facing: bool,
 ) -> @location(0) vec4f {
-    let color: vec4f = material_fragment(celesta_fragment(input, front_facing));
+    let color: vec4f = celesta_output(material_fragment(celesta_fragment(input, front_facing)));
     let alpha = clamp(color.a, 0.0, 1.0);
     if alpha < 0.0009765625 {
         discard;

@@ -6,7 +6,8 @@ use crate::kill::PluginKillSwitch;
 use crate::manifest::{InstalledPlugins, PluginEntry};
 use celesta_plugin::protocol::{ContentKind, Message, decode_content_frame, decode_opened};
 use celesta_plugin::{
-    ContentFrame, ContentModel, ContentProvider, ModelId, Opened, PluginError, TextureSource,
+    ContentFrame, ContentModel, ContentProvider, ModelId, Opened, PluginError, SpaceInputs,
+    TextureSource,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -367,6 +368,7 @@ impl ContentProvider for PluginHost {
         model: ModelId,
         time: f64,
         data: &Value,
+        space: Option<&SpaceInputs>,
     ) -> Result<ContentFrame, PluginError> {
         let open = self
             .models
@@ -415,9 +417,7 @@ impl ContentProvider for PluginHost {
             };
             host.send(
                 &plugin,
-                Message::new(
-                    json!({ "type": "frame", "model": remote.0, "time": time, "data": data }),
-                ),
+                Message::new(frame_request(remote, time, data, space)),
                 "frame",
                 host.deadlines.frame,
             )
@@ -439,6 +439,16 @@ impl ContentProvider for PluginHost {
     }
 }
 
+/// The header of a frame request for the process's model `remote`. A model
+/// drawn alone is asked as it always was, without `space`.
+fn frame_request(remote: ModelId, time: f64, data: &Value, space: Option<&SpaceInputs>) -> Value {
+    let mut request = json!({ "type": "frame", "model": remote.0, "time": time, "data": data });
+    if let Some(space) = space {
+        request["space"] = serde_json::to_value(space).expect("serializable");
+    }
+    request
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -448,6 +458,24 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::thread;
     use std::time::Instant;
+
+    #[test]
+    fn a_frame_request_names_the_space_only_for_a_member() {
+        let data = json!({ "pose": 1 });
+        let alone = frame_request(ModelId(3), 0.5, &data, None);
+        assert_eq!(
+            alone,
+            json!({ "type": "frame", "model": 3, "time": 0.5, "data": { "pose": 1 } })
+        );
+        let space = SpaceInputs {
+            canvas: [640.0, 360.0],
+            camera: None,
+            lights: None,
+        };
+        let member = frame_request(ModelId(3), 0.5, &data, Some(&space));
+        assert_eq!(member["space"], json!({ "canvas": [640.0, 360.0] }));
+        assert_eq!(member["data"], data);
+    }
 
     /// A plugin, `hang`, that answers `hello` and one `open`, then hangs:
     /// it never answers `frame`. Each start adds a line to `starts`, and
@@ -540,7 +568,9 @@ mod tests {
         host.deadlines.frame = Duration::from_millis(300);
         let opened = host.open("hang", &BTreeMap::new()).unwrap();
 
-        let error = host.frame(opened.model, 0.0, &Value::Null).unwrap_err();
+        let error = host
+            .frame(opened.model, 0.0, &Value::Null, None)
+            .unwrap_err();
         let PluginError::Unavailable {
             plugin: id,
             message,
@@ -570,7 +600,7 @@ mod tests {
         switch.kill();
         let begun = Instant::now();
         assert!(matches!(
-            host.frame(opened.model, 0.0, &Value::Null),
+            host.frame(opened.model, 0.0, &Value::Null, None),
             Err(PluginError::Unavailable { .. })
         ));
         assert!(begun.elapsed() < Duration::from_secs(10));
@@ -590,7 +620,9 @@ mod tests {
             switch.kill();
         });
         let begun = Instant::now();
-        let error = host.frame(opened.model, 0.0, &Value::Null).unwrap_err();
+        let error = host
+            .frame(opened.model, 0.0, &Value::Null, None)
+            .unwrap_err();
         killer.join().unwrap();
         assert!(
             begun.elapsed() < Duration::from_secs(10),
@@ -609,7 +641,7 @@ mod tests {
 
         // Later requests fail at once, starting no process.
         assert!(matches!(
-            host.frame(opened.model, 0.0, &Value::Null),
+            host.frame(opened.model, 0.0, &Value::Null, None),
             Err(PluginError::Unavailable { .. })
         ));
         assert!(matches!(
@@ -656,6 +688,8 @@ mod texture_tests {
         assert!(message.contains("absolute"), "{message}");
 
         let scene = ContentModel::Scene(SceneModel {
+            deformers: Vec::new(),
+            color_output: Default::default(),
             canvas: [1.0, 1.0],
             textures: vec![SceneTexture {
                 source: relative,
@@ -854,6 +888,8 @@ mod failure_tests {
 
     fn scene() -> ContentModel {
         SceneModel {
+            deformers: Vec::new(),
+            color_output: Default::default(),
             canvas: [1.0, 1.0],
             textures: Vec::new(),
             geometries: Vec::new(),
@@ -956,14 +992,14 @@ exec cat >/dev/null"#,
         );
         let mut host = PluginHost::new([entry]);
         let model = host.open("p", &BTreeMap::new()).unwrap().model;
-        let reopened = host.frame(model, 0.0, &Value::Null).unwrap_err();
+        let reopened = host.frame(model, 0.0, &Value::Null, None).unwrap_err();
         assert!(
             reopened
                 .to_string()
                 .contains("opened as Meshes content but reopened as Scene"),
             "{reopened}"
         );
-        let again = host.frame(model, 0.0, &Value::Null).unwrap_err();
+        let again = host.frame(model, 0.0, &Value::Null, None).unwrap_err();
         assert_eq!(again.to_string(), reopened.to_string());
         assert_eq!(starts(directory.path()), 2);
     }
@@ -1060,7 +1096,7 @@ mod out_of_step {
         let opened = host.open(ID, &BTreeMap::new()).unwrap();
         // The frame request reads the second `opened`: the process is
         // stopped and started again, and the model reopened in it.
-        let frame = host.frame(opened.model, 0.0, &Value::Null).unwrap();
+        let frame = host.frame(opened.model, 0.0, &Value::Null, None).unwrap();
         assert_eq!(frame, MeshFrame::default().into());
         let runs = std::fs::read_to_string(directory.path().join("runs")).unwrap();
         assert_eq!(runs.lines().count(), 2, "{runs}");
@@ -1069,7 +1105,7 @@ mod out_of_step {
     #[test]
     fn an_unknown_model_names_no_plugin() {
         let mut host = PluginHost::new([]);
-        let error = host.frame(ModelId(7), 0.0, &Value::Null).unwrap_err();
+        let error = host.frame(ModelId(7), 0.0, &Value::Null, None).unwrap_err();
         assert!(matches!(error, PluginError::UnknownModel(ModelId(7))));
         assert_eq!(error.to_string(), "no open model 7");
     }

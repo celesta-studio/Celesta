@@ -605,6 +605,11 @@ function hostWalk(id: string, context: WalkContext, audio: AudioClipDescriptor[]
     frameState: context.frameState,
     resolveAsset,
     layers: (node, path) => walkNode(node, path, context, audio),
+    memberId: (node, path, idPrefix = context.idPrefix, record = true) => {
+      const id = layerId(node, path, { ...context, idPrefix });
+      if (record) recordLayerNode(context, id, node);
+      return id;
+    },
     collectAudio: (props) => collectAudioClip(props, context, audio),
     collectSubtitle: (text, from = 0, to = Infinity) => collectSubtitle(text, from, to, context),
   };
@@ -698,6 +703,12 @@ function recordBuiltLayers(context: WalkContext, layers: readonly Layer[], node:
   }
 }
 
+/** The id of the layer `node` is at `path`: its authored `id`, prefixed, else `path`. */
+function layerId(node: HostNode, path: string, context: WalkContext): string {
+  const { id } = node.props;
+  return typeof id === 'string' && id.length > 0 ? flatString(`${context.idPrefix}${id}`) : path;
+}
+
 function buildLayer(
   node: HostNode,
   path: string,
@@ -705,7 +716,7 @@ function buildLayer(
   audio: AudioClipDescriptor[],
 ): Layer {
   const { props } = node;
-  const id = typeof props.id === 'string' && props.id.length > 0 ? flatString(`${context.idPrefix}${props.id}`) : path;
+  const id = layerId(node, path, context);
   recordLayerNode(context, id, node);
   // An `<Instances>`'s x, y, and rotation are its particles', not its own.
   const fullTransform = extractTransform(

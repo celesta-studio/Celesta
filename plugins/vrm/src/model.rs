@@ -95,8 +95,9 @@ use crate::stepping::{self, SharedSpringCache, Stepper};
 use crate::tracks::{TrackCursors, TrackData, apply_tracks};
 use crate::vrma::{Clip, ClipPose, Retarget};
 use celesta_plugin::{
-    AlphaMode, Camera, DrawInfo, DrawState, Geometry, Material, MaterialKind, MaterialOverrides,
-    Notice, NoticeLevel, SceneFrame, SceneModel, Skin, UnlitMaterial,
+    AlphaMode, Bounds, Camera, DrawInfo, DrawState, Geometry, Material, MaterialKind,
+    MaterialOverrides, Notice, NoticeLevel, SceneFrame, SceneModel, Skin, SpaceInputs,
+    UnlitMaterial,
 };
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use gltf::mesh::Mode;
@@ -182,6 +183,9 @@ pub struct VrmModel {
     rest: Vec<Mat4>,
     /// What the camera presets frame.
     framing: Framing,
+    /// How far the drawn meshes reach past the nodes at rest: what a
+    /// frame's box of its nodes is grown by (see `pose_bounds`).
+    bounds_margin: f32,
     /// The vertices `framing` transformed.
     #[cfg_attr(not(test), allow(dead_code))]
     framing_visits: u64,
@@ -317,6 +321,8 @@ impl VrmModel {
             mtoon.push(None);
             pbr.push(None);
             scene_materials.push(Material {
+                cast_shadow: true,
+                receive_shadow: false,
                 alpha_mode: AlphaMode::Opaque,
                 double_sided: false,
                 kind: MaterialKind::Unlit(UnlitMaterial {
@@ -365,6 +371,8 @@ impl VrmModel {
         let (framing, framing_visits) =
             framing(&draws, &skins, &rest.worlds, &humanoid, framing_visits);
         let scene = SceneModel {
+            deformers: Vec::new(),
+            color_output: Default::default(),
             canvas: CANVAS,
             textures: read.textures,
             geometries: draws.geometries,
@@ -397,6 +405,7 @@ impl VrmModel {
             stepper: Stepper::default(),
             clips: BTreeMap::new(),
             retarget,
+            bounds_margin: bounds_margin(&rest.worlds, &framing),
             rest: rest.worlds,
             framing,
             framing_visits,
@@ -442,21 +451,48 @@ impl VrmModel {
     /// The scene at `time` seconds, as `data` asks for it. The same model,
     /// time, and data always give the same frame.
     pub fn frame(&mut self, time: f64, data: &PerformanceData) -> Result<SceneFrame, FrameError> {
-        self.render(time, data).map(|(frame, _)| frame)
+        self.frame_in(time, data, None)
+    }
+
+    /// [`Self::frame`] for an avatar that is a member of the shared 3D
+    /// space `space`, when it is one. A member is drawn with the space's
+    /// camera and lights: it frames its presets for the space's canvas,
+    /// answers with a camera or lights of its own only where `data` asks
+    /// for them (which its component declares as offers), and a `"camera"`
+    /// gaze looks at the space's camera.
+    pub fn frame_in(
+        &mut self,
+        time: f64,
+        data: &PerformanceData,
+        space: Option<&SpaceInputs>,
+    ) -> Result<SceneFrame, FrameError> {
+        self.render_in(time, data, space).map(|(frame, _)| frame)
     }
 
     /// [`Self::frame`], with every node's world matrix in it.
+    #[cfg(test)]
     pub(crate) fn render(
         &mut self,
         time: f64,
         data: &PerformanceData,
     ) -> Result<(SceneFrame, Vec<Mat4>), FrameError> {
+        self.render_in(time, data, None)
+    }
+
+    fn render_in(
+        &mut self,
+        time: f64,
+        data: &PerformanceData,
+        space: Option<&SpaceInputs>,
+    ) -> Result<(SceneFrame, Vec<Mat4>), FrameError> {
         // The camera, and the eye a `"camera"` gaze looks at.
-        let (canvas, camera, eye) = self.camera(data)?;
+        let (canvas, camera, eye) = self.camera(data, space)?;
         if let Some(lights) = &data.lights {
             check_lights(lights)?;
         }
-        let lights = camera::lights(data.lights.as_ref());
+        // Alone, the reference lights when `data` names none.
+        let lights = (space.is_none() || data.lights.is_some())
+            .then(|| camera::lights(data.lights.as_ref()));
         let (mut pose, applied) = self.pose_and_weights(time, data, eye)?;
         let mut morph: Vec<Vec<f32>> = self
             .draws
@@ -542,6 +578,9 @@ impl VrmModel {
         }
 
         let frame = SceneFrame {
+            // A space fits its shadow map around its members with this.
+            shadow: None,
+            bounds: Some(pose_bounds(&worlds, self.bounds_margin)),
             camera,
             lights,
             time,
@@ -552,18 +591,62 @@ impl VrmModel {
         Ok((frame, worlds))
     }
 
-    /// The frame's canvas, its camera, and the camera's eye, as `data`
-    /// asks for them.
-    fn camera(&self, data: &PerformanceData) -> Result<([f32; 2], Camera, Vec3), FrameError> {
-        let canvas = frame_canvas(data.canvas)?;
-        let (camera, eye) = camera::camera(
-            data.camera.as_ref(),
-            &self.framing,
-            &self.humanoid,
-            &self.rest,
-            canvas[0] / canvas[1],
-        )?;
-        Ok((canvas, camera, eye))
+    /// The frame's canvas, the camera it answers with, and the eye a
+    /// `"camera"` gaze looks at.
+    ///
+    /// Alone, the camera is the one `data` asks for (the `full` preset by
+    /// default), on `data`'s canvas. In a space the canvas is the space's,
+    /// and the avatar answers with a camera only when `data` asks for one,
+    /// its presets reaching [`camera::SPACE_FAR`] so that the space's other
+    /// members are not cut off. The eye is the space's camera's when the
+    /// space has told one, else the avatar's own.
+    fn camera(
+        &self,
+        data: &PerformanceData,
+        space: Option<&SpaceInputs>,
+    ) -> Result<([f32; 2], Option<Camera>, Vec3), FrameError> {
+        let canvas = frame_canvas(space.map(|space| space.canvas).or(data.canvas))?;
+        let own = if space.is_none() || data.camera.is_some() {
+            Some(camera::camera(
+                data.camera.as_ref(),
+                &self.framing,
+                &self.humanoid,
+                &self.rest,
+                canvas[0] / canvas[1],
+                if space.is_some() {
+                    camera::SPACE_FAR
+                } else {
+                    camera::FAR
+                },
+            )?)
+        } else {
+            None
+        };
+        let told = space.and_then(|space| space.camera.as_ref()).map(|camera| {
+            Mat4::from_cols_array(&camera.view)
+                .inverse()
+                .w_axis
+                .truncate()
+        });
+        let eye = match (told, &own) {
+            (Some(eye), _) => eye,
+            (None, Some((_, eye))) => *eye,
+            (None, None) => {
+                if matches!(
+                    data.look_at,
+                    Some(LookAtData::Keyword(LookAtKeyword::Camera))
+                ) {
+                    return Err(FrameError(
+                        "lookAt \"camera\" needs a camera: the space has none yet (give the \
+                         space a camera, or this avatar one of its own)"
+                            .into(),
+                    ));
+                }
+                // Nothing looks at it.
+                Vec3::ZERO
+            }
+        };
+        Ok((canvas, own.map(|(camera, _)| camera), eye))
     }
 
     #[cfg(test)]
@@ -636,7 +719,7 @@ impl VrmModel {
         time: f64,
         data: &PerformanceData,
     ) -> Result<Vec<MtoonOverrides>, FrameError> {
-        let (_, _, eye) = self.camera(data)?;
+        let (_, _, eye) = self.camera(data, None)?;
         let (_, applied) = self.pose_and_weights(time, data, eye)?;
         let mut morph: Vec<Vec<f32>> = self
             .draws
@@ -975,6 +1058,38 @@ fn read_skins(
             })
         })
         .collect()
+}
+
+/// The box a pose is in, for a shared 3D space to fit its shadow map
+/// around: the box of every node's position in `worlds`, grown by `margin`.
+/// Skinning every vertex each frame would give the exact box; the nodes
+/// follow the pose as closely as the map needs.
+fn pose_bounds(worlds: &[Mat4], margin: f32) -> Bounds {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for world in worlds {
+        let at = world.w_axis.truncate();
+        min = min.min(at);
+        max = max.max(at);
+    }
+    if worlds.is_empty() {
+        (min, max) = (Vec3::ZERO, Vec3::ZERO);
+    }
+    Bounds {
+        min: (min - margin).to_array(),
+        max: (max + margin).to_array(),
+    }
+}
+
+/// How far `framing`, the drawn meshes' bounds at rest, reaches past the
+/// box of the nodes at rest (`rest`, their world matrices): the most over
+/// the six faces, at least 0.
+fn bounds_margin(rest: &[Mat4], framing: &Framing) -> f32 {
+    let nodes = pose_bounds(rest, 0.0);
+    let past_min = Vec3::from(nodes.min) - framing.bounds_min;
+    let past_max = framing.bounds_max - Vec3::from(nodes.max);
+    let margin = past_min.max(past_max).max_element().max(0.0);
+    if margin.is_finite() { margin } else { 0.0 }
 }
 
 /// What the camera presets frame: the bounds of every vertex of every
@@ -1391,6 +1506,56 @@ mod tests {
     }
 
     #[test]
+    fn what_is_not_blended_casts_and_mtoon_receives_the_shadow_map() {
+        let model = avatar();
+        assert!(!model.scene.materials.is_empty());
+        for (material, mtoon) in model.scene.materials.iter().zip(&model.mtoon) {
+            // A blended material (a lens, a blush) would cast as if solid.
+            let blended = matches!(material.alpha_mode, AlphaMode::Blend { .. });
+            assert_eq!(material.cast_shadow, !blended);
+            assert_eq!(material.receive_shadow, mtoon.is_some());
+        }
+        assert!(model.mtoon.iter().any(Option::is_some));
+        let blended = |material: &&Material| matches!(material.alpha_mode, AlphaMode::Blend { .. });
+        assert!(model.scene.materials.iter().any(|m| blended(&m)));
+        assert!(model.scene.materials.iter().any(|m| !blended(&m)));
+    }
+
+    #[test]
+    fn a_frame_gives_the_box_its_pose_is_in() {
+        // The box of the nodes, grown by how far the meshes reach past
+        // them at rest.
+        let nodes = [
+            Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0)),
+            Mat4::from_translation(Vec3::new(-1.0, 0.0, 0.0)),
+        ];
+        let bounds = pose_bounds(&nodes, 0.5);
+        assert_eq!(bounds.min, [-1.5, -0.5, -0.5]);
+        assert_eq!(bounds.max, [1.5, 2.5, 3.5]);
+        let framing = Framing {
+            bounds_min: Vec3::new(-1.2, 0.0, -0.1),
+            bounds_max: Vec3::new(1.0, 2.6, 3.0),
+        };
+        // 0.2 past the nodes in −x, 0.6 in +y; inside them elsewhere.
+        assert!((bounds_margin(&nodes, &framing) - 0.6).abs() < 1e-6);
+
+        // At rest it holds the avatar as the presets frame it.
+        let mut model = avatar();
+        let (min, max) = (model.framing.bounds_min, model.framing.bounds_max);
+        let bounds = rest(&mut model).bounds.unwrap();
+        for axis in 0..3 {
+            assert!(
+                bounds.min[axis] <= min[axis] + 1e-5,
+                "{bounds:?} holds {min}"
+            );
+            assert!(
+                bounds.max[axis] >= max[axis] - 1e-5,
+                "{bounds:?} holds {max}"
+            );
+        }
+    }
+
+    #[test]
     fn draws_follow_node_and_primitive_order() {
         let model = avatar();
         assert_eq!(
@@ -1430,15 +1595,17 @@ mod tests {
         let indices: Vec<usize> = frame.draws.iter().map(|draw| draw.index).collect();
         assert_eq!(indices, [0, 1, 2]);
         assert_eq!(frame.time, 0.0);
-        assert_eq!(frame.lights, crate::reference_lights());
+        assert_eq!(frame.lights, Some(crate::reference_lights()));
         assert_eq!(frame.canvas, Some(CANVAS));
         // The `full` preset (see `camera`).
-        assert!(Mat4::from_cols_array(&frame.camera.view).abs_diff_eq(
-            Mat4::from_translation(Vec3::new(0.0, -0.8, -3.2842047)),
-            1e-5
-        ));
+        assert!(
+            Mat4::from_cols_array(&frame.camera.unwrap().view).abs_diff_eq(
+                Mat4::from_translation(Vec3::new(0.0, -0.8, -3.2842047)),
+                1e-5
+            )
+        );
         assert_eq!(
-            frame.camera.projection,
+            frame.camera.unwrap().projection,
             Projection::Perspective {
                 yfov: 30f32.to_radians(),
                 near: 0.01,

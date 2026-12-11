@@ -17,9 +17,10 @@ use crate::mesh::{
 use crate::mesh::{MaskMode, MaskSource, MaskTarget, MeshAlphaBlend, MeshColorBlend};
 use crate::provider::{ContentFrame, ContentModel, ContentProvider, ModelId, Notice, Opened};
 use crate::scene::{
-    Camera, ColorSpace, DrawInfo, DrawState, Geometry, Lights, Material, MaterialKind,
-    MaterialOverrides, MorphTarget, Sampler, SceneFrame, SceneModel, SceneShader, SceneTexture,
-    Skin,
+    Bounds, Camera, ColorOutput, ColorSpace, DrawInfo, DrawState, Geometry, Lights,
+    MAX_DEFORMER_STREAMS, MAX_VERTEX_ATTRIBUTES, Material, MaterialKind, MaterialOverrides,
+    MorphTarget, Sampler, SceneDeformer, SceneFrame, SceneModel, SceneShader, SceneTexture,
+    ShadowProjection, Skin, SpaceInputs,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -526,6 +527,16 @@ struct SceneOpenedHeader {
     #[serde(default)]
     material_params: Vec<u32>,
     draws: Vec<DrawInfo>,
+    /// Left out for linear colour, which every model returned before a
+    /// model could say.
+    #[serde(default, skip_serializing_if = "is_linear")]
+    color_output: ColorOutput,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deformers: Vec<SceneDeformer>,
+}
+
+fn is_linear(output: &ColorOutput) -> bool {
+    *output == ColorOutput::Linear
 }
 
 #[derive(Serialize, Deserialize)]
@@ -548,6 +559,17 @@ struct GeometryHeader {
     /// Joints and weights follow the tangents.
     #[serde(default)]
     skinned: bool,
+    /// How many attribute streams follow the weights, four numbers a
+    /// vertex each.
+    #[serde(default, skip_serializing_if = "crate::scene::is_zero_u32")]
+    attributes: u32,
+    /// The model's deformer that skins the geometry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deformer: Option<u32>,
+    /// How many deformer streams follow the attribute streams, four
+    /// numbers a vertex each.
+    #[serde(default, skip_serializing_if = "crate::scene::is_zero_u32")]
+    deformer_streams: u32,
     #[serde(default)]
     targets: u32,
     /// Every target has normals after its positions. When only some of a
@@ -555,6 +577,23 @@ struct GeometryHeader {
     /// leave the normals as they are just as no normals do.
     #[serde(default)]
     target_normals: bool,
+    /// Which streams each target moves beside positions and normals: bit
+    /// 0 its UVs, bit `1 + k` attribute stream `k`. A target's deltas for
+    /// them follow its normals, in that order, and only they are sent.
+    /// Empty when no target moves any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    target_streams: Vec<u32>,
+}
+
+/// `target`'s bits in `GeometryHeader::target_streams`.
+fn target_streams(target: &MorphTarget) -> u32 {
+    let uvs = u32::from(!target.uvs.is_empty());
+    target
+        .attributes
+        .iter()
+        .enumerate()
+        .filter(|(_, deltas)| !deltas.is_empty())
+        .fold(uvs, |bits, (stream, _)| bits | 1 << (1 + stream.min(30)))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -562,8 +601,14 @@ struct GeometryHeader {
 struct SceneFrameHeader {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     canvas: Option<[f32; 2]>,
-    camera: Camera,
-    lights: Lights,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    camera: Option<Camera>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lights: Option<Lights>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shadow: Option<ShadowProjection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bounds: Option<Bounds>,
     time: f64,
     draws: Vec<DrawStateHeader>,
     skins: Vec<Skin>,
@@ -932,11 +977,23 @@ fn encode_scene_model(id: ModelId, model: &SceneModel) -> Message {
                 indices: geometry.indices.len() as u32,
                 tangents: geometry.tangents.is_some(),
                 skinned: geometry.joints.is_some() && geometry.weights.is_some(),
+                attributes: geometry.attributes.len() as u32,
+                deformer: geometry.deformer,
+                deformer_streams: geometry.deformer_streams.len() as u32,
                 targets: geometry.targets.len() as u32,
                 target_normals: geometry
                     .targets
                     .iter()
                     .any(|target| !target.normals.is_empty()),
+                target_streams: if geometry
+                    .targets
+                    .iter()
+                    .all(|target| target_streams(target) == 0)
+                {
+                    Vec::new()
+                } else {
+                    geometry.targets.iter().map(target_streams).collect()
+                },
             })
             .collect(),
         skins: model.skins.clone(),
@@ -956,6 +1013,8 @@ fn encode_scene_model(id: ModelId, model: &SceneModel) -> Message {
                 .collect()
         },
         draws: model.draws.clone(),
+        color_output: model.color_output,
+        deformers: model.deformers.clone(),
     };
     let mut payload = Vec::new();
     for (geometry, info) in model.geometries.iter().zip(&header.geometries) {
@@ -971,6 +1030,9 @@ fn encode_scene_model(id: ModelId, model: &SceneModel) -> Message {
             }
             push_f32(&mut payload, weights.iter().flatten().copied());
         }
+        for stream in geometry.attributes.iter().chain(&geometry.deformer_streams) {
+            push_f32(&mut payload, stream.iter().flatten().copied());
+        }
         for target in &geometry.targets {
             push_f32(&mut payload, target.positions.iter().flatten().copied());
             if info.target_normals {
@@ -982,6 +1044,10 @@ fn encode_scene_model(id: ModelId, model: &SceneModel) -> Message {
                 } else {
                     push_f32(&mut payload, target.normals.iter().flatten().copied());
                 }
+            }
+            push_f32(&mut payload, target.uvs.iter().flatten().copied());
+            for deltas in &target.attributes {
+                push_f32(&mut payload, deltas.iter().flatten().copied());
             }
         }
     }
@@ -1046,6 +1112,24 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
         } else {
             (None, None)
         };
+        if info.attributes as usize > MAX_VERTEX_ATTRIBUTES {
+            return Err(malformed(format!(
+                "{} attribute streams, more than {MAX_VERTEX_ATTRIBUTES}",
+                info.attributes
+            )));
+        }
+        let attributes = (0..info.attributes)
+            .map(|_| cursor.quads(count))
+            .collect::<Result<_, ProtocolError>>()?;
+        if info.deformer_streams as usize > MAX_DEFORMER_STREAMS {
+            return Err(malformed(format!(
+                "{} deformer streams, more than {MAX_DEFORMER_STREAMS}",
+                info.deformer_streams
+            )));
+        }
+        let deformer_streams = (0..info.deformer_streams)
+            .map(|_| cursor.quads(count))
+            .collect::<Result<_, ProtocolError>>()?;
         // A target's size, not the header's count, bounds how many are made:
         // targets without bytes, or more than the payload holds, are refused.
         let target_bytes = count as usize * 12 * if info.target_normals { 2 } else { 1 };
@@ -1060,15 +1144,49 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
                 info.targets
             )));
         }
-        let targets = (0..info.targets)
-            .map(|_| {
+        if !(info.target_streams.is_empty() || info.target_streams.len() == info.targets as usize) {
+            return Err(malformed(format!(
+                "{} targetStreams for {} morph targets",
+                info.target_streams.len(),
+                info.targets
+            )));
+        }
+        let targets = (0..info.targets as usize)
+            .map(|target| {
+                let positions = cursor.triples(count)?;
+                let normals = if info.target_normals {
+                    cursor.triples(count)?
+                } else {
+                    Vec::new()
+                };
+                let streams = info.target_streams.get(target).copied().unwrap_or(0);
+                if streams >> (1 + MAX_VERTEX_ATTRIBUTES) != 0 {
+                    return Err(malformed(format!(
+                        "target {target} moves an attribute stream past {MAX_VERTEX_ATTRIBUTES}"
+                    )));
+                }
+                let uvs = if streams & 1 != 0 {
+                    cursor.pairs(count)?
+                } else {
+                    Vec::new()
+                };
+                // Up to the last stream the target moves; those before it
+                // that it leaves alone are empty.
+                let moved = (32 - (streams >> 1).leading_zeros()) as usize;
+                let attributes = (0..moved)
+                    .map(|stream| {
+                        if streams >> (1 + stream) & 1 != 0 {
+                            cursor.quads(count)
+                        } else {
+                            Ok(Vec::new())
+                        }
+                    })
+                    .collect::<Result<_, ProtocolError>>()?;
                 Ok(MorphTarget {
-                    positions: cursor.triples(count)?,
-                    normals: if info.target_normals {
-                        cursor.triples(count)?
-                    } else {
-                        Vec::new()
-                    },
+                    positions,
+                    normals,
+                    uvs,
+                    attributes,
                 })
             })
             .collect::<Result<_, ProtocolError>>()?;
@@ -1079,6 +1197,9 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
             tangents,
             joints,
             weights,
+            attributes,
+            deformer: info.deformer,
+            deformer_streams,
             targets,
             indices: Vec::new(),
         });
@@ -1106,6 +1227,7 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
     Ok((
         ModelId(header.model),
         SceneModel {
+            deformers: header.deformers,
             canvas: header.canvas,
             textures,
             geometries,
@@ -1113,6 +1235,7 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
             shaders: header.shaders,
             materials,
             draws: header.draws,
+            color_output: header.color_output,
         },
     ))
 }
@@ -1126,6 +1249,8 @@ fn encode_scene_frame(frame: &SceneFrame) -> Message {
         canvas: frame.canvas,
         camera: frame.camera,
         lights: frame.lights.clone(),
+        shadow: frame.shadow,
+        bounds: frame.bounds,
         time: frame.time,
         draws: frame
             .draws
@@ -1198,6 +1323,8 @@ fn decode_scene_frame(message: &Message) -> Result<SceneFrame, ProtocolError> {
         canvas: header.canvas,
         camera: header.camera,
         lights: header.lights,
+        shadow: header.shadow,
+        bounds: header.bounds,
         time: header.time,
         draws,
         skins,
@@ -1292,7 +1419,20 @@ fn content_answer(provider: &mut impl ContentProvider, plugin: &str, request: Me
             request.header["time"].as_f64(),
         ) {
             (Some(model), Some(time)) => {
-                match provider.frame(ModelId(model), time, &request.header["data"]) {
+                // A scene drawn alone is asked without a space.
+                let space = match request.header.get("space") {
+                    None | Some(Value::Null) => None,
+                    Some(space) => match SpaceInputs::deserialize(space) {
+                        Ok(space) => Some(space),
+                        Err(error) => return error_message(format!("invalid space: {error}")),
+                    },
+                };
+                match provider.frame(
+                    ModelId(model),
+                    time,
+                    &request.header["data"],
+                    space.as_ref(),
+                ) {
                     Ok(frame) => encode_content_frame(&frame),
                     Err(error) => error_message(error),
                 }
@@ -1795,6 +1935,7 @@ mod tests {
             model: ModelId,
             time: f64,
             data: &Value,
+            _space: Option<&SpaceInputs>,
         ) -> Result<ContentFrame, PluginError> {
             if data["fail"] == true {
                 return Err(PluginError::Failed {
@@ -2045,6 +2186,8 @@ mod tests {
 
     fn unlit(alpha_mode: AlphaMode, texture: Option<TextureRef>) -> Material {
         Material {
+            cast_shadow: false,
+            receive_shadow: false,
             alpha_mode,
             double_sided: false,
             kind: MaterialKind::Unlit(UnlitMaterial {
@@ -2056,6 +2199,8 @@ mod tests {
 
     fn scene_model() -> SceneModel {
         SceneModel {
+            deformers: Vec::new(),
+            color_output: Default::default(),
             canvas: [640.0, 360.0],
             textures: vec![
                 SceneTexture {
@@ -2095,13 +2240,16 @@ mod tests {
                         MorphTarget {
                             positions: vec![[0.0, 0.1, 0.0]; 3],
                             normals: vec![[0.0, 0.0, -0.1]; 3],
+                            ..Default::default()
                         },
                         MorphTarget {
                             positions: vec![[0.2, 0.0, 0.0]; 3],
                             normals: vec![[0.1, 0.0, 0.0]; 3],
+                            ..Default::default()
                         },
                     ],
                     indices: vec![0, 1, 2],
+                    ..Default::default()
                 },
                 Geometry {
                     positions: vec![[0.0, 0.0, 1.0], [1.0, 1.0, 1.0]],
@@ -2112,6 +2260,7 @@ mod tests {
                     weights: None,
                     targets: vec![],
                     indices: vec![1, 0, 1],
+                    ..Default::default()
                 },
             ],
             skins: vec![Skin { joints: 3 }],
@@ -2160,23 +2309,25 @@ mod tests {
             *value = 1.0 + column as f32;
         }
         SceneFrame {
+            shadow: None,
+            bounds: None,
             canvas: None,
-            camera: Camera {
+            camera: Some(Camera {
                 view: world,
                 projection: Projection::Perspective {
                     yfov: 0.8,
                     near: 0.1,
                     far: 100.0,
                 },
-            },
-            lights: Lights {
+            }),
+            lights: Some(Lights {
                 directional: vec![DirectionalLight {
                     direction: [0.0, -1.0, -0.5],
                     color: [1.0, 0.9, 0.8],
                     intensity: 1.5,
                 }],
                 ambient,
-            },
+            }),
             time,
             draws: vec![
                 DrawState {
@@ -2234,6 +2385,20 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_models_colour_output_round_trips_and_linear_is_left_out() {
+        let message = encode_opened(&scene_opened());
+        assert!(message.header.get("colorOutput").is_none());
+        let mut opened = scene_opened();
+        let ContentModel::Scene(model) = &mut opened.content else {
+            panic!("a scene");
+        };
+        model.color_output = ColorOutput::Encoded;
+        let message = encode_opened(&opened);
+        assert_eq!(message.header["colorOutput"], "encoded");
+        assert_eq!(decode_opened(&message).unwrap(), opened);
+    }
+
+    #[test]
     fn scene_frame_round_trips() {
         let frame = ContentFrame::Scene(scene_frame(1.25));
         let mut bytes = Vec::new();
@@ -2273,6 +2438,8 @@ mod tests {
 
     fn custom(shader: usize, params: Vec<u8>) -> Material {
         Material {
+            cast_shadow: false,
+            receive_shadow: false,
             alpha_mode: AlphaMode::Opaque,
             double_sided: false,
             kind: MaterialKind::Custom(CustomMaterial {
@@ -2302,11 +2469,13 @@ mod tests {
                         empty: EmptyTexel::Black,
                     },
                 ],
+                ..Default::default()
             },
             SceneShader {
                 name: None,
                 wgsl: "struct Params { a: vec4f, b: vec4f }".into(),
                 textures: Vec::new(),
+                ..Default::default()
             },
         ];
         model.materials = vec![
@@ -2440,6 +2609,204 @@ mod tests {
     }
 
     #[test]
+    fn attributes_round_trip() {
+        let mut opened = scene_opened();
+        let ContentModel::Scene(model) = &mut opened.content else {
+            panic!("a scene");
+        };
+        model.geometries[0].attributes = vec![
+            vec![
+                [1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0, 1.0],
+            ],
+            vec![[0.5, 0.25, 0.0, 0.0]; 3],
+        ];
+        model.shaders = vec![SceneShader {
+            wgsl: "struct Params { color: vec4f }".into(),
+            attributes: 2,
+            ..Default::default()
+        }];
+        let message = encode_opened(&opened);
+        assert_eq!(message.header["geometries"][0]["attributes"], 2);
+        assert_eq!(message.header["shaders"][0]["attributes"], 2);
+        assert_eq!(decode_opened(&message).unwrap(), opened);
+    }
+
+    #[test]
+    fn a_model_without_attributes_encodes_as_before() {
+        let mut opened = scene_opened();
+        let ContentModel::Scene(model) = &mut opened.content else {
+            panic!("a scene");
+        };
+        model.shaders = vec![SceneShader {
+            wgsl: "struct Params { color: vec4f }".into(),
+            ..Default::default()
+        }];
+        let message = encode_opened(&opened);
+        assert!(message.header["geometries"][0].get("attributes").is_none());
+        assert!(message.header["shaders"][0].get("attributes").is_none());
+    }
+
+    #[test]
+    fn attributes_the_payload_does_not_hold_are_malformed() {
+        let geometry = |attributes: u32| {
+            Message::new(json!({
+                "type": "opened",
+                "kind": "scene",
+                "model": 1,
+                "canvas": [1.0, 1.0],
+                "textures": [],
+                "geometries": [{ "vertices": 0, "indices": 0, "attributes": attributes }],
+                "skins": [],
+                "materials": [],
+                "draws": [],
+            }))
+        };
+        // More streams than a geometry may have, whatever the payload.
+        for attributes in [7, u32::MAX] {
+            assert!(
+                matches!(
+                    decode_opened(&geometry(attributes)),
+                    Err(ProtocolError::Malformed(_))
+                ),
+                "{attributes} attributes"
+            );
+        }
+        // Three streams said, two sent.
+        let mut opened = scene_opened();
+        let ContentModel::Scene(model) = &mut opened.content else {
+            panic!("a scene");
+        };
+        model.geometries[1].attributes = vec![vec![[0.0; 4]; 2]; 2];
+        let mut message = encode_opened(&opened);
+        message.header["geometries"][1]["attributes"] = json!(3);
+        assert!(matches!(
+            decode_opened(&message),
+            Err(ProtocolError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn uv_and_attribute_deltas_round_trip() {
+        let mut opened = scene_opened();
+        let ContentModel::Scene(model) = &mut opened.content else {
+            panic!("a scene");
+        };
+        let geometry = &mut model.geometries[0];
+        geometry.attributes = vec![vec![[0.0; 4]; 3]; 2];
+        // One target moves the UVs, one the second stream, one neither.
+        geometry.targets[0].uvs = vec![[0.5, 0.0], [0.0, 0.25], [0.125, 0.125]];
+        geometry.targets[1].attributes = vec![vec![], vec![[1.0, 0.0, 0.0, 0.5]; 3]];
+        geometry.targets.push(MorphTarget {
+            positions: vec![[0.0, 0.0, 0.3]; 3],
+            // Sent as zeros, since the geometry's other targets have some.
+            normals: vec![[0.0; 3]; 3],
+            ..Default::default()
+        });
+        let message = encode_opened(&opened);
+        let header = &message.header["geometries"][0];
+        // A bit for the UVs, then one for each stream, target by target.
+        assert_eq!(header["targetStreams"], json!([0b001, 0b100, 0]));
+        // What a target leaves alone is not sent, and comes back empty.
+        assert_eq!(decode_opened(&message).unwrap(), opened);
+    }
+
+    #[test]
+    fn target_streams_the_payload_does_not_match_are_malformed() {
+        let moved = || {
+            let mut opened = scene_opened();
+            let ContentModel::Scene(model) = &mut opened.content else {
+                panic!("a scene");
+            };
+            model.geometries[0].attributes = vec![vec![[0.0; 4]; 3]];
+            model.geometries[0].targets[0].uvs = vec![[0.5, 0.0]; 3];
+            encode_opened(&opened)
+        };
+        let refused = |edit: fn(&mut Message)| {
+            let mut message = moved();
+            edit(&mut message);
+            matches!(decode_opened(&message), Err(ProtocolError::Malformed(_)))
+        };
+        assert!(decode_opened(&moved()).is_ok());
+        // A mask for one of the two targets.
+        assert!(refused(|message| {
+            message.header["geometries"][0]["targetStreams"] = json!([1]);
+        }));
+        // A stream past the last a geometry can have.
+        assert!(refused(|message| {
+            message.header["geometries"][0]["targetStreams"] = json!([1, 1 << 7]);
+        }));
+        // Offsets said and not sent: the second target's UVs.
+        assert!(refused(|message| {
+            message.header["geometries"][0]["targetStreams"] = json!([1, 1]);
+        }));
+        assert!(refused(|message| {
+            message.payload.truncate(message.payload.len() - 4);
+        }));
+    }
+
+    #[test]
+    fn a_model_without_stream_deltas_encodes_as_before() {
+        let message = encode_opened(&scene_opened());
+        let header = &message.header["geometries"][0];
+        assert!(header.get("targetStreams").is_none());
+    }
+
+    #[test]
+    fn deformers_round_trip() {
+        let mut opened = scene_opened();
+        let ContentModel::Scene(model) = &mut opened.content else {
+            panic!("a scene");
+        };
+        model.deformers = vec![SceneDeformer {
+            name: Some("twist".into()),
+            wgsl: "fn deform(vertex: DeformVertex) -> Deformed { return linear_blend(vertex); }"
+                .into(),
+            streams: 2,
+        }];
+        model.geometries[0].deformer = Some(0);
+        model.geometries[0].deformer_streams = vec![
+            vec![[0.0, 1.0, 0.0, 0.0]; 3],
+            vec![[0.5, 0.5, 0.5, 1.0], [1.0; 4], [0.0; 4]],
+        ];
+        let message = encode_opened(&opened);
+        assert_eq!(message.header["deformers"][0]["name"], "twist");
+        assert_eq!(message.header["deformers"][0]["streams"], 2);
+        assert_eq!(message.header["geometries"][0]["deformer"], 0);
+        assert_eq!(message.header["geometries"][0]["deformerStreams"], 2);
+        assert_eq!(decode_opened(&message).unwrap(), opened);
+    }
+
+    #[test]
+    fn a_model_without_deformers_encodes_as_before() {
+        let message = encode_opened(&scene_opened());
+        assert!(message.header.get("deformers").is_none());
+        let header = &message.header["geometries"][0];
+        assert!(header.get("deformer").is_none());
+        assert!(header.get("deformerStreams").is_none());
+    }
+
+    #[test]
+    fn deformer_streams_past_the_limit_are_malformed() {
+        let message = Message::new(json!({
+            "type": "opened",
+            "kind": "scene",
+            "model": 1,
+            "canvas": [1.0, 1.0],
+            "textures": [],
+            "geometries": [{ "vertices": 0, "indices": 0, "deformerStreams": 5 }],
+            "skins": [],
+            "materials": [],
+            "draws": [],
+        }));
+        assert!(matches!(
+            decode_opened(&message),
+            Err(ProtocolError::Malformed(_))
+        ));
+    }
+
+    #[test]
     fn zero_vertex_targets_are_malformed() {
         // Targets of a geometry without vertices take no payload, so their
         // count alone must not decide how many are made.
@@ -2478,6 +2845,7 @@ mod tests {
             model: ModelId,
             time: f64,
             _data: &Value,
+            _space: Option<&SpaceInputs>,
         ) -> Result<ContentFrame, PluginError> {
             assert_eq!(model, ModelId(7));
             Ok(scene_frame(time).into())
@@ -2513,6 +2881,157 @@ mod tests {
             scene_frame(0.5).into()
         );
         assert_eq!(next().kind(), "closed");
+    }
+
+    /// Answers every frame with `scene_frame`, and keeps the `space` each
+    /// request came with.
+    struct Recording(Vec<Option<SpaceInputs>>);
+
+    impl ContentProvider for Recording {
+        fn open(
+            &mut self,
+            _plugin: &str,
+            _assets: &BTreeMap<String, PathBuf>,
+        ) -> Result<Opened, PluginError> {
+            Ok(scene_opened())
+        }
+
+        fn frame(
+            &mut self,
+            _model: ModelId,
+            time: f64,
+            _data: &Value,
+            space: Option<&SpaceInputs>,
+        ) -> Result<ContentFrame, PluginError> {
+            self.0.push(space.cloned());
+            Ok(scene_frame(time).into())
+        }
+    }
+
+    /// What `Recording` was asked with for one frame request of `header`,
+    /// and the answer's kind.
+    fn asked_with(header: Value) -> (Vec<Option<SpaceInputs>>, String) {
+        let mut requests = Vec::new();
+        for header in [json!({ "type": "hello", "protocol": 1 }), header] {
+            write_message(&mut requests, &Message::new(header)).unwrap();
+        }
+        let mut provider = Recording(Vec::new());
+        let mut answers = Vec::new();
+        serve_on(
+            &mut provider,
+            "scenes",
+            "0.1.0",
+            &requests[..],
+            &mut answers,
+        )
+        .unwrap();
+        let mut reader = &answers[..];
+        assert_eq!(read_message(&mut reader).unwrap().unwrap().kind(), "hello");
+        let kind = read_message(&mut reader)
+            .unwrap()
+            .unwrap()
+            .kind()
+            .to_owned();
+        (provider.0, kind)
+    }
+
+    #[test]
+    fn a_frame_request_carries_the_space() {
+        let camera = scene_frame(0.0).camera.unwrap();
+        let (asked, kind) = asked_with(json!({
+            "type": "frame",
+            "model": 7,
+            "time": 0.5,
+            "space": { "canvas": [1920.0, 1080.0], "camera": camera },
+        }));
+        assert_eq!(kind, "frame");
+        assert_eq!(
+            asked,
+            [Some(SpaceInputs {
+                canvas: [1920.0, 1080.0],
+                camera: Some(camera),
+                lights: None,
+            })]
+        );
+    }
+
+    #[test]
+    fn a_frame_request_without_space_gives_none() {
+        let (asked, kind) = asked_with(json!({ "type": "frame", "model": 7, "time": 0.5 }));
+        assert_eq!(kind, "frame");
+        assert_eq!(asked, [None]);
+        let (asked, _) =
+            asked_with(json!({ "type": "frame", "model": 7, "time": 0.5, "space": null }));
+        assert_eq!(asked, [None]);
+    }
+
+    #[test]
+    fn a_frame_request_with_a_malformed_space_is_refused() {
+        let (asked, kind) = asked_with(json!({
+            "type": "frame",
+            "model": 7,
+            "time": 0.5,
+            "space": { "canvas": "wide" },
+        }));
+        assert_eq!(kind, "error");
+        assert!(asked.is_empty());
+    }
+
+    #[test]
+    fn a_scene_frame_without_camera_or_lights_round_trips() {
+        let frame = SceneFrame {
+            shadow: None,
+            bounds: None,
+            camera: None,
+            lights: None,
+            ..scene_frame(1.25)
+        };
+        let message = encode_content_frame(&frame.clone().into());
+        assert!(message.header.get("camera").is_none());
+        assert!(message.header.get("lights").is_none());
+        assert_eq!(
+            decode_content_frame(&message, ContentKind::Scene).unwrap(),
+            frame.into()
+        );
+    }
+
+    #[test]
+    fn a_scene_frame_carries_its_shadow_projection_and_bounds() {
+        let frame = SceneFrame {
+            shadow: Some(ShadowProjection {
+                view_projection: [0.5; 16],
+                size: 1024,
+            }),
+            bounds: Some(Bounds {
+                min: [-1.0, 0.0, -1.0],
+                max: [1.0, 2.0, 1.0],
+            }),
+            ..scene_frame(1.25)
+        };
+        let message = encode_content_frame(&frame.clone().into());
+        assert_eq!(message.header["shadow"]["size"], 1024);
+        assert_eq!(message.header["bounds"]["max"][1], 2.0);
+        assert_eq!(
+            decode_content_frame(&message, ContentKind::Scene).unwrap(),
+            frame.into()
+        );
+        // Left out when a frame has neither.
+        let message = encode_content_frame(&scene_frame(1.25).into());
+        assert!(message.header.get("shadow").is_none() && message.header.get("bounds").is_none());
+    }
+
+    #[test]
+    fn a_scene_frame_with_camera_and_lights_encodes_as_before() {
+        let frame = scene_frame(1.25);
+        let message = encode_content_frame(&frame.clone().into());
+        assert_eq!(
+            message.header["camera"],
+            serde_json::to_value(frame.camera.unwrap()).unwrap()
+        );
+        assert_eq!(
+            message.header["lights"],
+            serde_json::to_value(frame.lights.unwrap()).unwrap()
+        );
     }
 
     #[test]

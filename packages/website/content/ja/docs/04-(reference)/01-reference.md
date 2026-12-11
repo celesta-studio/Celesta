@@ -15,6 +15,7 @@ Celesta は Remotion のようにパッケージに分かれています。コ�
 | `pixelate`、`halftone`、`chromaticAberration`、`wave`、`noise`、`scanlines`、`zoomBlur`、`chromaKey` | `@celesta.studio/shader` | `shader` 配列に入れられるスタイライズエフェクトとクロマキーです。同名の props としてどのレイヤーにも指定できます。[図形とレイアウト](/ja/docs/layout/)を参照してください。 |
 | `Font` | `@celesta.studio/react` | `src` でフォントファイルや Web フォントのスタイルシートを読み込み、`Text` で使えるようにします。[テキストとフォント](/ja/docs/text-fonts/)を参照してください。 |
 | `PluginLayer` | `@celesta.studio/react` | コンテンツプラグインのプログラムが描画するレイヤーです。`plugin`（ID）、`assets`（名前付きファイル）、`data`（フレームごとの JSON）、`time`（既定は親シーケンスの時刻）を渡します。プラグインモジュール向けです。[プラグイン](/ja/docs/plugin-development/)を参照してください。 |
+| `Scene3D` | `@celesta.studio/react` | 3D 空間を共有するレイヤーです（`width`、`height`）。子には 3D のプラグインレイヤーを置きます。子は 1 つの `camera` と同じ `lights` でまとめて描かれ（`shadows` と `blendSpace` も指定できます）、`position`・`rotation`・`scale` で配置されて、位置に応じて互いを隠します。`useScene3D()` は、コンポーネントが空間の中にあればそのキャンバスを、なければ `null` を返します。[複数のモデルを 1 つの空間に置く](/ja/docs/vrm/#複数のモデルを-1-つの空間に置く)を参照してください。 |
 
 **時間と動き**
 

@@ -24,9 +24,10 @@ pub use provider::{
     ContentFrame, ContentModel, ContentProvider, ModelId, Notice, NoticeLevel, Opened, PluginError,
 };
 pub use scene::{
-    AlphaMode, Camera, ColorSpace, CullFace, CustomMaterial, DepthBias, DirectionalLight, DrawInfo,
-    DrawState, EmptyTexel, Filter, Geometry, Lights, Material, MaterialKind, MaterialOverrides,
-    MorphTarget, OutlinePass, Projection, Sampler, SceneFrame, SceneModel, SceneShader,
-    SceneTexture, ShaderTexture, Skin, TextureRef, TextureTransform, UnlitMaterial, Wrap,
+    AlphaMode, Bounds, Camera, ColorOutput, ColorSpace, CullFace, CustomMaterial, DepthBias,
+    DirectionalLight, DrawInfo, DrawState, EmptyTexel, Filter, Geometry, Lights, Material,
+    MaterialKind, MaterialOverrides, MorphTarget, OutlinePass, Projection, Sampler, SceneDeformer,
+    SceneFrame, SceneModel, SceneShader, SceneTexture, ShaderTexture, ShadowProjection, Skin,
+    SpaceInputs, TextureRef, TextureTransform, UnlitMaterial, Wrap,
 };
 pub use shared::{Ring, RingLayout};

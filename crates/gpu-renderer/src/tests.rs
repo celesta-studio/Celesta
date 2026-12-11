@@ -33,8 +33,10 @@ use celesta_composition::{
 };
 use celesta_media::{MediaError, VideoFrame, VideoFrameDecoder};
 
+mod attributes;
 mod builtin_effect;
 mod color_filter;
+mod deformers;
 mod instances;
 mod motion_blur;
 mod plane_bands;
@@ -43,7 +45,10 @@ mod plugin_mesh;
 mod readback;
 mod scene;
 mod shader;
+mod shadow;
+mod space;
 mod transform_3d;
+mod varyings;
 mod video_yuv;
 
 fn empty_scene(width: u32, height: u32) -> Scene {
