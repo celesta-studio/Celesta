@@ -12,6 +12,7 @@ use celesta_media::{
     SettingValue, Settings, default_rank,
 };
 use celesta_plugin_host::{MediaMuxerEntry, MediaOrigin, RESERVED_PLUGIN_ID, codec_family};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -526,29 +527,10 @@ pub fn resolve_preset_output(
             }
             let base = preset_options(base_video, &choice.video, candidate)
                 .map(|(base, portable)| (name, base, portable));
-            let mut bitrate_choice;
-            let choice = if candidate.reference.plugin == "ffmpeg-x264"
-                && candidate.reference.component == "libx264"
-                && base.is_none()
-                && choice.video.options.contains_key("bitrate")
-                && match choice.video.options.get("rateControl") {
-                    None => true,
-                    Some(
-                        SettingInput::Text(mode) | SettingInput::Value(SettingValue::String(mode)),
-                    ) => mode == "bitrate",
-                    Some(_) => false,
-                } {
-                bitrate_choice = choice.video.clone();
-                bitrate_choice
-                    .options
-                    .insert("rateControl".into(), SettingInput::Text("vbr".into()));
-                &bitrate_choice
-            } else {
-                &choice.video
-            };
+            let choice = automatic_x264_options(candidate, &choice.video, base.is_none());
             let mut warnings = Vec::new();
             let encoder =
-                resolved_encoder(candidate, description, choice, base, &mut warnings).ok()?;
+                resolved_encoder(candidate, description, &choice, base, &mut warnings).ok()?;
             Some((encoder, warnings))
         })
         .collect::<Vec<_>>()
@@ -583,11 +565,16 @@ pub fn resolve_preset_output(
         .map(|(video, description)| {
             let base = preset_options(base_video, &choice.video, video)
                 .map(|(base, portable)| (name, base, portable));
+            let video_choice = automatic_x264_options(
+                video,
+                &choice.video,
+                base_video.is_none() && base.is_none(),
+            );
             let mut primary_warnings = Vec::new();
             match resolved_encoder(
                 video,
                 description,
-                &choice.video,
+                &video_choice,
                 base,
                 &mut primary_warnings,
             ) {
@@ -973,6 +960,35 @@ fn encoder_candidates<'a>(
         .collect();
     candidates.sort_by_key(|info| (linux_ffmpeg_encoder(info, "h264_vaapi"), rank(info)));
     candidates
+}
+
+fn automatic_x264_options<'a>(
+    encoder: &MediaComponentInfo,
+    choice: &'a EncoderChoice,
+    without_preset_options: bool,
+) -> Cow<'a, EncoderChoice> {
+    if cfg!(target_os = "linux")
+        && encoder.reference.plugin == "ffmpeg-x264"
+        && encoder.reference.component == "libx264"
+        && choice.component.is_none()
+        && without_preset_options
+        && choice.options.contains_key("bitrate")
+        && match choice.options.get("rateControl") {
+            None => true,
+            Some(SettingInput::Text(mode) | SettingInput::Value(SettingValue::String(mode))) => {
+                mode == "bitrate"
+            }
+            Some(_) => false,
+        }
+    {
+        let mut choice = choice.clone();
+        choice
+            .options
+            .insert("rateControl".into(), SettingInput::Text("vbr".into()));
+        Cow::Owned(choice)
+    } else {
+        Cow::Borrowed(choice)
+    }
 }
 
 fn resolved_encoder(
@@ -1445,6 +1461,33 @@ mod tests {
         let codec = &output.video_fallbacks[0];
         assert_eq!(codec.settings["rateControl"], string("vbr"));
         assert_eq!(codec.settings["bitrate"], num(8_000_000.0));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn automatic_linux_x264_primary_accepts_hardware_bitrate_options() {
+        let registry = linux_h264();
+        let mut choice = OutputChoice::default();
+        choice
+            .video
+            .options
+            .insert("rateControl".into(), text("bitrate"));
+        choice
+            .video
+            .options
+            .insert("bitrate".into(), text("8000000"));
+        let output = resolve_output(
+            &choice,
+            Path::new("film.mp4"),
+            &registry,
+            &PresetLookup::default(),
+            &mut describer(&registry, &[("ffmpeg/h264_nvenc", "no NVENC")]),
+        )
+        .unwrap();
+        let video = output.video.unwrap();
+        assert_eq!(video.reference, reference("ffmpeg-x264/libx264"));
+        assert_eq!(video.settings["rateControl"], string("vbr"));
+        assert_eq!(video.settings["bitrate"], num(8_000_000.0));
     }
 
     #[cfg(target_os = "linux")]
