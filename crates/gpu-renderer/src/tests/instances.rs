@@ -314,6 +314,22 @@ fn opaque_cores_match_painter_order() {
         actual.pixels() == expected.pixels(),
         "depth rejection changed the rendered scene"
     );
+
+    let mut squashed = instances_layer("squashed", dense(InstanceShape::Circle));
+    squashed.transform.scale = Point { x: 8.0, y: 0.5 };
+    let LayerContent::Instances { width, .. } = &mut squashed.content else {
+        unreachable!("dense returns Instances");
+    };
+    *width = Some(4.0);
+    scene.layers = vec![squashed];
+    assert!(
+        renderer
+            .prepare_draws(&scene)
+            .unwrap()
+            .core_instances
+            .is_none(),
+        "the shared local inset collapses the opaque core despite large screen-space bounds"
+    );
 }
 
 /// The kind of content and the instances of each draw of `scene`.

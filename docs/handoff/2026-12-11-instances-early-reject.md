@@ -10,7 +10,10 @@ keep the ordinary drawing path.
 
 Preparation marks qualifying runs and makes the instance buffer available to
 the core vertex shader. The encoder creates a depth attachment only for an
-eligible target. At each qualifying run's place in painter order, it draws
+eligible target. Run eligibility estimates the remaining core using the
+shader's shared inset, based on the smaller axis scale, so non-uniform
+scaling cannot qualify a run whose cores collapse. At each qualifying run's
+place in painter order, it draws
 conservatively inset cores front to back (highest instance index first),
 followed by the usual quads in painter order. Only cores write
 depth; the quads fail the strict depth comparison over their own cores or any
@@ -40,7 +43,8 @@ Same-scene 4K captures: `~/.devin-files/instances-overdraw-before.png` and
 ## Validation limits
 
 - The new exact GPU parity test exercises two qualifying runs, translucent
-  draws between and above them, and the fallback path.
+  draws between and above them, and the fallback path, including a dense
+  non-uniformly scaled run whose cores would collapse.
 - Repeated device creation within one test process lost the Vulkan adapter on
   the T4, even with serial tests. Running each test in a fresh process, as
   nextest does in CI, gave 475 passed / 10 failed / 2 ignored before and

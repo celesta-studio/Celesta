@@ -129,11 +129,15 @@ impl PreparedInstances {
             return false;
         }
         let (width, height) = self.columns.size(0);
-        let width = width * f64::from(matrix.a.abs());
-        let height = height * f64::from(matrix.d.abs());
-        let area = (width - 4.0) * (height - 4.0) * f64::from(self.count);
-        width >= 8.0
-            && height >= 8.0
+        let scale_x = f64::from(matrix.a.abs());
+        let scale_y = f64::from(matrix.d.abs());
+        // core_corner insets both sides by twice the larger local pixel footprint.
+        let trim = 4.0 / scale_x.min(scale_y);
+        let core_width = (width - trim) * scale_x;
+        let core_height = (height - trim) * scale_y;
+        let area = core_width * core_height * f64::from(self.count);
+        core_width >= 4.0
+            && core_height >= 4.0
             && area >= 8.0 * f64::from(canvas.width) * f64::from(canvas.height)
             && self
                 .columns
