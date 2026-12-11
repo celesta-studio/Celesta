@@ -198,16 +198,21 @@ fn manifest_and_describe_exclude_x264() {
     assert_eq!(manifest["name"], "FFmpeg");
     let mut codec = FfmpegCodec::new();
     let components = codec.describe().unwrap();
-    assert_eq!(components.len(), 13);
+    let hardware = if cfg!(target_os = "linux") {
+        &["h264_nvenc", "h264_vaapi"][..]
+    } else {
+        &[][..]
+    };
+    assert_eq!(components.len(), 13 + hardware.len());
     assert!(components.iter().all(|component| component.id != "libx264"));
-    for id in ["vp9", "opus"] {
+    for id in ["vp9", "opus"].into_iter().chain(hardware.iter().copied()) {
         assert!(
             components.iter().any(|component| component.id == id),
             "{id} is served by the standard build"
         );
     }
     let declared = registered();
-    assert_eq!(declared.media.video_encoders.len(), 2);
+    assert_eq!(declared.media.video_encoders.len(), 2 + hardware.len());
     assert_eq!(declared.media.audio_encoders.len(), 4);
     assert_eq!(declared.media.muxers.len(), 6);
     let refused = codec.open_video(&VideoEncoderRequest {

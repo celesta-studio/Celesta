@@ -40,7 +40,7 @@ Windows では vcpkg 2026.07.29（FFmpeg 8.1.x）と MSVC のビルドツール�
 スクリプトは FFmpeg の静的ライブラリを構築します。Debian と Ubuntu では、ネイティブビルドとエディターに必要なシステムライブラリを先にインストールします。
 
 ```sh title="ネイティブビルドの依存関係"
-sudo apt-get install -y build-essential nasm pkg-config curl xz-utils zlib1g-dev libx264-dev libvpx-dev libopus-dev libmp3lame-dev libclang-dev
+sudo apt-get install -y build-essential nasm pkg-config curl xz-utils zlib1g-dev libx264-dev libvpx-dev libopus-dev libmp3lame-dev libva-dev libclang-dev
 sudo apt-get install -y libasound2-dev libxkbcommon-x11-dev libfontconfig-dev
 for variant in standard x264; do
   FFMPEG_VARIANT="$variant" scripts/build-ffmpeg-linux.sh "$PWD/plugins/target/ffmpeg/$variant"
@@ -49,7 +49,8 @@ export PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/standard/lib/pkgconfig"
 export FFMPEG_X264_PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/x264/lib/pkgconfig"
 ```
 
-標準版には `libopus-dev`・`libvpx-dev`・`libmp3lame-dev`、x264 版には `libx264-dev` が必要です。
+標準版には `libopus-dev`・`libvpx-dev`・`libmp3lame-dev`・`libva-dev`、x264 版には `libx264-dev` が必要です。
+ビルドスクリプトが指定バージョンの NVENC ヘッダーを取得します。ビルドに GPU は不要です。
 
 :::
 ::::

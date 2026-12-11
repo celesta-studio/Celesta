@@ -433,7 +433,9 @@ fn describe_names_every_manifest_component() {
             "crf",
             "bitrate",
             "bitDepth",
-            "tune"
+            "tune",
+            #[cfg(target_os = "linux")]
+            "keyframeInterval",
         ]
     );
 }

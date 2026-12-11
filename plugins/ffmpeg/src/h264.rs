@@ -138,7 +138,8 @@ fn chroma_format_and_depths(sps: &[u8]) -> Option<(u8, u8, u8)> {
 /// 4-byte lengths, then its first SPS and first PPS, and, beyond Baseline,
 /// Main, and Extended, the chroma format and bit depths.
 pub(crate) fn avcc_from_annexb(extradata: &[u8]) -> Result<Vec<u8>, MediaError> {
-    let missing = |what: &str| MediaError::Codec(format!("libx264 gave no {what} in its headers"));
+    let missing =
+        |what: &str| MediaError::Codec(format!("H.264 encoder gave no {what} in its headers"));
     let sps = first_unit(extradata, SPS)
         .filter(|sps| sps.len() >= 4)
         .ok_or_else(|| missing("sequence parameter set"))?;
@@ -146,7 +147,7 @@ pub(crate) fn avcc_from_annexb(extradata: &[u8]) -> Result<Vec<u8>, MediaError> 
     let length = |unit: &[u8]| {
         u16::try_from(unit.len())
             .map(u16::to_be_bytes)
-            .map_err(|_| MediaError::Codec("libx264's parameter sets are too large".to_owned()))
+            .map_err(|_| MediaError::Codec("H.264 parameter sets are too large".to_owned()))
     };
     let mut avcc = vec![1, sps[1], sps[2], sps[3], 0xFF, 0xE1];
     avcc.extend_from_slice(&length(sps)?);
@@ -156,7 +157,7 @@ pub(crate) fn avcc_from_annexb(extradata: &[u8]) -> Result<Vec<u8>, MediaError> 
     avcc.extend_from_slice(pps);
     if !PROFILES_WITHOUT_EXTENSION.contains(&sps[1]) {
         let (chroma_format, luma, chroma) = chroma_format_and_depths(sps).ok_or_else(|| {
-            MediaError::Codec("libx264 gave a sequence parameter set it cannot read".to_owned())
+            MediaError::Codec("the H.264 sequence parameter set cannot be read".to_owned())
         })?;
         // Reserved bits set, and no SPS extensions.
         avcc.extend_from_slice(&[0xFC | chroma_format, 0xF8 | luma, 0xF8 | chroma, 0]);

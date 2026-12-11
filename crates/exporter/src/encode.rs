@@ -528,6 +528,7 @@ pub(crate) struct ExportSession {
     muxer: Option<SessionId>,
     /// How the video encoder's process takes the frames, once it opened.
     frame_path: FramePath,
+    video_open_warnings: Vec<String>,
 }
 
 /// The process of plugin `plugin`, started for the export with `ring` when
@@ -657,6 +658,7 @@ impl ExportSession {
             pending_bytes: 0,
             muxer: None,
             frame_path: FramePath::default(),
+            video_open_warnings: Vec::new(),
         }
     }
 
@@ -909,9 +911,12 @@ impl ExportSession {
         offered: &[PixelFormat],
         staged: &Path,
     ) -> Result<VideoEncoderOpened, ExportError> {
-        let opened = self
-            .try_open_video(width, height, frame_rate, offered)
-            .map_err(|source| self.error(VIDEO_STAGE, source))?;
+        let opened = match self.try_open_video(width, height, frame_rate, offered) {
+            Ok(opened) => opened,
+            Err(source) => self
+                .open_video_fallback(width, height, frame_rate, offered, source)
+                .map_err(|source| self.error(VIDEO_STAGE, source))?,
+        };
         let spill = staged
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -919,6 +924,55 @@ impl ExportSession {
         self.interleaver = Some(Interleaver::new(frame_rate.numerator, spill));
         self.staged = Some(staged.to_owned());
         Ok(opened)
+    }
+
+    fn open_video_fallback(
+        &mut self,
+        width: u32,
+        height: u32,
+        frame_rate: Rational,
+        offered: &[PixelFormat],
+        mut source: MediaError,
+    ) -> Result<VideoEncoderOpened, MediaError> {
+        if self.video.is_some() || self.cancellation.is_cancelled() {
+            return Err(source);
+        }
+        let fallbacks = self
+            .resolved
+            .as_mut()
+            .map(|output| std::mem::take(&mut output.video_fallbacks))
+            .unwrap_or_default();
+        for fallback in fallbacks {
+            let output = self.resolved.as_mut().expect("fallbacks were resolved");
+            let next = fallback.reference.clone();
+            let previous = output
+                .video
+                .replace(fallback)
+                .expect("a video encoder failed");
+            self.video_open_warnings.push(format!(
+                "{} could not open ({source}); trying {next}",
+                previous.reference,
+            ));
+            match self.try_open_video(width, height, frame_rate, offered) {
+                Ok(opened) => return Ok(opened),
+                Err(error) => source = error,
+            }
+            if self.video.is_some() || self.cancellation.is_cancelled() {
+                break;
+            }
+        }
+        Err(source)
+    }
+
+    pub(crate) fn take_video_open_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.video_open_warnings)
+    }
+
+    pub(crate) fn output_plan(&self) -> OutputPlan {
+        self.resolved
+            .as_ref()
+            .expect("the output was resolved")
+            .plan()
     }
 
     /// Starts an output that writes only audio (its muxer takes no video)
@@ -1632,6 +1686,7 @@ mod tests {
         sample_rate: Option<u32>,
         channels: Option<u16>,
         trims: bool,
+        fail_video_component: Option<&'static str>,
     }
 
     const DELAY: u64 = 1024;
@@ -1704,6 +1759,11 @@ mod tests {
             request: &VideoEncoderRequest<'_>,
         ) -> Result<VideoEncoderOpened, MediaError> {
             self.ask(Asked::OpenVideo);
+            if self.answers.fail_video_component == Some(request.component) {
+                return Err(MediaError::Codec(
+                    "hardware refused these dimensions".into(),
+                ));
+            }
             self.ask(Asked::VideoColor(request.color.clone()));
             Ok(VideoEncoderOpened {
                 session: self.session(),
@@ -1938,6 +1998,100 @@ mod tests {
     }
 
     const RATE: Rational = Rational::new(30, 1);
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_default_linux_h264_encoder_falls_back_at_open_but_an_explicit_choice_does_not() {
+        use crate::AudioChoice;
+
+        let (mut ffmpeg, _) = all_in_one(false);
+        ffmpeg.audio_encoders.clear();
+        ffmpeg.muxers[0].video = vec!["avc1".into()];
+        ffmpeg.muxers[0].default_video = Some("avc1".into());
+        let encoder = |id: &str| MediaVideoEncoderEntry {
+            id: id.into(),
+            name: id.into(),
+            codecs: vec!["avc1".into()],
+            input_formats: None,
+        };
+        ffmpeg.video_encoders = vec![encoder("h264_nvenc")];
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let uses = Uses::default();
+        let registry = Arc::new(MediaRegistry::new(vec![
+            fake_plugin(
+                "ffmpeg",
+                ffmpeg,
+                vec![
+                    available(ComponentKind::Muxer, "file"),
+                    available(ComponentKind::VideoEncoder, "h264_nvenc"),
+                ],
+                Answers {
+                    fail_video_component: Some("h264_nvenc"),
+                    ..Answers::default()
+                },
+                &log,
+                &uses,
+            ),
+            fake_plugin(
+                "ffmpeg-x264",
+                MediaManifest {
+                    video_encoders: vec![encoder("libx264")],
+                    ..MediaManifest::default()
+                },
+                vec![available(ComponentKind::VideoEncoder, "libx264")],
+                Answers::default(),
+                &log,
+                &uses,
+            ),
+        ]));
+        for explicit in [false, true] {
+            let mut choice = OutputChoice {
+                audio: AudioChoice::None,
+                ..OutputChoice::default()
+            };
+            if explicit {
+                choice.video.component = Some("ffmpeg/h264_nvenc".parse().unwrap());
+            }
+            let mut session =
+                ExportSession::start(registry.clone(), &ExportCancellation::default());
+            let (plan, _) = session
+                .resolve(
+                    &choice,
+                    &PresetLookup::default(),
+                    Path::new("out.fake"),
+                    (2, 2),
+                )
+                .unwrap();
+            assert_eq!(plan.video.unwrap().component.component, "h264_nvenc");
+            let opened =
+                session.open_video(2, 2, RATE, &[PixelFormat::Rgba8], Path::new("staged.fake"));
+            if explicit {
+                assert!(
+                    opened
+                        .unwrap_err()
+                        .to_string()
+                        .contains("hardware refused these dimensions")
+                );
+                assert!(session.take_video_open_warnings().is_empty());
+            } else {
+                assert_eq!(opened.unwrap().input, PixelFormat::Rgba8);
+                assert_eq!(
+                    session
+                        .resolved()
+                        .unwrap()
+                        .video
+                        .as_ref()
+                        .unwrap()
+                        .reference
+                        .component,
+                    "libx264"
+                );
+                assert!(
+                    session.take_video_open_warnings()[0].contains("trying ffmpeg-x264/libx264")
+                );
+            }
+        }
+    }
 
     fn open(session: &mut ExportSession) -> VideoEncoderOpened {
         session

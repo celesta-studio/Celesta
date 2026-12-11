@@ -45,7 +45,7 @@ run = packaging.run
 # FFmpeg's --check-license, --check-build and --manifest. AVFoundation, Media
 # Foundation, and VRM link system frameworks and libraries only.
 PLUGINS = {
-    "ffmpeg": dict(formulas=packaging.STANDARD_NATIVE_FORMULAS, vcpkg="", linux=("libopus.so", "libvpx.so", "libmp3lame.so"), ffmpeg=True),
+    "ffmpeg": dict(formulas=packaging.STANDARD_NATIVE_FORMULAS, vcpkg="", linux=("libopus.so", "libvpx.so", "libmp3lame.so", "libva.so", "libva-drm.so"), ffmpeg=True),
     "ffmpeg-x264": dict(formulas=("x264",), vcpkg="FFMPEG_X264_", linux=("libx264.so",), ffmpeg=True),
     "avfoundation": dict(formulas=(), vcpkg=None, linux=(), ffmpeg=False),
     "mediafoundation": dict(formulas=(), vcpkg=None, linux=(), ffmpeg=False),

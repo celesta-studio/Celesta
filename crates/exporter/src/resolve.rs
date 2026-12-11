@@ -53,6 +53,7 @@ pub struct ResolvedOutput {
     pub muxer: ResolvedMuxer,
     pub video: Option<ResolvedEncoder>,
     pub audio: Option<ResolvedEncoder>,
+    pub(crate) video_fallbacks: Vec<ResolvedEncoder>,
     /// What the export is told before it starts: a preset's stale values
     /// and components, left out or replaced by defaults, and choices that
     /// work but may surprise (a muxer named for another extension).
@@ -497,6 +498,35 @@ pub fn resolve_preset_output(
         }
     };
 
+    let video_fallbacks = if cfg!(target_os = "linux")
+        && choice.video.component.is_none()
+        && base_video.is_none_or(|base| base.component.is_none())
+        && let Some(video) = video
+        && video.reference.plugin == "ffmpeg"
+        && matches!(
+            video.reference.component.as_str(),
+            "h264_nvenc" | "h264_vaapi"
+        ) {
+        encoder_candidates(
+            registry,
+            &components,
+            ComponentKind::VideoEncoder,
+            muxer,
+            entry.default_video.as_ref().or(entry.video.first()),
+        )
+        .into_iter()
+        .skip_while(|candidate| candidate.reference != video.reference)
+        .skip(1)
+        .filter_map(|candidate| {
+            let description = descriptions.available(candidate).ok()?;
+            let base = preset_options(base_video, &choice.video, candidate)
+                .map(|(base, portable)| (name, base, portable));
+            resolved_encoder(candidate, description, &choice.video, base, &mut Vec::new()).ok()
+        })
+        .collect()
+    } else {
+        Vec::new()
+    };
     let muxer_description = descriptions.available(muxer)?;
     let video = match video {
         Some(video) => Some((video, descriptions.available(video)?)),
@@ -543,6 +573,7 @@ pub fn resolve_preset_output(
         muxer,
         video,
         audio,
+        video_fallbacks,
         warnings,
     })
 }
@@ -834,22 +865,8 @@ fn default_encoder<'a>(
     codec: Option<&String>,
     descriptions: &mut Descriptions<'_>,
 ) -> Result<&'a MediaComponentInfo, ExportError> {
-    let rank = |info: &MediaComponentInfo| {
-        if info.plugin == muxer.plugin {
-            return Some((false, None));
-        }
-        default_rank(registry.plugin(info.plugin)).map(|rank| (true, Some(rank)))
-    };
-    let accepted: Vec<String> = codec.into_iter().cloned().collect();
-    let mut candidates: Vec<&MediaComponentInfo> = components
-        .iter()
-        .filter(|info| {
-            info.kind == kind && rank(info).is_some() && writes_any_codec(info, &accepted)
-        })
-        .collect();
-    candidates.sort_by_key(|info| rank(info));
     let mut first_reason = None;
-    for candidate in candidates {
+    for candidate in encoder_candidates(registry, components, kind, muxer, codec) {
         match descriptions.available(candidate) {
             Ok(_) => return Ok(candidate),
             Err(error) => {
@@ -876,6 +893,30 @@ fn default_encoder<'a>(
             },
         }),
     )
+}
+
+fn encoder_candidates<'a>(
+    registry: &MediaRegistry,
+    components: &'a [MediaComponentInfo],
+    kind: ComponentKind,
+    muxer: &MediaComponentInfo,
+    codec: Option<&String>,
+) -> Vec<&'a MediaComponentInfo> {
+    let rank = |info: &MediaComponentInfo| {
+        if info.plugin == muxer.plugin {
+            return Some((false, None));
+        }
+        default_rank(registry.plugin(info.plugin)).map(|rank| (true, Some(rank)))
+    };
+    let accepted: Vec<String> = codec.into_iter().cloned().collect();
+    let mut candidates: Vec<_> = components
+        .iter()
+        .filter(|info| {
+            info.kind == kind && rank(info).is_some() && writes_any_codec(info, &accepted)
+        })
+        .collect();
+    candidates.sort_by_key(|info| rank(info));
+    candidates
 }
 
 fn resolved_encoder(

@@ -1,5 +1,5 @@
-//! The video encoders on libavcodec: libx264, `prores_ks`, and libvpx's
-//! VP9, each fed frames in the pixel format it chose, converting RGBA with
+//! The video encoders on libavcodec, each fed frames in the pixel format
+//! it chose, converting RGBA with
 //! libswscale, and answering packets as MP4, MOV, and WebM store them.
 //!
 //! Every encoder tags with the [`Color`](celesta_media::Color) it is given
@@ -60,6 +60,8 @@ pub(crate) struct VideoSession {
     color: AvColor,
     /// Whether packets are H.264 Annex B, which is answered length-prefixed.
     annexb: bool,
+    /// VA-API drivers without packed sequence headers write them in-band.
+    pending_h264_config: bool,
     /// The track's config, until the first packets carry it.
     config: Option<TrackConfig>,
 }
@@ -188,6 +190,23 @@ fn plan(
                 codec: None,
             }
         }
+        #[cfg(target_os = "linux")]
+        VideoCodec::Nvenc | VideoCodec::Vaapi => Plan {
+            input: choose(
+                offered,
+                &[PixelFormat::Nv12, PixelFormat::Rgba8, PixelFormat::Rgba16],
+                "needs nv12, rgba8, or rgba16",
+            )?,
+            format: AVPixelFormat::AV_PIX_FMT_NV12,
+            alpha: false,
+            options: if codec == VideoCodec::Nvenc {
+                vec![("rc", "vbr".to_owned())]
+            } else {
+                Vec::new()
+            },
+            bit_rate: whole(settings, "bitrate"),
+            codec: None,
+        },
         VideoCodec::ProRes => {
             let input = rgba16()?;
             if text(settings, "profile") == "hq" {
@@ -304,6 +323,23 @@ fn check_tune(tune: &str) -> Result<(), MediaError> {
     }
 }
 
+pub(crate) fn probe(codec: VideoCodec) -> Result<(), MediaError> {
+    open(
+        codec,
+        &VideoEncoderRequest {
+            component: codec.id(),
+            settings: &Settings::new(),
+            width: 256,
+            height: 256,
+            frame_rate: celesta_composition::Rational::new(30, 1),
+            timescale: 30,
+            offered: &[PixelFormat::Nv12],
+            color: &celesta_media::Color::bt709_limited(),
+        },
+    )
+    .map(drop)
+}
+
 /// Opens `codec` for `request`.
 pub(crate) fn open(
     codec: VideoCodec,
@@ -392,7 +428,14 @@ pub(crate) fn open(
         if let Some(bit_rate) = plan.bit_rate {
             (*raw).bit_rate = bit_rate;
         }
+        if let Some(gop) = whole(&settings, "keyframeInterval") {
+            (*raw).gop_size = gop as c_int;
+        }
         color.apply_to_codec(raw);
+        #[cfg(target_os = "linux")]
+        if codec == VideoCodec::Vaapi {
+            crate::vaapi::configure(&context)?;
+        }
         let mut dictionary: *mut AVDictionary = null_mut();
         for (key, value) in &options {
             let result = av_dict_set(&mut dictionary, key.as_ptr(), value.as_ptr(), 0);
@@ -415,17 +458,21 @@ pub(crate) fn open(
         }
     }
     let config = match plan.codec {
-        Some(codec) => TrackConfig {
+        Some(codec) => Some(TrackConfig {
             codec: codec.to_owned(),
             description: None,
-        },
+        }),
         None => {
             // SAFETY: the context was opened above.
-            let avcc = avcc_from_annexb(&unsafe { extradata(context.as_ptr()) })?;
-            TrackConfig {
-                codec: avcc_codec_string(&avcc),
-                description: Some(avcc),
+            let bytes = unsafe { extradata(context.as_ptr()) };
+            #[cfg(target_os = "linux")]
+            if codec == VideoCodec::Vaapi && bytes.is_empty() {
+                None
+            } else {
+                Some(h264_config(&bytes)?)
             }
+            #[cfg(not(target_os = "linux"))]
+            Some(h264_config(&bytes)?)
         }
     };
     // SAFETY: a size query on a valid format and dimensions.
@@ -449,11 +496,20 @@ pub(crate) fn open(
                 den: timescale,
             },
             color,
-            annexb: codec == VideoCodec::X264,
-            config: Some(config),
+            annexb: plan.codec.is_none(),
+            pending_h264_config: config.is_none(),
+            config,
         },
         input: plan.input,
         alpha: plan.alpha,
+    })
+}
+
+fn h264_config(bytes: &[u8]) -> Result<TrackConfig, MediaError> {
+    let avcc = avcc_from_annexb(bytes)?;
+    Ok(TrackConfig {
+        codec: avcc_codec_string(&avcc),
+        description: Some(avcc),
     })
 }
 
@@ -507,6 +563,14 @@ impl VideoSession {
             (*frame).pts = av_rescale_q(pts, self.track_base, self.frame_base);
             (*frame).duration = 1;
             self.color.apply_to_frame(frame);
+            #[cfg(target_os = "linux")]
+            let surface = if !(*self.context.as_ptr()).hw_frames_ctx.is_null() {
+                Some(crate::vaapi::upload(&self.context, frame)?)
+            } else {
+                None
+            };
+            #[cfg(target_os = "linux")]
+            let frame = surface.as_ref().map_or(frame, Frame::as_ptr);
             let result = avcodec_send_frame(self.context.as_ptr(), frame);
             if result < 0 {
                 return Err(av_error(result, "encode a frame"));
@@ -574,7 +638,7 @@ impl VideoSession {
     /// # Safety
     ///
     /// The session's packet holds one received from its encoder.
-    unsafe fn copy_packet(&self) -> Result<Packet, MediaError> {
+    unsafe fn copy_packet(&mut self) -> Result<Packet, MediaError> {
         let packet = self.packet.as_ptr();
         // SAFETY: the caller's packet holds `size` bytes, and its side data
         // `side_size` bytes.
@@ -583,6 +647,10 @@ impl VideoSession {
                 Ok(size) if size > 0 => std::slice::from_raw_parts((*packet).data, size),
                 _ => &[],
             };
+            if self.pending_h264_config {
+                self.config = Some(h264_config(bytes)?);
+                self.pending_h264_config = false;
+            }
             let bytes = if self.annexb {
                 annexb_to_avc(bytes)
             } else {

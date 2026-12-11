@@ -24,6 +24,8 @@ mod sequential;
 mod tags;
 #[cfg(test)]
 mod tests;
+#[cfg(target_os = "linux")]
+mod vaapi;
 mod video_encoder;
 
 pub use decoder::FfmpegBackend;
@@ -75,7 +77,7 @@ impl Profile {
     fn components() -> impl Iterator<Item = (ComponentKind, &'static str, Self)> {
         let decoder = std::iter::once((ComponentKind::Decoder, DECODER_ID, Self::Standard));
         let video = VideoCodec::ALL
-            .into_iter()
+            .iter()
             .map(|codec| (ComponentKind::VideoEncoder, codec.id(), codec.profile()));
         let audio = AudioCodec::ALL
             .into_iter()
@@ -255,7 +257,7 @@ fn decoded<T>(result: Result<T, MediaError>) -> Result<T, MediaError> {
 
 impl MediaProvider for FfmpegCodec {
     fn describe(&mut self) -> Result<Vec<ComponentDescription>, MediaError> {
-        Ok(components::describe()
+        Ok(components::describe(self.profile)
             .into_iter()
             .filter(|component| self.serves(component.kind, &component.id))
             .collect())

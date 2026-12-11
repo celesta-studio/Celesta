@@ -13,7 +13,10 @@
 FFmpeg の構成のうち、アプリに同梱されているのは標準の `ffmpeg` のみです。
 ProRes/MOV と WebM（VP9 と Opus）は追加ダウンロードなしで使えます。macOS 版には `avfoundation/h264`、Windows 版には
 `mediafoundation/h264` も同梱されており、利用可能であればユーザーが追加した x264 より優先して
-MP4 の既定の映像エンコーダーになります。Linux で H.264/MP4 を書き出すには **ffmpeg-x264** が必要です。
+MP4 の既定の映像エンコーダーになります。Linux では対応する GPU とドライバーがあれば、
+標準の `ffmpeg` で `ffmpeg/h264_nvenc` と `ffmpeg/h264_vaapi` を利用できます。
+MP4 の自動選択では NVENC、VA-API、追加配布のソフトウェアエンコーダー **ffmpeg-x264** の順に試します。
+エンコーダーを明示した場合は切り替えません。
 どの OS でも x264 を選ぶには `ffmpeg-x264/libx264` を明示してください。
 詳しくは[追加コーデックのダウンロード](/ja/docs/media-plugins/#追加コーデックのダウンロード)を参照してください。
 

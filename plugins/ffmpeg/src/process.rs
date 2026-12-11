@@ -187,6 +187,18 @@ fn run(
 impl FfmpegCodec {
     fn check_components(&mut self) -> Result<(), MediaError> {
         for component in self.describe()? {
+            if let Some(codec) = crate::components::VideoCodec::from_id(&component.id)
+                && component.kind == ComponentKind::VideoEncoder
+                && codec.hardware()
+            {
+                crate::components::availability(codec.encoder()).map_err(|reason| {
+                    MediaError::ComponentUnavailable {
+                        component: component.id,
+                        reason,
+                    }
+                })?;
+                continue;
+            }
             if !component.available {
                 return Err(MediaError::ComponentUnavailable {
                     component: component.id,
@@ -205,6 +217,12 @@ impl FfmpegCodec {
         let color = Color::bt709_limited();
         for component in self.describe()? {
             match component.kind {
+                ComponentKind::VideoEncoder
+                    if crate::components::VideoCodec::from_id(&component.id)
+                        .is_some_and(crate::components::VideoCodec::hardware) =>
+                {
+                    continue;
+                }
                 ComponentKind::VideoEncoder => {
                     let opened = self.open_video(&VideoEncoderRequest {
                         component: &component.id,

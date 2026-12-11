@@ -112,7 +112,7 @@ runs:
       run: |
         sudo apt-get update
         # libclang-dev is for bindgen in ffmpeg-sys-next, not for FFmpeg itself.
-        sudo apt-get install -y --no-install-recommends nasm zlib1g-dev libx264-dev libvpx-dev libopus-dev libmp3lame-dev libclang-dev
+        sudo apt-get install -y --no-install-recommends nasm zlib1g-dev libx264-dev libvpx-dev libopus-dev libmp3lame-dev libva-dev libclang-dev
 
     - name: Fingerprint the runner and codec dependencies
       if: runner.os != 'Windows'
@@ -127,7 +127,7 @@ runs:
         echo "FFMPEG_IMAGE_VERSION=${ImageVersion:-unknown}" >> "$GITHUB_ENV"
         case "$RUNNER_OS" in
           macOS) dependencies="$(brew list --versions x264 libvpx opus lame)" ;;
-          Linux) dependencies="$(dpkg-query -W libx264-dev libvpx-dev libopus-dev libmp3lame-dev zlib1g-dev)" ;;
+          Linux) dependencies="$(dpkg-query -W libx264-dev libvpx-dev libopus-dev libmp3lame-dev libva-dev zlib1g-dev)" ;;
         esac
         fingerprint="$(printf '%s' "$dependencies" | openssl dgst -sha256 | awk '{print $NF}')"
         echo "FFMPEG_DEPS_HASH=$fingerprint" >> "$GITHUB_ENV"
