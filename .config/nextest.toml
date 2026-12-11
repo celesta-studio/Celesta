@@ -1,3 +1,8 @@
+# 0.9.125 to 0.9.149 pass a portable recording's Cargo arguments to Cargo
+# unchecked on --rerun (RUSTSEC-2026-0412). 0.9.150 is the first fixed version,
+# and nextest refuses to run below it.
+nextest-version = "0.9.150"
+
 # CI lists skipped tests from their "skipping …" lines in this report, which
 # keeps a passing test's output only when asked to.
 [profile.ci.junit]

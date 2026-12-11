@@ -198,7 +198,7 @@ jobs:
       - uses: taiki-e/install-action@v2.90.5
         if: steps.scope.outputs.docs-only != 'true'
         with:
-          tool: nextest@0.9.146
+          tool: nextest@0.9.152
 
       # The runtime test group (the `runtime` targets of celesta-react-bridge,
       # celesta-exporter, and celesta-mcp) spawns the compiled
@@ -463,7 +463,7 @@ jobs:
       - uses: taiki-e/install-action@v2.90.5
         if: steps.affected.outputs.cargo != ''
         with:
-          tool: nextest@0.9.146
+          tool: nextest@0.9.152
 
       # <Vrm> imports @celesta.studio/react and @celesta.studio/character, and the build
       # checks a module's declarations against the runtime's project types,
