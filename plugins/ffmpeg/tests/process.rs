@@ -21,10 +21,24 @@ use encoding::{FRAMES, HEIGHT, WIDTH, encode_frames, little_endian, open, settin
 use ez_ffmpeg::{FfmpegContext, Input, Output};
 use files::generate;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
 
 fn executable() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_celesta-codec-ffmpeg"))
+}
+
+#[test]
+fn build_check_opens_required_encoders_without_requiring_hardware() {
+    let output = Command::new(executable())
+        .arg("--check-build")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// The program, started as Celesta starts a media plugin for `purpose`.

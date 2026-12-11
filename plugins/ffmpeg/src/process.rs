@@ -162,8 +162,7 @@ fn run(
     if command == Command::CheckLicense {
         return check_license(id, codec.profile == Profile::X264);
     }
-    // A static manifest must never advertise an optional encoder absent from
-    // the linked build, including when discovery runs `--manifest`.
+    // The x264 variant requires its only encoder, including for `--manifest`.
     if codec.profile != Profile::Standard {
         codec
             .check_components()
@@ -191,12 +190,6 @@ impl FfmpegCodec {
                 && component.kind == ComponentKind::VideoEncoder
                 && codec.hardware()
             {
-                crate::components::availability(codec.encoder()).map_err(|reason| {
-                    MediaError::ComponentUnavailable {
-                        component: component.id,
-                        reason,
-                    }
-                })?;
                 continue;
             }
             if !component.available {
