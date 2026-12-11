@@ -45,7 +45,7 @@ run = packaging.run
 # FFmpeg's --check-license, --check-build and --manifest. AVFoundation, Media
 # Foundation, and VRM link system frameworks and libraries only.
 PLUGINS = {
-    "ffmpeg": dict(formulas=packaging.STANDARD_NATIVE_FORMULAS, vcpkg="", linux=("libopus.so", "libvpx.so", "libmp3lame.so", "libva.so", "libva-drm.so"), ffmpeg=True),
+    "ffmpeg": dict(formulas=packaging.STANDARD_NATIVE_FORMULAS, vcpkg="", linux=("libopus.so", "libvpx.so", "libmp3lame.so", "libva.so", "libva-drm.so", "libdrm.so"), ffmpeg=True),
     "ffmpeg-x264": dict(formulas=("x264",), vcpkg="FFMPEG_X264_", linux=("libx264.so",), ffmpeg=True),
     "avfoundation": dict(formulas=(), vcpkg=None, linux=(), ffmpeg=False),
     "mediafoundation": dict(formulas=(), vcpkg=None, linux=(), ffmpeg=False),
@@ -262,7 +262,7 @@ def package_plugin(plugin_id, output, target, system, arch, args):
             if spec["vcpkg"] is not None:
                 windows_notices(plugin, spec["vcpkg"])
         elif spec["linux"]:
-            linux_dependencies(plugin, program, spec["linux"])
+            linux_dependencies(plugin, program, spec["linux"], transitive=plugin_id == "ffmpeg")
         # Run without codec search-path overrides so the staged package has to
         # resolve its own native libraries, rather than those on the build host.
         clean_env = {key: value for key, value in os.environ.items()
