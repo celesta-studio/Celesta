@@ -1,6 +1,9 @@
 use crate::bounds::CanvasRegion;
 use crate::compositor::BackdropTexture;
-use crate::draw::{LAYER_INSTANCE_SIZE, RectShape, clip_bind_group, clip_buffer, instance_buffer};
+use crate::draw::{
+    LAYER_INSTANCE_SIZE, RectShape, clip_bind_group, clip_buffer, instance_buffer,
+    instance_values_size,
+};
 use crate::effect::EffectSpec;
 use crate::error::GpuRenderError;
 use crate::hit::{HitLeaf, HitRegion};
@@ -8,7 +11,7 @@ use crate::instances::{InstanceColumns, PreparedInstanceShape, PreparedInstances
 use crate::layer::{InstanceBytes, PreparedContent, PreparedItem, PreparedLayer};
 use crate::mask::MaskSpec;
 use crate::path::{PathEntries, PendingPath, path_entry_limit};
-use crate::pipeline::DrawContent;
+use crate::pipeline::{DrawContent, reads_instance_values};
 use crate::plan::{CompositePlan, GpuDraw, GpuStep, GroupPlan, PreparedDraws, plan_groups};
 use crate::plane::{corners_to_scene, hit_clips};
 use crate::renderer::GpuRenderer;
@@ -146,12 +149,12 @@ impl GpuRenderer {
         }
         let root = CanvasRegion::scene(scene.width, scene.height);
         let mut groups = plan_groups(&items, root).into_iter();
-        // The bind group of the clips also binds the instances.
-        let mut rebind = false;
         if size > self.instances.size() {
             // In-flight frames keep the old buffer alive until they finish.
             self.instances = instance_buffer(&self.device, size.next_power_of_two());
-            rebind = true;
+            // The bind group of the clips also binds the instances. Rebuilt
+            // here, so no early return below leaves it on the old buffer.
+            self.rebuild_clip_bind_group();
         }
         // Safe while earlier frames that read this buffer are still in
         // flight: queued writes land after previously submitted work.
@@ -353,8 +356,7 @@ impl GpuRenderer {
         if path_size > path_limit {
             return Err(GpuRenderError::PathsTooComplex(self.path_entries.len()));
         }
-        if rebind
-            || clip_size > self.clips.size()
+        if clip_size > self.clips.size()
             || paint_size > self.paints.size()
             || path_size > self.paths.size()
         {
@@ -368,14 +370,7 @@ impl GpuRenderer {
                 self.paths =
                     clip_buffer(&self.device, path_size.next_power_of_two().min(path_limit));
             }
-            self.clip_bind_group = clip_bind_group(
-                &self.device,
-                &self.clip_bind_group_layout,
-                &self.clips,
-                &self.paints,
-                &self.paths,
-                &self.instances,
-            );
+            self.rebuild_clip_bind_group();
         }
         if !self.path_entries.is_empty() {
             self.queue
@@ -399,12 +394,36 @@ impl GpuRenderer {
                 .collect();
             self.queue.write_buffer(&self.clips, 0, &bytes);
         }
+        // Where `fs_plain_rect` reads the instance buffer, it only reaches
+        // the instances the storage binding holds.
+        if reads_instance_values(&self.adapter_info) {
+            let values = instance_values_size(self.instances.size(), self.instance_values_limit);
+            for step in &mut steps {
+                if let GpuStep::Draw(draw) = step {
+                    draw.content = draw
+                        .content
+                        .within_instance_values(draw.instances.end, values);
+                }
+            }
+        }
         Ok(PreparedDraws {
             instances: self.instances.clone(),
             clips: self.clip_bind_group.clone(),
             steps,
             composite,
         })
+    }
+
+    fn rebuild_clip_bind_group(&mut self) {
+        self.clip_bind_group = clip_bind_group(
+            &self.device,
+            &self.clip_bind_group_layout,
+            &self.clips,
+            &self.paints,
+            &self.paths,
+            &self.instances,
+            self.instance_values_limit,
+        );
     }
 }
 

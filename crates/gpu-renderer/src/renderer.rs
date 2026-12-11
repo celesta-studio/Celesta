@@ -40,6 +40,9 @@ pub struct GpuRenderer {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) adapter_info: wgpu::AdapterInfo,
+    /// The most bytes of the instance buffer a storage binding holds: the
+    /// device's `max_storage_buffer_binding_size`.
+    pub(crate) instance_values_limit: u64,
     pub(crate) options: GpuRenderOptions,
     pub(crate) shader: wgpu::ShaderModule,
     pub(crate) pipeline_layout: wgpu::PipelineLayout,
@@ -343,6 +346,7 @@ impl GpuRenderer {
             })
             .collect();
         let instances = instance_buffer(&device, 1024 * LAYER_INSTANCE_SIZE);
+        let instance_values_limit = device.limits().max_storage_buffer_binding_size;
         let clips = clip_buffer(&device, 64 * CLIP_ENTRY_SIZE);
         let paints = clip_buffer(&device, 64 * 16);
         let paths = clip_buffer(&device, 1024 * 16);
@@ -353,6 +357,7 @@ impl GpuRenderer {
             &paints,
             &paths,
             &instances,
+            instance_values_limit,
         );
         let placeholder_texture = upload_texture(
             &device,
@@ -369,6 +374,7 @@ impl GpuRenderer {
             device,
             queue,
             adapter_info,
+            instance_values_limit,
             options,
             shader,
             pipeline_layout,

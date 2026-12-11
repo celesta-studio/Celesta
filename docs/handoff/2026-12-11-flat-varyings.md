@@ -17,7 +17,7 @@ reads and left the cause open. The measurements are in
 - The cost is per fragment and per float read, whatever the location
   count, the type (`u32` or `f32`), or the size of the vertex output.
 - An interpolated float costs about two thirds of a flat one, a float read
-  from a storage buffer about half.
+  from a storage buffer about a third.
 - In the GPU's compiled code a flat `vec4` is four instructions of their
   own kind, shorter than the interpolating ones, yet slower to run.
 - On the M4, the default (perspective-correct) interpolation returns a
@@ -53,6 +53,12 @@ is rebuilt when the instance buffer grows (`prepare.rs`). `vs_main` passes
 `@builtin(instance_index)` on as `VertexOutput.instance`. Both exist on
 every adapter.
 
+The binding holds at most the device's `max_storage_buffer_binding_size`
+(`instance_values_size` in `draw.rs`), half of the largest instance buffer
+by default. `prepare_draws` turns a `PlainRect` draw that reaches past it
+into `DrawContent::PlainRectVaryings` (`fs_plain_rect_varyings`) on the
+adapters that read the buffer, so the frame's instance limit is unchanged.
+
 The Metal toolchain's `applegpu-nt` compiles a metallib and a pipeline
 script to the GPU's code for a named GPU; the note shows how it was used
 to compare what flat, linear and perspective inputs compile to.
@@ -68,6 +74,7 @@ the vertex shader produces under Metal's fast math.
 - `cargo clippy -p celesta-gpu-renderer --all-targets -- -D warnings`
 - `cargo fmt --all -- --check`
 - Dumps of all 14 bench workloads and frames 0, 29 and 59 of the overdraw
-  scene: byte-identical to `ae6963e9`.
+  scene: byte-identical to `ae6963e9`, and again after rebasing onto
+  `2ebd69e8`.
 - Overdraw scene, 60 frames at 3840x2160: 4.99 s to 4.27 s render (medians
   of five alternating rounds).

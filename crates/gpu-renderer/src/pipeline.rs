@@ -15,6 +15,10 @@ pub(crate) enum DrawContent {
     Rect,
     /// Rects without a stroke or a clip.
     PlainRect,
+    /// `PlainRect` for instances past the ones `instance_values` binds:
+    /// their values reach the fragments as varyings on every adapter. No
+    /// layer is this kind; see `within_instance_values`.
+    PlainRectVaryings,
     /// Paths shaded from their edges.
     Path,
     /// A projective canvas (a plane's): the only content whose quad holds
@@ -23,10 +27,11 @@ pub(crate) enum DrawContent {
 }
 
 impl DrawContent {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Texture,
         Self::Rect,
         Self::PlainRect,
+        Self::PlainRectVaryings,
         Self::Path,
         Self::Plane,
     ];
@@ -39,6 +44,20 @@ impl DrawContent {
             _ if self == other => Some(self),
             (Self::Rect, Self::PlainRect) | (Self::PlainRect, Self::Rect) => Some(Self::Rect),
             _ => None,
+        }
+    }
+
+    /// The kind that shades a draw of `self` whose instances end at
+    /// `instances_end`, where `fs_plain_rect` reads the first `values`
+    /// bytes of the instance buffer (`instance_values_size`): plain rects
+    /// past them take the entry point that reads varyings, which draws the
+    /// same pixels, so a frame can hold as many instances as the buffer
+    /// does and not only as many as a storage binding.
+    pub(crate) fn within_instance_values(self, instances_end: u32, values: u64) -> Self {
+        if self == Self::PlainRect && u64::from(instances_end) * LAYER_INSTANCE_SIZE > values {
+            Self::PlainRectVaryings
+        } else {
+            self
         }
     }
 }
@@ -74,7 +93,7 @@ impl PipelineKind {
 
 /// `blend.wgsl` and `layer.wgsl` as the adapter of `info` compiles them.
 pub(crate) fn layer_shader_source(info: &wgpu::AdapterInfo) -> String {
-    let apple = is_apple_gpu(info);
+    let apple = reads_instance_values(info);
     let layer = include_str!("layer.wgsl");
     let layer = if apple {
         with_interpolated_instance_values(layer)
@@ -87,29 +106,34 @@ pub(crate) fn layer_shader_source(info: &wgpu::AdapterInfo) -> String {
     )
 }
 
-/// Whether the adapter is an Apple GPU, where a fragment pays for every
-/// per-instance value it reads: most for a `flat` varying, about a third
-/// less for an interpolated one, less again for values read from a buffer
-/// (see docs/performance/flat-varyings.md). There, `layer.wgsl`'s
-/// per-instance floats are interpolated rather than `flat` (interpolating a
-/// value that is equal at every vertex returns that value exactly), and
-/// `fs_plain_rect` reads the values the vertex shader only passes on from
-/// the instance buffer. Neither is known to gain on other GPUs, which keep
-/// `flat` varyings.
-fn is_apple_gpu(info: &wgpu::AdapterInfo) -> bool {
+/// Whether the adapter is an Apple GPU (any Metal adapter Apple names as
+/// its own), where a fragment pays for every per-instance value it reads:
+/// most for a `flat` varying, about a third less for an interpolated one,
+/// less again for values read from a buffer (see
+/// docs/performance/flat-varyings.md). There, `layer.wgsl`'s per-instance
+/// floats are interpolated rather than `flat`, and `fs_plain_rect` reads the
+/// values the vertex shader only passes on from the instance buffer.
+/// Neither is known to gain on other GPUs, which keep `flat` varyings.
+///
+/// The shader compares and truncates these values, so the interpolation has
+/// to return a value that is equal at every vertex bit for bit. Nothing in
+/// the arithmetic promises that: it is what perspective-correct
+/// interpolation was observed to do, on an M4 over every bench workload
+/// and on an M5, and what the GPU tests check on the adapter they run on.
+pub(crate) fn reads_instance_values(info: &wgpu::AdapterInfo) -> bool {
     info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple")
 }
 
 /// `source` with every `@interpolate(flat)` float varying left to the
 /// default, perspective-correct interpolation. Integers stay `flat`, as
-/// WGSL requires. Not `@interpolate(linear)`: on Apple GPUs that does not
+/// WGSL requires. Not `@interpolate(linear)`: on an M4 that does not
 /// return a constant value exactly.
 fn with_interpolated_instance_values(source: &str) -> String {
     const FLAT: &str = "@interpolate(flat) ";
     source
         .lines()
         .map(|line| {
-            if line.contains(FLAT) && !line.contains("u32") {
+            if line.contains(FLAT) && line.contains("f32") {
                 line.replace(FLAT, "")
             } else {
                 line.to_owned()
@@ -132,6 +156,7 @@ pub(crate) fn create_pipeline(
                 DrawContent::Texture => "fs_texture",
                 DrawContent::Rect => "fs_rect",
                 DrawContent::PlainRect => "fs_plain_rect",
+                DrawContent::PlainRectVaryings => "fs_plain_rect_varyings",
                 DrawContent::Path => "fs_path",
                 DrawContent::Plane => "fs_plane",
             },
@@ -224,5 +249,35 @@ mod tests {
             assert_eq!(flat_varyings(&source).len(), 12, "{}", info.name);
             assert!(source.starts_with("const INSTANCE_VALUES_FROM_BUFFER: bool = false;"));
         }
+    }
+
+    #[test]
+    fn plain_rects_past_the_bound_instance_values_read_varyings() {
+        let values = 10 * LAYER_INSTANCE_SIZE;
+        let plain = DrawContent::PlainRect;
+        assert_eq!(plain.within_instance_values(10, values), plain);
+        assert_eq!(
+            plain.within_instance_values(11, values),
+            DrawContent::PlainRectVaryings
+        );
+        for content in DrawContent::ALL {
+            if content != plain {
+                assert_eq!(content.within_instance_values(11, values), content);
+            }
+        }
+    }
+
+    /// `fs_plain_rect` reads these by their place in the instance.
+    #[test]
+    fn the_instance_values_fs_plain_rect_reads_are_where_it_reads_them() {
+        let layer = include_str!("layer.wgsl");
+        for (location, field) in [(2, "anchor_opacity_kind"), (4, "rect"), (5, "fill")] {
+            let attribute = format!("@location({location}) {field}: vec4<f32>,");
+            assert!(layer.contains(&attribute), "{attribute}");
+            let read = format!("instance_values[first + {location}u]");
+            assert!(layer.contains(&read), "{read}");
+        }
+        assert!(layer.contains("let first = input.instance * 9u;"));
+        assert_eq!(LAYER_INSTANCE_ATTRIBUTES.len(), 9);
     }
 }

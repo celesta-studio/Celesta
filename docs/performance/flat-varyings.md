@@ -290,19 +290,32 @@ SUPERNOVA has of its own):
 
 So on this GPU, perspective-correct interpolation of a value that is equal
 at all three vertices returns it bit for bit, and screen-space `linear`
-interpolation does not, for some primitives of the masks workload. That is
-why `linear` flipped pixels in SUPERNOVA: its values arrive a last bit
-off. Rive's comment says the same of `[[center_no_perspective]]`. It
-cannot be avoided short of rounding the values in the fragment shader,
-which is a different shader. Which primitives of masks are affected was
-not narrowed down.
+interpolation does not, for some primitives of the masks workload. Rive's
+comment says the same of `[[center_no_perspective]]`. It cannot be avoided
+short of rounding the values in the fragment shader, which is a different
+shader. Which primitives of masks are affected was not narrowed down.
+
+The check found no such fragment in SUPERNOVA, where the `linear` shader
+flipped 346 pixels, so those are not explained by it: either the values
+differ only under fragments the check cannot see (below), or the compiler
+rounds the `linear` shader's arithmetic differently. Not established.
 
 The compiled code fits this: `linear` is the bare interpolation
 instruction, so whatever error the interpolation has reaches the shader,
 while perspective applies a correction term computed by the same
 interpolation, in which that error cancels. That it cancels to the last
-bit is what the check shows, not something the arithmetic guarantees, which
-is one more reason the switch is limited to the GPUs it was checked on.
+bit is what the check shows, not something the arithmetic guarantees.
+
+The switch covers every Apple GPU on Metal (any adapter whose name starts
+with "Apple": M and A series, and the paravirtual device of a macOS VM),
+which is wider than what was measured here, an M4. Beyond it: a reviewer's
+Metal check on an M5 found perspective interpolation of constants exact
+over about 3.3 billion fragments, with varying w and near-plane clipping,
+and the GPU tests, which compare with the CPU renderer, pass on the
+paravirtual device CI runs on. The shader truncates and compares some of
+these values (`u32(input.rect.x)`, the clip and gradient indices, the kind),
+so a GPU where one came back a last bit low would draw visibly wrong
+layers, not pixels a code off; the GPU tests would fail there.
 
 The check covers fragments that end up visible or are drawn with blending;
 a red fragment under a later opaque one would be hidden.
@@ -319,9 +332,18 @@ Both byte-identical alternatives, for Apple GPUs on Metal only
   `fs_plain_rect` reads `rect`, `fill` and the opacity from the buffer.
 
 Every other adapter compiles the file as written and reads the varyings:
-that an interpolated constant comes back exact was only shown here, and
-flat is not known to be slow elsewhere. The binding and the index are
-there on every adapter; only the shader's use of them differs.
+that an interpolated constant comes back exact was only shown on Apple
+GPUs, and flat is not known to be slow elsewhere. The binding and the
+index are there on every adapter; only the shader's use of them differs.
+
+A device binds less of a buffer as storage than the largest buffer it
+creates (128 MiB against 256 MiB by default, 932,067 instances against
+1,864,135), so `instance_values` binds the instances from the start of the
+buffer that fit. A draw of plain rects that reaches past them (ten motion
+blur samples of 100,000 particles do) runs `fs_plain_rect_varyings`, the
+same shader reading varyings, which is (d) alone: a frame holds as many
+instances as before, and such a draw is about 5% slower than one within
+the binding.
 
 Three binaries (base, (d) alone, (d) and (b)), five alternating rounds
 with 30 s rests:

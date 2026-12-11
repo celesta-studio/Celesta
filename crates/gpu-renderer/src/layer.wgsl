@@ -90,8 +90,8 @@ const MAX_CLIP_DEPTH: i32 = 8;
 
 // The values marked `flat` are an instance's own, equal at its four corners.
 // On Apple GPUs the float ones are compiled without the mark, interpolated,
-// which costs a fragment less and returns the same value (see
-// `layer_shader_source` in pipeline.rs).
+// which costs a fragment less and was observed to return the same bits
+// there (see `reads_instance_values` in pipeline.rs).
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -118,7 +118,8 @@ struct VertexOutput {
     @location(11) @interpolate(flat) inverse_translation_caps: vec4<f32>,
     // A projective layer's `projection`, completing its forward map.
     @location(12) @interpolate(flat) projection: vec4<f32>,
-    // The instance's index in `instance_values`.
+    // The instance's index in the frame: its values start at
+    // `instance_values[instance * 9u]`.
     @location(13) @interpolate(flat) instance: u32,
 };
 
@@ -806,6 +807,8 @@ fn fs_rect(input: VertexOutput) -> @location(0) vec4<f32> {
 // `layer_shader_source` in pipeline.rs, which declares it), the values the
 // vertex shader only passes on are read from the instance buffer instead:
 // the same bits, for less than as many varyings cost a fragment there.
+// `instance_values` only binds as much of the buffer as a storage binding
+// can; the instances past that draw with `fs_plain_rect_varyings`.
 @fragment
 fn fs_plain_rect(input: VertexOutput) -> @location(0) vec4<f32> {
     var rect = input.rect;
@@ -819,6 +822,13 @@ fn fs_plain_rect(input: VertexOutput) -> @location(0) vec4<f32> {
     }
     let color = plain_rect_color(input, rect, fill);
     return saturate(vec4<f32>(color.rgb, color.a * opacity));
+}
+
+// `fs_plain_rect` from the varyings on every adapter.
+@fragment
+fn fs_plain_rect_varyings(input: VertexOutput) -> @location(0) vec4<f32> {
+    let color = plain_rect_color(input, input.rect, input.fill);
+    return saturate(vec4<f32>(color.rgb, color.a * input.size_opacity_kind.z));
 }
 
 // Kind 2: paths.

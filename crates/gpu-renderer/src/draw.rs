@@ -16,7 +16,8 @@ pub(crate) const LAYER_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::v
 ];
 
 /// The buffer a frame's draws take their instances from, which
-/// `layer.wgsl` also reads as `instance_values`.
+/// `layer.wgsl` also reads as `instance_values`, as far as
+/// `instance_values_size` binds it.
 pub(crate) fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Celesta layer instances"),
@@ -26,6 +27,16 @@ pub(crate) fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer 
             | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
+}
+
+/// The bytes of an instance buffer of `size` bytes that `instance_values`
+/// binds: whole instances from its start, at most `limit` bytes (the
+/// device's `max_storage_buffer_binding_size`, which is below the largest
+/// buffer it creates). The instances past them draw without the binding,
+/// see `DrawContent::within_instance_values`.
+pub(crate) fn instance_values_size(size: u64, limit: u64) -> u64 {
+    let size = size.min(limit);
+    size - size % LAYER_INSTANCE_SIZE
 }
 
 /// A storage buffer for the frame's clips or paints.
@@ -45,6 +56,7 @@ pub(crate) fn clip_bind_group(
     paints: &wgpu::Buffer,
     paths: &wgpu::Buffer,
     instances: &wgpu::Buffer,
+    instance_values_limit: u64,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("Celesta layer clip bind group"),
@@ -64,7 +76,14 @@ pub(crate) fn clip_bind_group(
             },
             wgpu::BindGroupEntry {
                 binding: 3,
-                resource: instances.as_entire_binding(),
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: instances,
+                    offset: 0,
+                    size: std::num::NonZeroU64::new(instance_values_size(
+                        instances.size(),
+                        instance_values_limit,
+                    )),
+                }),
             },
         ],
     })
