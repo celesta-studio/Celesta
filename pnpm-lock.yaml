@@ -516,7 +516,7 @@ importers:
         version: 19.3.3
       ag-psd:
         specifier: ^34.0.0
-        version: 34.2.0
+        version: 34.2.4
 
   examples/shorts-loop:
     dependencies:
@@ -734,7 +734,7 @@ importers:
         version: 19.3.3
       ag-psd:
         specifier: ^34.0.0
-        version: 34.2.0
+        version: 34.2.4
 
   packages/aivis-speech:
     devDependencies:
@@ -850,7 +850,7 @@ importers:
         version: 19.3.3
       ag-psd:
         specifier: ^34.0.0
-        version: 34.2.0
+        version: 34.2.4
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
@@ -2479,8 +2479,8 @@ packages:
   '@vitest/spy@5.1.0':
     resolution: {integrity: sha512-2DPO5OMHWKrBngC+fCmTQqemNF0gidRhp3lxbBmRhW+M1XJrfgPpqNqWVevXtn2f2ufD5ZaR1B6B641aAlcX5A==}
 
-  ag-psd@34.2.0:
-    resolution: {integrity: sha512-IoY6TdgsFBi+jrE85rZjXi726WQspwOckAWJk0/zua2B0QVxS4t6bh/tz0DPzUK+GYEfzGRcdDfY9Kz1u93qVQ==}
+  ag-psd@34.2.4:
+    resolution: {integrity: sha512-lZUwkz+m58iNVzofT6lG2rtT3KbDXvy3n3tW/ghTQiPG/31t7uYxvOs3r0/NsQyhgm4GZHKFRENOPLX6QvbjWg==}
 
   argparse@1.0.10:
     resolution: {integrity: sha512-o5Roy6tNG4SL/FOkCAN6RzjiakZS25RLYFrcMttJqbdd8BWrnA+fGz57iN5Pb06pvBGvl5gQ0B48dJlslXvoTg==}
@@ -4174,7 +4174,7 @@ snapshots:
 
   '@vitest/spy@5.1.0': {}
 
-  ag-psd@34.2.0:
+  ag-psd@34.2.4:
     dependencies:
       base64-js: 1.5.1
       pako: 2.1.0
