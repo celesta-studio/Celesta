@@ -1145,6 +1145,46 @@ fn occluded_particles_draw_onto_a_groups_canvas() {
     assert_occlusion_keeps_pixels(&mut renderer, &scene);
 }
 
+/// The cores are drawn, and cover most of what the run does: without them
+/// the frame would keep its pixels and only lose the time they save.
+#[test]
+fn the_cores_of_an_occluded_run_cover_most_of_it() {
+    struct CoresOnly;
+    impl Drop for CoresOnly {
+        fn drop(&mut self) {
+            crate::occlusion::CORES_ONLY.set(false);
+        }
+    }
+    let Some(mut renderer) = occluding_renderer() else {
+        return;
+    };
+    let mut scene = empty_scene(128, 128);
+    scene.layers = vec![instances_layer(
+        "pile",
+        pile(InstanceShape::Circle, 3_000, 120.0),
+    )];
+    assert!(has_occluded_run(&mut renderer, &scene));
+    let drawn = |pixels: &[u8]| {
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[..3] != [0, 0, 0])
+            .count()
+    };
+    let whole = drawn(renderer.render(&scene).unwrap().pixels());
+    let cores = {
+        let _cores_only = CoresOnly;
+        crate::occlusion::CORES_ONLY.set(true);
+        drawn(renderer.render(&scene).unwrap().pixels())
+    };
+    assert!(whole > 128 * 128 / 2, "the pile covers {whole} pixels");
+    assert!(
+        cores * 10 >= whole * 8 && cores <= whole,
+        "the cores cover {cores} of the run's {whole} pixels"
+    );
+}
+
 /// Two runs on one canvas share its depth buffer, each in a pass of its
 /// own, with translucent draws under, between and over them.
 #[test]

@@ -132,6 +132,13 @@ pub(crate) struct OccludedDraw<'a> {
     pub(crate) range: std::ops::Range<u32>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Leaves an occluded run's quads out of the frames this thread
+    /// encodes, so a test sees what the cores alone draw.
+    pub(crate) static CORES_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Draws the run `draw.range` of plain rects onto `draw.target` in a pass
 /// of its own: the cores, then the quads no later core hides.
 pub(crate) fn draw_occluded(
@@ -171,7 +178,62 @@ pub(crate) fn draw_occluded(
     let count = draw.range.end - draw.range.start;
     pass.set_pipeline(pipelines.cores);
     pass.draw(0..count * CORE_VERTICES, last..last + 1);
+    #[cfg(test)]
+    if CORES_ONLY.get() {
+        return;
+    }
     pass.set_pipeline(pipelines.quads);
     pass.set_vertex_buffer(0, draw.instances.slice(..));
     pass.draw(0..6, draw.range.clone());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(backend: wgpu::Backend, name: &str) -> wgpu::AdapterInfo {
+        wgpu::AdapterInfo {
+            name: name.to_owned(),
+            ..wgpu::AdapterInfo::new(wgpu::DeviceType::IntegratedGpu, backend)
+        }
+    }
+
+    #[test]
+    fn every_adapter_but_an_apple_gpu_draws_occluded_runs() {
+        assert!(!draws_occluded_runs(&info(
+            wgpu::Backend::Metal,
+            "Apple M4"
+        )));
+        assert!(!draws_occluded_runs(&info(
+            wgpu::Backend::Metal,
+            "Apple Paravirtual device"
+        )));
+        assert!(draws_occluded_runs(&info(
+            wgpu::Backend::Vulkan,
+            "llvmpipe"
+        )));
+        assert!(draws_occluded_runs(&info(
+            wgpu::Backend::Dx12,
+            "NVIDIA GeForce RTX 4070"
+        )));
+        assert!(draws_occluded_runs(&info(
+            wgpu::Backend::Metal,
+            "AMD Radeon Pro 5500M"
+        )));
+    }
+
+    #[test]
+    fn a_run_is_occluded_from_its_thresholds_on() {
+        let area = 100.0;
+        assert!(occludes(OCCLUDED_RUN, OCCLUDED_RUN, 400.0, area));
+        assert!(!occludes(OCCLUDED_RUN - 1, OCCLUDED_RUN, 400.0, area));
+        assert!(!occludes(OCCLUDED_RUN, OCCLUDED_RUN, 399.9, area));
+        assert!(occludes(OCCLUDED_RUN, OCCLUDED_INSTANCE_LIMIT, 400.0, area));
+        assert!(!occludes(
+            OCCLUDED_RUN,
+            OCCLUDED_INSTANCE_LIMIT + 1,
+            400.0,
+            area
+        ));
+    }
 }

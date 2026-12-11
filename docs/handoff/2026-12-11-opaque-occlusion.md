@@ -122,6 +122,9 @@ bytes:
 
 And what keeps the ordinary path:
 
+- `the_cores_of_an_occluded_run_cover_most_of_it`: the frame of the
+  cores alone covers at least 80% of the pixels the run does, so the
+  cores cannot stop being drawn unnoticed.
 - `few_or_small_or_translucent_particles_draw_without_a_depth_buffer`:
   too few, clipped, too small, translucent, or faded.
 - `particles_past_the_storage_binding_draw_without_a_depth_buffer`: a run
@@ -138,6 +141,8 @@ pixels differ), so they do test the geometry.
 - `cargo fmt --all -- --check`
 - `cargo clippy -p celesta-gpu-renderer --all-targets -- -D warnings`
 - `cargo test -p celesta-gpu-renderer`: 496 passed, 1 failed, 2 ignored, after the rebase onto `d2c3018c`.
+  After the review fixes that followed, only `tests::instances` and the
+  unit tests of `occlusion.rs` were run again, on Vulkan and DX12.
   The failure is `tests::transform_3d::blurs_inside_a_plane_in_output_pixels`
   (`[254, 0, 0, 254]` where it expects `[255, 0, 0, 255]`), which fails
   the same way at `b1864626` on this GPU and draws no particles.
@@ -188,8 +193,9 @@ differs in what qualifies and in how it is built in:
   of its own and the cores read #1011's `instance_values`.
 - It is on for Apple GPUs, unverified. Here it is off there.
 
-Its parity test (two qualifying runs with translucent draws between and
-above them) is not ported.
+`two_occluded_runs_draw_around_translucent_layers` here has the shape of
+its parity test (two qualifying runs with translucent draws between and
+above them).
 
 ## Not done
 
@@ -198,8 +204,8 @@ above them) is not ported.
   there.
 - **Apple GPUs.** The path is off there (`GpuRenderer::occlusion`). The
   design was written for an M4, where the same scene takes 84 ms a frame,
-  so it is worth measuring; turning it on is one line in
-  `GpuRenderer::new`.
+  so it is worth measuring; turning it on is
+  `draws_occluded_runs` in `occlusion.rs`.
 - **`cargo test --workspace`** was not run; only the GPU renderer's and
   the exporter's tests were.
 - **The CPU side.** After this change the benchmark's scene is limited by

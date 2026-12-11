@@ -102,7 +102,9 @@ over the 300 frames, the range of four runs each:
 
 ## Pixels
 
-Nothing changes. Checked before against after:
+Nothing changes. Checked before against after, on the change as first
+written; the checks were not repeated after the review fixes, of which
+one gives more scaled or turned circles a core (the parity tests were):
 
 - Frames 3, 150 and 302 of the grid and frames 0, 29 and 59 of the
   overdraw scene, as 3840x2160 PNGs: byte-identical.
