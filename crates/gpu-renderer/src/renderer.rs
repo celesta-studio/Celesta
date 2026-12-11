@@ -8,7 +8,7 @@ use crate::mask::MaskPipelines;
 #[cfg(target_os = "macos")]
 use crate::native_preview;
 use crate::path::PendingPath;
-use crate::pipeline::{PipelineKind, create_pipeline};
+use crate::pipeline::PipelineKind;
 use crate::plane::PlaneEntry;
 use crate::quantize::{QuantizeOutput, Quantizer};
 use crate::readback::{ReadbackLayout, ReadbackSlot, ReadbackWorker, SlotReadback, rgba_texture};
@@ -330,15 +330,8 @@ impl GpuRenderer {
         let masks = MaskPipelines::new(&device, &texture_bind_group_layout, canvas_format);
         let averages = AveragePipeline::new(&device, &texture_bind_group_layout, canvas_format);
         let quantizer = Quantizer::new(&device, &texture_bind_group_layout);
-        let pipeline = create_pipeline(
-            &device,
-            &pipeline_layout,
-            &shader,
-            canvas_format,
-            PipelineKind::Layer,
-        );
-        let mut pipelines = HashMap::new();
-        pipelines.insert((canvas_format, PipelineKind::Layer), pipeline);
+        // Each pipeline is created when a frame first draws with it.
+        let pipelines = HashMap::new();
         let instances = instance_buffer(&device, 1024 * LAYER_INSTANCE_SIZE);
         let clips = clip_buffer(&device, 64 * CLIP_ENTRY_SIZE);
         let paints = clip_buffer(&device, 64 * 16);

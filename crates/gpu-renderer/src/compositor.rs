@@ -1,17 +1,20 @@
 use crate::average::AveragePipeline;
 use crate::effect::EffectProcessor;
 use crate::mask::MaskPipelines;
+use crate::pipeline::{DrawContent, PipelineKind};
 use crate::plan::{GpuStep, PreparedDraws};
 use crate::shader::{ShaderChain, ShaderProcessor};
 use crate::texture::CanvasTexture;
 use celesta_composition::BlendMode;
+use std::collections::{HashMap, HashSet};
 
 /// Encodes the steps of a frame that composites through canvases.
 pub(crate) struct Compositor<'a> {
     pub(crate) device: &'a wgpu::Device,
     pub(crate) texture_layout: &'a wgpu::BindGroupLayout,
-    pub(crate) layer_pipeline: &'a wgpu::RenderPipeline,
-    pub(crate) blend_pipeline: &'a wgpu::RenderPipeline,
+    /// The pipelines that draw onto canvases, by kind: every kind
+    /// `canvas_pipelines` lists for the frame's steps.
+    pub(crate) pipelines: &'a HashMap<PipelineKind, &'a wgpu::RenderPipeline>,
     pub(crate) backdrop: &'a BackdropTexture,
     pub(crate) draws: &'a PreparedDraws,
     pub(crate) effects: &'a mut EffectProcessor,
@@ -25,6 +28,7 @@ pub(crate) struct CanvasDraw<'s> {
     /// The texture drawn: a layer's, or (`Err`) the finished group canvas
     /// at that index of `draw_canvas`'s `groups`.
     pub(crate) texture: Result<&'s wgpu::BindGroup, usize>,
+    pub(crate) content: DrawContent,
     pub(crate) vertices: std::ops::Range<u32>,
     pub(crate) instances: std::ops::Range<u32>,
     pub(crate) blend_mode: BlendMode,
@@ -53,6 +57,7 @@ impl Compositor<'_> {
             match &steps[index] {
                 GpuStep::Draw(draw) => list.push(CanvasDraw {
                     texture: Ok(&draw.texture.bind_group),
+                    content: draw.content,
                     vertices: draw.vertices.clone(),
                     instances: draw.instances.clone(),
                     blend_mode: BlendMode::Normal,
@@ -66,6 +71,7 @@ impl Compositor<'_> {
                     if area.is_some() {
                         list.push(CanvasDraw {
                             texture: Ok(&draw.texture.bind_group),
+                            content: draw.content,
                             vertices: draw.vertices.clone(),
                             instances: draw.instances.clone(),
                             blend_mode: *blend_mode,
@@ -77,11 +83,13 @@ impl Compositor<'_> {
                 | GpuStep::BeginMask { .. }
                 | GpuStep::BeginAverage { .. } => {
                     let end = group_end(steps, index);
+                    let content = end_content(&steps[end]);
                     let (instance, blend_mode, area) = match &steps[end] {
                         GpuStep::EndGroup {
                             instance,
                             blend_mode,
                             area,
+                            ..
                         }
                         | GpuStep::EndAverage {
                             instance,
@@ -106,6 +114,7 @@ impl Compositor<'_> {
                         Some(group) if area.is_some() => {
                             list.push(CanvasDraw {
                                 texture: Err(groups.len()),
+                                content,
                                 vertices: 0..6,
                                 instances: instance..instance + 1,
                                 blend_mode,
@@ -140,14 +149,20 @@ impl Compositor<'_> {
         let mut draws = list.iter().peekable();
         while let Some(draw) = draws.next() {
             if draw.blend_mode.is_normal() {
-                // One pass for the whole run of source-over draws.
+                // One pass for the whole run of source-over draws, changing
+                // pipeline where the kind of content does.
                 let mut pass = begin_pass(encoder, &canvas.view, load);
-                pass.set_pipeline(self.layer_pipeline);
+                pass.set_pipeline(self.pipelines[&PipelineKind::Layer(draw.content)]);
                 pass.set_vertex_buffer(0, self.draws.instances.slice(..));
                 pass.set_bind_group(2, &self.draws.clips, &[]);
                 pass.set_bind_group(0, &texture(draw), &[]);
                 pass.draw(draw.vertices.clone(), draw.instances.clone());
+                let mut content = draw.content;
                 while let Some(next) = draws.next_if(|next| next.blend_mode.is_normal()) {
+                    if next.content != content {
+                        pass.set_pipeline(self.pipelines[&PipelineKind::Layer(next.content)]);
+                        content = next.content;
+                    }
                     pass.set_bind_group(0, &texture(next), &[]);
                     pass.draw(next.vertices.clone(), next.instances.clone());
                 }
@@ -178,7 +193,7 @@ impl Compositor<'_> {
                     },
                 );
                 let mut pass = begin_pass(encoder, &canvas.view, wgpu::LoadOp::Load);
-                pass.set_pipeline(self.blend_pipeline);
+                pass.set_pipeline(self.pipelines[&PipelineKind::blend(draw.content)]);
                 pass.set_vertex_buffer(0, self.draws.instances.slice(..));
                 pass.set_bind_group(0, &texture(draw), &[]);
                 pass.set_bind_group(1, &self.backdrop.bind_group, &[]);
@@ -361,7 +376,7 @@ impl Compositor<'_> {
             &result.view,
             wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
         );
-        pass.set_pipeline(self.layer_pipeline);
+        pass.set_pipeline(self.pipelines[&PipelineKind::Layer(DrawContent::Texture)]);
         pass.set_vertex_buffer(0, self.draws.instances.slice(..));
         pass.set_bind_group(2, &self.draws.clips, &[]);
         for texture in filtered.iter().chain([blurred.as_ref().unwrap_or(&canvas)]) {
@@ -374,6 +389,48 @@ impl Compositor<'_> {
         }
         Some(result)
     }
+}
+
+/// What the instance that draws a finished group's canvas onto its parent
+/// holds: a plane's canvas is projective, every other is drawn flat.
+fn end_content(end: &GpuStep) -> DrawContent {
+    match end {
+        GpuStep::EndGroup { content, .. } => *content,
+        _ => DrawContent::Texture,
+    }
+}
+
+/// The pipelines `Compositor` draws `steps` onto canvases with.
+pub(crate) fn canvas_pipelines(steps: &[GpuStep]) -> HashSet<PipelineKind> {
+    // An effect's layers, shadows and glow are drawn onto its canvas flat.
+    let mut kinds = HashSet::from([PipelineKind::Layer(DrawContent::Texture)]);
+    let mut draw = |content: DrawContent, blend_mode: BlendMode| {
+        kinds.insert(if blend_mode.is_normal() {
+            PipelineKind::Layer(content)
+        } else {
+            PipelineKind::blend(content)
+        });
+    };
+    for step in steps {
+        match step {
+            GpuStep::Draw(step) => draw(step.content, BlendMode::Normal),
+            GpuStep::Blend {
+                draw: step,
+                blend_mode,
+                ..
+            } => draw(step.content, *blend_mode),
+            GpuStep::EndGroup { blend_mode, .. }
+            | GpuStep::EndEffect { blend_mode, .. }
+            | GpuStep::EndMask { blend_mode, .. }
+            | GpuStep::EndAverage { blend_mode, .. } => draw(end_content(step), *blend_mode),
+            GpuStep::BeginGroup { .. }
+            | GpuStep::BeginMask { .. }
+            | GpuStep::MaskContent
+            | GpuStep::BeginAverage { .. }
+            | GpuStep::NextSample => {}
+        }
+    }
+    kinds
 }
 
 /// The index of the step that ends the group `steps[begin]` begins.

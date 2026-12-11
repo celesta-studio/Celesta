@@ -6,6 +6,7 @@ use crate::layer::{
     AFFINE, InstanceBytes, InstanceFields, layer_instance, level_of_detail,
     pixel_aligned_translation,
 };
+use crate::pipeline::DrawContent;
 use crate::texture::LayerTexture;
 use crate::transform::{Affine, LayerState};
 use celesta_composition::{BlendMode, F32Column, Point, U8Column, instance_size};
@@ -119,6 +120,16 @@ impl PreparedInstances {
         match &self.shape {
             PreparedInstanceShape::Image(texture) => Some(texture),
             _ => None,
+        }
+    }
+
+    /// What every particle's instance holds: a shaded particle is a rect
+    /// without a stroke (`rect_fields`).
+    pub(crate) const fn draw_content(&self) -> DrawContent {
+        match (&self.shape, self.state.clip) {
+            (PreparedInstanceShape::Image(_), _) => DrawContent::Texture,
+            (_, None) => DrawContent::PlainRect,
+            (_, Some(_)) => DrawContent::Rect,
         }
     }
 

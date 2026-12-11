@@ -2,6 +2,7 @@
 //! layer centred on it would.
 
 use super::*;
+use crate::pipeline::DrawContent;
 use celesta_composition::{F32Column, InstanceShape, U8Column};
 
 fn instances_layer(id: &str, content: LayerContent) -> Layer {
@@ -245,6 +246,144 @@ fn instances_are_one_draw() {
         .collect();
     assert_eq!(runs.len(), 1, "{runs:?}");
     assert_eq!(runs[0], 0..1002);
+}
+
+/// The kind of content and the instances of each draw of `scene`.
+fn draw_runs(
+    renderer: &mut GpuRenderer,
+    scene: &Scene,
+) -> Vec<(DrawContent, std::ops::Range<u32>)> {
+    renderer
+        .prepare_draws(scene)
+        .unwrap()
+        .steps
+        .iter()
+        .map(|step| match step {
+            GpuStep::Draw(draw) => (draw.content, draw.instances.clone()),
+            _ => unreachable!("a frame without blend modes only draws"),
+        })
+        .collect()
+}
+
+/// A clip far larger than the scene, which covers every pixel of it fully:
+/// its layers draw as they would without it, but through `fs_rect`, which
+/// evaluates clips and strokes, rather than `fs_plain_rect`.
+fn clipped_by_nothing(layers: Vec<Layer>) -> Layer {
+    clipped_group(
+        EvaluatedTransform {
+            anchor: Point { x: 0.0, y: 0.0 },
+            ..EvaluatedTransform::default()
+        },
+        Clip {
+            x: -4096.0,
+            y: -4096.0,
+            width: 8192.0,
+            height: 8192.0,
+            corner_radius: 0.0,
+        },
+        layers,
+    )
+}
+
+#[test]
+fn plain_rects_shade_alike_through_either_rect_pipeline() {
+    // Stretched unevenly and turned, as the overdraw benchmark's circles
+    // are, with translucent colours and a layer opacity.
+    let stretched = |layers| {
+        group(
+            EvaluatedTransform {
+                position: Point { x: 3.0, y: 5.0 },
+                scale: Point { x: 3.84, y: 2.16 },
+                rotation: 7.0,
+                anchor: Point { x: 0.0, y: 0.0 },
+                ..Default::default()
+            },
+            layers,
+        )
+    };
+    let instances_layer = |id: &str, content| Layer {
+        opacity: 0.75,
+        ..instances_layer(id, content)
+    };
+    let Some(mut renderer) = black_renderer() else {
+        return;
+    };
+    for shape in [
+        InstanceShape::Circle,
+        InstanceShape::Rect { corner_radius: 1.5 },
+    ] {
+        let content = || particles(shape.clone(), 300, 40.0);
+        let mut render = |layers, content: DrawContent| {
+            let mut scene = empty_scene(192, 192);
+            scene.layers = layers;
+            assert_eq!(draw_runs(&mut renderer, &scene), [(content, 0..300)]);
+            renderer.render(&scene).unwrap().pixels().to_vec()
+        };
+        let plain = render(
+            vec![stretched(vec![instances_layer("plain", content())])],
+            DrawContent::PlainRect,
+        );
+        let clipped = render(
+            vec![clipped_by_nothing(vec![stretched(vec![instances_layer(
+                "clipped",
+                content(),
+            )])])],
+            DrawContent::Rect,
+        );
+        // Both evaluate the same expressions, which a compiler that
+        // reorders floating-point arithmetic can round a code apart.
+        let worst = plain
+            .iter()
+            .zip(&clipped)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max();
+        assert!(worst <= Some(1), "channels differ by {worst:?}");
+    }
+}
+
+#[test]
+fn rects_of_both_kinds_share_a_draw_unless_a_run_is_long() {
+    let Some(mut renderer) = black_renderer() else {
+        return;
+    };
+    let stroked = |id: &str| {
+        let mut layer = solid_rect(id, 2.0, 4.0, 4.0, "#0000ff");
+        if let LayerContent::Rect { stroke, .. } = &mut layer.content {
+            *stroke = Some(Stroke {
+                paint: Paint::Solid {
+                    color: "#ffffff".to_owned(),
+                },
+                width: 1.0,
+            });
+        }
+        layer
+    };
+    let mut scene = empty_scene(64, 64);
+    // A few plain rects around a stroked one are one draw, as before.
+    scene.layers = vec![
+        solid_rect("a", 2.0, 4.0, 4.0, "#ff0000"),
+        stroked("b"),
+        solid_rect("c", 2.0, 4.0, 4.0, "#00ff00"),
+    ];
+    assert_eq!(
+        draw_runs(&mut renderer, &scene),
+        [(DrawContent::Rect, 0..3)]
+    );
+    // A long run of plain rects keeps the pipeline that only shades those.
+    scene.layers = vec![
+        stroked("before"),
+        instances_layer("many", particles(InstanceShape::Circle, 1_000, 58.0)),
+        stroked("after"),
+        solid_rect("last", 2.0, 4.0, 4.0, "#00ff00"),
+    ];
+    assert_eq!(
+        draw_runs(&mut renderer, &scene),
+        [
+            (DrawContent::Rect, 0..1),
+            (DrawContent::PlainRect, 1..1001),
+            (DrawContent::Rect, 1001..1003),
+        ]
+    );
 }
 
 #[test]

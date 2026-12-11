@@ -2,6 +2,7 @@ use crate::bounds::{CanvasRegion, PixelBounds};
 use crate::effect::EffectSpec;
 use crate::layer::PreparedItem;
 use crate::mask::MaskSpec;
+use crate::pipeline::DrawContent;
 use crate::plane::projected_bounds;
 use crate::texture::LayerTexture;
 use celesta_composition::BlendMode;
@@ -256,6 +257,8 @@ pub(crate) enum GpuStep {
     /// Draws the finished group canvas onto its parent with `instance`.
     EndGroup {
         instance: u32,
+        /// `Plane` for a plane's canvas, `Texture` for every other.
+        content: DrawContent,
         blend_mode: BlendMode,
         /// The parent canvas pixels the group's canvas covers; `None` when
         /// it draws nothing there.
@@ -357,6 +360,8 @@ pub(crate) fn backdrop_size(steps: &[GpuStep], scene: (u32, u32), limit: u32) ->
 
 pub(crate) struct GpuDraw {
     pub(crate) texture: LayerTexture,
+    /// What the instances hold: the entry point that shades them.
+    pub(crate) content: DrawContent,
     /// `0..6` (one quad) except for a path, which draws a quad per tile it
     /// covers.
     pub(crate) vertices: std::ops::Range<u32>,
@@ -376,6 +381,7 @@ mod tests {
     fn end(blend_mode: BlendMode) -> GpuStep {
         GpuStep::EndGroup {
             instance: 0,
+            content: DrawContent::Texture,
             blend_mode,
             area: None,
         }
