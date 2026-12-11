@@ -173,3 +173,16 @@ clippy pass; `cargo test -p celesta-plugin-host` passes 298/298 (one run
 before that failed the timing assertion in
 `a_process_left_holding_stderr_does_not_delay_the_diagnostic` under load;
 `media.rs` is identical to `main`, and the test passes alone).
+
+### Third rebase onto main (2026-12-12)
+
+`main` added a "3D scene layers can share a space" bullet to
+`skills/celesta/references/plugins.md` right where this branch adds the
+"macOS signing" bullet. The resolution keeps both, main's first, with
+the signing bullet in its final wording (from the review fix). Website
+check and clippy pass; `cargo test -p celesta-plugin-host` passes 299/299.
+As in the second rebase, the first full run failed only the timing
+assertion in `a_process_left_holding_stderr_does_not_delay_the_diagnostic`
+(3.0 s against a limit of half `MANIFEST_TIMEOUT`); `media.rs` is identical
+to `main`. It has failed once in each of the last two full runs here, never
+alone, so it may be load-sensitive when the whole crate runs in parallel.
