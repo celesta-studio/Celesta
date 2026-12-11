@@ -953,3 +953,325 @@ fn records_one_hit_region_around_every_particle() {
         [(15.0, 8.0), (75.0, 8.0), (75.0, 42.0), (15.0, 42.0)],
     );
 }
+
+/// `count` particles piled over a `size`-pixel square, most of them opaque
+/// and big enough to hide what is under them: sides from 3 to 40 pixels,
+/// every seventh translucent, and one that is not a number.
+fn pile(shape: InstanceShape, count: usize, size: f32) -> LayerContent {
+    let spread = |i: usize, step: usize| size * ((i * step % count) as f32 / count as f32);
+    LayerContent::Instances {
+        count: count as u32,
+        shape: Box::new(shape),
+        width: None,
+        height: None,
+        color: None,
+        x: F32Column::from(
+            (0..count)
+                .map(|i| {
+                    if i == 5 {
+                        f32::NAN
+                    } else {
+                        spread(i, 37) + 0.3
+                    }
+                })
+                .collect::<Vec<_>>(),
+        ),
+        y: F32Column::from((0..count).map(|i| spread(i, 101) + 0.7).collect::<Vec<_>>()),
+        widths: Some(F32Column::from(
+            (0..count)
+                .map(|i| 3.0 + (i % 38) as f32)
+                .collect::<Vec<_>>(),
+        )),
+        heights: Some(F32Column::from(
+            (0..count)
+                .map(|i| 3.5 + (i * 5 % 37) as f32)
+                .collect::<Vec<_>>(),
+        )),
+        rotation: Some(F32Column::from(
+            (0..count)
+                .map(|i| (i % 24) as f32 * 15.0)
+                .collect::<Vec<_>>(),
+        )),
+        colors: Some(U8Column::from(
+            (0..count)
+                .flat_map(|i| {
+                    let alpha = if i % 7 == 0 { 150 } else { 255 };
+                    [(i * 40) as u8, (i * 90) as u8, (i * 13) as u8 ^ 0xff, alpha]
+                })
+                .collect::<Vec<_>>(),
+        )),
+    }
+}
+
+/// Whether `scene` has a run of rects drawn through a depth buffer.
+fn has_occluded_run(renderer: &mut GpuRenderer, scene: &Scene) -> bool {
+    fn occluded(draw: &crate::plan::GpuDraw) -> bool {
+        draw.occluded
+    }
+    let draws = renderer.prepare_draws(scene).unwrap();
+    draws.steps.iter().any(|step| match step {
+        GpuStep::Draw(draw) => occluded(draw),
+        _ => false,
+    })
+}
+
+/// Renders `scene` with and without the depth buffer that skips what its
+/// opaque particles hide, and requires the same bytes.
+fn assert_occlusion_keeps_pixels(renderer: &mut GpuRenderer, scene: &Scene) {
+    assert!(renderer.occlusion, "the adapter draws occluded runs");
+    assert!(
+        has_occluded_run(renderer, scene),
+        "the scene has a run to skip hidden pixels of"
+    );
+    let skipping = renderer.render(scene).unwrap().pixels().to_vec();
+    renderer.occlusion = false;
+    assert!(!has_occluded_run(renderer, scene));
+    let painted = renderer.render(scene).unwrap().pixels().to_vec();
+    renderer.occlusion = true;
+    let differing = skipping
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(painted.as_chunks::<4>().0)
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(differing, 0, "{differing} pixels differ");
+}
+
+/// A renderer that draws occluded runs; `None` where there is no GPU or
+/// the adapter does not draw them.
+fn occluding_renderer() -> Option<TestRenderer> {
+    black_renderer().filter(|renderer| renderer.occlusion)
+}
+
+/// A pile between a backdrop and a translucent layer over it.
+fn pile_scene(shape: InstanceShape, parent: EvaluatedTransform) -> Scene {
+    let mut scene = empty_scene(128, 128);
+    scene.layers = vec![
+        solid_rect("backdrop", 40.0, 70.0, 128.0, "#336699"),
+        group(
+            parent,
+            vec![instances_layer("pile", pile(shape, 3_000, 120.0))],
+        ),
+        solid_rect("veil", 90.0, 50.0, 100.0, "#ffcc0080"),
+    ];
+    scene
+}
+
+fn top_left() -> EvaluatedTransform {
+    EvaluatedTransform {
+        anchor: Point { x: 0.0, y: 0.0 },
+        ..EvaluatedTransform::default()
+    }
+}
+
+#[test]
+fn occluded_particles_draw_the_pixels_of_painters_order() {
+    let Some(mut renderer) = occluding_renderer() else {
+        return;
+    };
+    for shape in [
+        InstanceShape::Circle,
+        InstanceShape::Rect { corner_radius: 0.0 },
+        InstanceShape::Rect { corner_radius: 5.0 },
+    ] {
+        assert_occlusion_keeps_pixels(&mut renderer, &pile_scene(shape, top_left()));
+    }
+}
+
+#[test]
+fn occluded_particles_follow_a_stretched_turned_flipped_parent() {
+    let Some(mut renderer) = occluding_renderer() else {
+        return;
+    };
+    for (scale, rotation) in [
+        (Point { x: 1.7, y: 0.6 }, 0.0),
+        (Point { x: 0.8, y: 1.3 }, 33.0),
+        (Point { x: -1.2, y: 0.9 }, 200.0),
+    ] {
+        let parent = EvaluatedTransform {
+            position: Point { x: 64.0, y: 64.0 },
+            scale,
+            rotation,
+            anchor: Point { x: 0.0, y: 0.0 },
+            ..EvaluatedTransform::default()
+        };
+        // Turned particles under a stretched parent are sheared.
+        let mut scene = pile_scene(InstanceShape::Circle, parent);
+        if let LayerContent::Group { layers, .. } = &mut scene.layers[1].content
+            && let LayerContent::Instances { x, y, .. } = &mut layers[0].content
+        {
+            *x = F32Column::from(x.iter().map(|x| x - 60.0).collect::<Vec<_>>());
+            *y = F32Column::from(y.iter().map(|y| y - 60.0).collect::<Vec<_>>());
+        }
+        assert_occlusion_keeps_pixels(&mut renderer, &scene);
+    }
+}
+
+#[test]
+fn occluded_particles_draw_onto_a_groups_canvas() {
+    let Some(mut renderer) = occluding_renderer() else {
+        return;
+    };
+    // A blended layer composites the frame through canvases, and a faded
+    // group draws its pile onto a canvas of its own, away from the scene's
+    // corner.
+    let mut scene = empty_scene(160, 160);
+    let mut faded = blend_group(
+        0.6,
+        BlendMode::Normal,
+        vec![instances_layer(
+            "pile",
+            pile(InstanceShape::Circle, 3_000, 90.0),
+        )],
+    );
+    faded.transform.position = Point { x: 50.0, y: 40.0 };
+    scene.layers = vec![
+        solid_rect("backdrop", 80.0, 160.0, 160.0, "#224466"),
+        instances_layer("root pile", pile(InstanceShape::Circle, 3_000, 150.0)),
+        faded,
+        blend_rect("screen", 20.0, 30.0, 90.0, "#80402080", BlendMode::Screen),
+    ];
+    assert_occlusion_keeps_pixels(&mut renderer, &scene);
+}
+
+#[test]
+fn few_or_small_or_translucent_particles_draw_without_a_depth_buffer() {
+    let Some(mut renderer) = occluding_renderer() else {
+        return;
+    };
+    let scene = |content| {
+        let mut scene = empty_scene(128, 128);
+        scene.layers = vec![instances_layer("particles", content)];
+        scene
+    };
+    // Too few to be worth a second pass.
+    let few = pile(InstanceShape::Circle, 1_000, 120.0);
+    assert!(!has_occluded_run(&mut renderer, &scene(few)));
+    // Too small to have cores.
+    let mut small = pile(InstanceShape::Circle, 3_000, 120.0);
+    if let LayerContent::Instances {
+        widths, heights, ..
+    } = &mut small
+    {
+        *widths = None;
+        *heights = None;
+    }
+    if let LayerContent::Instances { width, height, .. } = &mut small {
+        *width = Some(4.0);
+        *height = Some(4.0);
+    }
+    assert!(!has_occluded_run(&mut renderer, &scene(small)));
+    // Hiding nothing: every particle is translucent.
+    let mut translucent = pile(InstanceShape::Circle, 3_000, 120.0);
+    if let LayerContent::Instances { colors, .. } = &mut translucent {
+        *colors = None;
+    }
+    if let LayerContent::Instances { color, .. } = &mut translucent {
+        *color = Some("#ffffff80".to_owned());
+    }
+    assert!(!has_occluded_run(&mut renderer, &scene(translucent)));
+    // And a layer that fades its particles hides nothing either.
+    let faded = Layer {
+        opacity: 0.5,
+        ..instances_layer("faded", pile(InstanceShape::Circle, 3_000, 120.0))
+    };
+    let mut fading = empty_scene(128, 128);
+    fading.layers = vec![faded];
+    assert!(!has_occluded_run(&mut renderer, &fading));
+}
+
+/// The cores read their instances through the storage binding, so a run
+/// that reaches past what it binds draws in painter's order.
+#[test]
+fn particles_past_the_storage_binding_draw_without_a_depth_buffer() {
+    let Some(mut renderer) = occluding_renderer() else {
+        return;
+    };
+    let mut scene = empty_scene(128, 128);
+    scene.layers = vec![instances_layer(
+        "pile",
+        pile(InstanceShape::Circle, 3_000, 120.0),
+    )];
+    let bound = renderer.render(&scene).unwrap().pixels().to_vec();
+    assert!(has_occluded_run(&mut renderer, &scene));
+    renderer.instance_values_limit = 2_000 * crate::draw::LAYER_INSTANCE_SIZE;
+    assert!(!has_occluded_run(&mut renderer, &scene));
+    assert_eq!(renderer.render(&scene).unwrap().pixels(), bound);
+}
+
+/// `scene` fitted into a `width` by `height` target, as a preview draws it.
+fn render_fitted(renderer: &mut GpuRenderer, scene: &Scene, width: u32, height: u32) -> Vec<u8> {
+    let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Celesta occlusion test target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let target = GpuRenderTarget {
+        view: &view,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        width,
+        height,
+    };
+    renderer.render_to_target(scene, target).unwrap();
+    let layout = ReadbackLayout::new(width, height).unwrap();
+    let buffer = renderer.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Celesta occlusion test readback"),
+        size: layout.buffer_size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = renderer
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(layout.padded_bytes_per_row),
+                rows_per_image: Some(height),
+            },
+        },
+        texture.size(),
+    );
+    renderer.queue.submit([encoder.finish()]);
+    buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    renderer
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let mapped = buffer.slice(..).get_mapped_range().unwrap();
+    layout.unpad(&mapped, width, height).unwrap().to_vec()
+}
+
+#[test]
+fn occluded_particles_draw_through_a_fitted_preview_viewport() {
+    let Some(mut renderer) = occluding_renderer() else {
+        return;
+    };
+    // A 128x128 scene letterboxed into targets it is shrunk and enlarged
+    // to fit: a target pixel is not a scene pixel in either.
+    let scene = pile_scene(InstanceShape::Circle, top_left());
+    for (width, height) in [(96, 64), (300, 200)] {
+        assert!(has_occluded_run(&mut renderer, &scene));
+        let skipping = render_fitted(&mut renderer, &scene, width, height);
+        renderer.occlusion = false;
+        let painted = render_fitted(&mut renderer, &scene, width, height);
+        renderer.occlusion = true;
+        assert!(skipping == painted, "a {width}x{height} target differs");
+        // Not the background alone: the pile is drawn inside the viewport.
+        assert!(skipping.as_chunks::<4>().0.iter().any(|pixel| pixel[0] > 0));
+    }
+}

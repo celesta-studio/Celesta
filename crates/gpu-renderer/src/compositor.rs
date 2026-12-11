@@ -1,6 +1,7 @@
 use crate::average::AveragePipeline;
 use crate::effect::EffectProcessor;
 use crate::mask::MaskPipelines;
+use crate::occlusion::{DepthTargets, OccludedDraw, OccludedPipelines, draw_occluded};
 use crate::pipeline::{DrawContent, PipelineKind};
 use crate::plan::{GpuStep, PreparedDraws};
 use crate::shader::{ShaderChain, ShaderProcessor};
@@ -21,6 +22,7 @@ pub(crate) struct Compositor<'a> {
     pub(crate) shaders: &'a mut ShaderProcessor,
     pub(crate) masks: &'a MaskPipelines,
     pub(crate) averages: &'a AveragePipeline,
+    pub(crate) depth_targets: &'a mut DepthTargets,
 }
 
 /// One draw onto a canvas, in painter's order.
@@ -34,6 +36,8 @@ pub(crate) struct CanvasDraw<'s> {
     pub(crate) blend_mode: BlendMode,
     /// For blended draws, the canvas pixels the draw can change.
     pub(crate) area: Option<[u32; 4]>,
+    /// See `GpuDraw::occluded`.
+    pub(crate) occluded: bool,
 }
 
 impl Compositor<'_> {
@@ -62,6 +66,7 @@ impl Compositor<'_> {
                     instances: draw.instances.clone(),
                     blend_mode: BlendMode::Normal,
                     area: None,
+                    occluded: draw.occluded,
                 }),
                 GpuStep::Blend {
                     draw,
@@ -76,6 +81,7 @@ impl Compositor<'_> {
                             instances: draw.instances.clone(),
                             blend_mode: *blend_mode,
                             area: *area,
+                            occluded: false,
                         });
                     }
                 }
@@ -119,6 +125,7 @@ impl Compositor<'_> {
                                 instances: instance..instance + 1,
                                 blend_mode,
                                 area,
+                                occluded: false,
                             });
                             groups.push(group);
                         }
@@ -148,7 +155,31 @@ impl Compositor<'_> {
         };
         let mut draws = list.iter().peekable();
         while let Some(draw) = draws.next() {
-            if draw.blend_mode.is_normal() {
+            if draw.occluded {
+                // A pass of its own, with a depth buffer.
+                let depth = self.depth_targets.view(
+                    self.device,
+                    canvas.texture.width(),
+                    canvas.texture.height(),
+                );
+                draw_occluded(
+                    encoder,
+                    OccludedPipelines {
+                        cores: self.pipelines[&PipelineKind::PlainRectCores],
+                        quads: self.pipelines[&PipelineKind::PlainRectOccluded],
+                    },
+                    &OccludedDraw {
+                        target: &canvas.view,
+                        load,
+                        depth: &depth,
+                        viewport: None,
+                        instances: &self.draws.instances,
+                        clips: &self.draws.clips,
+                        texture: &texture(draw),
+                        range: draw.instances.clone(),
+                    },
+                );
+            } else if draw.blend_mode.is_normal() {
                 // One pass for the whole run of source-over draws, changing
                 // pipeline where the kind of content does.
                 let mut pass = begin_pass(encoder, &canvas.view, load);
@@ -158,7 +189,9 @@ impl Compositor<'_> {
                 pass.set_bind_group(0, &texture(draw), &[]);
                 pass.draw(draw.vertices.clone(), draw.instances.clone());
                 let mut content = draw.content;
-                while let Some(next) = draws.next_if(|next| next.blend_mode.is_normal()) {
+                while let Some(next) =
+                    draws.next_if(|next| next.blend_mode.is_normal() && !next.occluded)
+                {
                     if next.content != content {
                         pass.set_pipeline(self.pipelines[&PipelineKind::Layer(next.content)]);
                         content = next.content;
@@ -411,6 +444,9 @@ pub(crate) fn canvas_pipelines(steps: &[GpuStep]) -> HashSet<PipelineKind> {
             PipelineKind::blend(content)
         });
     };
+    let occluded = steps
+        .iter()
+        .any(|step| matches!(step, GpuStep::Draw(draw) if draw.occluded));
     for step in steps {
         match step {
             GpuStep::Draw(step) => draw(step.content, BlendMode::Normal),
@@ -429,6 +465,9 @@ pub(crate) fn canvas_pipelines(steps: &[GpuStep]) -> HashSet<PipelineKind> {
             | GpuStep::BeginAverage { .. }
             | GpuStep::NextSample => {}
         }
+    }
+    if occluded {
+        kinds.extend(OccludedPipelines::KINDS);
     }
     kinds
 }

@@ -17,6 +17,7 @@ mod layer;
 mod layer_frame;
 mod mask;
 mod mesh;
+mod occlusion;
 mod path;
 mod pipeline;
 mod plan;

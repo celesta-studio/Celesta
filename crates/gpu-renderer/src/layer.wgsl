@@ -129,6 +129,148 @@ fn vs_main(
     @builtin(instance_index) instance_index: u32,
     layer: LayerInstance,
 ) -> VertexOutput {
+    return layer_vertex(vertex_index, instance_index, layer);
+}
+
+// The depth of the instance at `index` of the frame's instances, for the
+// draws that skip what opaque rects hide (see `vs_plain_rect_core`): later
+// instances are nearer. Exact in a 32-bit float up to 2^24 instances.
+fn instance_depth(index: u32) -> f32 {
+    return f32(index + 1u) / 16777216.0;
+}
+
+// `vs_main` at its instance's depth, for the quads of a run of plain rects
+// whose cores `vs_plain_rect_core` drew first: with a depth test of
+// `Greater`, a fragment under a later instance's core, or in its own, is
+// not shaded.
+@vertex
+fn vs_plain_rect_occluded(
+    @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) instance_index: u32,
+    layer: LayerInstance,
+) -> VertexOutput {
+    var output = layer_vertex(vertex_index, instance_index, layer);
+    output.position.z = instance_depth(instance_index) * output.position.w;
+    return output;
+}
+
+// cos and sin of 22.5 degrees, rounded down: the corners of an octagon
+// inside a circle of radius 1.
+const CORE_COS: f32 = 0.9238;
+const CORE_SIN: f32 = 0.3826;
+
+// The core of a plain rect: a polygon inside the pixels its fill covers
+// whole, where `fs_plain_rect` returns the fill with an alpha of exactly 1
+// when the fill is flat and opaque and the layer's opacity is 1. Blending
+// such a fragment source-over replaces what is under it exactly, so nothing
+// drawn before it shows there. A run of rects draws every core first, last
+// instance first, with depth writes (`instance_depth`) and a depth test of
+// `Greater`, then its quads in painter's order with `vs_plain_rect_occluded`:
+// each pixel gets its topmost core, then the fragments drawn after that
+// core, which is what drawing every quad in order leaves there.
+//
+// Drawn without a vertex buffer, 18 vertices (a fan of six triangles over
+// an octagon) per instance: `instance_index` is the run's last instance,
+// and vertex `v` belongs to the instance `v / 18` before it. A rect that
+// is not opaque, or too small to have a core, gets a polygon without area.
+//
+// Coverage is exactly 1 where `rect_distance` is at most -0.5 and the cap
+// is 1. Along a straight edge that is half a pixel's footprint inside the
+// edge; in a corner, at most half of `footprint.x + footprint.y` inside the
+// arc. The core keeps twice that from every edge: the rect's box and its
+// corner radius both shrink by `footprint.x + footprint.y`.
+@vertex
+fn vs_plain_rect_core(
+    @builtin(vertex_index) vertex_index: u32,
+    @builtin(instance_index) last_instance: u32,
+) -> VertexOutput {
+    let instance_index = last_instance - vertex_index / 18u;
+    let first = instance_index * 9u;
+    let layer = LayerInstance(
+        instance_values[first],
+        instance_values[first + 1u],
+        instance_values[first + 2u],
+        instance_values[first + 3u],
+        instance_values[first + 4u],
+        instance_values[first + 5u],
+        instance_values[first + 6u],
+        instance_values[first + 7u],
+        instance_values[first + 8u],
+    );
+    let size = layer.translation_size.zw;
+    let anchor = layer.anchor_opacity_kind.xy;
+    // As `layer_vertex` finds a rect's inverse map.
+    let m = layer.matrix;
+    let inverse = vec4<f32>(m.w, -m.y, -m.z, m.x) / (m.x * m.w - m.y * m.z);
+    let offset = -layer.translation_size.xy;
+    let translation = vec2<f32>(
+        inverse.x * offset.x + inverse.z * offset.y,
+        inverse.y * offset.x + inverse.w * offset.y,
+    ) + anchor * size;
+    let half_size = layer.rect.xy;
+    let inverse_translation_caps = vec4<f32>(
+        translation,
+        rect_coverage_cap(half_size, inverse),
+        rect_coverage_cap(half_size, inverse),
+    );
+    let footprint = rect_footprint(inverse);
+    let inset = footprint.x + footprint.y;
+    let radius = max(layer.rect.z - inset, 0.0);
+    let inner = half_size - vec2<f32>(inset + radius);
+    let opaque = layer.anchor_opacity_kind.z == 1.0
+        && layer.anchor_opacity_kind.w == 1.0
+        && layer.fill.w == 255.0
+        && layer.rect.w == 0.0
+        && layer.clip_sampling.x < 0.0
+        && inner.x >= 0.0
+        && inner.y >= 0.0;
+    // The octagon's corners, counterclockwise from the one just above the
+    // positive x axis; triangle `t` of the fan is corners 0, t + 1, t + 2.
+    let vertex = vertex_index % 18u;
+    let corner = select(vertex / 3u + vertex % 3u, 0u, vertex % 3u == 0u);
+    let sign = vec2<f32>(
+        select(1.0, -1.0, corner >= 2u && corner <= 5u),
+        select(1.0, -1.0, corner >= 4u),
+    );
+    // Corners 0, 3, 4 and 7 are the ones nearer the x axis.
+    let wide = corner % 4u == 0u || corner % 4u == 3u;
+    let reach = select(vec2<f32>(CORE_SIN, CORE_COS), vec2<f32>(CORE_COS, CORE_SIN), wide);
+    // From the rect's centre, in its own units.
+    let point = select(vec2<f32>(0.0), sign * (inner + radius * reach), opaque);
+    let local = point + (vec2<f32>(0.5) - anchor) * size;
+    let hom = vec2<f32>(
+        m.x * local.x + m.z * local.y + layer.translation_size.x,
+        m.y * local.x + m.w * local.y + layer.translation_size.y,
+    );
+    let canvas_position = hom - layer.origin.xy;
+    let clip = vec2<f32>(
+        canvas_position.x / layer.canvas.x * 2.0 - 1.0,
+        1.0 - canvas_position.y / layer.canvas.y * 2.0,
+    );
+    return VertexOutput(
+        vec4<f32>(clip, instance_depth(instance_index), 1.0),
+        vec2<f32>(0.0),
+        vec4<f32>(size, layer.anchor_opacity_kind.zw),
+        layer.rect,
+        layer.fill,
+        layer.stroke,
+        layer.canvas.zw,
+        hom,
+        layer.clip_sampling.x,
+        layer.clip_sampling.yzw,
+        0u,
+        inverse,
+        inverse_translation_caps,
+        vec4<f32>(0.0, 0.0, 1.0, 0.0),
+        instance_index,
+    );
+}
+
+fn layer_vertex(
+    vertex_index: u32,
+    instance_index: u32,
+    layer: LayerInstance,
+) -> VertexOutput {
     let coordinates = array<vec2<f32>, 6>(
         vec2<f32>(0.0, 0.0),
         vec2<f32>(1.0, 0.0),

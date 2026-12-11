@@ -67,6 +67,12 @@ impl DrawContent {
 pub(crate) enum PipelineKind {
     /// Source-over onto the target.
     Layer(DrawContent),
+    /// The cores of a run of plain rects (`vs_plain_rect_core`), source-over
+    /// onto the target with depth writes: the first of the two draws that
+    /// skip what opaque rects hide (see `occlusion.rs`).
+    PlainRectCores,
+    /// The quads of that run, source-over where the depth test passes.
+    PlainRectOccluded,
     /// Replaces the target: copies a finished canvas onto it.
     Blit,
     /// Blends a layer drawn flat with a backdrop copy of the target
@@ -143,6 +149,22 @@ fn with_interpolated_instance_values(source: &str) -> String {
         .join("\n")
 }
 
+/// The depth buffer of the passes that skip what opaque rects hide.
+pub(crate) const OCCLUSION_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+/// A later instance is nearer (`instance_depth` in `layer.wgsl`): a
+/// fragment passes over the cores of earlier instances only. The cores
+/// write their depth; the quads only test against it.
+fn occlusion_depth(write: bool) -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: OCCLUSION_DEPTH_FORMAT,
+        depth_write_enabled: Some(write),
+        depth_compare: Some(wgpu::CompareFunction::Greater),
+        stencil: wgpu::StencilState::default(),
+        bias: wgpu::DepthBiasState::default(),
+    }
+}
+
 pub(crate) fn create_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -162,26 +184,44 @@ pub(crate) fn create_pipeline(
             },
             Some(wgpu::BlendState::ALPHA_BLENDING),
         ),
+        // The entry point and blend of `Layer(PlainRect)`, so a fragment
+        // they shade is the one that pipeline would write.
+        PipelineKind::PlainRectCores | PipelineKind::PlainRectOccluded => {
+            ("fs_plain_rect", Some(wgpu::BlendState::ALPHA_BLENDING))
+        }
         // The root canvas, drawn flat.
         PipelineKind::Blit => ("fs_texture", None),
         PipelineKind::Blend => ("fs_blend", None),
         PipelineKind::BlendPlane => ("fs_blend_plane", None),
     };
+    let instances = [Some(wgpu::VertexBufferLayout {
+        array_stride: LAYER_INSTANCE_SIZE,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &LAYER_INSTANCE_ATTRIBUTES,
+    })];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("Celesta layer pipeline"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some("vs_main"),
+            entry_point: Some(match kind {
+                PipelineKind::PlainRectCores => "vs_plain_rect_core",
+                PipelineKind::PlainRectOccluded => "vs_plain_rect_occluded",
+                _ => "vs_main",
+            }),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: LAYER_INSTANCE_SIZE,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &LAYER_INSTANCE_ATTRIBUTES,
-            })],
+            // The cores read their instances from `instance_values`.
+            buffers: match kind {
+                PipelineKind::PlainRectCores => &[],
+                _ => &instances,
+            },
         },
         primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
+        depth_stencil: match kind {
+            PipelineKind::PlainRectCores => Some(occlusion_depth(true)),
+            PipelineKind::PlainRectOccluded => Some(occlusion_depth(false)),
+            _ => None,
+        },
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
