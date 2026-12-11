@@ -400,8 +400,10 @@ fn opaque_core_fragment_reads_the_particle_it_shades() {
         assert_eq!(&image.pixels()[center..center + 4], &[255, 255, 0, 255]);
         let mismatch = image
             .pixels()
-            .chunks_exact(4)
-            .position(|p| p == [255, 0, 0, 255]);
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .position(|&p| p == [255, 0, 0, 255]);
         assert_eq!(
             mismatch, None,
             "fragment fill did not match vertex fill (core: {use_core})"
