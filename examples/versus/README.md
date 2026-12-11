@@ -50,8 +50,8 @@ the earlier 19.0 s.
 
 ## Reproduce
 
-Build Celesta's exporter and React runtime as described in the root
-[README](../../README.md). Then set up the other two implementations:
+Build Celesta's exporter and React runtime as described in
+[CONTRIBUTING.md](../../CONTRIBUTING.md). Then set up the other two implementations:
 
 ```sh
 # Remotion

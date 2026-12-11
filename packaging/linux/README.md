@@ -80,7 +80,7 @@ Paths the agent passes are resolved inside the container, so use paths under
 `/work`.
 
 Software rendering is much slower than a GPU; see
-[Export without a GPU](../../README.md#export-without-a-gpu-on-linux).
+[Software rendering](https://celesta.natsuneko.cat/en/docs/headless-linux/#software-rendering).
 
 ## License
 
@@ -103,4 +103,4 @@ provides H.264 encoding. It and its bundled libx264 come from the Ubuntu 22.04
 build stage, using the same packager as the standalone ZIP. Its `licenses/`
 includes the GPL text, [corresponding-source offer](../GPL-SOURCE-OFFER.md),
 and native package versions and copyright notices. See
-[plugin packaging](../plugins/README.md) and the root [license](../../README.md#license).
+[plugin packaging](../plugins/README.md) and the root [licensing notes](../../docs/licensing.md).

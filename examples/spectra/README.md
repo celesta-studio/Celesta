@@ -24,7 +24,7 @@ come from `../assets/dialogue-demo/portraits`, and the Japanese text uses the
 system's fallback font, as the `text` workload does.
 
 Preview and export from the repository root, after building the React
-runtime as described in the root README:
+runtime as described in [CONTRIBUTING.md](../../CONTRIBUTING.md):
 
 ```sh
 cargo run -p celesta-editor --release -- examples/spectra/film.tsx

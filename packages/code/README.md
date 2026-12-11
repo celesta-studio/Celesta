@@ -6,7 +6,7 @@ twinkleplop to tokenize source and Celesta's `Text` and `Rect` to draw it.
 
 ## Build and try
 
-Building `@celesta.studio/cli` as described in the root README also builds
+Building `@celesta.studio/cli` as described in [CONTRIBUTING.md](../../CONTRIBUTING.md) also builds
 `@celesta.studio/code` and stages its TypeScript support. From the repository root:
 
 ```sh
