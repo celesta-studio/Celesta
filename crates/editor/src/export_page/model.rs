@@ -792,10 +792,7 @@ impl ExportModel {
             Some(video) => self.encoder_choice(video, ComponentKind::VideoEncoder)?,
             None => EncoderChoice::default(),
         };
-        if !self.chosen.video
-            && !self.restored_video
-            && video.component.as_ref().is_some_and(linux_ffmpeg_hardware)
-        {
+        if self.automatic_linux_video() {
             video.component = None;
         }
         let audio = match &choice.audio {
@@ -823,7 +820,25 @@ impl ExportModel {
         self.muxer(muxer)?.extensions.first().cloned()
     }
 
-    /// The choice as a preset (or `last`) saves it: its components, and of
+    fn automatic_linux_video(&self) -> bool {
+        !self.chosen.video
+            && !self.restored_video
+            && self
+                .pick(Track::Video)
+                .is_some_and(|video| linux_ffmpeg_hardware(&video.component))
+    }
+
+    pub(crate) fn saved_last(&self) -> PresetOutput {
+        let mut output = self.saved_output();
+        if self.automatic_linux_video()
+            && let Some(video) = &mut output.video
+        {
+            video.component = None;
+        }
+        output
+    }
+
+    /// The choice as a preset saves it: its components, and of
     /// each encoder the visible settings that differ from their defaults.
     pub(crate) fn saved_output(&self) -> PresetOutput {
         let Some(choice) = &self.choice else {
@@ -1678,6 +1693,58 @@ mod tests {
         assert_eq!(
             video.options["rateControl"],
             SettingInput::Value(string("bitrate"))
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn reopening_an_automatic_nvenc_export_keeps_its_x264_fallback() {
+        let mut ffmpeg = bundled();
+        ffmpeg.id = "ffmpeg".into();
+        ffmpeg
+            .media
+            .video_encoders
+            .retain(|encoder| encoder.id != "x264");
+        ffmpeg
+            .media
+            .video_encoders
+            .insert(0, video_encoder("h264_nvenc", "NVENC", "avc1"));
+        let x264 = plugin(
+            "ffmpeg-x264",
+            MediaOrigin::User,
+            MediaManifest {
+                video_encoders: vec![video_encoder("libx264", "H.264 (x264)", "avc1")],
+                ..MediaManifest::default()
+            },
+        );
+        let registry = MediaRegistry::new(vec![ffmpeg, x264]);
+        let last = resolved_model(&registry, "export.mp4").saved_last();
+        assert_eq!(last.video.as_ref().unwrap().component, None);
+        let reopened = resolve(
+            &registry,
+            &OutputChoice::default(),
+            Some(("last", &last)),
+            "export.mp4",
+        );
+        let mut page = resolved_model(&registry, "export.mp4");
+        page.apply(&reopened, None, Asked::Last(last.video.unwrap().component));
+        assert_eq!(
+            page.pick(Track::Video).unwrap().component,
+            reference("ffmpeg/h264_nvenc")
+        );
+        let choice = page.output_choice().unwrap();
+        assert_eq!(choice.video.component, None);
+        let export = resolve_preset_output(
+            &choice,
+            None,
+            Path::new("export.mp4"),
+            &registry,
+            &mut |plugin| description(&registry, plugin, &[("ffmpeg/h264_nvenc", "no NVENC")]),
+        )
+        .unwrap();
+        assert_eq!(
+            export.video.unwrap().reference,
+            reference("ffmpeg-x264/libx264")
         );
     }
 

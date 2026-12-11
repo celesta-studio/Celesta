@@ -603,7 +603,7 @@ impl ExportPage {
         cx.emit(ExportPageEvent::Export {
             choice,
             extension,
-            last: self.model.saved_output(),
+            last: self.model.saved_last(),
         });
         true
     }
