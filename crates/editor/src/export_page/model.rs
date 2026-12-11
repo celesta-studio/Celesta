@@ -834,6 +834,16 @@ impl ExportModel {
             && let Some(video) = &mut output.video
         {
             video.component = None;
+            if let (Some(pick), Some(schema)) =
+                (self.pick(Track::Video), self.encoder_schema(Track::Video))
+            {
+                let values = effective(schema, &pick.settings);
+                for key in ["rateControl", "bitrate"] {
+                    if let Some(value) = values.get(key) {
+                        video.options.insert(key.to_owned(), value.clone());
+                    }
+                }
+            }
         }
         output
     }
@@ -1354,7 +1364,10 @@ mod tests {
                         let mut description = ComponentDescription::unavailable(info.kind, id, "");
                         description.available = true;
                         description.reason = None;
-                        if info.reference == reference("b/x264") {
+                        if matches!(
+                            (info.reference.plugin.as_str(), id),
+                            ("b", "x264") | ("ffmpeg-x264", "libx264")
+                        ) {
                             description.settings = x264_settings();
                         }
                         if info.reference == reference("b/aac") {
@@ -1746,6 +1759,57 @@ mod tests {
             export.video.unwrap().reference,
             reference("ffmpeg-x264/libx264")
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn reopening_an_automatic_vaapi_export_preserves_its_bitrate_with_x264() {
+        let mut ffmpeg = bundled();
+        ffmpeg.id = "ffmpeg".into();
+        ffmpeg
+            .media
+            .video_encoders
+            .retain(|encoder| encoder.id != "x264");
+        ffmpeg
+            .media
+            .video_encoders
+            .push(video_encoder("h264_vaapi", "VA-API", "avc1"));
+        let registry = MediaRegistry::new(vec![ffmpeg.clone()]);
+        let mut page = resolved_model(&registry, "export.mp4");
+        assert_eq!(
+            page.pick(Track::Video).unwrap().component,
+            reference("ffmpeg/h264_vaapi")
+        );
+        page.set_setting(Track::Video, "bitrate", number(5_000_000.0));
+        let last = page.saved_last();
+
+        let x264 = plugin(
+            "ffmpeg-x264",
+            MediaOrigin::User,
+            MediaManifest {
+                video_encoders: vec![video_encoder("libx264", "H.264 (x264)", "avc1")],
+                ..MediaManifest::default()
+            },
+        );
+        let registry = MediaRegistry::new(vec![ffmpeg, x264]);
+        let reopened = resolve(
+            &registry,
+            &OutputChoice::default(),
+            Some(("last", &last)),
+            "export.mp4",
+        );
+        let mut page = resolved_model(&registry, "export.mp4");
+        page.apply(&reopened, None, Asked::Last(last.video.unwrap().component));
+        let export = resolve(
+            &registry,
+            &page.output_choice().unwrap(),
+            None,
+            "export.mp4",
+        );
+        let video = export.video.unwrap();
+        assert_eq!(video.reference, reference("ffmpeg-x264/libx264"));
+        assert_eq!(video.settings["rateControl"], string("vbr"));
+        assert_eq!(video.settings["bitrate"], number(5_000_000.0));
     }
 
     #[test]
