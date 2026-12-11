@@ -8,7 +8,7 @@ use crate::mask::MaskPipelines;
 #[cfg(target_os = "macos")]
 use crate::native_preview;
 use crate::path::PendingPath;
-use crate::pipeline::PipelineKind;
+use crate::pipeline::{DrawContent, PipelineKind, create_pipeline};
 use crate::plane::PlaneEntry;
 use crate::quantize::{QuantizeOutput, Quantizer};
 use crate::readback::{ReadbackLayout, ReadbackSlot, ReadbackWorker, SlotReadback, rgba_texture};
@@ -43,8 +43,8 @@ pub struct GpuRenderer {
     pub(crate) options: GpuRenderOptions,
     pub(crate) shader: wgpu::ShaderModule,
     pub(crate) pipeline_layout: wgpu::PipelineLayout,
-    /// Layout of `PipelineKind::Blend` pipelines: the layer texture, then
-    /// the backdrop.
+    /// Layout of the pipelines that blend (`PipelineKind::Blend` and
+    /// `BlendPlane`): the layer texture, then the backdrop.
     pub(crate) blend_pipeline_layout: wgpu::PipelineLayout,
     pub(crate) pipelines: HashMap<(wgpu::TextureFormat, PipelineKind), wgpu::RenderPipeline>,
     pub(crate) texture_bind_group_layout: wgpu::BindGroupLayout,
@@ -298,7 +298,8 @@ impl GpuRenderer {
             });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Celesta layer pipeline layout"),
-            // Group 1 is the backdrop, which only `fs_blend` reads; group 2
+            // Group 1 is the backdrop, which only the blends (`fs_blend` and
+            // `fs_blend_plane`) read; group 2
             // holds the clips every pipeline reads.
             bind_group_layouts: &[
                 Some(&texture_bind_group_layout),
@@ -330,8 +331,19 @@ impl GpuRenderer {
         let masks = MaskPipelines::new(&device, &texture_bind_group_layout, canvas_format);
         let averages = AveragePipeline::new(&device, &texture_bind_group_layout, canvas_format);
         let quantizer = Quantizer::new(&device, &texture_bind_group_layout);
-        // Each pipeline is created when a frame first draws with it.
-        let pipelines = HashMap::new();
+        // The pipelines that draw layers onto a canvas, one per kind of
+        // content, so the first frame that holds a kind does not wait for
+        // its pipeline. The others (the blends, another target format) are
+        // created when a frame first draws with them.
+        let pipelines = DrawContent::ALL
+            .into_iter()
+            .map(|content| {
+                let kind = PipelineKind::Layer(content);
+                let pipeline =
+                    create_pipeline(&device, &pipeline_layout, &shader, canvas_format, kind);
+                ((canvas_format, kind), pipeline)
+            })
+            .collect();
         let instances = instance_buffer(&device, 1024 * LAYER_INSTANCE_SIZE);
         let clips = clip_buffer(&device, 64 * CLIP_ENTRY_SIZE);
         let paints = clip_buffer(&device, 64 * 16);

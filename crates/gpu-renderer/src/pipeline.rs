@@ -2,8 +2,9 @@ use crate::draw::{LAYER_INSTANCE_ATTRIBUTES, LAYER_INSTANCE_SIZE};
 
 /// What the instances of a draw hold, which picks the fragment entry point
 /// of `layer.wgsl` that shades them, so each draw runs the least its
-/// instances need: a fragment of an entry point that can shade every kind
-/// costs about twice a rect's own shading on a GPU. Every entry point
+/// instances need: on an Apple M4, a fragment of the entry point that
+/// shaded every kind and could discard cost about twice a rect's own
+/// shading (docs/performance/instances-overdraw.md). Every entry point
 /// computes its kind from the same expressions; see `layer.wgsl` for how
 /// far their pixels can still differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -22,6 +23,14 @@ pub(crate) enum DrawContent {
 }
 
 impl DrawContent {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Texture,
+        Self::Rect,
+        Self::PlainRect,
+        Self::Path,
+        Self::Plane,
+    ];
+
     /// The kind that shades the instances of `self` and `other` in one
     /// draw, when one does: equal kinds, or a rect of either kind (`Rect`
     /// shades a plain one too).

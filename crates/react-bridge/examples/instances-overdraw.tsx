@@ -1,7 +1,7 @@
 // 99,000 opaque circles that overlap heavily: the fill-rate side of the
 // Instances benchmark (docs/performance/instances-overdraw.md). The circles
 // are laid out in a 1000x1000 square and stretched over a 4K frame, so each
-// covers about 169x95 pixels: a frame shades about 1.6 billion pixels, the
+// covers about 169x95 pixels: a frame shades about 1.3 billion pixels, the
 // whole frame about 155 times over. Export two seconds with
 // `celesta-exporter --react crates/react-bridge/examples/instances-overdraw.tsx
 // out.mp4 --to 2`.

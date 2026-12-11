@@ -49,8 +49,9 @@ not in the tree.
   no `discard`) and `fs_blend_plane` (the old `fs_blend`).
 - **`pipeline.rs`.** `DrawContent { Texture, Rect, PlainRect, Path, Plane }`
   and `PipelineKind { Layer(DrawContent), Blit, Blend, BlendPlane }`.
-  Pipelines are still made on first use, per target format and kind; none
-  is made when the renderer is built.
+  The renderer builds the canvas format's five `Layer` pipelines when it
+  is created (about 2.5 ms more setup with a warm shader cache); the
+  blends and other formats are made on first use.
 - **`layer.rs`, `instances.rs`.** `draw_content()` names a layer's kind: a
   rect without stroke or clip is `PlainRect`, a projected canvas is
   `Plane`, an `Instances` layer is `PlainRect` unless clipped (`Rect`) or
@@ -65,8 +66,13 @@ not in the tree.
   `canvas_pipelines` collects the kinds a frame's steps need so they exist
   before the pass begins.
 - **Tests** in `crates/gpu-renderer/src/tests/instances.rs`:
-  `plain_rects_shade_alike_through_either_rect_pipeline` and
-  `rects_of_both_kinds_share_a_draw_unless_a_run_is_long`.
+  `plain_rects_shade_alike_through_either_rect_pipeline`,
+  `rects_of_both_kinds_share_a_draw_unless_a_run_is_long`,
+  `a_lone_rect_without_stroke_or_clip_is_a_plain_rect`,
+  `a_one_tile_path_stays_out_of_a_rect_draw` and
+  `clipped_image_instances_match_the_cpu_renderer`.
+- **A particle left out** (a value that is not finite) is written as the
+  kind its layer's draw shades, so an image layer's is a texture instance.
 
 No composition API or user-facing behaviour changed, so the user guide and
 the Celesta Agent Skill are untouched.
@@ -74,15 +80,16 @@ the Celesta Agent Skill are untouched.
 ## Checks
 
 - `cargo clippy -p celesta-gpu-renderer --all-targets -- -D warnings`
-- `cargo test -p celesta-gpu-renderer` (483 passed, 2 ignored)
+- `cargo test -p celesta-gpu-renderer` (486 passed, 2 ignored)
 - `cargo fmt --all -- --check` and `cargo test --workspace` (3,818 passed,
   2 ignored)
 - Frames 0, 29 and 59 of the overdraw scene at 3840x2160: byte-identical
   before and after.
-- `celesta-bench run --frames 10 --dump` for every workload, before against
-  after: see the table in the performance note.
+- `celesta-bench run --frames 10 --dump DIR` (each workload's last frame),
+  before against after: see the table in the performance note.
 - Timings: separate binaries of `cf6dcc24` and of this change, run
-  alternately with 30 s rests, medians of five rounds.
+  alternately with 30 s rests, medians of five rounds. (The comparison of
+  designs above was an earlier sitting of three rounds.)
 
 ## Limits of what was checked
 

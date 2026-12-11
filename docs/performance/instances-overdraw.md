@@ -10,15 +10,16 @@ handful of pixels differ from before by one code; see "Pixels".
 [`instances-overdraw.tsx`](../../crates/react-bridge/examples/instances-overdraw.tsx):
 one `<Instances shape="circle">` of 99,000 opaque circles, 44 units across
 in a 1000x1000 layout, stretched 3.84 by 2.16 to fill 3840x2160 at 30 fps.
-Each frame shades about 1.6 billion pixels, the frame about 155 times
-over. Nearly all of the time is the GPU shading them: the main thread
+Each frame shades about 1.3 billion pixels, the frame about 155 times
+over (the circles' quads cover 1.6 billion before the frame's edges cut
+them). Nearly all of the time is the GPU shading them: the main thread
 waits in `GpuRenderer::submit`.
 
 ```sh
 export PKG_CONFIG_PATH="$(brew --prefix ffmpeg@8)/lib/pkgconfig"
 cargo build --release -p celesta-exporter
 CELESTA_PLUGIN_PATH="$PWD/plugins/dist" target/release/celesta-exporter \
-  crates/react-bridge/examples/instances-overdraw.tsx --to 2 -o out.mp4
+  --react crates/react-bridge/examples/instances-overdraw.tsx out.mp4 --to 2
 ```
 
 `--to 2` exports 60 frames. "Render" below is the renderer's share of the
@@ -69,7 +70,9 @@ For scale, a Skia and Metal renderer draws an equivalent scene in about
 ## Where the time goes
 
 Variants of the fragment shader, each timed on the same 60 frames (render
-seconds, one sitting, stroke-free rect pipeline unless noted):
+seconds, stroke-free rect pipeline unless noted). The first two rows are
+medians of three alternating rounds; the others are single runs in one
+sitting:
 
 | Fragment shader | Render |
 | --- | ---: |
@@ -86,7 +89,7 @@ seconds, one sitting, stroke-free rect pipeline unless noted):
 | Reading `position`, `uv` or the interpolated scene position | ~0.9 s |
 | A constant colour | 0.86 s |
 
-- A constant colour is the floor: rasterizing and blending 96 billion
+- A constant colour is the floor: rasterizing and blending 77 billion
   fragments takes 0.86 s.
 - Interpolated values are free. Every **flat** value a fragment reads costs
   about 0.2 s per float over these fragments: one `vec4` adds 0.9 s, four
@@ -119,8 +122,9 @@ hide is the larger remaining gain; see
 ## Pixels
 
 Metal compiles shaders with fast math, so an expression can round
-differently in a different entry point. `celesta-bench run --frames 10
---dump` at 1920x1080, before against after:
+differently in a different entry point. `celesta-bench run --frames 10 --dump DIR` at
+1920x1080 saves each workload's last frame; frame 10, before against
+after:
 
 | Workload | Differing pixels | Largest difference |
 | --- | ---: | ---: |
@@ -131,9 +135,16 @@ differently in a different entry point. `celesta-bench run --frames 10
 | shapes | 7 | 1 code |
 | supernova | 8 | 1 code |
 
-Each frame has 2,073,600 pixels. Frames 0, 29 and 59 of the overdraw scene
+A frame has 2,073,600 pixels. Frames 0, 29 and 59 of the overdraw scene
 at 3840x2160 are byte-identical. Two runs of the same binary are
 byte-identical, so the differences come from the shaders, not from noise.
+
+Which shader a plain rect gets depends on its neighbours: it is drawn as
+a stroked or clipped rect is when it shares a draw with one, and a run of
+256 or more gets a draw of its own (`PLAIN_RECT_RUN` in `prepare.rs`). So
+a rect that does not change can move by one code from one frame to the
+next when a neighbour gains or loses a stroke or a clip, or its run
+crosses 256.
 
 A single shader for every flat kind, with `discard` kept only for
 projected planes, is byte-identical everywhere and renders the scene in

@@ -387,6 +387,113 @@ fn rects_of_both_kinds_share_a_draw_unless_a_run_is_long() {
 }
 
 #[test]
+fn a_lone_rect_without_stroke_or_clip_is_a_plain_rect() {
+    let Some(mut renderer) = black_renderer() else {
+        return;
+    };
+    let mut scene = empty_scene(16, 16);
+    scene.layers = vec![solid_rect("rect", 4.0, 8.0, 8.0, "#ff0000")];
+    assert_eq!(
+        draw_runs(&mut renderer, &scene),
+        [(DrawContent::PlainRect, 0..1)]
+    );
+}
+
+#[test]
+fn a_one_tile_path_stays_out_of_a_rect_draw() {
+    // A path that fits in one tile is one quad on the placeholder texture,
+    // as a rect is: only their kinds keep them in separate draws.
+    let Some(mut renderer) = black_renderer() else {
+        return;
+    };
+    let rect = || solid_rect("rect", 4.0, 8.0, 8.0, "#ff0000");
+    let path = || {
+        path_layer(
+            "path",
+            polyline(&[(9.0, 9.0), (14.0, 9.0), (14.0, 14.0), (9.0, 14.0)], true),
+            Some(solid("#00ff00")),
+            None,
+        )
+    };
+    let mut scene = empty_scene(16, 16);
+    for (layers, kinds) in [
+        (
+            vec![rect(), path()],
+            [DrawContent::PlainRect, DrawContent::Path],
+        ),
+        (
+            vec![path(), rect()],
+            [DrawContent::Path, DrawContent::PlainRect],
+        ),
+    ] {
+        scene.layers = layers;
+        assert_eq!(
+            draw_runs(&mut renderer, &scene),
+            [(kinds[0], 0..1), (kinds[1], 1..2)]
+        );
+        let frame = renderer.render(&scene).unwrap();
+        assert_eq!(pixel_at(&frame, 2, 2), [255, 0, 0, 255]);
+        assert_eq!(pixel_at(&frame, 11, 11), [0, 255, 0, 255]);
+        assert_eq!(pixel_at(&frame, 11, 2), [0, 0, 0, 255]);
+    }
+}
+
+#[test]
+fn clipped_image_instances_match_the_cpu_renderer() {
+    // Textures have an entry point of their own, which applies the clip
+    // itself.
+    let Some(renderer) = renderer(GpuRenderOptions {
+        background: Color::rgba(10, 20, 30, 255),
+        ..GpuRenderOptions::default()
+    }) else {
+        return;
+    };
+    let mut renderer = renderer.with_asset_root(env!("CARGO_MANIFEST_DIR"));
+    let count = 20;
+    let mut scene = empty_scene(48, 48);
+    scene.layers = vec![clipped_group(
+        EvaluatedTransform {
+            anchor: Point { x: 0.0, y: 0.0 },
+            ..EvaluatedTransform::default()
+        },
+        Clip {
+            x: 6.0,
+            y: 8.0,
+            width: 34.0,
+            height: 30.0,
+            corner_radius: 9.0,
+        },
+        vec![instances_layer(
+            "checkers",
+            image_particles(
+                "tests/assets/checker.ppm",
+                (0..count).map(|i| (2 + 2 * i) as f32).collect(),
+                (0..count).map(|i| (3 + (i * 7) % 40) as f32).collect(),
+                (0..count)
+                    .flat_map(|i| [255, (i * 40) as u8, (i * 90) as u8, 128 + i as u8])
+                    .collect(),
+                None,
+                None,
+            ),
+        )],
+    )];
+    assert_eq!(
+        draw_runs(&mut renderer, &scene),
+        [(DrawContent::Texture, 0..count as u32)]
+    );
+    let frame = renderer.render(&scene).unwrap();
+    let expected = celesta_renderer::CpuRenderer::new(celesta_renderer::RenderOptions {
+        background: celesta_renderer::Color::rgba(10, 20, 30, 255),
+    })
+    .with_asset_root(env!("CARGO_MANIFEST_DIR"))
+    .render(&scene)
+    .unwrap();
+    assert!(max_channel_difference(&frame, &expected) <= 1);
+    // The clip cuts particles: its corner is the background.
+    assert_eq!(pixel_at(&frame, 6, 8), [10, 20, 30, 255]);
+}
+
+#[test]
 fn empty_and_non_finite_instances_draw_nothing() {
     let Some(mut renderer) = black_renderer() else {
         return;

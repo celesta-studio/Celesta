@@ -5,7 +5,7 @@ before starting.
 
 ## Goal
 
-99,000 opaque circles stretched over a 4K frame shade about 1.6 billion
+99,000 opaque circles stretched over a 4K frame shade about 1.3 billion
 pixels per frame, the frame about 155 times over
 ([instances-overdraw.md](../../performance/instances-overdraw.md)). Almost
 all of them are hidden by a later circle. After the per-kind pipelines, a

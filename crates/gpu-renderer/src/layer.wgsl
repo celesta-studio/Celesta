@@ -33,7 +33,7 @@ struct LayerInstance {
     @location(8) origin: vec4<f32>,
 };
 
-// Read with `textureLoad` only: `layer_color` filters by hand.
+// Read with `textureLoad` only: `texture_color` filters by hand.
 @group(0) @binding(0)
 var source_texture: texture_2d<f32>;
 
@@ -631,8 +631,10 @@ fn path_color(input: VertexOutput) -> vec4<f32> {
 }
 
 // The layer's non-premultiplied color under `input.uv`, whatever its kind.
-// Only the entry points that draw every kind call it (`fs_plane` and the
-// blends): a draw of one kind runs that kind's entry point.
+// Only `flat_source_color` calls it, for `fs_blend`, which draws every
+// kind: a source-over draw of one kind runs that kind's entry point, and
+// the projective entry points (`fs_plane` and `fs_blend_plane`) only draw
+// canvases, through `source_color`'s footprint branch.
 fn layer_color(input: VertexOutput) -> vec4<f32> {
     if input.size_opacity_kind.w == 2.0 {
         return path_color(input);
@@ -757,7 +759,8 @@ fn flat_source_color(input: VertexOutput) -> vec4<f32> {
 // in pipeline.rs), so a draw only pays for what its kind needs. A fragment
 // pays for every per-instance (`flat`) value its entry point reads, more
 // than for the arithmetic: on an Apple M4, a fragment of the one entry
-// point that drew every kind cost about twice `fs_plain_rect`'s. Each
+// point that drew every kind, and could discard, cost about twice
+// `fs_plain_rect`'s. Each
 // computes what `source_color` does for its kind, from the same
 // expressions. A compiler that reorders floating-point arithmetic (Metal's)
 // can still round them differently from one entry point to the next, so a
@@ -780,8 +783,8 @@ fn fs_rect(input: VertexOutput) -> @location(0) vec4<f32> {
     return saturate(clipped(input, rect_color(input), input.world));
 }
 
-// Kind 1 without a stroke or a clip: what most rects and every shaded
-// particle are.
+// Kind 1 without a stroke or a clip: what most rects and every unclipped
+// shaded particle are.
 @fragment
 fn fs_plain_rect(input: VertexOutput) -> @location(0) vec4<f32> {
     let color = plain_rect_color(input);

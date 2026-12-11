@@ -124,7 +124,8 @@ impl PreparedInstances {
     }
 
     /// What every particle's instance holds: a shaded particle is a rect
-    /// without a stroke (`rect_fields`).
+    /// without a stroke (`rect_fields`), an image particle a texture, and
+    /// `write_instances` gives a particle it leaves out the layer's kind.
     pub(crate) const fn draw_content(&self) -> DrawContent {
         match (&self.shape, self.state.clip) {
             (PreparedInstanceShape::Image(_), _) => DrawContent::Texture,
@@ -196,18 +197,22 @@ impl PreparedInstances {
                     self.image_fields(i, &particle, texture, target)
                 }
                 (Some(particle), _) => self.rect_fields(i, &particle, target),
-                (None, _) => InstanceFields {
-                    opacity: 0.0,
-                    ..self.rect_fields(
-                        i,
-                        &Particle {
-                            transform: self.state.transform,
-                            width: 0.0,
-                            height: 0.0,
+                (None, shape) => {
+                    let nothing = Particle {
+                        transform: self.state.transform,
+                        width: 0.0,
+                        height: 0.0,
+                    };
+                    InstanceFields {
+                        opacity: 0.0,
+                        // Of the kind its draw's entry point shades.
+                        kind: match shape {
+                            PreparedInstanceShape::Image(_) => 3.0,
+                            _ => 1.0,
                         },
-                        target,
-                    )
-                },
+                        ..self.rect_fields(i, &nothing, target)
+                    }
+                }
             };
             output.push(&layer_instance(&fields));
         }
