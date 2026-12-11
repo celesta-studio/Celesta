@@ -69,6 +69,16 @@ For scale, a Skia and Metal renderer draws an equivalent scene in about
 
 ## Where the time goes
 
+[`flat-varyings.md`](flat-varyings.md) followed this up and corrects two
+rows below: the constant-colour variants were apparently not overdrawn at
+all (with a constant alpha of 1 the GPU seems to skip hidden fragments; a
+reading of the timings and of the compiled code, which has no blend), so
+0.86 s is not the floor and interpolated values are not free. The first
+two bullets under the table, drawn from those rows, are wrong for the same
+reason: a float costs a fragment whether it is flat or interpolated, a
+flat one about half as much again. It also found an interpolation that is
+byte-identical, which is now used on Apple GPUs.
+
 Variants of the fragment shader, each timed on the same 60 frames (render
 seconds, stroke-free rect pipeline unless noted). The first two rows are
 medians of three alternating rounds; the others are single runs in one
@@ -113,7 +123,9 @@ values carried per primitive, at a guess) is not established.
 ### Not taken: interpolated instead of flat
 
 Declaring the per-instance values `@interpolate(linear)` (they are equal
-at all four corners, so interpolation returns the same value) took the
+at all four corners, but `linear` interpolation does not return that value
+bit for bit on this GPU; the default interpolation does, see
+[`flat-varyings.md`](flat-varyings.md)) took the
 scene from 5.06 s to 4.03–4.11 s. It changed hundreds of pixels by one
 code in `supernova`, so it was left out. Skipping what opaque particles
 hide is the larger remaining gain; see

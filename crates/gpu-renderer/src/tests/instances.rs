@@ -341,6 +341,74 @@ fn plain_rects_shade_alike_through_either_rect_pipeline() {
     }
 }
 
+/// More plain rects than the renderer's first instance buffer holds, which
+/// a storage binding of `limit` bytes only partly covers when given.
+fn many_plain_rects(limit: Option<u64>) -> Option<(Vec<DrawContent>, Vec<u8>)> {
+    let mut renderer = black_renderer()?;
+    if let Some(limit) = limit {
+        renderer.instance_values_limit = limit;
+    }
+    let mut scene = empty_scene(192, 192);
+    scene.layers = vec![Layer {
+        opacity: 0.75,
+        ..instances_layer("plain", particles(InstanceShape::Circle, 1500, 40.0))
+    }];
+    let runs = draw_runs(&mut renderer, &scene);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].1, 0..1500);
+    let content = runs.into_iter().map(|(content, _)| content).collect();
+    Some((content, renderer.render(&scene).unwrap().pixels().to_vec()))
+}
+
+#[test]
+fn plain_rects_read_an_instance_buffer_that_grew() {
+    // Past the first buffer's 1024 instances, the frame's instances move to
+    // a new buffer, which `instance_values` has to follow: the same pixels
+    // as through `fs_rect`, which only reads varyings.
+    let Some((content, plain)) = many_plain_rects(None) else {
+        return;
+    };
+    assert_eq!(content, [DrawContent::PlainRect]);
+    let mut renderer = black_renderer().unwrap();
+    let mut scene = empty_scene(192, 192);
+    scene.layers = vec![clipped_by_nothing(vec![Layer {
+        opacity: 0.75,
+        ..instances_layer("clipped", particles(InstanceShape::Circle, 1500, 40.0))
+    }])];
+    assert_eq!(
+        draw_runs(&mut renderer, &scene),
+        [(DrawContent::Rect, 0..1500)]
+    );
+    let clipped = renderer.render(&scene).unwrap().pixels().to_vec();
+    let worst = plain
+        .iter()
+        .zip(&clipped)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max();
+    assert!(worst <= Some(1), "channels differ by {worst:?}");
+}
+
+#[test]
+fn plain_rects_past_the_storage_binding_draw_the_same_pixels() {
+    // A device binds less of the instance buffer as storage than the buffer
+    // can hold. A draw that reaches past the binding reads varyings, on the
+    // adapters whose `fs_plain_rect` would read the buffer.
+    let Some((_, bound)) = many_plain_rects(None) else {
+        return;
+    };
+    let (content, past) = many_plain_rects(Some(100 * crate::draw::LAYER_INSTANCE_SIZE)).unwrap();
+    let reads = crate::pipeline::reads_instance_values(black_renderer().unwrap().adapter_info());
+    assert_eq!(
+        content,
+        [if reads {
+            DrawContent::PlainRectVaryings
+        } else {
+            DrawContent::PlainRect
+        }]
+    );
+    assert!(past == bound, "the two entry points draw different pixels");
+}
+
 #[test]
 fn rects_of_both_kinds_share_a_draw_unless_a_run_is_long() {
     let Some(mut renderer) = black_renderer() else {
