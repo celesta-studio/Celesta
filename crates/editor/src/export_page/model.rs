@@ -180,7 +180,9 @@ pub(crate) enum Asked {
     /// A preset: the encoders it names count as chosen, as does leaving
     /// the audio out.
     Preset(Box<PresetOutput>),
-    /// The user file's `last`, or the defaults: nothing counts as chosen
+    /// The user file's `last`, whose named video encoder is restored for export.
+    Last(Option<String>),
+    /// The defaults: nothing counts as chosen
     /// but audio left out where the muxer takes audio.
     Defaults,
     /// A container change, from [`ExportModel::container_choice`].
@@ -229,6 +231,7 @@ pub(crate) struct ExportModel {
     described: HashMap<usize, Described>,
     choice: Option<DialogChoice>,
     chosen: Chosen,
+    restored_video: bool,
     pub(crate) project: PresetFileState,
     pub(crate) user: PresetFileState,
     plugin_presets: Vec<Preset>,
@@ -275,6 +278,7 @@ impl ExportModel {
             described,
             choice: None,
             chosen: Chosen::default(),
+            restored_video: false,
             project,
             user,
             plugin_presets,
@@ -468,11 +472,17 @@ impl ExportModel {
         let audio = resolved.audio.as_ref().map(pick);
         let takes_audio = takes_audio(&resolved.muxer.entry);
         let previous = self.choice.take();
+        self.restored_video = match &asked {
+            Asked::Last(Some(component)) => component
+                .parse::<ComponentRef>()
+                .is_ok_and(|name| video.as_ref().is_some_and(|pick| pick.component == name)),
+            _ => false,
+        };
         self.chosen = match asked {
             Asked::Preset(base) => {
                 preset_chosen(&base, video.as_ref(), audio.as_ref(), takes_audio)
             }
-            Asked::Defaults => Chosen {
+            Asked::Defaults | Asked::Last(_) => Chosen {
                 video: false,
                 video_aside: None,
                 audio: if audio.is_none() && takes_audio {
@@ -758,6 +768,7 @@ impl ExportModel {
         };
         if cfg!(target_os = "linux")
             && !self.chosen.video
+            && !self.restored_video
             && video.component.as_ref().is_some_and(|reference| {
                 reference.plugin == "ffmpeg"
                     && matches!(reference.component.as_str(), "h264_nvenc" | "h264_vaapi")
@@ -1570,6 +1581,10 @@ mod tests {
             0,
             video_encoder("h264_nvenc", "H.264 (NVIDIA NVENC)", "avc1"),
         );
+        ffmpeg
+            .media
+            .video_encoders
+            .push(video_encoder("h264_vaapi", "H.264 (VA-API)", "avc1"));
         let registry = MediaRegistry::new(vec![ffmpeg]);
         let mut model = resolved_model(&registry, "export.mp4");
         let nvenc = reference("ffmpeg/h264_nvenc");
@@ -1577,6 +1592,20 @@ mod tests {
         assert_eq!(model.output_choice().unwrap().video.component, None);
         model.choose_encoder(Track::Video, Some(nvenc.clone()));
         assert_eq!(model.output_choice().unwrap().video.component, Some(nvenc));
+        let last = serde_json::from_value(json!({
+            "video": {"component": "ffmpeg/h264_vaapi"}
+        }))
+        .unwrap();
+        let resolved = resolve(
+            &registry,
+            &OutputChoice::default(),
+            Some(("last", &last)),
+            "export.mp4",
+        );
+        model.apply(&resolved, None, Asked::Last(last.video.unwrap().component));
+        let vaapi = reference("ffmpeg/h264_vaapi");
+        assert_eq!(model.pick(Track::Video).unwrap().component, vaapi);
+        assert_eq!(model.output_choice().unwrap().video.component, Some(vaapi));
     }
 
     #[test]
