@@ -13,9 +13,9 @@ that a fragment pays for each `flat` value it reads and left the cause open.
 ## Method
 
 Apple M4 MacBook Air (no fan), macOS 26.6.2, wgpu 30 on Metal, release
-builds. Base is `ae6963e9` (a pipeline per kind of content). The scene is
+builds. Base is `ae6963e9` (a pipeline per kind of content; the checks were repeated on `2ebd69e8`). The scene is
 [`instances-overdraw.tsx`](../../crates/react-bridge/examples/instances-overdraw.tsx):
-99,000 opaque circles at 3840x2160, 60 frames (`--to 2`), about 96 billion
+99,000 opaque circles at 3840x2160, 60 frames (`--to 2`), about 77 billion
 fragments. Times are the exporter's render seconds.
 
 Shader variants were loaded into one binary at run time through a
@@ -101,7 +101,7 @@ What this establishes:
 - The cost follows the **floats the fragment shader reads**: four floats
   cost the same from one `vec4`, from four `vec4`s, or from four scalar
   locations. Packing values into fewer locations gains nothing.
-- A flat float costs 0.11–0.25 s over these 96 billion fragments (the
+- A flat float costs 0.11–0.25 s over these 77 billion fragments (the
   first few less than the rest), an interpolated one about 0.15 s, and a
   float read from a storage buffer about 0.09 s plus about 0.1 s for the
   index.
@@ -255,7 +255,7 @@ on all 14 bench workloads and the three overdraw stills.
   as much as (d); with (d) on top, 14%. Reading everything and redoing the
   vertex shader's work (the inverse matrix, the coverage cap) per fragment
   changes pixels and is slower: a storage read is cheaper than a flat one,
-  but the arithmetic comes back 96 billion times. Reading less from the
+  but the arithmetic comes back 77 billion times. Reading less from the
   buffer (`fill` alone, or without the opacity) is slower than reading all
   three, so the costs do not simply add. The stand-in row shows what is
   left if the vertex-computed values (the inverse matrix, its translation,
@@ -357,7 +357,7 @@ slower beyond that.
 
 The built binary's dumps are byte-identical to the base's on all 14
 workloads and the three overdraw stills, and `cargo test -p
-celesta-gpu-renderer` passes (485 tests, with the GPU and CPU comparisons
+celesta-gpu-renderer` passes (488 tests, with the GPU and CPU comparisons
 running on the Apple path).
 
 The larger gain is still not shading what opaque particles hide (the

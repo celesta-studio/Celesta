@@ -64,7 +64,7 @@ the vertex shader produces under Metal's fast math.
 
 ## Checks
 
-- `cargo test -p celesta-gpu-renderer` (485 passed, on an Apple M4)
+- `cargo test -p celesta-gpu-renderer` (488 passed, on an Apple M4)
 - `cargo clippy -p celesta-gpu-renderer --all-targets -- -D warnings`
 - `cargo fmt --all -- --check`
 - Dumps of all 14 bench workloads and frames 0, 29 and 59 of the overdraw
