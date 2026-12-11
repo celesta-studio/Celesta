@@ -366,6 +366,9 @@ pub(crate) struct GpuDraw {
     /// covers.
     pub(crate) vertices: std::ops::Range<u32>,
     pub(crate) instances: std::ops::Range<u32>,
+    /// A run of plain rects drawn through a depth buffer, so what its
+    /// opaque rects hide is not shaded (see `occlusion.rs`).
+    pub(crate) occluded: bool,
 }
 
 #[cfg(test)]

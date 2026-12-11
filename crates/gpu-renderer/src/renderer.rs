@@ -7,6 +7,7 @@ use crate::hit::{HitLeaf, HitRegion};
 use crate::mask::MaskPipelines;
 #[cfg(target_os = "macos")]
 use crate::native_preview;
+use crate::occlusion::{DepthTargets, draws_occluded_runs};
 use crate::path::PendingPath;
 use crate::pipeline::{DrawContent, PipelineKind, create_pipeline, layer_shader_source};
 use crate::plane::PlaneEntry;
@@ -78,6 +79,13 @@ pub struct GpuRenderer {
     pub(crate) masks: MaskPipelines,
     /// Averages motion-blurred groups' samples.
     pub(crate) averages: AveragePipeline,
+    /// Whether long runs of plain rects that cover their canvas several
+    /// times over are drawn through a depth buffer, which skips what their
+    /// opaque rects hide (see `occlusion.rs`). Off on Apple GPUs, where it
+    /// has not been measured.
+    pub(crate) occlusion: bool,
+    /// The depth buffers of those runs.
+    pub(crate) depth_targets: DepthTargets,
     /// Every layer's `LayerInstance` for the frame being prepared, reused
     /// (and grown when a frame needs more) across frames.
     pub(crate) instances: wgpu::Buffer,
@@ -240,6 +248,7 @@ impl GpuRenderer {
             .await
             .map_err(GpuRenderError::RequestAdapter)?;
         let adapter_info = adapter.get_info();
+        let occlusion = draws_occluded_runs(&adapter_info);
         let descriptor = wgpu::DeviceDescriptor {
             label: Some("Celesta GPU Renderer"),
             ..Default::default()
@@ -393,6 +402,8 @@ impl GpuRenderer {
             shaders,
             masks,
             averages,
+            occlusion,
+            depth_targets: DepthTargets::default(),
             instances,
             clip_bind_group_layout,
             clips,

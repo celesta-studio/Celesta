@@ -61,6 +61,24 @@ struct Particle {
     height: f64,
 }
 
+impl Particle {
+    /// An estimate of the scene pixels of the particle's core
+    /// (`vs_plain_rect_core` in `layer.wgsl`): its box less two pixels on
+    /// every side. The core is smaller where corners are rounded (a
+    /// circle's octagon is about 0.71 of this) and where a turn or a shear
+    /// widens the inset, so `OCCLUDED_COVER` is reached by a run of circles
+    /// whose cores cover about 0.71 of it. Under a scale that differs by
+    /// axis the inset is under two pixels along the lesser one, and the
+    /// core can be larger than this. The threshold was chosen with this
+    /// estimate; it decides only which path draws the run, not its pixels.
+    fn core_area(&self) -> f64 {
+        let t = self.transform;
+        let across = f64::from((t.a * t.a + t.b * t.b).sqrt()) * self.width - 4.0;
+        let down = f64::from((t.c * t.c + t.d * t.d).sqrt()) * self.height - 4.0;
+        across.max(0.0) * down.max(0.0)
+    }
+}
+
 pub(crate) struct PreparedInstances {
     /// The layer's frame, opacity, and clip; every particle draws inside it.
     state: LayerState,
@@ -189,14 +207,24 @@ impl PreparedInstances {
     /// Appends one `LayerInstance` per particle, drawn onto the canvas
     /// covering `target`. A particle with a value that is not finite is
     /// written transparent and without area, so instance indices stay
-    /// those of the particles.
-    pub(crate) fn write_instances(&self, target: CanvasRegion, output: &mut InstanceBytes) {
+    /// those of the particles. Returns about how many scene pixels the
+    /// cores of the opaque shaded particles cover, counting overlaps (see
+    /// `occlusion::occludes`).
+    pub(crate) fn write_instances(&self, target: CanvasRegion, output: &mut InstanceBytes) -> f64 {
+        let opaque_layer = self.state.opacity == 1.0;
+        let mut covered = 0.0;
         for i in 0..self.count as usize {
             let fields = match (self.particle(i), &self.shape) {
                 (Some(particle), PreparedInstanceShape::Image(texture)) => {
                     self.image_fields(i, &particle, texture, target)
                 }
-                (Some(particle), _) => self.rect_fields(i, &particle, target),
+                (Some(particle), _) => {
+                    let fields = self.rect_fields(i, &particle, target);
+                    if opaque_layer && fields.fill[3] == 255.0 {
+                        covered += particle.core_area();
+                    }
+                    fields
+                }
                 (None, shape) => {
                     let nothing = Particle {
                         transform: self.state.transform,
@@ -216,6 +244,7 @@ impl PreparedInstances {
             };
             output.push(&layer_instance(&fields));
         }
+        covered
     }
 
     /// Particle `i` shaded as `RectShape` shades a rect layer.

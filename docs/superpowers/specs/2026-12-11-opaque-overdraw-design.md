@@ -1,7 +1,41 @@
 # Skipping what opaque particles hide: design
 
-Status: design only. Nothing here is implemented; see "Open questions"
-before starting.
+Status: implemented on 2026-12-11, with the differences below. Measured in
+[`opaque-occlusion.md`](../../performance/opaque-occlusion.md); recorded in
+[the handoff note](../../handoff/2026-12-11-opaque-occlusion.md).
+
+What was built differs from "Design" in these ways:
+
+- **A pass of its own instead of pipeline variants.** A qualifying run is
+  a `GpuDraw` with `occluded` set, and the canvas's pass is split around
+  it: the run draws in a pass with the depth attachment (cleared to 0,
+  colour loaded), everything else in passes without one. Only two
+  pipelines are new (`PipelineKind::PlainRectCores` and
+  `PlainRectOccluded`); no other pipeline has a depth variant, and a
+  frame without a qualifying run is encoded as before.
+- **The reverse order comes from the vertex shader.** The cores are one
+  draw without a vertex buffer, 18 vertices per instance, that reads the
+  instances from `instance_values` and counts down from the run's last.
+- **A run need not be all opaque.** An instance that is not opaque, or is
+  too small, gets a core without area and is blended in order where no
+  later core covers it.
+- **The inset is `footprint.x + footprint.y`**, taken from the box and
+  from the corner radius: at least twice what coverage 1 needs, so no
+  core fragment depends on how the scene position is interpolated.
+- **Which runs**: at least 1,024 instances whose cores cover the canvas
+  four times over, ending within the frame's first 2^22 instances and within the ones
+  `instance_values` binds.
+- **Off on Apple GPUs**, where it was not measured.
+
+The open questions, answered:
+
+- Scenes that never qualify are not slower (measured).
+- Whether `Greater` rejects a quad's own core does not matter for the
+  pixels: a fragment in its own core that passed would blend the same
+  colour with alpha 1 again.
+- A preview's fitted viewport needs nothing: coverage is evaluated at the
+  fragment's scene position, and every point of a core has coverage 1
+  whatever a target pixel's size (tested).
 
 ## Goal
 

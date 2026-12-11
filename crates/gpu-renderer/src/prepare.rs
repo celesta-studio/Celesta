@@ -10,6 +10,7 @@ use crate::hit::{HitLeaf, HitRegion};
 use crate::instances::{InstanceColumns, PreparedInstanceShape, PreparedInstances};
 use crate::layer::{InstanceBytes, PreparedContent, PreparedItem, PreparedLayer};
 use crate::mask::MaskSpec;
+use crate::occlusion::occludes;
 use crate::path::{PathEntries, PendingPath, path_entry_limit};
 use crate::pipeline::{DrawContent, reads_instance_values};
 use crate::plan::{CompositePlan, GpuDraw, GpuStep, GroupPlan, PreparedDraws, plan_groups};
@@ -171,6 +172,10 @@ impl GpuRenderer {
         );
         let mut steps: Vec<GpuStep> = Vec::new();
         let mut index = 0_u32;
+        // The cores of an occluded run read their instances from
+        // `instance_values`, which binds this much of the buffer.
+        let instance_values =
+            instance_values_size(self.instances.size(), self.instance_values_limit);
         // The canvas each open group draws onto, the root canvas first.
         let mut open = vec![GroupPlan {
             canvas: root,
@@ -180,19 +185,41 @@ impl GpuRenderer {
             lands: Some(root.bounds()),
         }];
         for item in items {
-            let target = open.last().expect("the root canvas is always open").canvas;
+            let group = open.last().expect("the root canvas is always open");
+            let target = group.canvas;
+            // A group that is not drawn has a placeholder canvas of one
+            // pixel, which any run would cover.
+            let drawn = group.drawn;
             let layer = match item {
                 PreparedItem::Layer(layer) => layer,
                 PreparedItem::Instances(particles) => {
-                    particles.write_instances(target, &mut instances);
-                    push_draw(
-                        &mut steps,
-                        particles.texture().unwrap_or(&self.placeholder_texture),
-                        particles.draw_content(),
-                        0..6,
-                        index..index + particles.count(),
-                    );
-                    index += particles.count();
+                    let covered = particles.write_instances(target, &mut instances);
+                    let end = index + particles.count();
+                    let canvas_area = f64::from(target.width) * f64::from(target.height);
+                    if self.occlusion
+                        && drawn
+                        && particles.draw_content() == DrawContent::PlainRect
+                        && occludes(particles.count(), end, covered, canvas_area)
+                        && u64::from(end) * LAYER_INSTANCE_SIZE <= instance_values
+                    {
+                        // A draw of its own, in a pass of its own.
+                        steps.push(GpuStep::Draw(GpuDraw {
+                            texture: self.placeholder_texture.clone(),
+                            content: DrawContent::PlainRect,
+                            vertices: 0..6,
+                            instances: index..end,
+                            occluded: true,
+                        }));
+                    } else {
+                        push_draw(
+                            &mut steps,
+                            particles.texture().unwrap_or(&self.placeholder_texture),
+                            particles.draw_content(),
+                            0..6,
+                            index..end,
+                        );
+                    }
+                    index = end;
                     continue;
                 }
                 PreparedItem::PendingText | PreparedItem::PendingPath => {
@@ -314,6 +341,7 @@ impl GpuRenderer {
                         content: layer.draw_content(),
                         vertices,
                         instances: index..index + 1,
+                        occluded: false,
                     },
                     blend_mode,
                     area,
@@ -1595,6 +1623,7 @@ fn push_draw(
     instances: std::ops::Range<u32>,
 ) {
     if let Some(GpuStep::Draw(last)) = steps.last_mut()
+        && !last.occluded
         && last.texture.same(texture)
         && last.vertices == (0..6)
         && vertices == (0..6)
@@ -1613,6 +1642,7 @@ fn push_draw(
         content,
         vertices,
         instances,
+        occluded: false,
     }));
 }
 

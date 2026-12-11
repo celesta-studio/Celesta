@@ -1,8 +1,9 @@
 use crate::compositor::{Compositor, begin_pass, canvas_pipelines};
 use crate::effect::PASSES_PER_FILTER;
 use crate::error::GpuRenderError;
+use crate::occlusion::{OccludedDraw, OccludedPipelines, draw_occluded};
 use crate::pipeline::{PipelineKind, create_pipeline};
-use crate::plan::{GpuStep, PreparedDraws, backdrop_size};
+use crate::plan::{GpuDraw, GpuStep, PreparedDraws, backdrop_size};
 use crate::quantize::QuantizeOutput;
 use crate::renderer::GpuRenderer;
 use crate::texture::{CanvasTexture, canvas_texture};
@@ -124,37 +125,79 @@ impl GpuRenderer {
                 self.ensure_pipeline(target.format, PipelineKind::Layer(content(step)));
             }
         }
-        let mut pass = begin_pass(encoder, target.view, wgpu::LoadOp::Clear(background));
-        pass.set_viewport(
-            viewport.x,
-            viewport.y,
-            viewport.width,
-            viewport.height,
-            0.0,
-            1.0,
-        );
-        pass.set_vertex_buffer(0, draws.instances.slice(..));
-        pass.set_bind_group(2, &draws.clips, &[]);
+        let viewport = [viewport.x, viewport.y, viewport.width, viewport.height];
+        let view = target.view;
         if let Some(plan) = &draws.composite {
+            let mut pass = begin_draws(
+                encoder,
+                view,
+                wgpu::LoadOp::Clear(background),
+                viewport,
+                draws,
+            );
             let canvas = self.canvas.as_ref().expect("encode_composited creates it");
             pass.set_pipeline(&self.pipelines[&(target.format, PipelineKind::Blit)]);
             pass.set_bind_group(0, &canvas.bind_group, &[]);
             pass.draw(0..6, plan.blit_instance..plan.blit_instance + 1);
             return Ok(());
         }
-        let mut current = None;
-        for step in &draws.steps {
+        fn draw_of(step: &GpuStep) -> &GpuDraw {
             let GpuStep::Draw(draw) = step else {
                 unreachable!("a frame with blend steps is composited");
             };
-            if current != Some(draw.content) {
-                let kind = PipelineKind::Layer(draw.content);
-                pass.set_pipeline(&self.pipelines[&(target.format, kind)]);
-                current = Some(draw.content);
-            }
-            pass.set_bind_group(0, &draw.texture.bind_group, &[]);
-            pass.draw(draw.vertices.clone(), draw.instances.clone());
+            draw
         }
+        let occluded = draws.steps.iter().any(|step| draw_of(step).occluded);
+        let depth = occluded.then(|| {
+            for kind in OccludedPipelines::KINDS {
+                self.ensure_pipeline(target.format, kind);
+            }
+            self.depth_targets
+                .view(&self.device, target.width, target.height)
+        });
+        // One pass for every run of draws between the occluded ones, each
+        // of which is a pass of its own.
+        let mut load = wgpu::LoadOp::Clear(background);
+        let mut steps = draws.steps.iter().map(draw_of).peekable();
+        while let Some(draw) = steps.peek() {
+            if draw.occluded {
+                draw_occluded(
+                    encoder,
+                    OccludedPipelines {
+                        cores: &self.pipelines[&(target.format, PipelineKind::PlainRectCores)],
+                        quads: &self.pipelines[&(target.format, PipelineKind::PlainRectOccluded)],
+                    },
+                    &OccludedDraw {
+                        target: target.view,
+                        load,
+                        depth: depth.as_ref().expect("made for a frame with such a draw"),
+                        viewport: Some(viewport),
+                        instances: &draws.instances,
+                        clips: &draws.clips,
+                        texture: &draw.texture.bind_group,
+                        range: draw.instances.clone(),
+                    },
+                );
+                steps.next();
+            } else {
+                let mut pass = begin_draws(encoder, view, load, viewport, draws);
+                let mut current = None;
+                while let Some(draw) = steps.next_if(|draw| !draw.occluded) {
+                    if current != Some(draw.content) {
+                        let kind = PipelineKind::Layer(draw.content);
+                        pass.set_pipeline(&self.pipelines[&(target.format, kind)]);
+                        current = Some(draw.content);
+                    }
+                    pass.set_bind_group(0, &draw.texture.bind_group, &[]);
+                    pass.draw(draw.vertices.clone(), draw.instances.clone());
+                }
+            }
+            load = wgpu::LoadOp::Load;
+        }
+        if let wgpu::LoadOp::Clear(_) = load {
+            drop(begin_draws(encoder, view, load, viewport, draws));
+        }
+        self.depth_targets.end_frame();
         Ok(())
     }
 
@@ -205,6 +248,7 @@ impl GpuRenderer {
             shaders: &mut self.shaders,
             masks: &self.masks,
             averages: &self.averages,
+            depth_targets: &mut self.depth_targets,
         };
         compositor.draw_canvas(
             encoder,
@@ -214,7 +258,25 @@ impl GpuRenderer {
         );
         self.effects.end_frame(&self.queue);
         self.shaders.end_frame(&self.queue);
+        self.depth_targets.end_frame();
     }
+}
+
+/// Begins a pass that draws a frame's layers onto `view` through `viewport`
+/// (`[x, y, width, height]`).
+fn begin_draws<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+    viewport: [f32; 4],
+    draws: &PreparedDraws,
+) -> wgpu::RenderPass<'a> {
+    let mut pass = begin_pass(encoder, view, load);
+    let [x, y, width, height] = viewport;
+    pass.set_viewport(x, y, width, height, 0.0, 1.0);
+    pass.set_vertex_buffer(0, draws.instances.slice(..));
+    pass.set_bind_group(2, &draws.clips, &[]);
+    pass
 }
 
 impl GpuRenderer {
