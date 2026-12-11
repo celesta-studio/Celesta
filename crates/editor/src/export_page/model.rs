@@ -57,11 +57,24 @@ pub(super) fn resolve_first_available<R>(
     for output in outputs {
         match resolve(output) {
             Ok(resolved) => {
-                let warning = first_error.as_ref().map(|error| PageWarning::PassedOver {
-                    first: format_name(&outputs[0]),
-                    used: format_name(output),
-                    reason: resolution_error(error),
-                });
+                let warning = first_error
+                    .as_ref()
+                    .filter(|error| {
+                        !matches!(error,
+                        ExportError::ComponentUnavailable {
+                            component,
+                            reason: celesta_exporter::UnavailableReason::NoDefaultEncoder {
+                                kind: ComponentKind::VideoEncoder, codec
+                            }
+                        } if cfg!(target_os = "linux")
+                            && component.plugin == "ffmpeg" && component.component == "mp4"
+                            && codec == "avc1")
+                    })
+                    .map(|error| PageWarning::PassedOver {
+                        first: format_name(&outputs[0]),
+                        used: format_name(output),
+                        reason: resolution_error(error),
+                    });
                 return Ok((resolved, output.clone(), warning));
             }
             Err(error) => {
@@ -2385,6 +2398,35 @@ mod tests {
             message.contains("Media Feature Pack is missing"),
             "{message}"
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_without_an_h264_encoder_opens_on_mov_without_a_warning() {
+        let mut ffmpeg = registry_with_mov().plugins()[1].clone();
+        ffmpeg.id = "ffmpeg".into();
+        ffmpeg
+            .media
+            .video_encoders
+            .retain(|encoder| encoder.id == "prores");
+        ffmpeg.media.video_encoders.extend([
+            video_encoder("h264_nvenc", "NVENC", "avc1"),
+            video_encoder("h264_vaapi", "VA-API", "avc1"),
+        ]);
+        let registry = MediaRegistry::new(vec![ffmpeg]);
+        let outputs = model(&registry).first_outputs(None);
+        assert_eq!(outputs[0], PathBuf::from("export.mp4"));
+        let (_, output, warning) = first_available(
+            &registry,
+            &outputs,
+            &[
+                ("ffmpeg/h264_nvenc", "no NVIDIA GPU"),
+                ("ffmpeg/h264_vaapi", "no VA-API device"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(output, PathBuf::from("export.mov"));
+        assert_eq!(warning, None);
     }
 
     #[test]

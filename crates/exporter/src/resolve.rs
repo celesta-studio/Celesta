@@ -913,7 +913,15 @@ fn default_encoder<'a>(
         match descriptions.available(candidate) {
             Ok(_) => return Ok(candidate),
             Err(error) => {
-                first_reason.get_or_insert(error);
+                if !(cfg!(target_os = "linux")
+                    && candidate.reference.plugin == "ffmpeg"
+                    && matches!(
+                        candidate.reference.component.as_str(),
+                        "h264_nvenc" | "h264_vaapi"
+                    ))
+                {
+                    first_reason.get_or_insert(error);
+                }
             }
         }
     }

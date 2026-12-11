@@ -14,7 +14,7 @@ use celesta_codec_ffmpeg::{FfmpegBackend, FfmpegCodec};
 use celesta_composition::{Rational, Time};
 use celesta_exporter::report::{self, HintStyle};
 use celesta_exporter::{
-    AudioChoice, EncoderChoice, ExportError, ExportOptions, Exporter, LoudnessTarget, OutputChoice,
+    AudioChoice, EncoderChoice, ExportError, ExportOptions, LoudnessTarget, OutputChoice,
 };
 use celesta_gpu_renderer::GpuRenderError;
 use celesta_media::{AudioDecoder, ComponentKind, MediaProvider, measure_loudness};
@@ -515,22 +515,28 @@ fn prores_and_webm_export_without_the_x264_plugin() {
     }
 }
 
-/// With the standard plugin alone (no x264 download, no native plugin), an
+/// With the standard plugin alone and no usable hardware encoder, an
 /// MP4 has no H.264 encoder: the export fails as unavailable, and the hint
 /// says to install an encoder or write another format.
 #[test]
 fn an_mp4_without_the_x264_plugin_hints_at_installing_an_encoder() {
+    if FfmpegCodec::new()
+        .describe()
+        .unwrap()
+        .iter()
+        .any(|component| {
+            component.available && matches!(component.id.as_str(), "h264_nvenc" | "h264_vaapi")
+        })
+    {
+        eprintln!("skipping: a Linux hardware H.264 encoder is available");
+        return;
+    }
     let _gpu = gpu();
     let directory = tempfile::tempdir().unwrap();
     let project = transparent_project(directory.path());
     let path = directory.path().join("without-x264.mp4");
-    let mut plugin = celesta_codec_ffmpeg::registered();
-    plugin
-        .media
-        .video_encoders
-        .retain(|encoder| !encoder.codecs.iter().any(|codec| codec == "avc1"));
-    celesta_media::set_registry(Some(celesta_exporter::with_builtin(vec![plugin])));
-    let error = match Exporter::new(ExportOptions::default()).export_project(
+    // `exporter` registers `celesta_codec_ffmpeg::registered()` alone.
+    let error = match exporter(ExportOptions::default()).export_project(
         &project,
         directory.path(),
         &path,
