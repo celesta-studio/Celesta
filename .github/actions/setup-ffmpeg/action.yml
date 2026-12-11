@@ -65,7 +65,7 @@ runs:
           # A package's version is FFmpeg's, then the run number. Windows would
           # otherwise keep an older FFmpeg after Renovate bumps the rest.
           if (-not $package.Version.StartsWith("$env:FFMPEG_VERSION-")) {
-            throw "$id $($package.Version) is not FFmpeg $env:FFMPEG_VERSION: run ffmpeg-windows.yml and pin what it publishes."
+            throw "$id $($package.Version) is not FFmpeg ${env:FFMPEG_VERSION}: run ffmpeg-windows.yml and pin what it publishes."
           }
           $version = $package.Version.ToLowerInvariant()
           $nupkg = Join-Path $env:RUNNER_TEMP "$id.$version.nupkg"
