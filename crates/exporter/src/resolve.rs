@@ -521,10 +521,24 @@ pub fn resolve_preset_output(
             let description = descriptions.available(candidate).ok()?;
             let base = preset_options(base_video, &choice.video, candidate)
                 .map(|(base, portable)| (name, base, portable));
+            let mut bitrate_choice;
+            let choice = if candidate.reference.plugin == "ffmpeg-x264"
+                && candidate.reference.component == "libx264"
+                && base.is_none()
+                && choice.video.options.contains_key("bitrate")
+                && !choice.video.options.contains_key("rateControl")
+            {
+                bitrate_choice = choice.video.clone();
+                bitrate_choice
+                    .options
+                    .insert("rateControl".into(), SettingInput::Text("vbr".into()));
+                &bitrate_choice
+            } else {
+                &choice.video
+            };
             let mut warnings = Vec::new();
             let encoder =
-                resolved_encoder(candidate, description, &choice.video, base, &mut warnings)
-                    .ok()?;
+                resolved_encoder(candidate, description, choice, base, &mut warnings).ok()?;
             Some((encoder, warnings))
         })
         .collect::<Vec<_>>()
@@ -1373,6 +1387,28 @@ mod tests {
             resolve(&registry, &choice, "film.mp4"),
             Err(ExportError::InvalidOption { key, .. }) if key == "crf"
         ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn automatic_linux_h264_preserves_bitrate_in_the_x264_fallback() {
+        let registry = linux_h264();
+        let mut choice = OutputChoice::default();
+        choice
+            .video
+            .options
+            .insert("bitrate".into(), text("5000000"));
+        let output = resolve(&registry, &choice, "film.mp4").unwrap();
+        assert_eq!(
+            output.video.unwrap().reference,
+            reference("ffmpeg/h264_nvenc")
+        );
+        let [fallback] = output.video_fallbacks.as_slice() else {
+            panic!("expected one fallback");
+        };
+        assert_eq!(fallback.reference, reference("ffmpeg-x264/libx264"));
+        assert_eq!(fallback.settings["rateControl"], string("vbr"));
+        assert_eq!(fallback.settings["bitrate"], num(5_000_000.0));
     }
 
     fn with_audio(component: &str) -> OutputChoice {
