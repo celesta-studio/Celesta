@@ -18,11 +18,12 @@ runs:
     - name: Name FFmpeg builds
       shell: bash
       env:
-        # Unix source builds track Renovate; Windows takes the packages' version.
+        # Unix builds this release from source. Windows checks that its
+        # packages hold it, then replaces FFMPEG_VERSION with their versions.
         FFMPEG_VERSION: '8.1.4'
       run: |
+        echo "FFMPEG_VERSION=$FFMPEG_VERSION" >> "$GITHUB_ENV"
         if [[ "$RUNNER_OS" != Windows ]]; then
-          echo "FFMPEG_VERSION=$FFMPEG_VERSION" >> "$GITHUB_ENV"
           echo "FFMPEG_PREFIX=$RUNNER_TEMP/ffmpeg-variants" >> "$GITHUB_ENV"
         fi
         echo "FFMPEG_FEATURES=standard[zlib,opus,vpx,mp3lame],x264" >> "$GITHUB_ENV"
@@ -60,6 +61,11 @@ runs:
           $id = "celesta.ffmpeg.windows.$($package.Variant.ToLowerInvariant())"
           if (-not $package.Version -or -not $package.Sha256) {
             throw "Pin the $id version and SHA-256 that ffmpeg-windows.yml reports."
+          }
+          # A package's version is FFmpeg's, then the run number. Windows would
+          # otherwise keep an older FFmpeg after Renovate bumps the rest.
+          if (-not $package.Version.StartsWith("$env:FFMPEG_VERSION-")) {
+            throw "$id $($package.Version) is not FFmpeg $env:FFMPEG_VERSION: run ffmpeg-windows.yml and pin what it publishes."
           }
           $version = $package.Version.ToLowerInvariant()
           $nupkg = Join-Path $env:RUNNER_TEMP "$id.$version.nupkg"
