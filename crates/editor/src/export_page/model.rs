@@ -744,18 +744,27 @@ impl ExportModel {
         self.plugin_presets.iter().collect()
     }
 
-    /// The choice as an export takes it: every component named and every
-    /// given setting a value. `Err` says why it cannot be exported: a
+    /// The choice as an export takes it, keeping automatic Linux hardware
+    /// selection eligible for fallback. `Err` says why it cannot be exported: a
     /// component still being checked or unavailable, or an invalid field.
     pub(crate) fn output_choice(&self) -> Result<OutputChoice, String> {
         let Some(choice) = &self.choice else {
             return Err(self.error.clone().unwrap_or_else(|| CHECKING.to_owned()));
         };
         self.usable(&choice.muxer, ComponentKind::Muxer)?;
-        let video = match &choice.video {
+        let mut video = match &choice.video {
             Some(video) => self.encoder_choice(video, ComponentKind::VideoEncoder)?,
             None => EncoderChoice::default(),
         };
+        if cfg!(target_os = "linux")
+            && !self.chosen.video
+            && video.component.as_ref().is_some_and(|reference| {
+                reference.plugin == "ffmpeg"
+                    && matches!(reference.component.as_str(), "h264_nvenc" | "h264_vaapi")
+            })
+        {
+            video.component = None;
+        }
         let audio = match &choice.audio {
             Some(audio) => {
                 AudioChoice::Encode(self.encoder_choice(audio, ComponentKind::AudioEncoder)?)
@@ -1550,6 +1559,24 @@ mod tests {
         };
         assert_eq!(audio.component, Some(reference("b/aac")));
         assert!(audio.options.is_empty());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn automatic_linux_hardware_is_not_pinned_for_export() {
+        let mut ffmpeg = bundled();
+        ffmpeg.id = "ffmpeg".into();
+        ffmpeg.media.video_encoders.insert(
+            0,
+            video_encoder("h264_nvenc", "H.264 (NVIDIA NVENC)", "avc1"),
+        );
+        let registry = MediaRegistry::new(vec![ffmpeg]);
+        let mut model = resolved_model(&registry, "export.mp4");
+        let nvenc = reference("ffmpeg/h264_nvenc");
+        assert_eq!(model.pick(Track::Video).unwrap().component, nvenc);
+        assert_eq!(model.output_choice().unwrap().video.component, None);
+        model.choose_encoder(Track::Video, Some(nvenc.clone()));
+        assert_eq!(model.output_choice().unwrap().video.component, Some(nvenc));
     }
 
     #[test]
