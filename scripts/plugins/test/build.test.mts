@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { celestaRange } from '../manifest.mts';
+import { celestaRange } from '../../../packages/plugin-build/src/manifest.ts';
 import { workspaceVersion } from '../version.mts';
 
 const script = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'build.mts');

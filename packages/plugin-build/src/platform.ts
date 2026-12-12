@@ -42,3 +42,23 @@ export function rustPlatform({ target, cwd }: { target?: string; cwd?: string } 
   }
   return parseRustcCfg(result.stdout);
 }
+
+/** The host's target triple in the output of `rustc -vV` (its `host:` line). */
+export function parseRustcHost(output: string): string {
+  const match = /^host:\s*(\S+)\s*$/m.exec(output);
+  if (match === null) throw new Error('rustc -vV named no host');
+  return match[1]!;
+}
+
+/**
+ * The target triple rustc builds for: `target` when given, or else the
+ * host's, from `$RUSTC -vV` (or `rustc`) run in `cwd`.
+ */
+export function rustTriple({ target, cwd }: { target?: string; cwd?: string } = {}): string {
+  if (target !== undefined) return target;
+  const rustc = process.env.RUSTC ?? 'rustc';
+  const result = spawnSync(rustc, ['-vV'], { cwd, encoding: 'utf8' });
+  if (result.error) throw new Error(`${rustc} -vV failed: ${result.error.message}`);
+  if (result.status !== 0) throw new Error(`${rustc} -vV failed: ${result.stderr.trim()}`);
+  return parseRustcHost(result.stdout);
+}
