@@ -14,6 +14,10 @@ Celesta writes a video with three media components: a muxer, which writes the fi
 
 `--video-encoder` and `--audio-encoder` choose an encoder other than the muxer's default, and `--muxer` a muxer other than the extension's. When that muxer does not list the output's extension, it still writes the file, and the export warns, such as `ffmpeg/webm does not write .mp4 files; the file is written as WebM anyway`. `--audio-encoder none` writes a video without audio, and cannot be given with `--audio-option`; nor can `--audio-option` be given when the muxer takes no audio and no audio encoder is named. `--video-option key=value` and `--audio-option key=value` set the chosen encoder's settings, read by each setting's type; repeat them for more settings. A key the encoder does not have, or a value it does not take, fails before anything renders. The FFmpeg plugin that comes with Celesta has these settings in this release, and the export page shows each by its label, such as **Speed preset** for x264's `preset` and **Mode** for its `rateControl` (`--describe` shows those of any installed component):
 
+On Linux, when x264 is selected automatically and no preset supplies video
+settings, `--video-option bitrate=N` selects VBR if `rateControl` is omitted
+or set to `bitrate`. If you name x264 explicitly, use `rateControl=vbr`.
+
 | Component | Key | Values (default) |
 | --- | --- | --- |
 | `ffmpeg-x264/libx264` | `preset` | `ultrafast`, `superfast`, `veryfast`, `faster`, `fast`, `medium`, `slow`, `slower`, or `veryslow` (`medium`) |

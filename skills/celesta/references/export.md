@@ -67,7 +67,7 @@ Default components chosen by file extension:
 | `.m4a` / `.wav` | `ffmpeg/m4a` / `ffmpeg/wav` | none (audio only) | `ffmpeg/aac` / `ffmpeg/pcm` |
 | `.mp3` | `ffmpeg/mp3` | none (audio only) | `ffmpeg/libmp3lame` (LAME, `192000` CBR) |
 
-On Linux, a compatible GPU and driver are required for NVENC or VA-API. Automatic MP4 export falls back when NVENC cannot open; an explicitly selected encoder does not.
+On Linux, a compatible GPU and driver are required for NVENC or VA-API. Automatic MP4 export falls back when NVENC cannot open; an explicitly selected encoder does not. When x264 is selected automatically without preset video settings, `--video-option bitrate=N` uses VBR if `rateControl` is omitted or set to `bitrate`. For explicit x264, use `rateControl=vbr`.
 
 Inspect exact keys on any host with `Celesta-export --list-components --check` and `Celesta-export --json --describe <plugin/id>`:
 

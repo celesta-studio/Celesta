@@ -14,6 +14,10 @@ Celesta は動画を 3 つのメディアコンポーネントで書き出しま
 
 `--video-encoder` と `--audio-encoder` はマルチプレクサーの既定とは別のエンコーダーを、`--muxer` は拡張子とは別のマルチプレクサーを選びます。そのマルチプレクサーが出力の拡張子を挙げていなくてもファイルは書き出され、`ffmpeg/webm does not write .mp4 files; the file is written as WebM anyway` のような警告が出ます。`--audio-encoder none` は音声のない動画を書き出します。`--audio-option` とは一緒に指定できません。マルチプレクサーが音声を受け付けず、音声エンコーダーも指定していないときも、`--audio-option` は指定できません。`--video-option key=value` と `--audio-option key=value` は選んだエンコーダーの設定を指定し、値はその設定の型で読まれます。複数の設定は繰り返して指定します。エンコーダーにないキーや受け付けない値は、描画を始める前に失敗します。Celesta の標準・追加 FFmpeg プラグインには、このリリースでは次の設定があります。書き出しページではそれぞれラベルで表示され、たとえば x264 の `preset` は **Speed preset**、`rateControl` は **Mode** です（インストールされているコンポーネントの設定は `--describe` で確認できます）。
 
+Linux で x264 が自動選択され、プリセットに映像設定がない場合、`--video-option bitrate=N` を指定すると、
+`rateControl` を省略したとき、または `bitrate` に設定したときは VBR になります。
+x264 を明示的に選ぶ場合は `rateControl=vbr` を指定してください。
+
 | コンポーネント | キー | 値（既定値） |
 | --- | --- | --- |
 | `ffmpeg-x264/libx264` | `preset` | `ultrafast`、`superfast`、`veryfast`、`faster`、`fast`、`medium`、`slow`、`slower`、`veryslow`（`medium`） |
