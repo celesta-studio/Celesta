@@ -61,6 +61,8 @@ These settings have no effect on still images.
 </Sequence>
 ```
 
+After overwriting a local `<Audio>` file at the same path, choose **File → Reload** in the desktop editor to refresh playback and the timeline waveform. You can keep the same `src` even when the replacement has the same duration.
+
 ### Ducking
 
 Assign foreground clips a `duckGroup` (`<Dialogue>` voices automatically belong to `"voice"` unless overridden or `null`) and give background `<Audio>` or `<Video>` clips `duck`:

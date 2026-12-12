@@ -1,4 +1,4 @@
-use crate::audio_cache::DiskAudioCache;
+use crate::audio_cache::{AudioCacheId, CachedAudio, DiskAudioCache};
 use crate::meter::MasterLevels;
 use crate::preview::AudioPreview;
 use crate::problems::error_chain;
@@ -40,35 +40,32 @@ pub(crate) struct MasterVolumeDrag {
     pub(crate) slider_width: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct AudioCacheKey {
-    pub(crate) path: PathBuf,
-    pub(crate) sample_rate: u32,
-    pub(crate) channels: u16,
+#[derive(PartialEq, Eq, Hash)]
+struct AudioCacheKey {
+    path: PathBuf,
+    sample_rate: u32,
+    channels: u16,
 }
 
-pub(crate) struct CachedAudioDecoder {
-    pub(crate) backend: MediaBackend,
-    pub(crate) buffers: HashMap<AudioCacheKey, AudioBuffer>,
-    pub(crate) waveforms: HashMap<AudioCacheKey, Vec<f32>>,
-    pub(crate) disk_cache: DiskAudioCache,
+struct SessionAudio {
+    id: Option<AudioCacheId>,
+    audio: CachedAudio,
 }
 
-impl CachedAudioDecoder {
-    pub(crate) fn new() -> Self {
-        Self::with_disk_cache(DiskAudioCache::standard())
-    }
+pub(crate) struct AudioCache {
+    entries: HashMap<AudioCacheKey, SessionAudio>,
+    disk: DiskAudioCache,
+}
 
-    pub(crate) fn with_disk_cache(disk_cache: DiskAudioCache) -> Self {
+impl AudioCache {
+    pub(crate) fn new(disk: DiskAudioCache) -> Self {
         Self {
-            backend: MediaBackend::new(),
-            buffers: HashMap::new(),
-            waveforms: HashMap::new(),
-            disk_cache,
+            entries: HashMap::new(),
+            disk,
         }
     }
 
-    pub(crate) fn clip_waveform(
+    fn clip_waveform(
         &self,
         path: &Path,
         sample_rate: u32,
@@ -80,8 +77,16 @@ impl CachedAudioDecoder {
             sample_rate,
             channels,
         };
-        let peaks = self.waveforms.get(&key)?;
-        let source_frames = self.buffers.get(&key)?.frame_count();
+        let entry = self.entries.get(&key)?;
+        // The mixer skips muted clips, so their entries may be from an older mix.
+        if clip.muted {
+            let current = AudioCacheId::read(path, sample_rate, channels).ok()?;
+            if entry.id != Some(current) {
+                return None;
+            }
+        }
+        let peaks = &entry.audio.waveform;
+        let source_frames = entry.audio.buffer.frame_count();
         Some(map_clip_waveform(
             peaks,
             source_frames,
@@ -92,7 +97,12 @@ impl CachedAudioDecoder {
     }
 }
 
-impl AudioDecoder for CachedAudioDecoder {
+struct CachedAudioDecoder<'a> {
+    cache: &'a mut AudioCache,
+    backend: MediaBackend,
+}
+
+impl AudioDecoder for CachedAudioDecoder<'_> {
     fn decode_audio(
         &mut self,
         path: &Path,
@@ -104,19 +114,29 @@ impl AudioDecoder for CachedAudioDecoder {
             sample_rate,
             channels,
         };
-        if let Some(buffer) = self.buffers.get(&key) {
-            return Ok(buffer.clone());
+        let id = AudioCacheId::read(path, sample_rate, channels).ok();
+        if let Some(id) = id
+            && let Some(entry) = self.cache.entries.get(&key)
+            && entry.id == Some(id)
+        {
+            return Ok(entry.audio.buffer.clone());
         }
-        if let Ok(Some(cached)) = self.disk_cache.load(path, sample_rate, channels) {
-            self.waveforms.insert(key.clone(), cached.waveform);
-            self.buffers.insert(key, cached.buffer.clone());
-            return Ok(cached.buffer);
-        }
-        let buffer = self.backend.decode_audio(path, sample_rate, channels)?;
-        let waveform = waveform_peaks(&buffer, 512);
-        let _ = self.disk_cache.store(path, &buffer, &waveform);
-        self.waveforms.insert(key.clone(), waveform);
-        self.buffers.insert(key, buffer.clone());
+        self.cache.entries.remove(&key);
+        let cached = id.and_then(|id| self.cache.disk.load(id).ok().flatten());
+        let audio = match cached {
+            Some(audio) => audio,
+            None => {
+                let buffer = self.backend.decode_audio(path, sample_rate, channels)?;
+                let waveform = waveform_peaks(&buffer, 512);
+                let audio = CachedAudio { buffer, waveform };
+                if let Some(id) = id {
+                    let _ = self.cache.disk.store(id, &audio);
+                }
+                audio
+            }
+        };
+        let buffer = audio.buffer.clone();
+        self.cache.entries.insert(key, SessionAudio { id, audio });
         Ok(buffer)
     }
 }
@@ -126,14 +146,30 @@ pub(crate) type AudioMixWorker = LatestWorker<AudioMixRequest, AudioMixResult>;
 /// Mixes the graph and maps each clip's waveform and level onto it. A newer
 /// request stops a running mix.
 pub(crate) fn spawn_audio_mix() -> anyhow::Result<AudioMixWorker> {
-    let mut decoder = CachedAudioDecoder::new();
+    let mut cache = AudioCache::new(DiskAudioCache::standard());
     LatestWorker::spawn("audio mix", move |request: AudioMixRequest, job| {
+        // Backends and plugins cache probes (including duration) by path.
+        // Keep only the source-validated PCM and peaks across mixes.
+        cache.mix(&request, MediaBackend::new(), || job.superseded())
+    })
+}
+
+impl AudioCache {
+    pub(crate) fn mix(
+        &mut self,
+        request: &AudioMixRequest,
+        backend: MediaBackend,
+        is_cancelled: impl FnMut() -> bool,
+    ) -> AudioMixResult {
         mix_audio_graph_with_ducks_cancellable(
             &request.graph,
             &request.asset_root,
             request.duration,
-            &mut decoder,
-            || job.superseded(),
+            &mut CachedAudioDecoder {
+                cache: self,
+                backend,
+            },
+            is_cancelled,
         )
         .map(|(buffer, ducks)| {
             let mut clip_waveforms = HashMap::new();
@@ -143,8 +179,7 @@ pub(crate) fn spawn_audio_mix() -> anyhow::Result<AudioMixWorker> {
                     // The mix above already downloaded any URL.
                     let path =
                         resolve_asset_path(&request.asset_root, &clip.asset.location).ok()?;
-                    let waveform =
-                        decoder.clip_waveform(&path, request.graph.sample_rate, 2, clip)?;
+                    let waveform = self.clip_waveform(&path, request.graph.sample_rate, 2, clip)?;
                     let clip_id = clip
                         .id
                         .strip_suffix(":voice")
@@ -168,7 +203,7 @@ pub(crate) fn spawn_audio_mix() -> anyhow::Result<AudioMixWorker> {
             }
         })
         .map_err(|error| error_chain(&error))
-    })
+    }
 }
 
 impl AudioPreview {
