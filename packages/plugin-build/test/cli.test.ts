@@ -303,6 +303,12 @@ describe('celesta-plugin-build', () => {
       {},
       `target.${WINDOWS}.rustflags=${CRT}`,
     ],
+    [
+      'a cfg the flag itself brings in',
+      `[target.'cfg(target_feature = "crt-static")']\nrustflags = ["--cfg", "acme"]\n[build]\nrustflags = ["--cfg", "other"]\n`,
+      {},
+      `target.${WINDOWS}.rustflags=${CRT}`,
+    ],
     ['a cfg the target does not meet', `[target.'cfg(unix)']\nrustflags = ["--cfg", "acme"]\n`, {}, `build.rustflags=${CRT}`],
     // Empty target flags leave build.rustflags in use, as Cargo does.
     [

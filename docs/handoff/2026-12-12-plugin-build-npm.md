@@ -89,7 +89,9 @@ A package of its own rather than a `bin` in `@celesta.studio/plugin-kit`:
   license lists, and `crt-static` on `-windows-msvc` targets. Cargo takes
   rustflags from one place: `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS`, else
   the target's (`target.<triple>`, `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`, and each
-  `target.'cfg(…)'` that holds, from `rustc --print cfg`), else
+  `target.'cfg(…)'` that holds, from `rustc --print cfg` with the flag
+  added, since one the flag brings in, such as
+  `cfg(target_feature = "crt-static")`, makes Cargo take the target's), else
   `build.rustflags`. The flag goes to that place: appended to the
   environment variable, or given as `--config` for the key in use. A
   `--config` list joins the configuration's list, but a string replaces a
@@ -144,7 +146,7 @@ environment `npm`) shortly before a release, and optionally disallow tokens.
 ## Checks
 
 - `pnpm --dir packages/plugin-build test` (tsc over the tests, then Vitest:
-  318 tests, including the CLI run against a fake `cargo` that writes
+  319 tests, including the CLI run against a fake `cargo` that writes
   `cargo metadata` output and a program, for the manifest, the range checks,
   every `celesta-plugin` in Cargo.lock, `build.target`, crt-static with each
   kind of configuration, the crate licenses, and byte-identical archives).

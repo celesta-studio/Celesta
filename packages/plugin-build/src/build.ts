@@ -464,7 +464,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
         } else {
           const read = orFail(() => configs(source, env));
           args.push(
-            ...orFail(() => cargoConfig!.addedRustflags(read, triple, flag, { env, cfg: () => rustCfg({ target: triple, cwd: source }) })),
+            ...orFail(() => cargoConfig!.addedRustflags(read, triple, flag, { env, cfg: () => rustCfg({ target: triple, cwd: source, flags: flag }) })),
           );
         }
       }

@@ -235,9 +235,9 @@ export function cfgHolds(expression: string, cfg: ReadonlySet<string>): boolean 
  * How to add `flags` to the flags Cargo gives rustc for `triple`, when the
  * environment gives none (`CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS`): the
  * `--config` arguments that add them where the configuration's flags come
- * from, in the form the configuration writes them in. `cfg` is called for
- * the target's cfg values only when a `target.'cfg(…)'` table gives
- * rustflags.
+ * from, in the form the configuration writes them in. `cfg` gives the
+ * target's cfg values with `flags` added, and is called only when a
+ * `target.'cfg(…)'` table gives rustflags.
  */
 export function addedRustflags(
   configs: readonly CargoConfig[],
@@ -247,7 +247,10 @@ export function addedRustflags(
 ): string[] {
   // Cargo takes the target's flags only when, joined, they are not empty:
   // `rustflags = []` or an empty CARGO_TARGET_<TRIPLE>_RUSTFLAGS leaves
-  // build.rustflags in use.
+  // build.rustflags in use. The cfg tables are matched with the flags added
+  // (`cfg` gives the values with them): one that the flags themselves bring
+  // in, as `cfg(target_feature = "crt-static")` does, makes Cargo take the
+  // target's flags, so flags put in build.rustflags would be dropped.
   const fromCfg = (): boolean => {
     let values: ReadonlySet<string> | undefined;
     const keys = new Set<string>();
