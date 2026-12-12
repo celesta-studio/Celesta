@@ -67,7 +67,9 @@ import {
   WAITING_PLUGIN_PATH_ENV,
   findPlugins,
   hookPlugins,
+  isWithin,
   readProjectPlugins,
+  realOrResolved,
   resolvePluginImport,
   standInSource,
   undeclaredRunHints,
@@ -910,10 +912,17 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
           const renamed = moved !== undefined && runtimePackageName(current) !== current;
           const plugin = renamed ? undefined : moved;
           // An installed or waiting plugin's module is not the project's to
-          // change, so its old names are not reported.
-          const inPlugin = (found: Plugins) =>
-            found.found.some((known) => args.importer.startsWith(known.directory + path.sep));
-          if ((current !== args.path || moved !== undefined) && !inPlugin(await plugins) && !inPlugin(await waiting)) {
+          // change, so its old names are not reported. esbuild gives the
+          // files a module imports by their real paths, so both sides are
+          // compared real.
+          const importer = await realOrResolved(args.importer);
+          const inPlugin = async (found: Plugins) => {
+            for (const known of found.found) {
+              if (isWithin(importer, await realOrResolved(known.directory))) return true;
+            }
+            return false;
+          };
+          if ((current !== args.path || moved !== undefined) && !(await inPlugin(await plugins)) && !(await inPlugin(await waiting))) {
             const file = path.relative(entryDirectory, args.importer).split(path.sep).join('/');
             if (!legacyImports.some((known) => known.file === file && known.specifier === args.path)) {
               legacyImports.push(

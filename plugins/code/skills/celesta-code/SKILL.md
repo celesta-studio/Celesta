@@ -8,11 +8,12 @@ description: Draw syntax-highlighted source code in a Celesta video, such as cod
 `@celesta-plugin/code` draws syntax-highlighted source code with Celesta's `Text`
 and `Rect` layers: code walkthroughs, typing animations, highlighted lines,
 and carets. It is a first-party plugin from Celesta's registry, not part of
-`@celesta.studio/react`: **never `npm install` it**. A project declares it
-with `celesta plugin add code` (`code@<Celesta version>` on a pre-release),
-when the user wants it added; Celesta then copies its declarations for
-**File → Set Up TypeScript** / `--init`. The old `@celesta.studio/code`
-import still works and warns.
+`@celesta.studio/react`: **never `npm install` it**. Celesta includes a
+copy, so a composition imports it without adding anything. Add it with
+`celesta plugin add code` (`code@<Celesta version>` on a pre-release) only
+when the user wants a pinned version: a declared plugin is used instead of
+the included copy, and must be downloaded. The old `@celesta.studio/code`
+import still works and warns with the new import.
 
 ```tsx
 import { Code, codeThemes, useCodePoint, codeCharacterCount, tokenizeCode, highlightCode, codeLines } from '@celesta-plugin/code';

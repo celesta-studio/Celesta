@@ -1,6 +1,6 @@
 # Syntax-highlighted code (`@celesta-plugin/code`)
 
-Draws syntax-highlighted code walkthroughs, typing reveals, line highlights, and carets using Celesta's `Text` and `Rect` layers. Declare in a project with `celesta plugin add code` (never `npm install` it).
+Draws syntax-highlighted code walkthroughs, typing reveals, line highlights, and carets using Celesta's `Text` and `Rect` layers. Celesta includes it, so import it without adding anything (never `npm install` it); `celesta plugin add code` only pins a version, and a declared plugin is used instead of the included copy.
 
 ## Contents
 

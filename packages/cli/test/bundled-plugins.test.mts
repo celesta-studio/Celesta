@@ -6,9 +6,9 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'vitest';
 
@@ -111,6 +111,24 @@ test('an installed plugin importing an old name is not reported as the projectâ€
     `import { Composition } from '@celesta.studio/react';\nimport { hasBadge } from '@celesta-plugin/labels';\n` +
       `export default () => <Composition width={hasBadge ? 10 : 0} height={10} fps={1} durationInFrames={1} />;\n`,
     { plugins },
+  );
+  assert.equal(response.error, undefined);
+  assert.equal(response.config?.width, 10);
+  assert.equal(response.legacyImports, undefined);
+});
+
+test('a file an installed plugin imports, through a linked plugin folder, is the pluginâ€™s too', () => {
+  const plugins = pluginPath({
+    labels: `export { hasBadge } from './helper';\n`,
+  });
+  writeFileSync(join(plugins, 'labels', 'js', 'helper.ts'), `import { Badge } from '@celesta.studio/components';\nexport const hasBadge = Badge !== undefined;\n`);
+  // The plugin path names the folder through a link, and with a trailing separator.
+  const linked = join(temporary('celesta-bundled-link-'), 'plugins');
+  symlinkSync(plugins, linked, 'dir');
+  const response = load(
+    `import { Composition } from '@celesta.studio/react';\nimport { hasBadge } from '@celesta-plugin/labels';\n` +
+      `export default () => <Composition width={hasBadge ? 10 : 0} height={10} fps={1} durationInFrames={1} />;\n`,
+    { plugins: `${linked}${sep}` },
   );
   assert.equal(response.error, undefined);
   assert.equal(response.config?.width, 10);

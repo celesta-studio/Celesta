@@ -21,7 +21,9 @@ The packages under `packages/` are sorted into three groups:
 Compositions import a plugin as `@celesta-plugin/<id>`. When no installed or
 waiting plugin has that id and the entry's project does not declare it, the
 CLI resolves the import to the package it bundles: code, components,
-voicevox, aivis-speech, and lottie run without installing anything. A
+voicevox, aivis-speech, and lottie run without installing anything. Only code
+and components are documented as included (user guide, skills): the
+externals' fallback lasts only until they move out. A
 declared plugin that is not installed keeps the project's hint (such as one to
 download it). score, coeiroink, and sharevox are not bundled and still need
 the plugin installed.
@@ -35,7 +37,9 @@ The old names keep working:
   with the `celesta plugin add` command, as before.
 - Old names imported by an installed or waiting plugin's module are not
   reported: the module is not the project's to change.
-- The web editor's old-name warning names the same import as the CLI's.
+- The web editor's old-name warning names the same import as the CLI's for
+  code and components; it gives none for the externals' old names, which
+  the CLI still warns about with `celesta plugin add`.
 
 ## Implementation
 
@@ -51,7 +55,8 @@ The old names keep working:
 - `packages/cli/src/cli.ts`: `bundledPlugin` resolves `@celesta-plugin/<id>`
   to the bundled package when no plugin has the id and the project does not
   declare it. Legacy imports are recorded only for files outside the
-  installed and waiting plugins' folders.
+  installed and waiting plugins' folders, compared by real path (esbuild
+  gives a module's own imports real paths).
 - `packages/cli/scripts/stage-project-types.mjs` stages the bundled plugin
   packages' types and adds `paths`: `@celesta-plugin/*` falls back to
   `node_modules/@celesta-plugin/*`, each bundled external's
