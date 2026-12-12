@@ -119,12 +119,14 @@ class PluginArchives(unittest.TestCase):
         self.assertEqual(packaging.DOWNLOADS, ("ffmpeg-x264",))
 
     def test_every_first_party_plugin_is_packaged(self):
-        source = Path(__file__).resolve().parent.parent / "plugins"
-        manifests = {path.parent.name: json.loads(path.read_text(encoding="utf-8")) for path in source.glob("*/plugin.json")}
+        root = Path(__file__).resolve().parent.parent
+        # plugins/, and externals/ for those on their way to repositories of their own.
+        manifests = {path.parent.name: json.loads(path.read_text(encoding="utf-8"))
+                     for parent in ("plugins", "externals") for path in (root / parent).glob("*/plugin.json")}
         # Those with a process per target, the others as one archive.
         self.assertEqual(sorted(packaging.PLUGINS), sorted(name for name, plugin in manifests.items() if "cargoPackage" in plugin))
         self.assertEqual(sorted(packaging.COMPONENTS), sorted(name for name, plugin in manifests.items() if "cargoPackage" not in plugin))
-        self.assertEqual(sorted(packaging.COMPONENTS), ["code", "components", "score"])
+        self.assertEqual(sorted(packaging.COMPONENTS), ["aivis-speech", "code", "coeiroink", "components", "lottie", "score", "sharevox", "voicevox"])
 
     def test_a_component_plugin_is_one_archive_for_any_target(self):
         built = {"id": "code", "version": "0.10.0", "protocol": 1, "celesta": ">=0.10.0, <0.11.0",

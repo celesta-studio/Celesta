@@ -1,8 +1,8 @@
 `@celesta-plugin/code` draws syntax-highlighted source code in a composition. It tokenizes with [twinkleplop](https://twinkleplop.pngwn.at) and draws each line as one of Celesta’s own `Text` layers with color runs, and line highlights as `Rect`s, so code scales, fades, blurs, and exports like any other layer. It is optional: `@celesta.studio/react` does not depend on it.
 
 > [!NOTE]
-> **Add the plugin**
-> `@celesta-plugin/code` is a first-party plugin from Celesta's [plugin registry](/en/docs/plugin-registry/). Add it to the project with the `celesta` command, which declares it in `celesta.config.json`, locks it in `celesta.lock`, and downloads it:
+> **The plugin**
+> `@celesta-plugin/code` is a first-party plugin from Celesta's [plugin registry](/en/docs/plugin-registry/). Celesta includes a copy of it, so a composition that imports `@celesta-plugin/code` runs without adding anything. To pin the version a project uses, add it with the `celesta` command, which declares it in `celesta.config.json`, locks it in `celesta.lock`, and downloads it; an added plugin is used instead of the included copy:
 >
 > ```sh
 > celesta plugin add code
@@ -10,7 +10,7 @@
 >
 > The plugin's versions follow Celesta's. On a pre-release of Celesta, name that version, as in `celesta plugin add code@0.10.0-alpha.4`: a requirement without a pre-release matches none. The desktop app reads the `celesta.lock` of a project you trust (saved trust, with `celesta.config.json`) and runs the locked versions; when you open such a project and its locked plugins are not downloaded, it offers to download them.
 >
-> A composition that imports `@celesta.studio/code` keeps working: Celesta still includes that package, and warns with the import to use and the `celesta plugin add` command to run.
+> A composition that imports `@celesta.studio/code` keeps working: Celesta runs the included copy, and warns that the import to use is `@celesta-plugin/code`.
 
 ## Your first code block
 

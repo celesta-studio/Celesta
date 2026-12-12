@@ -67,7 +67,7 @@ test('an entry importing a first-party plugin the runtime does not bundle still 
     `import { Composition } from '@celesta.studio/react';\nimport { synth } from '@celesta-plugin/score';\n` +
       `export default () => <Composition width={synth ? 10 : 0} height={10} fps={1} durationInFrames={1} />;\n`,
   );
-  assert.match(String(response.error), /score/);
+  assert.match(String(response.error), /no plugin "score" is installed/);
 });
 
 test('an entry importing only the current names reports no legacy imports', () => {

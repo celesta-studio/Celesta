@@ -4,7 +4,7 @@
 // imports. Entries use the bundled runtime, so projects get matching types
 // without an install.
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolvePackageManifest } from '../../../scripts/resolve-package-manifest.mjs';
@@ -22,6 +22,12 @@ const celesta = Object.keys(manifest.dependencies).filter((name) => name.startsW
 // (packages/cli/src/cli.ts), and its names before the rename were
 // `@celesta.studio/<id>` and `@celesta/<id>`.
 const bundledPlugins = Object.keys(manifest.dependencies).filter((name) => name.startsWith('@celesta-plugin/'));
+// The plugins on their way to repositories of their own (externals/<id>) whose
+// `@celesta.studio/<id>` packages the runtime bundles: an import of
+// `@celesta-plugin/<id>` that no installed plugin answers is that package.
+const bundledExternals = celesta.filter((name) =>
+  existsSync(join(source, '..', '..', 'externals', name.slice('@celesta.studio/'.length), 'plugin.json')),
+);
 // Packages added after the move to `@celesta.studio`, which never had an
 // `@celesta/` name to map.
 const BORN_SCOPED = new Set(['@celesta.studio/plugin-kit']);
@@ -94,6 +100,13 @@ writeJson(join(destination, 'tsconfig.json'), {
         bundledPlugins.flatMap((name) => {
           const id = name.slice('@celesta-plugin/'.length);
           return [`@celesta.studio/${id}`, `@celesta/${id}`].map((old) => [old, [`./node_modules/${name}`]]);
+        }),
+      ),
+      // The bundled externals by their plugin names, an installed plugin first.
+      ...Object.fromEntries(
+        bundledExternals.map((name) => {
+          const id = name.slice('@celesta.studio/'.length);
+          return [`@celesta-plugin/${id}`, [`./plugins/${id}`, `./node_modules/${name}`]];
         }),
       ),
       // Other packages' declarations import the core runtime's internals.

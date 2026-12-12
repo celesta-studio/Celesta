@@ -417,6 +417,28 @@ describe('build.mts with a module that depends on another plugin', () => {
     expect(existsSync(join(out, '.dependencies'))).toBe(false);
   }, 60_000);
 
+  it("leaves out the module of a repository plugin whose package is named after it", () => {
+    // `@celesta-plugin/code` is plugins/code/js's package name, so it is among
+    // the repository's plugin module packages; it still stays an import.
+    mkdirSync(join(tree, 'code'), { recursive: true });
+    writeFileSync(join(tree, 'code', 'plugin.json'), JSON.stringify({ id: 'code', version: '0.1.0', module: 'index.ts' }));
+    writeFileSync(join(tree, 'code', 'index.ts'), "export const greeting: string = 'hello';\n");
+    writeFileSync(
+      join(plugin, 'plugin.json'),
+      JSON.stringify({ id: 'demo', version: '0.1.0', module: 'index.ts', dependencies: { code: '0.1' } }),
+    );
+    writeFileSync(join(plugin, 'index.ts'), ENTRY.replace('@celesta-plugin/dep', '@celesta-plugin/code'));
+    try {
+      const result = buildModule();
+      expect(result.status, result.stderr).toBe(0);
+      const bundle = readFileSync(join(out, 'js', 'index.js'), 'utf8');
+      expect(bundle).toMatch(/from ["']@celesta-plugin\/code["']/);
+      expect(bundle).not.toContain('hello');
+    } finally {
+      rmSync(join(tree, 'code'), { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("type-checks against a sibling plugin folder's declarations", () => {
     sibling('export const greeting: number = 7;\n');
     const result = buildModule();

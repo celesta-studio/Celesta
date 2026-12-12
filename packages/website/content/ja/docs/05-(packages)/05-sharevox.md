@@ -8,7 +8,7 @@
 > celesta plugin add sharevox
 > ```
 >
-> プラグインのバージョンは Celesta 本体に連動しています。プレリリース版の Celesta を使う場合は、`celesta plugin add sharevox@0.12.0-alpha.1` のようにプレリリースバージョンを明示してください。リリースに含まれるまでは、リポジトリのチェックアウト先で `node scripts/plugins/build.mts plugins/sharevox` を実行してビルドし、`Celesta-export` に `--plugin-dir plugins/dist` を渡すか、そのフォルダを `CELESTA_PLUGIN_PATH` に追加してください。使う部分の `@celesta-plugin/voicevox` を含んでいるため、両方を追加する必要はありません。
+> プラグインのバージョンは Celesta 本体に連動しています。プレリリース版の Celesta を使う場合は、`celesta plugin add sharevox@0.12.0-alpha.1` のようにプレリリースバージョンを明示してください。リリースに含まれるまでは、リポジトリのチェックアウト先で `node scripts/plugins/build.mts externals/sharevox` を実行してビルドし、`Celesta-export` に `--plugin-dir externals/dist` を渡すか、そのフォルダを `CELESTA_PLUGIN_PATH` に追加してください。使う部分の `@celesta-plugin/voicevox` を含んでいるため、両方を追加する必要はありません。
 
 ブラウザのプレイグラウンドには対応していません。
 

@@ -547,22 +547,32 @@ describe("the repository's plugins", () => {
       '@celesta-plugin/components',
       '@celesta-plugin/score',
       '@celesta-plugin/vrm',
+      '@celesta.studio/aivis-speech',
+      '@celesta.studio/coeiroink',
+      '@celesta.studio/lottie',
+      '@celesta.studio/sharevox',
+      '@celesta.studio/voicevox',
     ]);
   });
 
   it('are found with their inputs', () => {
     const plugins = repositoryPlugins(root);
     expect(plugins.map(({ id }) => id)).toEqual([
+      'aivis-speech',
       'avfoundation',
       'code',
+      'coeiroink',
       'components',
       'ffmpeg',
       'ffmpeg-x264',
+      'lottie',
       'mediafoundation',
       'score',
+      'sharevox',
+      'voicevox',
       'vrm',
     ]);
-    const [avfoundation, code, components, ffmpeg, gpl, mediafoundation, score, vrm] = plugins;
+    const [aivis, avfoundation, code, coeiroink, components, ffmpeg, gpl, lottie, mediafoundation, score, sharevox, voicevox, vrm] = plugins;
 
     // The component-only plugins are made from the workspace packages their
     // modules are in.
@@ -573,6 +583,15 @@ describe("the repository's plugins", () => {
     expect(score).toMatchObject({ jsPackage: '@celesta-plugin/score' });
     expect(score.inputs).toEqual(expect.arrayContaining(['plugins/score', 'plugins/score/js', 'packages/react']));
     expect(components).toMatchObject({ directory: 'plugins/components', jsPackage: '@celesta-plugin/components' });
+    // The plugins on their way to repositories of their own are under externals/.
+    expect(lottie).toMatchObject({ directory: 'externals/lottie', jsPackage: '@celesta.studio/lottie' });
+    expect(lottie.inputs).toEqual(expect.arrayContaining(['externals/lottie', 'externals/lottie/js', 'packages/shapes']));
+    for (const [plugin, name] of [[aivis, 'aivis-speech'], [coeiroink, 'coeiroink'], [sharevox, 'sharevox'], [voicevox, 'voicevox']] as const) {
+      expect(plugin).toMatchObject({ directory: `externals/${name}`, jsPackage: `@celesta.studio/${name}` });
+      expect(plugin.inputs).toEqual(expect.arrayContaining([`externals/${name}`, `externals/${name}/js`, 'packages/character']));
+    }
+    // sharevox's module bundles the voicevox package, so it is tested when that changes too.
+    expect(sharevox.inputs).toEqual(expect.arrayContaining(['externals/voicevox/js']));
     for (const input of ['crates/media', 'plugins/ffmpeg']) expect(code.inputs).not.toContain(input);
     // components' module imports the layout and shapes packages, so it is tested when they change too.
     expect(components.inputs).toEqual(expect.arrayContaining(['plugins/components/js', 'packages/layout', 'packages/shapes']));

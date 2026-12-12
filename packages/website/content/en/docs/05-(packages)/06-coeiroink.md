@@ -8,7 +8,7 @@
 > celesta plugin add coeiroink
 > ```
 >
-> The plugin's versions follow Celesta's; on a pre-release of Celesta, name that version, as in `celesta plugin add coeiroink@0.12.0-alpha.1`. Until a release carries it, build it from a checkout with `node scripts/plugins/build.mts plugins/coeiroink` and pass `--plugin-dir plugins/dist` to `Celesta-export`, or put that folder in `CELESTA_PLUGIN_PATH`.
+> The plugin's versions follow Celesta's; on a pre-release of Celesta, name that version, as in `celesta plugin add coeiroink@0.12.0-alpha.1`. Until a release carries it, build it from a checkout with `node scripts/plugins/build.mts externals/coeiroink` and pass `--plugin-dir externals/dist` to `Celesta-export`, or put that folder in `CELESTA_PLUGIN_PATH`.
 
 The browser playground does not support it.
 

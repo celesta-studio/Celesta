@@ -1,8 +1,8 @@
 `@celesta-plugin/code` はコンポジション内に構文ハイライト付きのソースコードを描画します。[twinkleplop](https://twinkleplop.pngwn.at) でトークン化し、各行を色区間を持つ Celesta の `Text` レイヤー 1 つで、行ハイライトを `Rect` で描画するため、ほかのレイヤーと同様に拡大縮小・フェード・ぼかし・書き出しができます。任意のパッケージであり、`@celesta.studio/react` はこれに依存しません。
 
 > [!NOTE]
-> **プラグインを追加する**
-> `@celesta-plugin/code` は Celesta の[プラグインレジストリ](/ja/docs/plugin-registry/)にある公式プラグインです。`celesta` コマンドでプロジェクトに追加すると、`celesta.config.json` に宣言し、`celesta.lock` にバージョンを固定してダウンロードします。
+> **プラグインについて**
+> `@celesta-plugin/code` は Celesta の[プラグインレジストリ](/ja/docs/plugin-registry/)にある公式プラグインです。Celesta はこのプラグインを同梱しているため、`@celesta-plugin/code` をインポートするコンポジションは何も追加せずに動作します。プロジェクトで使うバージョンを固定したい場合は、`celesta` コマンドで追加すると、`celesta.config.json` に宣言し、`celesta.lock` にバージョンを固定してダウンロードします。追加したプラグインは同梱版より優先されます。
 >
 > ```sh
 > celesta plugin add code
@@ -10,7 +10,7 @@
 >
 > プラグインのバージョンは Celesta 本体に連動しています。プレリリース版の Celesta を使う場合は、`celesta plugin add code@0.10.0-alpha.4` のようにプレリリースバージョンを明示してください（プレリリースを指定しない要件には一致しません）。デスクトップアプリは、信頼済みとして保存されたプロジェクト（`celesta.config.json` を持つプロジェクト）の `celesta.lock` を読み込み、固定されたバージョンを実行します。そのようなプロジェクトを開いたとき、ロックされたプラグインがまだダウンロードされていなければダウンロードの確認が表示されます。
 >
-> `@celesta.studio/code` をインポートするコンポジションも引き続き動作します。Celesta はそのパッケージを同梱したまま、移行先のインポートと実行すべき `celesta plugin add` コマンドを警告で案内します。
+> `@celesta.studio/code` をインポートするコンポジションも引き続き動作します。Celesta は同梱版を使い、移行先のインポートが `@celesta-plugin/code` であることを警告で案内します。
 
 ## 最初のコードブロック
 

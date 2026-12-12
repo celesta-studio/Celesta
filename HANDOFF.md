@@ -165,13 +165,20 @@ Ready-made, high-level components that compose the primitives (such as
 `<FrameChrome>`) go in `@celesta-plugin/components` rather than the core, and use
 only the public APIs of the core and the other `@celesta.studio/*` packages, never
 `@celesta.studio/react/internal`.
-`@celesta-plugin/code`, `@celesta.studio/lottie`, `@celesta.studio/voicevox`, and
-`@celesta.studio/aivis-speech` are also the first-party registry plugins `code`,
-`lottie`, `voicevox`, and `aivis-speech` (`plugins/<id>/plugin.json` points at
-each package's `src/index.ts`), imported as `@celesta-plugin/<id>`. No package a
-composition imports depends on them; `@celesta.studio/cli` still includes them
-so the old imports keep working, with a warning
-([`docs/handoff/2026-11-16-package-plugins.md`](docs/handoff/2026-11-16-package-plugins.md)).
+The first-party registry plugins are imported as `@celesta-plugin/<id>`.
+Those kept here live in `plugins/<id>`, with their module in
+`plugins/<id>/js` named `@celesta-plugin/<id>` (`code`, `components`,
+`score`, `vrm`). Those on their way to repositories of their own live in
+`externals/<id>`, with their module in `externals/<id>/js` still named
+`@celesta.studio/<id>` (`voicevox`, `aivis-speech`, `sharevox`,
+`coeiroink`, `lottie`). No package a composition imports depends on them.
+`@celesta.studio/cli` includes `code`, `components`, `voicevox`,
+`aivis-speech`, and `lottie`: an `@celesta-plugin/<id>` import that no
+installed or waiting plugin answers, and that the project does not declare,
+runs the included copy, and the old `@celesta.studio/<id>` imports keep
+working with a warning
+([`docs/handoff/2026-11-16-package-plugins.md`](docs/handoff/2026-11-16-package-plugins.md),
+[`docs/handoff/2026-12-12-plugin-packages-layout.md`](docs/handoff/2026-12-12-plugin-packages-layout.md)).
 A plugin module draws a layer for its program with the public `<PluginLayer>`,
 not `registerHostElement()`.
 

@@ -8,6 +8,7 @@ node_modules/
 # plugins/vrm/target and plugins/vrm/dist.
 /plugins/target
 /plugins/dist
+/externals/dist
 /plugins/*/target
 /plugins/*/dist
 /plugins/vrm/assets
