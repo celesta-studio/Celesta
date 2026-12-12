@@ -22,7 +22,9 @@ another compatible encoder. An explicitly selected encoder does not fall
 back. Explicitly name `ffmpeg-x264/libx264` to select
 it on any OS; see [Optional codec downloads](/en/docs/media-plugins/#optional-codec-downloads).
 
-Linux CLI tarballs and registry ZIPs built on Ubuntu 22.04 bundle libva 2.14.
+Linux CLI tarballs and registry ZIPs built on Ubuntu 22.04 bundle libva 2.14
+and libdrm. Newer system drivers may also require a newer libdrm than the
+bundled one.
 VA-API may be unavailable with a newer distribution's driver if it requires a
 newer libva driver ABI. If the ABI is compatible but the driver is installed
 outside the bundled libva's Debian/Ubuntu search path, set

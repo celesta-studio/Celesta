@@ -21,7 +21,8 @@ MP4 の自動選択では NVENC、次に追加配布のソフトウェアエン�
 どの OS でも x264 を選ぶには `ffmpeg-x264/libx264` を明示してください。
 詳しくは[追加コーデックのダウンロード](/ja/docs/media-plugins/#追加コーデックのダウンロード)を参照してください。
 
-Ubuntu 22.04 でビルドした Linux CLI の tarball とレジストリの ZIP には libva 2.14 が同梱されています。
+Ubuntu 22.04 でビルドした Linux CLI の tarball とレジストリの ZIP には libva 2.14 と libdrm が同梱されています。
+新しいシステムドライバーは、同梱版より新しい libdrm を必要とする場合もあります。
 新しいディストリビューションのドライバーが新しい libva ドライバー ABI を必要とする場合、VA-API は利用できないことがあります。
 ABI に互換性があり、ドライバーが同梱 libva の Debian/Ubuntu 向け検索パスにない場合は、
 `LIBVA_DRIVERS_PATH` にドライバーのディレクトリ（Fedora なら `/usr/lib64/dri`、
