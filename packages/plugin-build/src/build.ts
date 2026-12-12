@@ -230,6 +230,11 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
   // Read only when asked for: the repository's own builds run before its
   // packages are installed, and this needs smol-toml.
   const cargoConfig = options.cargoConfig || options.crtStatic ? await import('./cargo-config.ts') : undefined;
+  /** The Cargo configuration Cargo reads in `cwd`, with includes when that Cargo reads them. */
+  const configs = (cwd: string, env: NodeJS.ProcessEnv) => {
+    const version = spawnSync(process.env.CARGO ?? 'cargo', ['--version'], { cwd, env, encoding: 'utf8' }).stdout ?? '';
+    return cargoConfig!.cargoConfigs(cwd, env, { include: cargoConfig!.readsIncludes(version) });
+  };
   if (targets !== undefined) {
     for (const target of targets) {
       if (!/^[a-z0-9_]+-[a-z0-9_]+$/.test(target)) fail(`--targets: ${JSON.stringify(target)} is not <os>-<arch>, such as macos-aarch64`);
@@ -336,9 +341,9 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     const rust = plugin.cargoPackage !== undefined || plugin.os !== undefined;
     const given =
       options.target ??
-      (rust && options.cargoConfig ? orFail(() => cargoConfig!.configuredTarget(cargoConfig!.cargoConfigs(source))) : undefined);
+      (rust && options.cargoConfig ? orFail(() => cargoConfig!.configuredTarget(configs(source, process.env))) : undefined);
     // Cargo's name for the host's target, which rustc does not know: the host's triple, named, builds where Cargo puts it.
-    const target = given === 'host-tuple' ? orFail(() => rustTriple({ cwd: source })) : given;
+    const target = rust && given === 'host-tuple' ? orFail(() => rustTriple({ cwd: source })) : given;
     const platform = rust ? orFail(() => rustPlatform({ target, cwd: source })) : undefined;
     if (platform !== undefined && !buildsOn(plugin, platform.os)) {
       console.log(`${plugin.id}: skipped, it is built for ${plugin.os?.join(', ')} only`);
@@ -455,9 +460,9 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
         } else if (env.RUSTFLAGS !== undefined) {
           env.RUSTFLAGS = `${env.RUSTFLAGS} ${flag.join(' ')}`.trim();
         } else {
-          const configs = orFail(() => cargoConfig!.cargoConfigs(source, env));
+          const read = orFail(() => configs(source, env));
           args.push(
-            ...orFail(() => cargoConfig!.addedRustflags(configs, triple, flag, { env, cfg: () => rustCfg({ target: triple, cwd: source }) })),
+            ...orFail(() => cargoConfig!.addedRustflags(read, triple, flag, { env, cfg: () => rustCfg({ target: triple, cwd: source }) })),
           );
         }
       }
@@ -729,21 +734,35 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     const executables = manifest.executable ? ` (executables: ${Object.keys(manifest.executable).join(', ')})` : '';
     console.log(`${plugin.id}: ${out}${executables}`);
 
-    // The archives: this target's program and everything else but the other
-    // targets' programs, which their own runs add.
+    // The archives: what the manifest names, from this run (the manifest,
+    // this target's program, the module and hooks, the ambient types, the
+    // skills) and the licenses. The output folder is not cleaned between
+    // runs, so anything else in it (other targets' programs, files of a
+    // former configuration, tsc's scratch folders, an archive written there,
+    // a Finder .DS_Store) stays out.
     if (options.registry !== undefined || options.download !== undefined) {
       // Loaded here: the repository's own builds write no archives, and run before its packages are installed.
       const { zipPlugin } = await import('./zip.ts');
       const archiveTarget = plugin.cargoPackage === undefined ? 'any' : here;
-      const otherPrograms = (path: string) => !(path.startsWith('bin/') && path.split('/')[1] !== here);
-      const programs = Object.values(manifest.executable ?? {});
+      const programs = archiveTarget === 'any' ? [] : [manifest.executable?.[here]].filter((path) => path !== undefined);
+      const trees = [
+        'licenses',
+        ...(manifest.module !== undefined || manifest.hooks !== undefined ? ['js'] : []),
+        ...(manifest.ambientTypes !== undefined ? ['types'] : []),
+        ...(manifest.skills ?? []),
+      ];
+      const files = ['celesta-plugin.json', ...programs];
+      const shipped = (path: string) =>
+        !isOsJunkName(basename(path)) &&
+        (files.some((file) => file === path || file.startsWith(`${path}/`)) ||
+          trees.some((tree) => tree === path || path.startsWith(`${tree}/`) || tree.startsWith(`${path}/`)));
       const archives: [string, string | undefined][] = [];
       if (options.registry !== undefined) archives.push([join(resolve(options.registry), plugin.id, `${archiveTarget}.zip`), undefined]);
       if (options.download !== undefined) {
         archives.push([join(resolve(options.download), `${plugin.cargoPackage ?? plugin.id}-${manifest.version}-${archiveTarget}.zip`), plugin.id]);
       }
       for (const [path, folder] of archives) {
-        const bytes = orFail(() => zipPlugin(out, { programs, folder, include: archiveTarget === 'any' ? undefined : otherPrograms }));
+        const bytes = orFail(() => zipPlugin(out, { programs, folder, include: shipped }));
         mkdirSync(dirname(path), { recursive: true });
         rmSync(path, { force: true });
         writeFileSync(path, bytes);

@@ -30,42 +30,71 @@ export interface CargoConfig {
  * The configuration files Cargo reads when it runs in `cwd`, from the one
  * that gives way to the others (`$CARGO_HOME`'s, a relative one taken from
  * `cwd` as Cargo takes it) to the nearest. In each folder Cargo reads
- * `config` over `config.toml`; each file comes after the files it includes.
+ * `config` over `config.toml`. With `include` (Cargo 1.94 and later, where
+ * the key is stable; an earlier Cargo ignores it), each file comes after the
+ * files it includes.
  */
-export function cargoConfigs(cwd: string, env: NodeJS.ProcessEnv = process.env): CargoConfig[] {
+export function cargoConfigs(
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+  { include = true }: { include?: boolean } = {},
+): CargoConfig[] {
   const folders: string[] = [];
   for (let folder = cwd; ; folder = dirname(folder)) {
     folders.unshift(join(folder, '.cargo'));
     if (dirname(folder) === folder) break;
   }
   folders.unshift(env.CARGO_HOME ? resolve(cwd, env.CARGO_HOME) : join(homedir(), '.cargo'));
-  const files: string[] = [];
+  const files: { path: string; real: string }[] = [];
   for (const folder of folders) {
     const path = [join(folder, 'config'), join(folder, 'config.toml')].find((file) => existsSync(file));
     if (path === undefined) continue;
     const real = realpathSync(path);
     // $CARGO_HOME may also be a parent's .cargo: Cargo reads it once, as the nearer.
-    if (files.includes(real)) files.splice(files.indexOf(real), 1);
-    files.push(real);
+    const seen = files.findIndex((file) => file.real === real);
+    if (seen !== -1) files.splice(seen, 1);
+    files.push({ path, real });
   }
-  return files.flatMap((path) => withIncludes(path, []));
+  return files.flatMap(({ path, real }) => (include ? withIncludes(path, real, []) : [{ path, table: own(read(path)) }]));
+}
+
+/**
+ * Whether the Cargo that `cargo --version` printed `version` reads `include`:
+ * 1.94 and later do. An answer that does not name a version counts as yes.
+ */
+export function readsIncludes(version: string): boolean {
+  const match = /^cargo (\d+)\.(\d+)\./.exec(version.trim());
+  if (match === null) return true;
+  const [major, minor] = [Number(match[1]), Number(match[2])];
+  return major > 1 || (major === 1 && minor >= 94);
+}
+
+function read(path: string): Record<string, unknown> {
+  try {
+    return parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  } catch (error) {
+    throw new Error(`${path} is not TOML Cargo can read: ${(error as Error).message}`);
+  }
+}
+
+/** A file's table without `include`, which names other files rather than settings. */
+function own(table: Record<string, unknown>): Record<string, unknown> {
+  const { include: _, ...rest } = table;
+  return rest;
 }
 
 /**
  * The file at `path` after the files its `include` names, each after those
  * it includes: an including file wins over what it includes, and a later
- * include over an earlier one. Paths are relative to the including file;
- * `{ path, optional = true }` may be missing.
+ * include over an earlier one. Paths are relative to the folder the
+ * including file was found in, as Cargo takes them: a linked file's includes
+ * come from beside the link. `{ path, optional = true }` may be missing.
+ * `real` is the file the path leads to, to find a file that includes itself.
  */
-function withIncludes(path: string, including: readonly string[]): CargoConfig[] {
-  if (including.includes(path)) throw new Error(`${path} includes itself, through ${including.join(', ')}`);
-  let table: Record<string, unknown>;
-  try {
-    table = parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-  } catch (error) {
-    throw new Error(`${path} is not TOML Cargo can read: ${(error as Error).message}`);
-  }
-  const { include, ...own } = table;
+function withIncludes(path: string, real: string, including: readonly string[]): CargoConfig[] {
+  if (including.includes(real)) throw new Error(`${path} includes itself, through ${including.join(', ')}`);
+  const table = read(path);
+  const { include } = table;
   const included: CargoConfig[] = [];
   if (include !== undefined) {
     if (!Array.isArray(include)) throw new Error(`${path}: include is a list of paths or of { path, optional } tables`);
@@ -78,10 +107,10 @@ function withIncludes(path: string, including: readonly string[]): CargoConfig[]
         if (optional === true) continue;
         throw new Error(`${path} includes ${file}, which is not there`);
       }
-      included.push(...withIncludes(realpathSync(file), [...including, path]));
+      included.push(...withIncludes(file, realpathSync(file), [...including, real]));
     }
   }
-  return [...included, { path, table: own }];
+  return [...included, { path, table: own(table) }];
 }
 
 function get(table: Record<string, unknown>, keys: readonly string[]): unknown {

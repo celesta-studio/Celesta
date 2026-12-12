@@ -89,15 +89,15 @@ name = "celesta-plugin-flag"
 path = "src/main.rs"
 
 [dependencies]
-celesta-plugin = "0.10"
+celesta-plugin = "0.12"
 image = { version = "0.25.8", default-features = false, features = ["jpeg", "png"] }
 serde_json = "1.0"
 
 [dev-dependencies]
 # Only for tests that start the program through the host and draw it.
-celesta-composition = "0.10"
-celesta-gpu-renderer = "0.10"
-celesta-plugin-host = "0.10"
+celesta-composition = "0.12"
+celesta-gpu-renderer = "0.12"
+celesta-plugin-host = "0.12"
 tempfile = "3.23.0"
 ```
 

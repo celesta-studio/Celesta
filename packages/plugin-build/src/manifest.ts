@@ -539,6 +539,10 @@ export function pluginVersion(
   if (typeof given !== 'string' || given === '') {
     throw new Error(`${sourcePath}: version must be a non-empty string`);
   }
+  // It names the download (<id>-<version>-<target>.zip), and the registry takes semver versions alone.
+  if (!isSemver(given)) {
+    throw new Error(`${sourcePath}: version ${JSON.stringify(given)} is not a semver version`);
+  }
   if (cargoPackage !== undefined) {
     if (cargoVersion === undefined) {
       throw new Error(`${sourcePath}: Cargo gave no version for the package ${cargoPackage}`);
@@ -564,6 +568,14 @@ function validIdentifiers(identifiers: string, numeric: boolean): boolean {
     .every((identifier) => identifier !== '' && !(numeric && /^0\d+$/.test(identifier)));
 }
 
+/** Whether `version` is a semver version, such as 1.2.3, 1.2.3-beta.1, or 1.2.3+build.5. */
+function isSemver(version: string): boolean {
+  const match = SEMVER.exec(version);
+  if (match === null) return false;
+  const [, , , , pre, build] = match;
+  return (pre === undefined || validIdentifiers(pre, true)) && (build === undefined || validIdentifiers(build, false));
+}
+
 /**
  * The `celesta` range of a plugin built against Celesta `version`: that
  * version (without build metadata) up to the next release that may break it,
@@ -573,15 +585,8 @@ function validIdentifiers(identifiers: string, numeric: boolean): boolean {
  * same.
  */
 export function celestaRange(version: string): string {
-  const match = SEMVER.exec(version);
-  const [, major, minor, patch, pre, build] = match ?? [];
-  if (
-    match === null ||
-    (pre !== undefined && !validIdentifiers(pre, true)) ||
-    (build !== undefined && !validIdentifiers(build, false))
-  ) {
-    throw new Error(`Celesta's version ${JSON.stringify(version)} is not a semver version`);
-  }
+  if (!isSemver(version)) throw new Error(`Celesta's version ${JSON.stringify(version)} is not a semver version`);
+  const [, major, minor, patch, pre] = SEMVER.exec(version)!;
   const next =
     major === '0' && minor === '0'
       ? `0.0.${Number(patch) + 1}`

@@ -46,7 +46,7 @@ another place. Celesta loads it from `--plugin-dir dist`, from
   "licenses": ["LICENSE-MIT", "LICENSE-APACHE"],
   "cargoPackage": "celesta-plugin-demo",
   "module": "js/index.ts",
-  "components": [{ "name": "Demo", "label": "Demo", "src": "model", "extensions": ["demo"] }]
+  "components": [{ "name": "Demo", "label": "Demo", "src": "model", "extensions": ["demo"], "aspect": 1 }]
 }
 ```
 

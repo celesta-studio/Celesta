@@ -420,6 +420,12 @@ describe('pluginVersion', () => {
       `${sourcePath}: version must be a non-empty string`,
     );
   });
+
+  it.each(['../evil', '1.0', 'v1.0.0', '1.0.0/x', '1.0.0-01'])('refuses %j, which is not a semver version', (version) => {
+    expect(() => pluginVersion({ version }, undefined, sourcePath)).toThrow(
+      `${sourcePath}: version ${JSON.stringify(version)} is not a semver version`,
+    );
+  });
 });
 
 describe('celestaRange', () => {

@@ -20,7 +20,7 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 
 The second `--plugin-dir` gives the exporter the media plugin, whose build needs the FFmpeg development libraries (see [Build from source](/en/docs/build-from-source/)).
 
-A plugin can live in a repository of its own. Its program depends on the `celesta-plugin` crate from crates.io (`celesta-plugin = "0.10"`), which links nothing of Celesta, and the npm package `@celesta.studio/plugin-build` builds it without a checkout of Celesta: see [Build a plugin outside Celesta's repository](#build-a-plugin-outside-celestas-repository).
+A plugin can live in a repository of its own. Its program depends on the `celesta-plugin` crate from crates.io of the Celesta it builds for (`celesta-plugin = "0.12"` for Celesta 0.12), which links nothing of Celesta, and the npm package `@celesta.studio/plugin-build` builds it without a checkout of Celesta. A module still needs a checkout for now: the `@celesta.studio/*` packages it imports are not on npm yet. See [Build a plugin outside Celesta's repository](#build-a-plugin-outside-celestas-repository).
 
 ## Plugin parts and the manifest
 

@@ -20,7 +20,7 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 
 2 つ目の `--plugin-dir` で、エクスポーターにメディアプラグインを渡します。メディアプラグインのビルドには FFmpeg の開発ライブラリが必要です（[ソースからのビルド](/ja/docs/build-from-source/)をご覧ください）。
 
-プラグインは、独自のリポジトリに置くこともできます。プログラムは crates.io の `celesta-plugin` クレートに依存します（`celesta-plugin = "0.10"`）。このクレートは Celesta 本体を何もリンクしません。ビルドには npm パッケージ `@celesta.studio/plugin-build` を使い、Celesta のリポジトリのクローンはいりません。[Celesta のリポジトリの外でプラグインをビルドする](#celesta-のリポジトリの外でプラグインをビルドする)を参照してください。
+プラグインは、独自のリポジトリに置くこともできます。プログラムは、ビルド対象の Celesta と同じバージョンの、crates.io の `celesta-plugin` クレートに依存します（Celesta 0.12 なら `celesta-plugin = "0.12"`）。このクレートは Celesta 本体を何もリンクしません。ビルドには npm パッケージ `@celesta.studio/plugin-build` を使い、Celesta のリポジトリのクローンはいりません。ただしモジュールは、インポートする `@celesta.studio/*` パッケージがまだ npm にないため、今のところクローンが必要です。[Celesta のリポジトリの外でプラグインをビルドする](#celesta-のリポジトリの外でプラグインをビルドする)を参照してください。
 
 ## プラグインの構成とマニフェスト
 

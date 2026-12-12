@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { addedRustflags, type CargoConfig, cargoConfigs, cfgHolds, configuredTarget } from '../src/cargo-config.ts';
+import { addedRustflags, type CargoConfig, cargoConfigs, cfgHolds, configuredTarget, readsIncludes } from '../src/cargo-config.ts';
 
 const WINDOWS_CFG = new Set(['windows', 'target_os="windows"', 'target_env="msvc"', 'target_arch="x86_64"', 'panic="unwind"']);
 
@@ -84,6 +84,21 @@ describe('cargoConfigs', () => {
     expect(configuredTarget(configs)).toBe('b');
   });
 
+  it('leaves includes alone for a Cargo that ignores them', () => {
+    write(join(root, 'plugin', '.cargo'), 'config.toml', 'include = ["gone.toml"]\n[build]\ntarget = "own"\n');
+    const configs = cargoConfigs(join(root, 'plugin'), { CARGO_HOME: join(root, 'home') }, { include: false });
+    expect(configs.map(({ path }) => path)).toEqual([join(root, 'plugin', '.cargo', 'config.toml')]);
+    expect(configs[0]!.table).toEqual({ build: { target: 'own' } });
+  });
+
+  it('takes the includes of a linked file from beside the link, as Cargo does', () => {
+    write(join(root, 'shared'), 'config.toml', 'include = ["target.toml"]\n');
+    write(join(root, 'shared'), 'target.toml', '[build]\ntarget = "shared"\n');
+    write(join(root, 'plugin', '.cargo'), 'target.toml', '[build]\ntarget = "beside-the-link"\n');
+    symlinkSync(join(root, 'shared', 'config.toml'), join(root, 'plugin', '.cargo', 'config.toml'));
+    expect(configuredTarget(cargoConfigs(join(root, 'plugin'), { CARGO_HOME: join(root, 'home') }))).toBe('beside-the-link');
+  });
+
   it('refuses a missing include and one that includes itself', () => {
     write(join(root, 'plugin', '.cargo'), 'config.toml', 'include = ["gone.toml"]\n');
     expect(() => cargoConfigs(join(root, 'plugin'), { CARGO_HOME: join(root, 'home') })).toThrow('gone.toml, which is not there');
@@ -98,6 +113,20 @@ describe('cargoConfigs', () => {
 });
 
 const config = (path: string, table: Record<string, unknown>): CargoConfig => ({ path, table });
+
+describe('readsIncludes', () => {
+  it.each([
+    ['cargo 1.94.0 (85eff7c80 2026-01-15)', true],
+    ['cargo 1.99.1 (5f94df478 2026-08-27)', true],
+    ['cargo 1.93.1 (083ac5135 2025-12-15)', false],
+    ['cargo 1.89.0 (c24e10642 2025-06-23)', false],
+    ['cargo 2.0.0', true],
+    ['v26.0.0', true],
+    ['', true],
+  ])('reads %j as %s', (version, reads) => {
+    expect(readsIncludes(version)).toBe(reads);
+  });
+});
 
 describe('configuredTarget', () => {
   it('merges build.target as Cargo does: a string replaces, lists join', () => {

@@ -65,11 +65,16 @@ A package of its own rather than a `bin` in `@celesta.studio/plugin-kit`:
     - the files: `$CARGO_HOME` (a relative one taken from the plugin's
       folder), then `.cargo/config[.toml]` from the farthest folder to the
       plugin's;
-    - each file after the files it `include`s (stable in Cargo 1.99; later
-      includes and the including file win, checked with real Cargo);
+    - each file after the files it `include`s, when the Cargo that builds
+      reads them (`cargo --version` 1.94 or later, where the key is stable;
+      an earlier one ignores it). Paths are taken from the folder the file
+      was found in, so a linked file's includes come from beside the link.
+      Later includes and the including file win. All of this was checked
+      with real Cargo 1.99;
     - `build.target`, merged across files as Cargo merges it. The CLI builds
       for it when neither `--target` nor `CARGO_BUILD_TARGET` gives one, with
-      `host-tuple` resolved to the host's triple;
+      `host-tuple` resolved to the host's triple (only for a plugin with a
+      program, so one without builds with no Rust);
     - where the rustflags come from, for crt-static.
   - `rust-licenses.ts`: `cargo metadata --filter-platform <triple>` and the
     normal and build dependencies of `cargoPackage` (not dev ones, not the
@@ -101,6 +106,14 @@ A package of its own rather than a `bin` in `@celesta.studio/plugin-kit`:
   package import refused.
 - `--out` may not be, or hold, the plugin's folder: the build replaces its
   `js/`, `licenses/`, `skills/`, and `types/`.
+- The archives hold what the manifest names and the licenses: the manifest,
+  this target's program, `js/` with a module or hooks, `types/` with
+  ambient types, the skills. The output folder is not cleaned between runs,
+  so what else it holds stays out: other targets' programs, files of a
+  former configuration, tsc's scratch folders, an archive written there,
+  and `.DS_Store` and the other names `isOsJunkName` knows.
+- `version` must be a semver version: it names the download, and the
+  registry takes nothing else.
 - `plugin.json` also takes `description` and `homepage` (`https://`), copied
   into the manifest for the registry.
 - A plugin without a program no longer asks `rustc` for the host (it builds
@@ -123,7 +136,7 @@ environment `npm`) shortly before a release, and optionally disallow tokens.
 ## Checks
 
 - `pnpm --dir packages/plugin-build test` (tsc over the tests, then Vitest:
-  288 tests, including the CLI run against a fake `cargo` that writes
+  303 tests, including the CLI run against a fake `cargo` that writes
   `cargo metadata` output and a program, for the manifest, the range checks,
   every `celesta-plugin` in Cargo.lock, `build.target`, crt-static with each
   kind of configuration, the crate licenses, and byte-identical archives).

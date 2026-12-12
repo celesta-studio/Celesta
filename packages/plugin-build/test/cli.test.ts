@@ -241,6 +241,15 @@ describe('celesta-plugin-build', () => {
     expect(cargoRun().args).toEqual(expect.arrayContaining(['--target', host]));
   });
 
+  it('builds a plugin with no program for host-tuple without asking rustc', () => {
+    mkdirSync(join(plugin, 'js'));
+    writeFileSync(join(plugin, 'js', 'index.ts'), 'export const length: number = 2;\n');
+    writePluginJson({ module: 'js/index.ts' });
+    const result = build(['--target', 'host-tuple'], { PATH: dirname(process.execPath) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(manifest().executable).toBeUndefined();
+  });
+
   it('reads the files the Cargo configuration includes', () => {
     mkdirSync(join(plugin, '.cargo'));
     writeFileSync(join(plugin, '.cargo', 'config.toml'), 'include = ["shared.toml"]\n');
@@ -315,10 +324,17 @@ describe('celesta-plugin-build', () => {
 
   it('writes the same archives every time, naming every target in the manifest', () => {
     const targets = 'linux-x86_64,macos-aarch64,windows-x86_64';
-    const args = ['--target', LINUX, '--targets', targets, '--registry', 'dist/registry', '--download', 'dist/release'];
-    // Another target's program an earlier run left stays out of this target's archives.
+    // The registry's archive lands in the output folder itself (dist/acme.demo), and the next run leaves it out.
+    const args = ['--target', LINUX, '--targets', targets, '--registry', 'dist', '--download', 'dist/release'];
+    // Another target's program an earlier run left stays out of this target's archives,
+    // as do the rest of what the output folder holds and the build did not write.
     mkdirSync(join(out(), 'bin', 'macos-aarch64'), { recursive: true });
     writeFileSync(join(out(), 'bin', 'macos-aarch64', 'acme-demo'), 'macos');
+    for (const stale of ['js/index.js', 'types/old.d.ts', '.types/out/index.d.ts', 'skills/old/SKILL.md', 'notes.txt']) {
+      mkdirSync(dirname(join(out(), stale)), { recursive: true });
+      writeFileSync(join(out(), stale), 'stale');
+    }
+    writeFileSync(join(out(), '.DS_Store'), 'finder');
     const first = build(args);
     expect(first.status, first.stderr).toBe(0);
     expect(manifest().executable).toEqual({
@@ -326,7 +342,7 @@ describe('celesta-plugin-build', () => {
       'macos-aarch64': 'bin/macos-aarch64/acme-demo',
       'windows-x86_64': 'bin/windows-x86_64/acme-demo.exe',
     });
-    const registry = join(plugin, 'dist', 'registry', 'acme.demo', 'linux-x86_64.zip');
+    const registry = join(out(), 'linux-x86_64.zip');
     const download = join(plugin, 'dist', 'release', 'acme-demo-0.2.0-linux-x86_64.zip');
     const entries = readZip(registry);
     expect(entries.map(([path, mode]) => [path, mode])).toEqual([
