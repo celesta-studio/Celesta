@@ -1,12 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { cargoMetadata } from '../cargo.mts';
-import { checkPluginSource, type PluginSource } from '../manifest.mts';
-import { skillFolders } from '../skills.mts';
+import { cargoMetadata } from '../../../packages/plugin-build/src/cargo.ts';
+import { checkLicense, checkPluginSource, type PluginSource } from '../../../packages/plugin-build/src/manifest.ts';
+import { skillFolders } from '../../../packages/plugin-build/src/skills.ts';
 import { FOLLOWS_CELESTA, workspaceVersion } from '../version.mts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -95,5 +96,47 @@ describe('the first-party content plugins', () => {
     expect(skillFolders(source, plugin, join(source, 'plugin.json'))).toEqual([
       { from: join(source, 'skills', `celesta-${id}`), name: `celesta-${id}` },
     ]);
+  });
+});
+
+describe("the repository's plugins' licenses", () => {
+  // The build does not parse expressions (it runs without installed
+  // packages), so this is where this repository's own are parsed: the
+  // registry would refuse an invalid one only when the plugin is published.
+  it("parses every plugin's license as an SPDX license expression", () => {
+    const require = createRequire(import.meta.url);
+    type Node = { license: string; exception?: string } | { left: Node; right: Node };
+    const parse = require('spdx-expression-parse') as (expression: string) => Node;
+    const identifiers = (node: Node): string[] =>
+      'license' in node ? [node.license, ...(node.exception === undefined ? [] : [node.exception])] : [...identifiers(node.left), ...identifiers(node.right)];
+    // The parser takes deprecated identifiers (GPL-2.0), which the registry refuses.
+    const deprecated = require('spdx-license-ids/deprecated.json') as string[];
+    const plugins = join(root, 'plugins');
+    const sources = readdirSync(plugins, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(plugins, entry.name, 'plugin.json'))
+      .flatMap((path) => {
+        try {
+          return [{ path, source: JSON.parse(readFileSync(path, 'utf8')) as PluginSource }];
+        } catch {
+          return []; // target/ and other folders that are not plugins
+        }
+      });
+    expect(sources.length).toBeGreaterThanOrEqual(5);
+    for (const { path, source } of sources) {
+      expect(source.license, `${path} declares no license`).toBeTypeOf('string');
+      expect(() => checkLicense(source, path)).not.toThrow();
+      expect(() => parse(source.license!), `${path}: ${source.license}`).not.toThrow();
+      // The registry wants upper-case operators, which the parser does not check.
+      // The registry's form: each part between spaces, without its parentheses, is
+      // AND, OR, or WITH, or an identifier the parser read (it reads an operator
+      // in any case, with or without a space after it), and none is deprecated.
+      const read = identifiers(parse(source.license!));
+      for (const part of source.license!.split(' ')) {
+        const bare = part.replace(/^\(+/, '').replace(/\)+$/, '').replace(/\+$/, '');
+        if (!['AND', 'OR', 'WITH'].includes(bare)) expect(read, `${path}: ${part}`).toContain(bare);
+        expect(deprecated, `${path}: ${part} is deprecated`).not.toContain(bare);
+      }
+    }
   });
 });

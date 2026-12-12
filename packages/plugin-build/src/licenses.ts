@@ -4,7 +4,7 @@
 import { statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 
-import type { PluginSource } from './manifest.mts';
+import type { PluginSource } from './manifest.ts';
 
 /**
  * The license files of the plugin `plugin` in the folder `source` (its

@@ -11,12 +11,12 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 import { isDocumentation } from '../changes.mts';
-import { cargoMetadata } from './cargo.mts';
-import type { CargoMetadata } from './cargo.mts';
-import { licenseFiles } from './licenses.mts';
+import { cargoMetadata } from '../../packages/plugin-build/src/cargo.ts';
+import type { CargoMetadata } from '../../packages/plugin-build/src/cargo.ts';
+import { licenseFiles } from '../../packages/plugin-build/src/licenses.ts';
 import { localPackages, parseCargoLock } from './lockfile.mts';
-import { checkPluginSource } from './manifest.mts';
-import type { PluginSource } from './manifest.mts';
+import { checkPluginSource } from '../../packages/plugin-build/src/manifest.ts';
+import type { PluginSource } from '../../packages/plugin-build/src/manifest.ts';
 
 /**
  * Paths every plugin is tested from: the plugin job's workflow and setup, the
@@ -29,6 +29,8 @@ export const SHARED_INPUTS: string[] = [
   'scripts/build-ffmpeg-linux.sh',
   'scripts/check-ffmpeg-features.ps1',
   'scripts/plugins',
+  // The build itself, which scripts/plugins/build.mts runs.
+  'packages/plugin-build/src',
   'scripts/changes.mts',
   'scripts/report-skipped-tests.mts',
   // The build checks plugin.json's dependencies with its id and requirement rules.

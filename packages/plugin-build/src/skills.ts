@@ -6,7 +6,7 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import type { PluginSource } from './manifest.mts';
+import type { PluginSource } from './manifest.ts';
 
 /** The file Celesta writes into a copied skill; never copied from a source. */
 export const SKILL_MARKER = '.celesta-skill.json';

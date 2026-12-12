@@ -32,7 +32,7 @@ export const FOLLOWS_CELESTA = [
  * with Celesta's releases (scripts/plugins/publish-npm.mts): their
  * package.json gives Celesta's version, and bump-version.mts bumps it.
  */
-export const NPM_PACKAGES = ['packages/plugin-kit'];
+export const NPM_PACKAGES = ['packages/plugin-kit', 'packages/plugin-build'];
 
 /**
  * The ids of the plugins in {@link FOLLOWS_CELESTA}, from their plugin.json

@@ -4,8 +4,8 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { licenseFiles } from '../licenses.mts';
-import type { PluginSource } from '../manifest.mts';
+import { licenseFiles } from '../src/licenses.ts';
+import type { PluginSource } from '../src/manifest.ts';
 
 let scratch: string;
 let repo: string;
