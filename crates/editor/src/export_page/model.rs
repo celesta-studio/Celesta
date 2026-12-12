@@ -194,7 +194,7 @@ pub(crate) enum Asked {
     /// the audio out.
     Preset(Box<PresetOutput>),
     /// The user file's `last`, whose named video encoder is restored for export.
-    Last(Option<String>),
+    Last(Option<PresetEncoder>),
     /// The defaults: nothing counts as chosen
     /// but audio left out where the muxer takes audio.
     Defaults,
@@ -482,8 +482,12 @@ impl ExportModel {
         asked: Asked,
     ) {
         let mut video = resolved.video.as_ref().map(pick);
-        if let Asked::Preset(base) = &asked
-            && let Some(base) = base.video.as_ref().filter(|base| base.component.is_none())
+        let base_video = match &asked {
+            Asked::Preset(base) => base.video.as_ref(),
+            Asked::Last(video) => video.as_ref(),
+            _ => None,
+        };
+        if let Some(base) = base_video.filter(|base| base.component.is_none())
             && let Some(encoder) = &resolved.video
             && let Some(pick) = &mut video
             && linux_ffmpeg_hardware(&pick.component)
@@ -499,9 +503,11 @@ impl ExportModel {
         let takes_audio = takes_audio(&resolved.muxer.entry);
         let previous = self.choice.take();
         self.restored_video = match &asked {
-            Asked::Last(Some(component)) => component
-                .parse::<ComponentRef>()
-                .is_ok_and(|name| video.as_ref().is_some_and(|pick| pick.component == name)),
+            Asked::Last(Some(saved)) => saved.component.as_ref().is_some_and(|component| {
+                component
+                    .parse::<ComponentRef>()
+                    .is_ok_and(|name| video.as_ref().is_some_and(|pick| pick.component == name))
+            }),
             _ => false,
         };
         self.chosen = match asked {
@@ -835,14 +841,19 @@ impl ExportModel {
         {
             video.component = None;
             if let Some(pick) = self.pick(Track::Video) {
-                if let Some(bitrate) = pick.settings.get("bitrate") {
-                    video.options.insert("bitrate".into(), bitrate.clone());
+                for key in ["bitrate", "rateControl"] {
+                    if let Some(value) = pick.settings.get(key) {
+                        video.options.insert(key.into(), value.clone());
+                    }
+                }
+                if video.options.contains_key("bitrate")
+                    && !video.options.contains_key("rateControl")
+                    && let Some(schema) = self.encoder_schema(Track::Video)
+                    && let Some(mode) = schema.iter().find(|field| field.key == "rateControl")
+                {
                     video
                         .options
-                        .insert("rateControl".into(), SettingValue::String("bitrate".into()));
-                }
-                if let Some(mode) = pick.settings.get("rateControl") {
-                    video.options.insert("rateControl".into(), mode.clone());
+                        .insert("rateControl".into(), mode.default.clone());
                 }
             }
         }
@@ -1670,7 +1681,7 @@ mod tests {
             Some(("last", &last)),
             "export.mp4",
         );
-        model.apply(&resolved, None, Asked::Last(last.video.unwrap().component));
+        model.apply(&resolved, None, Asked::Last(last.video));
         let vaapi = reference("ffmpeg/h264_vaapi");
         assert_eq!(model.pick(Track::Video).unwrap().component, vaapi);
         assert_eq!(model.output_choice().unwrap().video.component, Some(vaapi));
@@ -1741,7 +1752,7 @@ mod tests {
             "export.mp4",
         );
         let mut page = resolved_model(&registry, "export.mp4");
-        page.apply(&reopened, None, Asked::Last(last.video.unwrap().component));
+        page.apply(&reopened, None, Asked::Last(last.video));
         assert_eq!(
             page.pick(Track::Video).unwrap().component,
             reference("ffmpeg/h264_nvenc")
@@ -1798,7 +1809,7 @@ mod tests {
                 "export.mp4",
             );
             let mut page = resolved_model(&registry, "export.mp4");
-            page.apply(&reopened, None, Asked::Last(last.video.unwrap().component));
+            page.apply(&reopened, None, Asked::Last(last.video));
             let export = resolve(
                 &registry,
                 &page.output_choice().unwrap(),
@@ -1822,6 +1833,25 @@ mod tests {
 
         page.set_setting(Track::Video, "bitrate", number(8_000_000.0));
         let video = reopen(page.saved_last());
+        assert_eq!(video.settings["rateControl"], string("vbr"));
+        assert_eq!(video.settings["bitrate"], number(8_000_000.0));
+
+        let vaapi = MediaRegistry::new(vec![registry.plugin(0).clone()]);
+        let last = page.saved_last();
+        let reopened = resolve(
+            &vaapi,
+            &OutputChoice::default(),
+            Some(("last", &last)),
+            "export.mp4",
+        );
+        let mut page = resolved_model(&vaapi, "export.mp4");
+        page.apply(&reopened, None, Asked::Last(last.video));
+        assert_eq!(
+            page.pick(Track::Video).unwrap().component,
+            reference("ffmpeg/h264_vaapi")
+        );
+        let video = reopen(page.saved_last());
+        assert_eq!(video.reference, reference("ffmpeg-x264/libx264"));
         assert_eq!(video.settings["rateControl"], string("vbr"));
         assert_eq!(video.settings["bitrate"], number(8_000_000.0));
     }

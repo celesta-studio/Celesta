@@ -285,12 +285,7 @@ impl ExportPage {
                 Asked::Preset(Box::new(output)),
             ),
             InitialBase::Last(output) => {
-                let asked = Asked::Last(
-                    output
-                        .video
-                        .as_ref()
-                        .and_then(|video| video.component.clone()),
-                );
+                let asked = Asked::Last(output.video.clone());
                 (None, Some((LAST_EXPORT.to_owned(), output)), asked)
             }
             InitialBase::None => (None, None, Asked::Defaults),
