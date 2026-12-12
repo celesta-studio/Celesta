@@ -37,8 +37,8 @@ celesta-exporter --react film.tsx out.mp4 --plugin-dir ~/celesta-plugins
 
 Opening a project runs its code on your computer, and a plugin runs its own. The desktop app therefore asks before either runs:
 
-- **Projects.** The first time you open a project, the app asks whether you trust its folder, and evaluates nothing until you do. A project downloaded from the internet is marked as such in the question (Windows). Projects you create with **File > Create New Project** are trusted already. Trust covers that project's folder, but not a project in a folder below it that has its own `celesta.config.json`. It is remembered when the project root holds `celesta.config.json`; for a folder without one, it lasts until you quit the app, and the app asks again next time. Creating a project writes `celesta.config.json` for you.
-- **Plugins.** A plugin in your user plugin folder, in a folder you added, or brought by a project runs only once you allow it. The app asks when it finds one, and asks again when its manifest or a file the manifest names (its program, module, hooks, or declarations) changes, such as after an update; other files in the plugin's folder are not checked. A plugin with [hooks](/en/docs/plugin-development/#hooks) also runs code while Celesta bundles an entry, before the entry's own code, in every project that declares it, whether or not the entry imports it; the question says so, and so does the Plugins tab. Until you allow a plugin, none of its code runs, and Problems says the plugin is waiting. A project that imports it still opens: the plugin's components draw nothing, so their layers are missing from the preview. Calling one of its other functions, such as in `prepare`, fails and says the plugin is waiting. Allowing it reloads the project with the plugin. Plugins named with `--plugin-dir` or `CELESTA_PLUGIN_PATH`, and the ones that come with Celesta, are not asked about.
+- **Projects.** The first time you open a project, the app asks whether you trust its folder, and evaluates nothing until you do. A project downloaded from the internet is marked as such in the question (Windows and macOS). Projects you create with **File > Create New Project** are trusted already. Trust covers that project's folder, but not a project in a folder below it that has its own `celesta.config.json`. It is remembered when the project root holds `celesta.config.json`; for a folder without one, it lasts until you quit the app, and the app asks again next time. Creating a project writes `celesta.config.json` for you.
+- **Plugins.** A plugin in your user plugin folder, in a folder you added, or brought by a project runs only once you allow it. The app asks when it finds one, and asks again when its manifest or a file the manifest names (its program, module, hooks, or declarations) changes, such as after an update; other files in the plugin's folder are not checked. A plugin downloaded from the internet is marked as such in the question (Windows and macOS). A plugin with [hooks](/en/docs/plugin-development/#hooks) also runs code while Celesta bundles an entry, before the entry's own code, in every project that declares it, whether or not the entry imports it; the question says so, and so does the Plugins tab. Until you allow a plugin, none of its code runs, and Problems says the plugin is waiting. A project that imports it still opens: the plugin's components draw nothing, so their layers are missing from the preview. Calling one of its other functions, such as in `prepare`, fails and says the plugin is waiting. Allowing it reloads the project with the plugin. Plugins named with `--plugin-dir` or `CELESTA_PLUGIN_PATH`, and the ones that come with Celesta, are not asked about.
 
 Your choices are kept in `settings.json` in Celesta's settings folder: `%APPDATA%\Celesta` on Windows, `~/Library/Application Support/Celesta` on macOS, and `$XDG_CONFIG_HOME/celesta` (`~/.config/celesta` when unset) elsewhere.
 
@@ -50,6 +50,20 @@ Your choices are kept in `settings.json` in Celesta's settings folder: `%APPDATA
 ```sh
 celesta-exporter --react film.tsx out.mp4 --allow-plugin flag
 ```
+
+### Plugins downloaded on macOS
+
+A browser marks what it downloads with the `com.apple.quarantine` attribute, and Archive Utility passes the mark on to the files it extracts from a zip. On macOS, Gatekeeper stops a marked program that is not notarized when Celesta starts it, and allowing the plugin in Celesta does not change that. The app's question says that a plugin or project was downloaded from the internet when its files carry the mark. When a marked program does not start, or stops before it answers, the error adds that macOS may have stopped it.
+
+Plugins installed from the [registry](/en/docs/plugin-registry/) are downloaded by Celesta itself and do not carry the mark. A plugin you downloaded with a browser and put in your plugin folder, a folder you added, or a project does.
+
+A plugin whose author signed it with a Developer ID and notarized it runs as it is. For another plugin, you can remove the mark from the plugin's own folder:
+
+```sh
+xattr -dr com.apple.quarantine ~/Library/Application\ Support/Celesta/plugins/<plugin folder>
+```
+
+This removes the mark from every file in that folder, so macOS no longer checks them before they run: you rely on your trust in the plugin's author instead of Gatekeeper. Do it only for a plugin from someone you trust, and only for that plugin's folder.
 
 ### Plugins that come with a project
 
