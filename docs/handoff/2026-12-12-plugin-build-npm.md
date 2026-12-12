@@ -61,10 +61,16 @@ A package of its own rather than a `bin` in `@celesta.studio/plugin-kit`:
     give the same archive in any time zone (checked under UTC,
     Asia/Kolkata, and America/Los_Angeles).
   - `cargo-config.ts`: the plugin's Cargo configuration, read as Cargo reads
-    it (`$CARGO_HOME`, then `.cargo/config[.toml]` from the farthest folder to
-    the plugin's), with `smol-toml`: `build.target`, which the CLI builds
-    for when neither `--target` nor `CARGO_BUILD_TARGET` gives one, and where
-    the rustflags come from, for crt-static.
+    it, with `smol-toml`:
+    - the files: `$CARGO_HOME` (a relative one taken from the plugin's
+      folder), then `.cargo/config[.toml]` from the farthest folder to the
+      plugin's;
+    - each file after the files it `include`s (stable in Cargo 1.99; later
+      includes and the including file win, checked with real Cargo);
+    - `build.target`, merged across files as Cargo merges it. The CLI builds
+      for it when neither `--target` nor `CARGO_BUILD_TARGET` gives one, with
+      `host-tuple` resolved to the host's triple;
+    - where the rustflags come from, for crt-static.
   - `rust-licenses.ts`: `cargo metadata --filter-platform <triple>` and the
     normal and build dependencies of `cargoPackage` (not dev ones, not the
     package itself); license texts go to `licenses/rust/<name>-<version>/`
@@ -117,7 +123,7 @@ environment `npm`) shortly before a release, and optionally disallow tokens.
 ## Checks
 
 - `pnpm --dir packages/plugin-build test` (tsc over the tests, then Vitest:
-  283 tests, including the CLI run against a fake `cargo` that writes
+  288 tests, including the CLI run against a fake `cargo` that writes
   `cargo metadata` output and a program, for the manifest, the range checks,
   every `celesta-plugin` in Cargo.lock, `build.target`, crt-static with each
   kind of configuration, the crate licenses, and byte-identical archives).

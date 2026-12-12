@@ -334,9 +334,11 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     // Only a plugin with a program or a list of systems asks rustc for the
     // platform, so one with only JavaScript builds without Rust.
     const rust = plugin.cargoPackage !== undefined || plugin.os !== undefined;
-    const target =
+    const given =
       options.target ??
       (rust && options.cargoConfig ? orFail(() => cargoConfig!.configuredTarget(cargoConfig!.cargoConfigs(source))) : undefined);
+    // Cargo's name for the host's target, which rustc does not know: the host's triple, named, builds where Cargo puts it.
+    const target = given === 'host-tuple' ? orFail(() => rustTriple({ cwd: source })) : given;
     const platform = rust ? orFail(() => rustPlatform({ target, cwd: source })) : undefined;
     if (platform !== undefined && !buildsOn(plugin, platform.os)) {
       console.log(`${plugin.id}: skipped, it is built for ${plugin.os?.join(', ')} only`);

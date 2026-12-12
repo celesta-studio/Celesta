@@ -232,6 +232,29 @@ describe('celesta-plugin-build', () => {
     expect(several.stderr).toContain('build.target names');
   });
 
+  it("builds for the host's triple when the Cargo configuration names host-tuple", () => {
+    mkdirSync(join(plugin, '.cargo'));
+    writeFileSync(join(plugin, '.cargo', 'config.toml'), '[build]\ntarget = "host-tuple"\n');
+    const host = /^host:\s*(\S+)/m.exec(spawnSync('rustc', ['-vV'], { encoding: 'utf8' }).stdout)![1]!;
+    const result = build([]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(cargoRun().args).toEqual(expect.arrayContaining(['--target', host]));
+  });
+
+  it('reads the files the Cargo configuration includes', () => {
+    mkdirSync(join(plugin, '.cargo'));
+    writeFileSync(join(plugin, '.cargo', 'config.toml'), 'include = ["shared.toml"]\n');
+    writeFileSync(join(plugin, '.cargo', 'shared.toml'), `[build]\ntarget = "${WINDOWS}"\nrustflags = "--cfg acme"\n`);
+    const result = build([]);
+    expect(result.status, result.stderr).toBe(0);
+    const { args } = cargoRun();
+    expect(args).toEqual(expect.arrayContaining(['--target', WINDOWS]));
+    expect(args.slice(args.indexOf('--config'), args.indexOf('--config') + 2)).toEqual([
+      '--config',
+      'build.rustflags="--cfg acme -C target-feature=+crt-static"',
+    ]);
+  });
+
   it('links a Windows program to the C runtime statically', () => {
     const result = build(['--target', WINDOWS]);
     expect(result.status, result.stderr).toBe(0);

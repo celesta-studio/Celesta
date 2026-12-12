@@ -5,6 +5,8 @@
 //
 // - `build.target`, so that it looks for the program where Cargo puts it and
 //   names its platform after the target it was built for;
+//
+// Files may `include` others, which Cargo reads before the including file.
 // - where the flags for rustc come from, so that it adds `crt-static` to
 //   those, not beside them. Cargo takes rustflags from one place only: the
 //   environment (`CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS`), else the target's
@@ -14,7 +16,7 @@
 //   configuration's when both are arrays and replaces it when it is a string.
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { parse } from 'smol-toml';
 
@@ -26,8 +28,9 @@ export interface CargoConfig {
 
 /**
  * The configuration files Cargo reads when it runs in `cwd`, from the one
- * that gives way to the others (`$CARGO_HOME`'s) to the nearest. In each
- * folder Cargo reads `config` over `config.toml`.
+ * that gives way to the others (`$CARGO_HOME`'s, a relative one taken from
+ * `cwd` as Cargo takes it) to the nearest. In each folder Cargo reads
+ * `config` over `config.toml`; each file comes after the files it includes.
  */
 export function cargoConfigs(cwd: string, env: NodeJS.ProcessEnv = process.env): CargoConfig[] {
   const folders: string[] = [];
@@ -35,25 +38,50 @@ export function cargoConfigs(cwd: string, env: NodeJS.ProcessEnv = process.env):
     folders.unshift(join(folder, '.cargo'));
     if (dirname(folder) === folder) break;
   }
-  folders.unshift(env.CARGO_HOME ?? join(homedir(), '.cargo'));
-  const seen = new Set<string>();
-  const configs: CargoConfig[] = [];
+  folders.unshift(env.CARGO_HOME ? resolve(cwd, env.CARGO_HOME) : join(homedir(), '.cargo'));
+  const files: string[] = [];
   for (const folder of folders) {
     const path = [join(folder, 'config'), join(folder, 'config.toml')].find((file) => existsSync(file));
     if (path === undefined) continue;
     const real = realpathSync(path);
     // $CARGO_HOME may also be a parent's .cargo: Cargo reads it once, as the nearer.
-    if (seen.has(real)) configs.splice(configs.findIndex((config) => config.path === real), 1);
-    seen.add(real);
-    let table: Record<string, unknown>;
-    try {
-      table = parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-    } catch (error) {
-      throw new Error(`${path} is not TOML Cargo can read: ${(error as Error).message}`);
-    }
-    configs.push({ path: real, table });
+    if (files.includes(real)) files.splice(files.indexOf(real), 1);
+    files.push(real);
   }
-  return configs;
+  return files.flatMap((path) => withIncludes(path, []));
+}
+
+/**
+ * The file at `path` after the files its `include` names, each after those
+ * it includes: an including file wins over what it includes, and a later
+ * include over an earlier one. Paths are relative to the including file;
+ * `{ path, optional = true }` may be missing.
+ */
+function withIncludes(path: string, including: readonly string[]): CargoConfig[] {
+  if (including.includes(path)) throw new Error(`${path} includes itself, through ${including.join(', ')}`);
+  let table: Record<string, unknown>;
+  try {
+    table = parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  } catch (error) {
+    throw new Error(`${path} is not TOML Cargo can read: ${(error as Error).message}`);
+  }
+  const { include, ...own } = table;
+  const included: CargoConfig[] = [];
+  if (include !== undefined) {
+    if (!Array.isArray(include)) throw new Error(`${path}: include is a list of paths or of { path, optional } tables`);
+    for (const entry of include) {
+      const { path: name, optional } =
+        typeof entry === 'string' ? { path: entry, optional: false } : (entry as { path?: unknown; optional?: unknown });
+      if (typeof name !== 'string') throw new Error(`${path}: include is a list of paths or of { path, optional } tables`);
+      const file = resolve(dirname(path), name);
+      if (!existsSync(file)) {
+        if (optional === true) continue;
+        throw new Error(`${path} includes ${file}, which is not there`);
+      }
+      included.push(...withIncludes(realpathSync(file), [...including, path]));
+    }
+  }
+  return [...included, { path, table: own }];
 }
 
 function get(table: Record<string, unknown>, keys: readonly string[]): unknown {
@@ -75,19 +103,33 @@ function nearest(configs: readonly CargoConfig[], keys: readonly string[]): { va
 }
 
 /**
- * The target `build.target` names, if any. A list of several targets or a
- * target specification file fails: the build builds one target, by name.
+ * The target `build.target` names, if any, as Cargo merges it: the lists of
+ * every file joined, a string in place of what is below it. Several targets
+ * or a target specification file fail: the build builds one target, by
+ * name. `host-tuple` is returned as it is, for the caller to resolve.
  */
 export function configuredTarget(configs: readonly CargoConfig[]): string | undefined {
-  const found = nearest(configs, ['build', 'target']);
-  if (found === undefined) return undefined;
-  const targets = Array.isArray(found.value) ? found.value : [found.value];
-  if (targets.length !== 1 || typeof targets[0] !== 'string') {
-    throw new Error(`${found.path}: build.target names ${JSON.stringify(found.value)}; pass --target with the one target to build`);
+  let targets: unknown[] | undefined;
+  let from: string[] = [];
+  for (const { path, table } of configs) {
+    const value = get(table, ['build', 'target']);
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      targets = [...(targets ?? []), ...value];
+      from = [...from, path];
+    } else {
+      targets = [value];
+      from = [path];
+    }
   }
-  const target = targets[0];
+  if (targets === undefined) return undefined;
+  const distinct = [...new Set(targets)];
+  if (distinct.length !== 1 || typeof distinct[0] !== 'string') {
+    throw new Error(`${from.join(', ')}: build.target names ${JSON.stringify(distinct)}; pass --target with the one target to build`);
+  }
+  const target = distinct[0];
   if (target.endsWith('.json')) {
-    throw new Error(`${found.path}: build.target is the target specification ${target}; pass --target with a target name`);
+    throw new Error(`${from.join(', ')}: build.target is the target specification ${target}; pass --target with a target name`);
   }
   return target;
 }

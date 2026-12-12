@@ -61,6 +61,36 @@ describe('cargoConfigs', () => {
     expect(configs.map(({ path }) => path).slice(-2)).toEqual([join(root, '.cargo', 'config.toml'), join(root, 'plugin', '.cargo', 'config.toml')]);
   });
 
+  it('takes a relative CARGO_HOME from the folder Cargo runs in', () => {
+    write(join(root, 'plugin', 'home'), 'config.toml', 'a = 1\n');
+    const configs = cargoConfigs(join(root, 'plugin'), { CARGO_HOME: 'home' });
+    expect(configs.map(({ path }) => path)).toContain(join(root, 'plugin', 'home', 'config.toml'));
+  });
+
+  it('reads the files a file includes before it, later ones winning, relative to it', () => {
+    write(join(root, 'plugin', '.cargo'), 'config.toml', 'include = ["a.toml", { path = "shared/b.toml" }, { path = "gone.toml", optional = true }]\n');
+    write(join(root, 'plugin', '.cargo'), 'a.toml', 'include = ["inner.toml"]\n');
+    write(join(root, 'plugin', '.cargo'), 'inner.toml', '[build]\ntarget = "inner"\n');
+    write(join(root, 'plugin', '.cargo', 'shared'), 'b.toml', '[build]\ntarget = "b"\n');
+    const configs = cargoConfigs(join(root, 'plugin'), { CARGO_HOME: join(root, 'home') });
+    const folder = join(root, 'plugin', '.cargo');
+    expect(configs.map(({ path }) => path)).toEqual([
+      join(folder, 'inner.toml'),
+      join(folder, 'a.toml'),
+      join(folder, 'shared', 'b.toml'),
+      join(folder, 'config.toml'),
+    ]);
+    expect(configs.at(-1)!.table).toEqual({});
+    expect(configuredTarget(configs)).toBe('b');
+  });
+
+  it('refuses a missing include and one that includes itself', () => {
+    write(join(root, 'plugin', '.cargo'), 'config.toml', 'include = ["gone.toml"]\n');
+    expect(() => cargoConfigs(join(root, 'plugin'), { CARGO_HOME: join(root, 'home') })).toThrow('gone.toml, which is not there');
+    write(join(root, 'plugin', '.cargo'), 'config.toml', 'include = ["config.toml"]\n');
+    expect(() => cargoConfigs(join(root, 'plugin'), { CARGO_HOME: join(root, 'home') })).toThrow('includes itself');
+  });
+
   it('names the file Cargo cannot read', () => {
     write(join(root, 'plugin', '.cargo'), 'config.toml', 'build = [\n');
     expect(() => cargoConfigs(join(root, 'plugin'), { CARGO_HOME: join(root, 'home') })).toThrow(join(root, 'plugin', '.cargo', 'config.toml'));
@@ -70,14 +100,17 @@ describe('cargoConfigs', () => {
 const config = (path: string, table: Record<string, unknown>): CargoConfig => ({ path, table });
 
 describe('configuredTarget', () => {
-  it('takes the nearest build.target', () => {
-    const configs = [config('far', { build: { target: 'a' } }), config('near', { build: { target: ['b'] } })];
-    expect(configuredTarget(configs)).toBe('b');
+  it('merges build.target as Cargo does: a string replaces, lists join', () => {
+    expect(configuredTarget([config('far', { build: { target: 'a' } }), config('near', { build: { target: 'b' } })])).toBe('b');
+    expect(configuredTarget([config('far', { build: { target: ['a'] } }), config('near', { build: { target: ['a'] } })])).toBe('a');
     expect(configuredTarget([config('none', { build: {} })])).toBeUndefined();
   });
 
-  it('refuses several targets and a target specification', () => {
+  it('refuses several targets, also from several files, and a target specification', () => {
     expect(() => configuredTarget([config('c', { build: { target: ['a', 'b'] } })])).toThrow('c: build.target names');
+    expect(() => configuredTarget([config('far', { build: { target: ['a'] } }), config('near', { build: { target: ['b'] } })])).toThrow(
+      'far, near: build.target names ["a","b"]',
+    );
     expect(() => configuredTarget([config('c', { build: { target: 'my.json' } })])).toThrow('target specification');
   });
 });
