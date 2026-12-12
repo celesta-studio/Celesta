@@ -834,14 +834,15 @@ impl ExportModel {
             && let Some(video) = &mut output.video
         {
             video.component = None;
-            if let (Some(pick), Some(schema)) =
-                (self.pick(Track::Video), self.encoder_schema(Track::Video))
-            {
-                let values = effective(schema, &pick.settings);
-                for key in ["rateControl", "bitrate"] {
-                    if let Some(value) = values.get(key) {
-                        video.options.insert(key.to_owned(), value.clone());
-                    }
+            if let Some(pick) = self.pick(Track::Video) {
+                if let Some(bitrate) = pick.settings.get("bitrate") {
+                    video.options.insert("bitrate".into(), bitrate.clone());
+                    video
+                        .options
+                        .insert("rateControl".into(), SettingValue::String("bitrate".into()));
+                }
+                if let Some(mode) = pick.settings.get("rateControl") {
+                    video.options.insert("rateControl".into(), mode.clone());
                 }
             }
         }
@@ -1780,9 +1781,6 @@ mod tests {
             page.pick(Track::Video).unwrap().component,
             reference("ffmpeg/h264_vaapi")
         );
-        page.set_setting(Track::Video, "bitrate", number(5_000_000.0));
-        let last = page.saved_last();
-
         let x264 = plugin(
             "ffmpeg-x264",
             MediaOrigin::User,
@@ -1792,24 +1790,40 @@ mod tests {
             },
         );
         let registry = MediaRegistry::new(vec![ffmpeg, x264]);
-        let reopened = resolve(
-            &registry,
-            &OutputChoice::default(),
-            Some(("last", &last)),
-            "export.mp4",
-        );
-        let mut page = resolved_model(&registry, "export.mp4");
-        page.apply(&reopened, None, Asked::Last(last.video.unwrap().component));
-        let export = resolve(
-            &registry,
-            &page.output_choice().unwrap(),
-            None,
-            "export.mp4",
-        );
-        let video = export.video.unwrap();
+        let reopen = |last: PresetOutput| {
+            let reopened = resolve(
+                &registry,
+                &OutputChoice::default(),
+                Some(("last", &last)),
+                "export.mp4",
+            );
+            let mut page = resolved_model(&registry, "export.mp4");
+            page.apply(&reopened, None, Asked::Last(last.video.unwrap().component));
+            let export = resolve(
+                &registry,
+                &page.output_choice().unwrap(),
+                None,
+                "export.mp4",
+            );
+            export.video.unwrap()
+        };
+
+        let untouched = reopen(page.saved_last());
+        assert_eq!(untouched.reference, reference("ffmpeg-x264/libx264"));
+        assert_eq!(untouched.settings["rateControl"], string("crf"));
+        assert_eq!(untouched.settings["crf"], number(18.0));
+        assert!(!untouched.settings.contains_key("bitrate"));
+
+        page.set_setting(Track::Video, "bitrate", number(5_000_000.0));
+        let video = reopen(page.saved_last());
         assert_eq!(video.reference, reference("ffmpeg-x264/libx264"));
         assert_eq!(video.settings["rateControl"], string("vbr"));
         assert_eq!(video.settings["bitrate"], number(5_000_000.0));
+
+        page.set_setting(Track::Video, "bitrate", number(8_000_000.0));
+        let video = reopen(page.saved_last());
+        assert_eq!(video.settings["rateControl"], string("vbr"));
+        assert_eq!(video.settings["bitrate"], number(8_000_000.0));
     }
 
     #[test]
