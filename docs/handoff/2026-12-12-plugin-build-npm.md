@@ -150,7 +150,7 @@ environment `npm`) shortly before a release, and optionally disallow tokens.
 ## Checks
 
 - `pnpm --dir packages/plugin-build test` (tsc over the tests, then Vitest:
-  323 tests, including the CLI run against a fake `cargo` that writes
+  324 tests, including the CLI run against a fake `cargo` that writes
   `cargo metadata` output and a program, for the manifest, the range checks,
   every `celesta-plugin` in Cargo.lock, `build.target`, crt-static with each
   kind of configuration, the crate licenses, and byte-identical archives).

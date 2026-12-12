@@ -407,6 +407,18 @@ describe('celesta-plugin-build', () => {
     expect(readdirSync(join(out(), 'bin', 'linux-x86_64'))).toEqual(['acme-renamed']);
   });
 
+  // Only where the disk ignores case, as macOS's and Windows' do by default.
+  const caseInsensitive = existsSync(tmpdir().toUpperCase()) && existsSync(tmpdir().toLowerCase());
+  it.runIf(caseInsensitive)('keeps the program when cargoPackage changes only in case', () => {
+    expect(build(['--target', LINUX]).status).toBe(0);
+    writeFileSync(join(plugin, 'Cargo.toml'), '[package]\nname = "Acme-Demo"\nversion = "0.2.0"\n');
+    writePluginJson({ cargoPackage: 'Acme-Demo', licenses: ['LICENSE-MIT'] });
+    writeFileSync(join(plugin, 'metadata'), readFileSync(join(plugin, 'metadata'), 'utf8').replaceAll('acme-demo', 'Acme-Demo'));
+    const result = build(['--target', LINUX]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(join(out(), ...manifest().executable['linux-x86_64'].split('/')))).toBe(true);
+  });
+
   it('archives only the hooks of a plugin whose module is gone', () => {
     mkdirSync(join(plugin, 'js'));
     writeFileSync(join(plugin, 'js', 'index.ts'), 'export const length: number = 2;\n');

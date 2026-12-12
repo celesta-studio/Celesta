@@ -704,8 +704,11 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       const executable = buildExecutable(source, out, cargoPackage, targetDirectory, target);
       // A program an earlier run built under another name (cargoPackage renamed) would ship beside this one.
       const former = previous.executable?.[here];
-      if (former !== undefined && former !== executable[here] && /^bin\/[^/]+\/[^/]+$/.test(former) && !former.includes('..')) {
-        rmSync(join(out, ...former.split('/')), { force: true });
+      // Compared as files, not as names: on a case-insensitive disk a name that differs in case alone is the new program.
+      if (former !== undefined && /^bin\/[^/]+\/[^/]+$/.test(former) && !former.includes('..')) {
+        const formerPath = join(out, ...former.split('/'));
+        const current = executable[here] === undefined ? undefined : realPath(join(out, ...executable[here].split('/')));
+        if (existsSync(formerPath) && realPath(formerPath) !== current) rmSync(formerPath, { force: true });
       }
       const named =
         releaseTargets === undefined
