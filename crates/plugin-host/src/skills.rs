@@ -75,7 +75,7 @@ fn unquote(value: &str) -> &str {
 
 /// Whether a front matter value is a YAML block scalar header (`>`, `|`,
 /// `>-`, `|+2`), whose text is on the lines after it: `[>|][+-]?\d*[+-]?`,
-/// as `scripts/plugins/skills.mts` checks.
+/// as `packages/plugin-build/src/skills.ts` checks.
 fn is_block_scalar(value: &str) -> bool {
     let rest = match value.as_bytes() {
         [b'>' | b'|', rest @ ..] => rest,

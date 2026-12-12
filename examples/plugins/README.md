@@ -110,26 +110,39 @@ versions must still match:
 celesta-plugin = { path = "/path/to/celesta/crates/plugin" }
 ```
 
-Build it with the checkout's script,
-`node /path/to/celesta/scripts/plugins/build.mts <its folder>`, after
-`pnpm install && pnpm run build:runtime` in the checkout. The script runs
-Cargo in the plugin's own folder, so its `.cargo/config.toml` applies, and
-takes the runtime's declarations, `tsc`, and `esbuild` from the checkout's
-`packages/cli`: the `@celesta.studio/*` packages are not on npm. Three
-things it expects of the plugin:
+Build it with `celesta-plugin-build`, from the npm package
+`@celesta.studio/plugin-build`, for the Celesta you build for. A module
+also needs what it imports: `react`, `@types/react`, and the
+`@celesta.studio/*` packages, which are not on npm yet, so link them from
+a checkout of the same version after `pnpm install && pnpm run build:runtime`
+there:
 
-- `plugin.json`'s `cargoPackage` is also the name of the binary: the script
+```sh
+pnpm add --save-dev @celesta.studio/plugin-build@~0.12.0 react @types/react
+pnpm add --save-dev link:/path/to/celesta/packages/react
+pnpm exec celesta-plugin-build
+```
+
+It is the build this repository uses, run in the plugin's folder with no
+checkout: it runs Cargo there, so its `.cargo/config.toml` applies, and
+type-checks the module against the packages the plugin installs. See
+[Build a plugin outside Celesta's repository](https://celesta.natsuneko.cat/en/docs/plugin-development/#build-a-plugin-outside-celestas-repository)
+for its options and the release archives. Four things it expects of the
+plugin:
+
+- `plugin.json` gives `celesta`, the range the plugin works with, which the
+  build copies into the manifest: outside this repository nothing writes it
+  for you. The build stops unless the range includes the build's own version
+  and the `celesta-plugin` version in `Cargo.lock`.
+- `plugin.json`'s `cargoPackage` is also the name of the binary: the build
   runs `cargo build --bin <cargoPackage>`, so a package whose `[[bin]]` has
   another name fails with `no bin target named …`.
-- `Cargo.lock` is there and up to date, as the script passes `--locked`: a
+- `Cargo.lock` is there and up to date, as the build passes `--locked`: a
   folder just moved out has none, so run `cargo generate-lockfile` in it
   first.
-- The module imports the runtime as `@celesta.studio/*`. The script keeps
+- The module imports the runtime as `@celesta.studio/*`. The build keeps
   `react` and its subpaths (`react/jsx-runtime`), `@celesta.studio/*`, and
   Node's built-in modules (`node:fs`) as imports and bundles everything else, so a module that still imports the
   older `@celesta/*` names fails with `Could not resolve "@celesta/react"`.
   It draws its layer with `<PluginLayer>`, not with `registerHostElement`
   from `@celesta.studio/react/internal`, which is not stable.
-
-The script writes the manifest's `celesta` range from the checkout, as it
-does for the samples.

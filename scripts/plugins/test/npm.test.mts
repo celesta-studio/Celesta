@@ -71,6 +71,12 @@ describe('missingEntryPoints', () => {
   it('names each entry point the package would not hold', () => {
     expect(missingEntryPoints(entries, ['dist/other.js', 'package.json'])).toEqual(['dist/index.d.ts', 'dist/index.js']);
   });
+
+  it("names a command's program the package would not hold", () => {
+    const command = { bin: { 'celesta-plugin-build': './dist/cli.js' }, exports: { './package.json': './package.json' } };
+    expect(missingEntryPoints(command, ['dist/cli.js', 'package.json'])).toEqual([]);
+    expect(missingEntryPoints(command, ['package.json'])).toEqual(['dist/cli.js']);
+  });
 });
 
 describe('checkPublishable', () => {
@@ -147,10 +153,34 @@ describe('pnpmSupportsTrustedPublishing', () => {
 
 // The package as built by `pnpm run build:runtime` (repository root).
 describe('stagePackage', () => {
-  it.each(NPM_PACKAGES)('packs %s with its declarations, code, README and both licenses, and nothing else', (folder) => {
+  // What each package packs besides its README, its package.json and both licenses.
+  const built: Record<string, string[]> = {
+    'packages/plugin-kit': ['dist/index.d.ts', 'dist/index.js'],
+    'packages/plugin-build': [
+      'dist/build.js',
+      'dist/cargo-config.js',
+      'dist/cargo.js',
+      'dist/cli.js',
+      'dist/licenses.js',
+      'dist/manifest.js',
+      'dist/platform.js',
+      'dist/range.js',
+      'dist/rust-licenses.js',
+      'dist/skills.js',
+      'dist/zip.js',
+    ],
+  };
+
+  it('knows what every published package packs', () => {
+    expect(Object.keys(built).sort()).toEqual([...NPM_PACKAGES].sort());
+  });
+
+  it.each(NPM_PACKAGES)('packs %s with its code, README and both licenses, and nothing else', (folder) => {
     const into = mkdtempSync(join(tmpdir(), 'celesta-npm-stage-'));
     scratch.push(into);
     const stage = stagePackage(repository, folder, into);
-    expect(packedFiles(stage)).toEqual(['LICENSE-APACHE', 'LICENSE-MIT', 'README.md', 'dist/index.d.ts', 'dist/index.js', 'package.json']);
+    const files = packedFiles(stage);
+    expect(files).toEqual(['LICENSE-APACHE', 'LICENSE-MIT', 'README.md', ...(built[folder] ?? []), 'package.json'].sort());
+    expect(missingEntryPoints(JSON.parse(readFileSync(join(stage, 'package.json'), 'utf8')), files)).toEqual([]);
   }, 60_000);
 });

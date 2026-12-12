@@ -115,17 +115,20 @@ export function pnpmSupportsTrustedPublishing(version: string): boolean {
 }
 
 /**
- * The files `manifest`'s `main`, `types` and `exports` point at that `files`
- * (the packed files) lacks, as packed paths: a package built only in part, or
- * whose files list leaves an entry point out.
+ * The files `manifest`'s `main`, `types`, `exports` and `bin` point at that
+ * `files` (the packed files) lacks, as packed paths: a package built only in
+ * part, or whose files list leaves an entry point out.
  */
-export function missingEntryPoints(manifest: { main?: unknown; types?: unknown; exports?: unknown }, files: string[]): string[] {
+export function missingEntryPoints(
+  manifest: { main?: unknown; types?: unknown; exports?: unknown; bin?: unknown },
+  files: string[],
+): string[] {
   const targets = new Set<string>();
   const collect = (value: unknown): void => {
     if (typeof value === 'string') targets.add(value.replace(/^\.\//, ''));
     else if (typeof value === 'object' && value !== null) for (const inner of Object.values(value)) collect(inner);
   };
-  collect([manifest.main, manifest.types, manifest.exports]);
+  collect([manifest.main, manifest.types, manifest.exports, manifest.bin]);
   return [...targets].filter((target) => !files.includes(target)).sort();
 }
 

@@ -4,8 +4,8 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { PluginSource } from '../manifest.mts';
-import { skillFolders } from '../skills.mts';
+import type { PluginSource } from '../src/manifest.ts';
+import { skillFolders } from '../src/skills.ts';
 
 let scratch: string;
 let source: string;

@@ -57,7 +57,7 @@ jobs:
             fi
           done
           # The npm packages published with the release (NPM_PACKAGES in scripts/plugins/version.mts).
-          for package in plugin-kit; do
+          for package in plugin-kit plugin-build; do
             package_version="$(node -p "require('./packages/$package/package.json').version")"
             if [[ "$package_version" != "$version" ]]; then
               echo "packages/$package/package.json gives $package_version, not the workspace version $version; run node scripts/plugins/bump-version.mts" >&2
@@ -163,10 +163,10 @@ jobs:
           cache_save: false
 
       # The packages alone, without install scripts, as the publish job does.
-      - run: pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-kit..."
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-kit..." --filter "@celesta.studio/plugin-build..."
 
       - name: Build
-        run: pnpm --filter @celesta.studio/plugin-kit run build
+        run: pnpm --filter @celesta.studio/plugin-kit --filter @celesta.studio/plugin-build run build
 
       - name: Publish (dry run)
         run: node scripts/plugins/publish-npm.mts --dry-run
@@ -194,10 +194,10 @@ jobs:
 
       # This job can mint an npm token, so it installs only the packages it
       # publishes and runs no dependency's install script.
-      - run: pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-kit..."
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-kit..." --filter "@celesta.studio/plugin-build..."
 
       - name: Build
-        run: pnpm --filter @celesta.studio/plugin-kit run build
+        run: pnpm --filter @celesta.studio/plugin-kit --filter @celesta.studio/plugin-build run build
 
       - name: Publish
         run: node scripts/plugins/publish-npm.mts

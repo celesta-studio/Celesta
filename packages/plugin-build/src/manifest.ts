@@ -2,9 +2,11 @@
 // plugin.json and what the build made. plugin.json gives the version. A
 // plugin with a process gives the same version in its Cargo package; the two
 // are bumped together, and a plugin whose versions differ is refused. The
-// manifest's `celesta` range comes from the Celesta the plugin was built
-// against, so it does not drift by hand.
-import { readFileSync } from 'node:fs';
+// manifest's `celesta` range is the build's to give: Celesta's own plugins
+// take it from the Celesta they are built with, so it does not drift by
+// hand, and a plugin built with the npm package gives it in plugin.json,
+// which the build checks (see range.ts).
+import { parseRequirement } from './range.ts';
 
 /** plugin.json: what a plugin's source has. */
 export interface PluginSource {
@@ -13,6 +15,17 @@ export interface PluginSource {
   name?: string;
   /** Required; with `cargoPackage`, that package's version. */
   version?: string;
+  /**
+   * The Celesta versions the plugin works with, as a Cargo version
+   * requirement such as `>=0.11.0, <0.12.0`, copied into the manifest. Only
+   * a plugin built with `@celesta.studio/plugin-build` gives it: Celesta's
+   * own build writes the range of the Celesta it builds with.
+   */
+  celesta?: string;
+  /** What the plugin does, in a sentence, which the registry shows; Celesta ignores it. */
+  description?: string;
+  /** The plugin's page, an `https://` URL, which the registry links to; Celesta ignores it. */
+  homepage?: string;
   /** The Cargo package, and binary, of the plugin's process. */
   cargoPackage?: string;
   /** The component module's entry, relative to the plugin's folder. */
@@ -70,10 +83,10 @@ export interface LicenseRef {
 /** What the build made. */
 export interface Built {
   /**
-   * The version of the Celesta it was built against: its crates' and its
-   * runtime packages' (the root Cargo.toml's `[workspace.package]` version).
+   * The manifest's `celesta` range: {@link celestaRange} of the Celesta a
+   * first-party plugin is built with, or the range plugin.json gives.
    */
-  celestaVersion: string;
+  celesta: string;
   /** The version of `cargoPackage`, from Cargo. */
   cargoVersion?: string;
   /** Each platform's process, as `<os>-<arch>` to a path. */
@@ -89,7 +102,7 @@ export interface PluginManifest {
   version: string;
   /** 2 for a plugin with the `media` role, 1 for the rest. */
   protocol: 1 | 2;
-  /** The Celesta versions it works with: {@link celestaRange} of the one it was built against. */
+  /** The Celesta versions it works with: {@link Built.celesta}. */
   celesta: string;
   roles?: string[];
   license?: string;
@@ -107,6 +120,8 @@ export interface PluginManifest {
   media?: object;
   /** The plugins it needs, by id, to the versions it works with; left out when there are none. */
   dependencies?: Record<string, string>;
+  description?: string;
+  homepage?: string;
 }
 
 /** The keys plugin.json may have, as PluginSource lists them. */
@@ -114,6 +129,9 @@ const PLUGIN_SOURCE_KEYS = [
   'id',
   'name',
   'version',
+  'celesta',
+  'description',
+  'homepage',
   'cargoPackage',
   'module',
   'roles',
@@ -176,6 +194,23 @@ export function checkPluginSource(source: PluginSource, sourcePath: string): voi
   if (source.roles?.includes('content') && source.roles.includes('media')) {
     throw new Error(`${sourcePath}: a plugin is either content or media`);
   }
+  const celesta: unknown = source.celesta;
+  if (celesta !== undefined) {
+    if (typeof celesta !== 'string' || !REQUIREMENT.test(celesta)) {
+      throw new Error(
+        `${sourcePath}: celesta is ${JSON.stringify(celesta)}, which is not a Cargo version requirement such as ">=0.11.0, <0.12.0" (no ||, hyphen ranges, or build metadata)`,
+      );
+    }
+    parseRequirement(celesta);
+  }
+  const description: unknown = source.description;
+  if (description !== undefined && (typeof description !== 'string' || description.trim() === '')) {
+    throw new Error(`${sourcePath}: description must be a string with more than blanks in it`);
+  }
+  const homepage: unknown = source.homepage;
+  if (homepage !== undefined && (typeof homepage !== 'string' || !homepage.startsWith('https://') || !URL.canParse(homepage))) {
+    throw new Error(`${sourcePath}: homepage must be a URL that starts with https://`);
+  }
   checkLicense(source, sourcePath);
   const components: unknown = source.components;
   if (
@@ -223,22 +258,22 @@ export function checkPluginSource(source: PluginSource, sourcePath: string): voi
 }
 
 /**
- * The registry index's schema (`crates/registry-format/schema/v1/index.schema.json`),
- * whose `id` and `requirement` patterns the dependencies are checked with, so
- * the build refuses what the registry would.
+ * The registry's rule for an id (`is_registry_id`): one part, or two joined
+ * by `.`. The pattern of `$defs.id` in the registry index's schema
+ * (`crates/registry-format/schema/v1/index.schema.json`), which a test keeps
+ * this copy equal to; the package carries no schema file.
  */
-const indexSchema: { $defs: Record<string, { pattern: string }> } = JSON.parse(
-  readFileSync(new URL('../../crates/registry-format/schema/v1/index.schema.json', import.meta.url), 'utf8'),
-);
-
-/** The registry's rule for an id (`is_registry_id`): one part, or two joined by `.`. */
-const REGISTRY_ID = new RegExp(indexSchema.$defs.id.pattern);
+export const REGISTRY_ID_PATTERN = '^[a-z0-9][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)?$';
+const REGISTRY_ID = new RegExp(REGISTRY_ID_PATTERN);
 
 /**
  * A Cargo version requirement (`semver::VersionReq`) as the registry takes
- * one: no `||`, hyphen ranges, or build metadata.
+ * one: no `||`, hyphen ranges, or build metadata. The schema's
+ * `$defs.requirement`, kept equal to it as {@link REGISTRY_ID_PATTERN} is.
  */
-const REQUIREMENT = new RegExp(indexSchema.$defs.requirement.pattern);
+export const REQUIREMENT_PATTERN =
+  '^([ ]*[*xX][ ]*|[ ]*((=|<=|>=|<|>|~|\\^)[ ]*)?(0|[1-9][0-9]{0,18})(\\.(0|[1-9][0-9]{0,18})(\\.(0|[1-9][0-9]{0,18})(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|\\.[*xX])?|\\.[*xX](\\.[*xX])?)?[ ]*(,[ ]*((=|<=|>=|<|>|~|\\^)[ ]*)?(0|[1-9][0-9]{0,18})(\\.(0|[1-9][0-9]{0,18})(\\.(0|[1-9][0-9]{0,18})(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|\\.[*xX])?|\\.[*xX](\\.[*xX])?)?[ ]*){0,31})$';
+const REQUIREMENT = new RegExp(REQUIREMENT_PATTERN);
 
 /**
  * The requirement a plugin that follows Celesta's version gives for another
@@ -413,20 +448,20 @@ export function buildsOn(source: PluginSource, os: string): boolean {
 
 /**
  * The manifest of the plugin `source` (read from `sourcePath`, which errors
- * name) once `built`. Its dependencies are checked with `followers`, the ids
- * of the plugins that follow Celesta's version (see
- * {@link checkDependencies}), and each `"workspace"` among them becomes the
- * manifest's `celesta` range.
+ * name) once `built`, with `built.celesta` as its `celesta` range (not
+ * plugin.json's, which the build has already checked and passed as that).
+ * Its dependencies are checked with `followers`, the ids of the plugins that
+ * follow Celesta's version (see {@link checkDependencies}), and each
+ * `"workspace"` among them becomes the manifest's `celesta` range.
  */
 export function pluginManifest(
   source: PluginSource,
-  { celestaVersion, cargoVersion, executable, skills }: Built,
+  { celesta, cargoVersion, executable, skills }: Built,
   sourcePath: string,
   followers: ReadonlySet<string> = new Set(),
 ): PluginManifest {
   checkPluginSource(source, sourcePath);
   checkDependencies(source, sourcePath, followers);
-  const celesta = celestaRange(celestaVersion);
   const dependencies = Object.entries(source.dependencies ?? {}).map(([id, requirement]) => [
     id,
     requirement === WORKSPACE ? celesta : requirement,
@@ -448,6 +483,8 @@ export function pluginManifest(
     ...(source.components ? { components: source.components } : {}),
     ...(source.media ? { media: source.media } : {}),
     ...(dependencies.length > 0 ? { dependencies: Object.fromEntries(dependencies) } : {}),
+    ...(source.description !== undefined ? { description: source.description } : {}),
+    ...(source.homepage !== undefined ? { homepage: source.homepage } : {}),
   };
 }
 

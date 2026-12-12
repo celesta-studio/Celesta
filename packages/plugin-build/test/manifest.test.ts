@@ -1,6 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
@@ -12,8 +10,10 @@ import {
   checkPluginSource,
   pluginManifest,
   pluginVersion,
-} from '../manifest.mts';
-import type { PluginSource } from '../manifest.mts';
+  REGISTRY_ID_PATTERN,
+  REQUIREMENT_PATTERN,
+} from '../src/manifest.ts';
+import type { PluginSource } from '../src/manifest.ts';
 
 const sourcePath = '/repo/plugins/vrm/plugin.json';
 const celestaVersion = '0.9.0';
@@ -26,7 +26,7 @@ describe('pluginManifest', () => {
   it('copies media and speaks protocol 2', () => {
     const manifest = pluginManifest(
       { id: 'ffmpeg', version: '0.9.0', cargoPackage: 'celesta-codec-ffmpeg', roles: ['media'], media },
-      { celestaVersion, cargoVersion: '0.9.0', executable: { 'macos-aarch64': 'bin/macos-aarch64/celesta-codec-ffmpeg' } },
+      { celesta: celestaRange(celestaVersion), cargoVersion: '0.9.0', executable: { 'macos-aarch64': 'bin/macos-aarch64/celesta-codec-ffmpeg' } },
       sourcePath,
     );
     expect(manifest.protocol).toBe(2);
@@ -37,10 +37,10 @@ describe('pluginManifest', () => {
   it('copies the display name', () => {
     const named = pluginManifest(
       { id: 'ffmpeg', name: 'FFmpeg', version: '0.9.0', cargoPackage: 'celesta-codec-ffmpeg', roles: ['media'], media },
-      { celestaVersion, cargoVersion: '0.9.0' },
+      { celesta: celestaRange(celestaVersion), cargoVersion: '0.9.0' },
       sourcePath,
     );
-    const unnamed = pluginManifest({ id: 'vrm', version: '0.1.0', module: 'js/index.ts' }, { celestaVersion }, sourcePath);
+    const unnamed = pluginManifest({ id: 'vrm', version: '0.1.0', module: 'js/index.ts' }, { celesta: celestaRange(celestaVersion) }, sourcePath);
     expect(named.name).toBe('FFmpeg');
     expect(unnamed).not.toHaveProperty('name');
   });
@@ -55,15 +55,15 @@ describe('pluginManifest', () => {
   });
 
   it('keeps protocol 1 for content', () => {
-    const content = pluginManifest({ id: 'vrm', version: '0.1.0', roles: ['content'], module: 'js/index.ts' }, { celestaVersion }, sourcePath);
-    const rolesless = pluginManifest({ id: 'vrm', version: '0.1.0', module: 'js/index.ts' }, { celestaVersion }, sourcePath);
+    const content = pluginManifest({ id: 'vrm', version: '0.1.0', roles: ['content'], module: 'js/index.ts' }, { celesta: celestaRange(celestaVersion) }, sourcePath);
+    const rolesless = pluginManifest({ id: 'vrm', version: '0.1.0', module: 'js/index.ts' }, { celesta: celestaRange(celestaVersion) }, sourcePath);
     expect(content.protocol).toBe(1);
     expect(rolesless.protocol).toBe(1);
   });
 
   it('rejects content and media together', () => {
     expect(() =>
-      pluginManifest({ id: 'x', version: '0.1.0', module: 'js/index.ts', roles: ['content', 'media'], media }, { celestaVersion }, sourcePath),
+      pluginManifest({ id: 'x', version: '0.1.0', module: 'js/index.ts', roles: ['content', 'media'], media }, { celesta: celestaRange(celestaVersion) }, sourcePath),
     ).toThrow(`${sourcePath}: a plugin is either content or media`);
   });
 
@@ -80,7 +80,7 @@ describe('pluginManifest', () => {
         module: 'js/src/index.ts',
         components: [component],
       },
-      { celestaVersion, cargoVersion: '0.1.0', executable: { 'macos-aarch64': 'bin/macos-aarch64/celesta-plugin-vrm' } },
+      { celesta: celestaRange(celestaVersion), cargoVersion: '0.1.0', executable: { 'macos-aarch64': 'bin/macos-aarch64/celesta-plugin-vrm' } },
       sourcePath,
     );
     expect(manifest).toEqual({
@@ -97,7 +97,7 @@ describe('pluginManifest', () => {
   });
 
   it("writes the version of a plugin without a Cargo package, and no executable it doesn't have", () => {
-    const manifest = pluginManifest({ id: 'beep-voice', version: '0.1.0', module: 'js/index.ts' }, { celestaVersion }, sourcePath);
+    const manifest = pluginManifest({ id: 'beep-voice', version: '0.1.0', module: 'js/index.ts' }, { celesta: celestaRange(celestaVersion) }, sourcePath);
     expect(manifest).toEqual({
       id: 'beep-voice',
       version: '0.1.0',
@@ -112,7 +112,7 @@ describe('pluginManifest', () => {
   it('writes hooks and ambientTypes after types', () => {
     const manifest = pluginManifest(
       { id: 'palette', version: '0.1.0', module: 'js/index.ts', hooks: 'js/hooks.ts', ambientTypes: 'types/ambient.d.ts' },
-      { celestaVersion },
+      { celesta: celestaRange(celestaVersion) },
       sourcePath,
     );
     expect(manifest.hooks).toBe('js/hooks.mjs');
@@ -123,7 +123,7 @@ describe('pluginManifest', () => {
   it('names the built ambientTypes after the source file', () => {
     const manifest = pluginManifest(
       { id: 'palette', version: '0.1.0', hooks: 'js/hooks.ts', ambientTypes: 'declarations/formats.d.ts' },
-      { celestaVersion },
+      { celesta: celestaRange(celestaVersion) },
       sourcePath,
     );
     expect(manifest.ambientTypes).toBe('types/formats.d.ts');
@@ -134,7 +134,7 @@ describe('pluginManifest', () => {
     expect(() =>
       pluginManifest(
         { id: 'vrm', version: '0.1.0', cargoPackage: 'celesta-plugin-vrm', module: 'js/src/index.ts' },
-        { celestaVersion, cargoVersion: '0.2.0' },
+        { celesta: celestaRange(celestaVersion), cargoVersion: '0.2.0' },
         sourcePath,
       ),
     ).toThrow(`${sourcePath}: version 0.1.0 differs from the Cargo package celesta-plugin-vrm's 0.2.0`);
@@ -144,7 +144,7 @@ describe('pluginManifest', () => {
     expect(() =>
       pluginManifest(
         { id: 'vrm', version: '0.1.0', cargoPackage: 'celesta-plugin-vrm', module: 'js/src/index.ts' },
-        { celestaVersion },
+        { celesta: celestaRange(celestaVersion) },
         sourcePath,
       ),
     ).toThrow(`${sourcePath}: Cargo gave no version for the package celesta-plugin-vrm`);
@@ -159,7 +159,7 @@ describe('pluginManifest', () => {
         roles: ['codec'],
         licenses: ['../../LICENSE-MIT'],
       },
-      { celestaVersion, cargoVersion: '0.9.0', executable: { 'macos-aarch64': 'bin/macos-aarch64/celesta-codec-ffmpeg' } },
+      { celesta: celestaRange(celestaVersion), cargoVersion: '0.9.0', executable: { 'macos-aarch64': 'bin/macos-aarch64/celesta-codec-ffmpeg' } },
       sourcePath,
     );
     expect(manifest).toEqual({
@@ -174,8 +174,8 @@ describe('pluginManifest', () => {
   });
 
   it.each([
-    ['without', { id: 'beep-voice', module: 'js/index.ts' }, { celestaVersion }],
-    ['with', { id: 'vrm', cargoPackage: 'celesta-plugin-vrm', module: 'js/src/index.ts' }, { celestaVersion, cargoVersion: '0.1.0' }],
+    ['without', { id: 'beep-voice', module: 'js/index.ts' }, { celesta: celestaRange(celestaVersion) }],
+    ['with', { id: 'vrm', cargoPackage: 'celesta-plugin-vrm', module: 'js/src/index.ts' }, { celesta: celestaRange(celestaVersion), cargoVersion: '0.1.0' }],
   ])('throws, naming plugin.json, when a plugin %s a Cargo package has no version', (_, source, built) => {
     expect(() => pluginManifest(source, built, sourcePath)).toThrow(`${sourcePath}: version is required`);
   });
@@ -198,7 +198,7 @@ describe('checkPluginSource', () => {
     expect(buildsOn({ id: 'a', os: ['macos'] }, 'linux')).toBe(false);
     expect(buildsOn({ id: 'a', os: ['macos'] }, 'macos')).toBe(true);
     expect(buildsOn({ id: 'a' }, 'linux')).toBe(true);
-    const manifest = pluginManifest({ ...base, os: ['macos'] }, { celestaVersion: '0.9.0', cargoVersion: '1.0.0' }, 'p');
+    const manifest = pluginManifest({ ...base, os: ['macos'] }, { celesta: celestaRange('0.9.0'), cargoVersion: '1.0.0' }, 'p');
     expect(manifest).not.toHaveProperty('os');
   });
 
@@ -297,7 +297,7 @@ describe('checkPluginSource', () => {
   it('refuses a key plugin.json may not have, listing the keys it may', () => {
     const source = { id: 'x', version: '0.1.0', module: 'js/index.ts', modules: 'js/index.ts', exe: 'x' };
     expect(() => checkPluginSource(source, sourcePath)).toThrow(
-      `${sourcePath}: unknown keys modules, exe; plugin.json may have id, name, version, cargoPackage, module, roles, licenses, skills, license, licenseRefs, components, media`,
+      `${sourcePath}: unknown keys modules, exe; plugin.json may have id, name, version, celesta, description, homepage, cargoPackage, module, roles, licenses, skills, license, licenseRefs, components, media`,
     );
   });
 });
@@ -307,10 +307,10 @@ describe('skills', () => {
 
   it('lists the built skill folders in the manifest only when there are some', () => {
     const celestaVersion = '0.9.0';
-    const declared = pluginManifest({ ...source, skills: ['a/one', 'b/two'] }, { celestaVersion, skills: ['one', 'two'] }, sourcePath);
+    const declared = pluginManifest({ ...source, skills: ['a/one', 'b/two'] }, { celesta: celestaRange(celestaVersion), skills: ['one', 'two'] }, sourcePath);
     expect(declared.skills).toEqual(['skills/one', 'skills/two']);
-    expect(pluginManifest(source, { celestaVersion, skills: [] }, sourcePath)).not.toHaveProperty('skills');
-    expect(pluginManifest(source, { celestaVersion }, sourcePath)).not.toHaveProperty('skills');
+    expect(pluginManifest(source, { celesta: celestaRange(celestaVersion), skills: [] }, sourcePath)).not.toHaveProperty('skills');
+    expect(pluginManifest(source, { celesta: celestaRange(celestaVersion) }, sourcePath)).not.toHaveProperty('skills');
   });
 
   it.each([['skills/x'], [[7]], [['']], [{}]])('refuses skills %j that is not a list of paths', (skills) => {
@@ -326,17 +326,17 @@ describe('dependencies', () => {
     ({ id, version: '0.12.0-alpha.2', module: 'js/index.ts', dependencies }) as PluginSource;
 
   it('copies them into the manifest', () => {
-    const manifest = pluginManifest(source({ voicevox: '0.12', 'publisher.tool': '>=1.2.0, <2' }), { celestaVersion }, sourcePath, followers);
+    const manifest = pluginManifest(source({ voicevox: '0.12', 'publisher.tool': '>=1.2.0, <2' }), { celesta: celestaRange(celestaVersion) }, sourcePath, followers);
     expect(manifest.dependencies).toEqual({ voicevox: '0.12', 'publisher.tool': '>=1.2.0, <2' });
   });
 
   it('leaves out an empty object, and none', () => {
-    expect(pluginManifest(source({}), { celestaVersion }, sourcePath, followers)).not.toHaveProperty('dependencies');
-    expect(pluginManifest(source(undefined), { celestaVersion }, sourcePath, followers)).not.toHaveProperty('dependencies');
+    expect(pluginManifest(source({}), { celesta: celestaRange(celestaVersion) }, sourcePath, followers)).not.toHaveProperty('dependencies');
+    expect(pluginManifest(source(undefined), { celesta: celestaRange(celestaVersion) }, sourcePath, followers)).not.toHaveProperty('dependencies');
   });
 
   it('writes the celesta range for "workspace" between plugins that follow Celesta\'s version', () => {
-    const manifest = pluginManifest(source({ voicevox: 'workspace' }), { celestaVersion: '0.12.0-alpha.2' }, sourcePath, followers);
+    const manifest = pluginManifest(source({ voicevox: 'workspace' }), { celesta: celestaRange('0.12.0-alpha.2') }, sourcePath, followers);
     expect(manifest.dependencies).toEqual({ voicevox: '>=0.12.0-alpha.2, <0.13.0' });
     expect(manifest.dependencies?.voicevox).toBe(manifest.celesta);
   });
@@ -380,7 +380,7 @@ describe('dependencies', () => {
     ],
   ])('refuses %s, naming the key', (_, dependencies, message) => {
     expect(() => checkDependencies(source(dependencies), sourcePath, followers)).toThrow(`${sourcePath}: ${message}`);
-    expect(() => pluginManifest(source(dependencies), { celestaVersion }, sourcePath, followers)).toThrow(`${sourcePath}: ${message}`);
+    expect(() => pluginManifest(source(dependencies), { celesta: celestaRange(celestaVersion) }, sourcePath, followers)).toThrow(`${sourcePath}: ${message}`);
   });
 
   it('refuses "workspace" from a plugin that does not follow Celesta\'s version', () => {
@@ -448,15 +448,15 @@ describe('license', () => {
   it('copies the license and what its LicenseRefs name into the manifest', () => {
     const source: PluginSource = { id: 'vrm', version: '0.1.0', module: 'js/index.ts' };
     const license = 'GPL-3.0-only OR LicenseRef-Acme-Commercial';
-    const declared = pluginManifest({ ...source, license, licenseRefs: refs }, { celestaVersion }, sourcePath);
+    const declared = pluginManifest({ ...source, license, licenseRefs: refs }, { celesta: celestaRange(celestaVersion) }, sourcePath);
     expect(declared.license).toBe(license);
     expect(declared.licenseRefs).toEqual(refs);
 
-    const plain = pluginManifest({ ...source, license: 'MIT OR Apache-2.0', licenseRefs: {} }, { celestaVersion }, sourcePath);
+    const plain = pluginManifest({ ...source, license: 'MIT OR Apache-2.0', licenseRefs: {} }, { celesta: celestaRange(celestaVersion) }, sourcePath);
     expect(plain.license).toBe('MIT OR Apache-2.0');
     expect(plain).not.toHaveProperty('licenseRefs');
 
-    const undeclared = pluginManifest(source, { celestaVersion }, sourcePath);
+    const undeclared = pluginManifest(source, { celesta: celestaRange(celestaVersion) }, sourcePath);
     expect(undeclared).not.toHaveProperty('license');
     expect(undeclared).not.toHaveProperty('licenseRefs');
   });
@@ -503,44 +503,47 @@ describe('license', () => {
       );
     }
   });
+});
 
-  // The build does not parse expressions (it runs without installed
-  // packages), so this is where this repository's own are parsed: the
-  // registry would refuse an invalid one only when the plugin is published.
-  it("parses every plugin's license as an SPDX license expression", () => {
-    const require = createRequire(import.meta.url);
-    type Node = { license: string; exception?: string } | { left: Node; right: Node };
-    const parse = require('spdx-expression-parse') as (expression: string) => Node;
-    const identifiers = (node: Node): string[] =>
-      'license' in node ? [node.license, ...(node.exception === undefined ? [] : [node.exception])] : [...identifiers(node.left), ...identifiers(node.right)];
-    // The parser takes deprecated identifiers (GPL-2.0), which the registry refuses.
-    const deprecated = require('spdx-license-ids/deprecated.json') as string[];
-    const plugins = join(import.meta.dirname, '../../../plugins');
-    const sources = readdirSync(plugins, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => join(plugins, entry.name, 'plugin.json'))
-      .flatMap((path) => {
-        try {
-          return [{ path, source: JSON.parse(readFileSync(path, 'utf8')) as PluginSource }];
-        } catch {
-          return []; // target/ and other folders that are not plugins
-        }
-      });
-    expect(sources.length).toBeGreaterThanOrEqual(5);
-    for (const { path, source } of sources) {
-      expect(source.license, `${path} declares no license`).toBeTypeOf('string');
-      expect(() => checkLicense(source, path)).not.toThrow();
-      expect(() => parse(source.license!), `${path}: ${source.license}`).not.toThrow();
-      // The registry wants upper-case operators, which the parser does not check.
-      // The registry's form: each part between spaces, without its parentheses, is
-      // AND, OR, or WITH, or an identifier the parser read (it reads an operator
-      // in any case, with or without a space after it), and none is deprecated.
-      const read = identifiers(parse(source.license!));
-      for (const part of source.license!.split(' ')) {
-        const bare = part.replace(/^\(+/, '').replace(/\)+$/, '').replace(/\+$/, '');
-        if (!['AND', 'OR', 'WITH'].includes(bare)) expect(read, `${path}: ${part}`).toContain(bare);
-        expect(deprecated, `${path}: ${part} is deprecated`).not.toContain(bare);
-      }
-    }
+describe('the keys a plugin built with the npm package gives', () => {
+  const source = { id: 'acme.demo', version: '0.2.0', module: 'js/index.ts' };
+
+  it('copies description and homepage into the manifest, last', () => {
+    const manifest = pluginManifest(
+      { ...source, celesta: '>=0.11.0, <0.12.0', description: 'Draws demos.', homepage: 'https://acme.example/demo' },
+      { celesta: '>=0.11.0, <0.12.0' },
+      sourcePath,
+    );
+    expect(Object.keys(manifest)).toEqual(['id', 'version', 'protocol', 'celesta', 'module', 'types', 'description', 'homepage']);
+    expect(manifest).toEqual(expect.objectContaining({ description: 'Draws demos.', homepage: 'https://acme.example/demo' }));
+  });
+
+  it("writes the range the build gives, not plugin.json's", () => {
+    expect(pluginManifest({ ...source, celesta: '0.11' }, { celesta: '>=0.11.0, <0.12.0' }, sourcePath).celesta).toBe('>=0.11.0, <0.12.0');
+  });
+
+  it.each([
+    [{ celesta: 7 }, 'celesta is 7, which is not a Cargo version requirement'],
+    [{ celesta: '>=0.11.0 || <0.13.0' }, 'celesta is ">=0.11.0 || <0.13.0", which is not a Cargo version requirement'],
+    [{ celesta: '>=0.11.0+build' }, 'celesta is ">=0.11.0+build", which is not a Cargo version requirement'],
+    [{ description: ' ' }, 'description must be a string with more than blanks in it'],
+    [{ homepage: 'http://acme.example' }, 'homepage must be a URL that starts with https://'],
+    [{ homepage: 'https://' }, 'homepage must be a URL that starts with https://'],
+  ])('refuses %j', (fields, error) => {
+    expect(() => checkPluginSource({ ...source, ...fields } as unknown as PluginSource, sourcePath)).toThrow(`${sourcePath}: ${error}`);
+  });
+
+  it.each(['>=0.11.0, <0.12.0', '0.11', '~0.11.2', '*', '>=0.12.0-alpha.2, <0.13.0'])('takes celesta %j', (celesta) => {
+    expect(() => checkPluginSource({ ...source, celesta }, sourcePath)).not.toThrow();
+  });
+});
+
+describe("the registry's patterns", () => {
+  // The package carries no schema file, so it keeps a copy of the two
+  // patterns it checks with; this is where the copy is kept equal.
+  it('are those of crates/registry-format/schema/v1/index.schema.json', () => {
+    const schema = JSON.parse(readFileSync(new URL('../../../crates/registry-format/schema/v1/index.schema.json', import.meta.url), 'utf8'));
+    expect(REGISTRY_ID_PATTERN).toBe(schema.$defs.id.pattern);
+    expect(REQUIREMENT_PATTERN).toBe(schema.$defs.requirement.pattern);
   });
 });

@@ -20,7 +20,7 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 
 2 つ目の `--plugin-dir` で、エクスポーターにメディアプラグインを渡します。メディアプラグインのビルドには FFmpeg の開発ライブラリが必要です（[ソースからのビルド](/ja/docs/build-from-source/)をご覧ください）。
 
-プラグインは、独自のリポジトリに置くこともできます。プログラムは crates.io の `celesta-plugin` クレートに依存します（`celesta-plugin = "0.10"`）。このクレートは Celesta 本体を何もリンクしません。一方、モジュールのビルドには、クローンした Celesta のリポジトリが必要です。モジュールがインポートする `@celesta.studio/*` のパッケージが（[`@celesta.studio/plugin-kit`](#フック) を除いて）npm にないためで、クローンしたリポジトリの `node scripts/plugins/build.mts <プラグインのフォルダ>` でビルドします。このスクリプトがプラグインに求めることは、サンプルの [`README.md`](https://github.com/celesta-studio/Celesta/blob/main/examples/plugins/README.md) にあります。
+プラグインは、独自のリポジトリに置くこともできます。プログラムは crates.io の `celesta-plugin` クレートに依存します（`celesta-plugin = "0.10"`）。このクレートは Celesta 本体を何もリンクしません。ビルドには npm パッケージ `@celesta.studio/plugin-build` を使い、Celesta のリポジトリのクローンはいりません。[Celesta のリポジトリの外でプラグインをビルドする](#celesta-のリポジトリの外でプラグインをビルドする)を参照してください。
 
 ## プラグインの構成とマニフェスト
 
@@ -62,7 +62,7 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 
 `name` はモジュールがエクスポートするコンポーネント名で、英大文字で始まり、英字・数字・`_` が続きます。`label` はメニューに表示する名前です（省略すると `name`）。`src`（`"image"` または `"video"`）があると Image と同じように追加され、アプリはファイルを尋ねて `src`・`x`・`y`・`width` を書きます。`"src": "model"` は、3D モデルのようにプラグインが自分で読むファイルのためのものです。受け取るファイルの種類を `extensions` に（英小文字と数字、ドットなし、重複なし。`["glb"]` など）、レイヤーの幅÷高さを `aspect` に（1/16384〜16384。省略できません）書くと、アプリはその縦横比で枠を描きます。アプリはその種類のファイルだけを受け付け、Image と同じく `src`・`x`・`y`・`width` を書きます。`height` は書かないので、コンポーネント自身の既定の縦横比を `aspect` と同じにしてください。違うと、描いた枠とレイヤーが一致しません。`src` がなければ四角形として描かれ、`x`・`y`・`width`・`height` を書きます。`props` には、それらのあとに続けて挿入する追加の props を指定します。名前には英字・数字・`_` を使い、値は文字列・数値・真偽値のいずれかにします。ただし、配置時にアプリが自動挿入する props と同じ名前は使えません。`components` を持つマニフェストには `module` も必要です。
 
-マニフェストには必ず `celesta` を書き、プラグインが動く Celesta のバージョンを `">=0.10.0, <0.11.0"` のような Cargo のバージョン範囲で示します。この範囲は、プログラムがプロトコルの上に頼る機能（`protocol` はメッセージの形式だけを表します。コンテンツプラグインは `1` で、3D シーンのような機能が加わっても `1` のままです。[メディアプラグイン](/ja/docs/media-plugins/)は `2` です）と、モジュールが使う `react` や `@celesta.studio/*` の API の両方を表します。これらの API は Celesta と同じバージョンで同梱されます。`0.10.0-beta.1` のような Celesta のプレリリースは、範囲の端が同じバージョンのプレリリースを指すとき（`">=0.10.0-beta.1, <0.11.0"` など）だけ範囲に入ります。リポジトリの `scripts/plugins/build.mts` は、ビルドに使った Celesta から、その次のマイナーリリース（1.0 より前）またはメジャーリリースの手前までの範囲を自動で書きます。
+マニフェストには必ず `celesta` を書き、プラグインが動く Celesta のバージョンを `">=0.10.0, <0.11.0"` のような Cargo のバージョン範囲で示します。この範囲は、プログラムがプロトコルの上に頼る機能（`protocol` はメッセージの形式だけを表します。コンテンツプラグインは `1` で、3D シーンのような機能が加わっても `1` のままです。[メディアプラグイン](/ja/docs/media-plugins/)は `2` です）と、モジュールが使う `react` や `@celesta.studio/*` の API の両方を表します。これらの API は Celesta と同じバージョンで同梱されます。`0.10.0-beta.1` のような Celesta のプレリリースは、範囲の端が同じバージョンのプレリリースを指すとき（`">=0.10.0-beta.1, <0.11.0"` など）だけ範囲に入ります。リポジトリの `scripts/plugins/build.mts` は、ビルドに使った Celesta から、その次のマイナーリリース（1.0 より前）またはメジャーリリースの手前までの範囲を自動で書きます。`celesta-plugin-build` でビルドするプラグインは、範囲を `plugin.json` に書き、ビルドがそれを確認します（[Celesta のリポジトリの外でプラグインをビルドする](#celesta-のリポジトリの外でプラグインをビルドする)を参照）。
 
 マニフェストには `license` を書けます。プラグインを配布するときのライセンスを [SPDX ライセンス式](https://spdx.github.io/spdx-spec/v3.0.1/annexes/spdx-license-expressions/)で示します。`"MIT"`、利用者が選べるときは `"MIT OR Apache-2.0"`、複数が同時に適用されるときは `"(MIT OR Apache-2.0) AND LGPL-2.1-or-later"` のように書きます。ソースだけでなく、同梱物を含めた配布物全体のライセンスを書いてください。プロプライエタリなライセンスなど、[SPDX のライセンス一覧](https://spdx.org/licenses/)にないものは、`LicenseRef-` で始まる独自の識別子を書き、それが何を指すかを `licenseRefs` に書きます。
 
@@ -183,6 +183,52 @@ export default definePlugin({
 レジストリは、各バージョンの `dependencies` をその `index/<id>.json` で公開します。公開のときは、必要とする各プラグインが、レジストリにあり、プラグイン自身でもメディアプラグインでもなく、要件に合う公開済みのバージョンを持つときだけ、そのバージョンを受け付けます。必要とするプラグインを先に公開してください。プロジェクトのプラグインすべてが互いに合うかどうかは確認しません。それはプロジェクトによるので、Celesta がプロジェクトをロックするときに確認します。
 
 ほかのプラグインを必要とするプラグインをプロジェクトの中で開発するときは、それをプロジェクトのフォルダにビルドし、`plugins.dependencies` に書きます。すると `celesta plugin install` がそれをフォルダから（`local` として）ロックし、それが必要とするプラグインも一緒にロックします。`plugins.paths` にあっても設定ファイルにないプラグインは、依存関係を持ち込みません。
+
+## Celesta のリポジトリの外でプラグインをビルドする
+
+独自のリポジトリに置くプラグインは、npm パッケージ `@celesta.studio/plugin-build` の `celesta-plugin-build` でビルドします。Celesta が自身のプラグインに使うものと同じビルドで、Celesta のリポジトリのクローンはいりません。`@celesta.studio/plugin-kit` と同じように、ビルドの対象にする Celesta のバージョンを指定して開発用の依存として入れます（プレリリースは `next` タグにあります）。
+
+```sh
+pnpm add --save-dev @celesta.studio/plugin-build@~0.12.0
+pnpm exec celesta-plugin-build            # plugin.json のあるフォルダで
+```
+
+モジュールを持つプラグインでは、ビルドが型チェックできるように、モジュールがインポートするものも入れます。`react` と `@types/react`、それに `@celesta.studio/*` のパッケージです。`@celesta.studio/*` のパッケージはまだ npm にありません。同じバージョンの Celesta のリポジトリで `pnpm install && pnpm run build:runtime` を実行してから、`pnpm add --save-dev link:/path/to/celesta/packages/react` のようにリンクしてください。
+
+Node.js 22 以降が必要で、プログラムを持つプラグインには Rust（`cargo` と `rustc`）も必要です。プラグインのディレクトリは `dist/<id>/` に書き出します（別の場所は `--out <フォルダ>` で指定します）。Celesta は、これを `--plugin-dir dist`、`CELESTA_PLUGIN_PATH`、アプリの Plugins タブで追加したフォルダから読み込みます。
+
+`plugin.json` には、マニフェストのキーと、ビルドが読むいくつかのキーを書きます。
+
+```json
+{
+  "id": "acme.demo",
+  "version": "0.2.0",
+  "celesta": ">=0.12.0, <0.13.0",
+  "description": "Draws demos.",
+  "homepage": "https://github.com/acme/celesta-plugin-demo",
+  "license": "MIT OR Apache-2.0",
+  "licenses": ["LICENSE-MIT", "LICENSE-APACHE"],
+  "cargoPackage": "celesta-plugin-demo",
+  "module": "js/index.ts",
+  "components": [{ "name": "Demo", "label": "Demo", "src": "model", "extensions": ["demo"], "aspect": 1 }]
+}
+```
+
+- `celesta` は必須です。ビルドはこれをそのままマニフェストにコピーします。ビルド自身のバージョンと、プラグインの `Cargo.lock` にある `celesta-plugin` クレートの各バージョンが範囲に入らないときは、`celesta is ">=0.11.0, <0.12.0", which leaves out @celesta.studio/plugin-build 0.12.0` のように示して止まります。
+- `cargoPackage` は、プログラムの Cargo パッケージ（とバイナリ）の名前です。`cargo build --release --locked` でビルドし、そのバージョンは `plugin.json` のバージョンと同じにします。ビルドの対象は `--target`、`CARGO_BUILD_TARGET`、プラグインの Cargo の設定（`.cargo/config.toml`）の `build.target` の順に決まり、どれもなければホストです。Windows では C ランタイムを静的にリンクするので、プログラムは Visual C++ ランタイムの DLL を必要としません。ビルドは `-C target-feature=+crt-static` を、環境変数か Cargo の設定にある rustflags のうち、Cargo が実際に使うほうに加えます。
+- `module` は、コンポーネントのモジュールのエントリ `index.ts` です。ビルドはこれを、プラグインに入れた `@celesta.studio/*` のパッケージで型チェックし、`js/index.js` にバンドルします。`react`、`@celesta.studio/*`、ほかのプラグインのモジュールはバンドルせず、読み込む Celesta に任せます。
+- `licenses` のファイルは `licenses/` にコピーします。プログラムを持つプラグインでは、プログラムのビルドに使ったクレートのライセンス文を `licenses/rust/<クレート>-<バージョン>/` に加え、名前・バージョン・ライセンス・リポジトリの一覧を `licenses/rust-packages.json` に書きます。ライセンスファイルが見つからなかったクレートは、ビルドの出力に示します。
+- `description` と `homepage`（`https://` の URL）はレジストリが表示します。Celesta 本体は読みません。
+- `hooks`、`ambientTypes`、`skills`、`dependencies`、`license`、`licenseRefs` などは、この章の説明のとおりに働きます。
+
+プログラムはシステムごとにビルドします。リリースでは、それぞれのターゲットで、ターゲットの一覧全体を渡してビルドし、アーカイブを書き出します。
+
+```sh
+pnpm exec celesta-plugin-build --targets linux-x86_64,macos-aarch64,windows-x86_64 \
+  --registry dist/registry --download dist/release
+```
+
+`--targets` を渡すと、各ターゲットのマニフェストがすべてのターゲットのプログラムを挙げるので、どのターゲットのアーカイブも同じマニフェストを持ちます。`--registry <フォルダ>` は、レジストリ用に `<フォルダ>/<id>/<ターゲット>.zip` を書き出します。中身はプラグインのディレクトリの中身で、アーカイブのルートに置きます。プログラムのないプラグインのアーカイブは `any.zip` の 1 つです。`--download <フォルダ>` は、リリースページ用に `<フォルダ>/<cargoPackage か id>-<バージョン>-<ターゲット>.zip` を書き出します。中身はプラグインのディレクトリそのものです。同じファイルを入れれば、アーカイブは同じバイト列になります。エントリは並べ替えられ、日付は 1980-01-01 で、プログラムには 0755、ほかのファイルには 0644 が付きます。以前のビルドがプラグインのディレクトリに残したほかのターゲットのプログラムは入りません。ほかのオプションは `celesta-plugin-build --help` で確認できます。
 
 ## Celesta のリポジトリで
 

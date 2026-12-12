@@ -31,6 +31,19 @@ export function parseRustcCfg(output: string): Platform {
  * toolchain.
  */
 export function rustPlatform({ target, cwd }: { target?: string; cwd?: string } = {}): Platform {
+  return parseRustcCfg(rustcCfg({ target, cwd }));
+}
+
+/**
+ * The cfg values of the target rustc builds for (the host's, or `target`'s),
+ * one per line of `rustc --print cfg`, such as `windows` and
+ * `target_os="windows"`.
+ */
+export function rustCfg({ target, cwd }: { target?: string; cwd?: string } = {}): Set<string> {
+  return new Set(rustcCfg({ target, cwd }).split(/\r?\n/).filter((line) => line !== ''));
+}
+
+function rustcCfg({ target, cwd }: { target?: string; cwd?: string }): string {
   const rustc = process.env.RUSTC ?? 'rustc';
   const args = ['--print', 'cfg', ...(target === undefined ? [] : ['--target', target])];
   const command = `${rustc} ${args.join(' ')}`;
@@ -40,5 +53,25 @@ export function rustPlatform({ target, cwd }: { target?: string; cwd?: string } 
     const reason = result.status === null ? `signal ${result.signal}` : `exit code ${result.status}`;
     throw new Error(`${command} failed (${reason}): ${result.stderr.trim()}`);
   }
-  return parseRustcCfg(result.stdout);
+  return result.stdout;
+}
+
+/** The host's target triple in the output of `rustc -vV` (its `host:` line). */
+export function parseRustcHost(output: string): string {
+  const match = /^host:\s*(\S+)\s*$/m.exec(output);
+  if (match === null) throw new Error('rustc -vV named no host');
+  return match[1]!;
+}
+
+/**
+ * The target triple rustc builds for: `target` when given, or else the
+ * host's, from `$RUSTC -vV` (or `rustc`) run in `cwd`.
+ */
+export function rustTriple({ target, cwd }: { target?: string; cwd?: string } = {}): string {
+  if (target !== undefined) return target;
+  const rustc = process.env.RUSTC ?? 'rustc';
+  const result = spawnSync(rustc, ['-vV'], { cwd, encoding: 'utf8' });
+  if (result.error) throw new Error(`${rustc} -vV failed: ${result.error.message}`);
+  if (result.status !== 0) throw new Error(`${rustc} -vV failed: ${result.stderr.trim()}`);
+  return parseRustcHost(result.stdout);
 }
