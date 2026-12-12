@@ -227,7 +227,7 @@ function pluginInputs(
   const directory = repositoryPath(root, source);
   // The package the module belongs to: the nearest package.json above it
   // (js/package.json for plugins/vrm's js/src/index.ts, or the workspace
-  // package a first-party plugin is made from, such as packages/code).
+  // package a first-party plugin is made from, such as plugins/code/js).
   const packageJson =
     plugin.module === undefined
       ? join(source, 'js', 'package.json')

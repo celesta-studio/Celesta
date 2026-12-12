@@ -1,4 +1,4 @@
-import { FrameChrome } from '@celesta.studio/components';
+import { FrameChrome } from '@celesta-plugin/components';
 import { Composition, Font, Rect, Scenes, Text, Theme, defineScenes } from '@celesta.studio/react';
 
 // <FrameChrome> draws the overlay a film keeps around the picture: corner

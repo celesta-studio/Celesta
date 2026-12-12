@@ -38,13 +38,9 @@ const files: Record<string, string> = {
   'plugins/vrm/Cargo.toml': '[package]\nversion = "0.9.0"\n',
   'plugins/vrm/plugin.json': '{\n  "id": "vrm",\n  "version": "0.9.0"\n}\n',
   // Component-only plugins: a plugin.json and no Cargo.toml.
-  'plugins/aivis-speech/plugin.json': '{\n  "id": "aivis-speech",\n  "version": "0.9.0"\n}\n',
   'plugins/code/plugin.json': '{\n  "id": "code",\n  "version": "0.9.0"\n}\n',
-  'plugins/coeiroink/plugin.json': '{\n  "id": "coeiroink",\n  "version": "0.9.0"\n}\n',
-  'plugins/lottie/plugin.json': '{\n  "id": "lottie",\n  "version": "0.9.0"\n}\n',
+  'plugins/components/plugin.json': '{\n  "id": "components",\n  "version": "0.9.0"\n}\n',
   'plugins/score/plugin.json': '{\n  "id": "score",\n  "version": "0.9.0"\n}\n',
-  'plugins/sharevox/plugin.json': '{\n  "id": "sharevox",\n  "version": "0.9.0"\n}\n',
-  'plugins/voicevox/plugin.json': '{\n  "id": "voicevox",\n  "version": "0.9.0"\n}\n',
   // The npm packages published with Celesta's releases.
   'packages/plugin-kit/package.json':
     '{\n  "name": "@celesta.studio/plugin-kit",\n  "version": "0.9.0",\n  "peerDependencies": {\n    "esbuild": "^0.28.0"\n  }\n}\n',
@@ -199,12 +195,12 @@ describe('bump-version.mts', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('could not write plugins/ffmpeg/plugin.json');
     expect(result.stderr).toContain(
-      'written: Cargo.toml, plugins/aivis-speech/plugin.json, plugins/avfoundation/Cargo.toml, plugins/avfoundation/plugin.json, ' +
-        'plugins/code/plugin.json, plugins/coeiroink/plugin.json, plugins/ffmpeg/Cargo.toml; ' +
+      'written: Cargo.toml, plugins/avfoundation/Cargo.toml, plugins/avfoundation/plugin.json, ' +
+        'plugins/code/plugin.json, plugins/components/plugin.json, plugins/ffmpeg/Cargo.toml; ' +
         'failed: plugins/ffmpeg/plugin.json; ' +
-        'not written: plugins/ffmpeg-x264/Cargo.toml, plugins/ffmpeg-x264/plugin.json, plugins/lottie/plugin.json, ' +
+        'not written: plugins/ffmpeg-x264/Cargo.toml, plugins/ffmpeg-x264/plugin.json, ' +
         'plugins/mediafoundation/Cargo.toml, plugins/mediafoundation/plugin.json, plugins/score/plugin.json, ' +
-        'plugins/sharevox/plugin.json, plugins/voicevox/plugin.json, plugins/vrm/Cargo.toml, plugins/vrm/plugin.json, ' +
+        'plugins/vrm/Cargo.toml, plugins/vrm/plugin.json, ' +
         'packages/plugin-kit/package.json',
     );
     expect(result.stderr).toContain('the bump was undone, every file is as it was');
@@ -236,11 +232,11 @@ describe('bump-version.mts', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('the bump was undone only in part');
     expect(result.stderr).toContain(
-      'restored: Cargo.toml, plugins/aivis-speech/plugin.json, plugins/avfoundation/Cargo.toml, plugins/avfoundation/plugin.json, ' +
-        'plugins/code/plugin.json, plugins/coeiroink/plugin.json, plugins/ffmpeg/Cargo.toml, plugins/ffmpeg-x264/Cargo.toml, ' +
+      'restored: Cargo.toml, plugins/avfoundation/Cargo.toml, plugins/avfoundation/plugin.json, ' +
+        'plugins/code/plugin.json, plugins/components/plugin.json, plugins/ffmpeg/Cargo.toml, plugins/ffmpeg-x264/Cargo.toml, ' +
         'plugins/ffmpeg-x264/plugin.json, ' +
-        'plugins/lottie/plugin.json, plugins/mediafoundation/Cargo.toml, plugins/mediafoundation/plugin.json, ' +
-        'plugins/score/plugin.json, plugins/sharevox/plugin.json, plugins/voicevox/plugin.json, plugins/vrm/Cargo.toml, ' +
+        'plugins/mediafoundation/Cargo.toml, plugins/mediafoundation/plugin.json, ' +
+        'plugins/score/plugin.json, plugins/vrm/Cargo.toml, ' +
         'plugins/vrm/plugin.json, packages/plugin-kit/package.json, Cargo.lock, plugins/Cargo.lock',
     );
     expect(result.stderr).toMatch(/not restored: plugins\/ffmpeg\/plugin\.json \(.+\)/);

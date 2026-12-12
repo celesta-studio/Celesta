@@ -4,7 +4,7 @@
     "declaration": false,
     "emitDeclarationOnly": false,
     "noEmit": true,
-    "rootDir": "../"
+    "rootDir": "../../"
   },
   "include": ["src/engine.worker.ts"]
 }

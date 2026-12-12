@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@celesta.studio/character": "workspace:*",
-    "@celesta.studio/components": "workspace:*",
+    "@celesta-plugin/components": "workspace:*",
     "@celesta.studio/debug": "workspace:*",
     "@celesta.studio/layout": "workspace:*",
     "@celesta.studio/math": "workspace:*",

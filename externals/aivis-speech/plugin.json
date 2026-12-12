@@ -1,0 +1,9 @@
+{
+  "id": "aivis-speech",
+  "name": "AivisSpeech",
+  "version": "0.11.0",
+  "license": "MIT OR Apache-2.0",
+  "module": "js/src/index.ts",
+  "licenses": ["../../LICENSE-MIT", "../../LICENSE-APACHE"],
+  "skills": ["skills/celesta-aivis-speech"]
+}

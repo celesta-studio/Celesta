@@ -30,7 +30,7 @@ These settings have no effect on still images.
 | Prop | Notes |
 | --- | --- |
 | `src` | Entry-relative path, `http(s)://` URL, or `<Assets>` ref. |
-| `width`, `height` | Display box in pixels (one preserves aspect ratio; both stretch). No `fit` prop on `<Video>`—wrap in `<Fit>` or use `<MediaFrame>` (`@celesta.studio/components`) for `contain`/`cover`. |
+| `width`, `height` | Display box in pixels (one preserves aspect ratio; both stretch). No `fit` prop on `<Video>`—wrap in `<Fit>` or use `<MediaFrame>` (`@celesta-plugin/components`) for `contain`/`cover`. |
 | `startFrom` | Trim offset in **seconds** into the source file at sequence frame 0 (default `0`). |
 | `playbackRate` | Static positive finite number (default `1`). |
 | `volume` | Linear gain (`>= 0`) or [keyframes](#rational-keyframes-and-framekeyframes) (default `1`). |

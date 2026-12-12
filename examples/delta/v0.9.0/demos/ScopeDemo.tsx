@@ -1,5 +1,5 @@
 import { Easings, Group, Rect, Text, interpolate } from '@celesta.studio/react';
-import { Panel } from '@celesta.studio/components';
+import { Panel } from '@celesta-plugin/components';
 import { C, FONT, solid } from '../../components/theme';
 import type { DemoProps } from '../program';
 import { STAGE } from '../program';

@@ -1,4 +1,4 @@
-import { TypewriterText } from '@celesta.studio/components';
+import { TypewriterText } from '@celesta-plugin/components';
 import { noise, random } from '@celesta.studio/math';
 import { Easings, Rect, progress, useBeat, useCurrentFrame, useVideoConfig } from '@celesta.studio/react';
 import { Camera } from '@celesta.studio/layout';

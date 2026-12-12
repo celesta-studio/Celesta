@@ -1,5 +1,5 @@
 {
-  "name": "celesta-plugin-vrm-js",
+  "name": "@celesta-plugin/vrm",
   "version": "0.11.0",
   "private": true,
   "description": "The VRM plugin's components: <Vrm> for Celesta compositions, drawn by the plugin's own process (plugins/vrm). scripts/plugins/build.mts bundles the module into the plugin directory.",

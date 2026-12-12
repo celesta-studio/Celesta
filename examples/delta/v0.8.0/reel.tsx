@@ -1,5 +1,5 @@
 import { Group, Rect, Subtitles, progress, useCurrentFrame } from '@celesta.studio/react';
-import { FrameChrome } from '@celesta.studio/components';
+import { FrameChrome } from '@celesta-plugin/components';
 import { C } from '../components/theme';
 import { CAPTIONS, CAPTION_LANGUAGES } from './captions';
 import { CHAPTERS } from './chapters';

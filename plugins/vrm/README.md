@@ -56,7 +56,7 @@ the plugin.
 ```sh
 pnpm install && pnpm run build:runtime          # once, at the repository root
 node scripts/plugins/build.mts plugins/vrm      # writes plugins/dist/vrm
-pnpm --filter celesta-plugin-vrm-js test        # the component's tests
+pnpm --filter @celesta-plugin/vrm test        # the component's tests
 ```
 
 The script also takes `--out <dir>`, `--target <triple>`, and `--skip-js`

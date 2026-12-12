@@ -1,5 +1,5 @@
 import { Group, Rect, ScenePlaceholder, Text, useCurrentFrame, useVideoConfig } from '@celesta.studio/react';
-import { CaptionTrack } from '@celesta.studio/components';
+import { CaptionTrack } from '@celesta-plugin/components';
 import { LayoutBounds } from '@celesta.studio/layout';
 import { TextReveal, useFitText } from '@celesta.studio/text';
 import { DiffPanel } from '../components/DiffPanel';

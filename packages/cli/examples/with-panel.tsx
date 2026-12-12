@@ -1,4 +1,4 @@
-import { Panel, PatternBackground } from '@celesta.studio/components';
+import { Panel, PatternBackground } from '@celesta-plugin/components';
 import { Center, useLayoutBounds } from '@celesta.studio/layout';
 import { Composition, Easings, Font, Text, Theme, progress, useCurrentFrame } from '@celesta.studio/react';
 

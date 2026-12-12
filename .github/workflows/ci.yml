@@ -257,7 +257,7 @@ jobs:
         background: true
         run: |
           pnpm --dir templates typecheck
-          pnpm --dir packages/code run check:examples
+          pnpm --dir plugins/code/js run check:examples
           pnpm run typecheck:examples
           # build:runtime leaves the exporter out and its tests need no build;
           # this keeps its declaration emit checked.

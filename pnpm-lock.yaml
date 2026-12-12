@@ -191,9 +191,9 @@ importers:
 
   examples/36-days:
     dependencies:
-      '@celesta.studio/components':
+      '@celesta-plugin/components':
         specifier: workspace:*
-        version: link:../../packages/components
+        version: link:../../plugins/components/js
       '@celesta.studio/layout':
         specifier: workspace:*
         version: link:../../packages/layout
@@ -235,9 +235,9 @@ importers:
 
   examples/apex:
     dependencies:
-      '@celesta.studio/components':
+      '@celesta-plugin/components':
         specifier: workspace:*
-        version: link:../../packages/components
+        version: link:../../plugins/components/js
       '@celesta.studio/layout':
         specifier: workspace:*
         version: link:../../packages/layout
@@ -279,12 +279,12 @@ importers:
 
   examples/captions:
     dependencies:
+      '@celesta-plugin/components':
+        specifier: workspace:*
+        version: link:../../plugins/components/js
       '@celesta.studio/character':
         specifier: workspace:*
         version: link:../../packages/character
-      '@celesta.studio/components':
-        specifier: workspace:*
-        version: link:../../packages/components
       '@celesta.studio/react':
         specifier: workspace:*
         version: link:../../packages/react
@@ -298,12 +298,12 @@ importers:
 
   examples/delta:
     dependencies:
+      '@celesta-plugin/components':
+        specifier: workspace:*
+        version: link:../../plugins/components/js
       '@celesta.studio/character':
         specifier: workspace:*
         version: link:../../packages/character
-      '@celesta.studio/components':
-        specifier: workspace:*
-        version: link:../../packages/components
       '@celesta.studio/debug':
         specifier: workspace:*
         version: link:../../packages/debug
@@ -344,12 +344,12 @@ importers:
 
   examples/feature-tour:
     dependencies:
+      '@celesta-plugin/components':
+        specifier: workspace:*
+        version: link:../../plugins/components/js
       '@celesta.studio/character':
         specifier: workspace:*
         version: link:../../packages/character
-      '@celesta.studio/components':
-        specifier: workspace:*
-        version: link:../../packages/components
       '@celesta.studio/layout':
         specifier: workspace:*
         version: link:../../packages/layout
@@ -445,9 +445,9 @@ importers:
 
   examples/reel:
     dependencies:
-      '@celesta.studio/components':
+      '@celesta-plugin/components':
         specifier: workspace:*
-        version: link:../../packages/components
+        version: link:../../plugins/components/js
       '@celesta.studio/react':
         specifier: workspace:*
         version: link:../../packages/react
@@ -642,9 +642,9 @@ importers:
 
   examples/spectra:
     dependencies:
-      '@celesta.studio/components':
+      '@celesta-plugin/components':
         specifier: workspace:*
-        version: link:../../packages/components
+        version: link:../../plugins/components/js
       '@celesta.studio/layout':
         specifier: workspace:*
         version: link:../../packages/layout
@@ -670,9 +670,9 @@ importers:
 
   examples/versus:
     dependencies:
-      '@celesta.studio/components':
+      '@celesta-plugin/components':
         specifier: workspace:*
-        version: link:../../packages/components
+        version: link:../../plugins/components/js
       '@celesta.studio/react':
         specifier: workspace:*
         version: link:../../packages/react
@@ -704,12 +704,12 @@ importers:
 
   examples/zunda:
     dependencies:
+      '@celesta-plugin/components':
+        specifier: workspace:*
+        version: link:../../plugins/components/js
       '@celesta.studio/character':
         specifier: workspace:*
         version: link:../../packages/character
-      '@celesta.studio/components':
-        specifier: workspace:*
-        version: link:../../packages/components
       '@celesta.studio/layout':
         specifier: workspace:*
         version: link:../../packages/layout
@@ -736,11 +736,85 @@ importers:
         specifier: ^34.0.0
         version: 34.2.4
 
-  packages/aivis-speech:
+  externals/aivis-speech/js:
     devDependencies:
       '@celesta.studio/character':
         specifier: workspace:*
-        version: link:../character
+        version: link:../../../packages/character
+      '@types/node':
+        specifier: ^26.0.0
+        version: 26.6.6
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^5.0.3
+        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
+
+  externals/coeiroink/js:
+    devDependencies:
+      '@celesta.studio/character':
+        specifier: workspace:*
+        version: link:../../../packages/character
+      '@types/node':
+        specifier: ^26.0.0
+        version: 26.6.6
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^5.0.3
+        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
+
+  externals/lottie/js:
+    dependencies:
+      '@celesta.studio/shapes':
+        specifier: workspace:*
+        version: link:../../../packages/shapes
+    devDependencies:
+      '@celesta.studio/react':
+        specifier: workspace:*
+        version: link:../../../packages/react
+      '@types/node':
+        specifier: ^26.0.0
+        version: 26.6.6
+      '@types/react':
+        specifier: ^19.3.0
+        version: 19.3.3
+      react:
+        specifier: ^19.3.0
+        version: 19.3.1
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^5.0.3
+        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
+
+  externals/sharevox/js:
+    dependencies:
+      '@celesta.studio/voicevox':
+        specifier: workspace:*
+        version: link:../../voicevox/js
+    devDependencies:
+      '@celesta.studio/character':
+        specifier: workspace:*
+        version: link:../../../packages/character
+      '@types/node':
+        specifier: ^26.0.0
+        version: 26.6.6
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^5.0.3
+        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
+
+  externals/voicevox/js:
+    devDependencies:
+      '@celesta.studio/character':
+        specifier: workspace:*
+        version: link:../../../packages/character
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.6
@@ -784,18 +858,18 @@ importers:
 
   packages/cli:
     dependencies:
+      '@celesta-plugin/code':
+        specifier: workspace:*
+        version: link:../../plugins/code/js
+      '@celesta-plugin/components':
+        specifier: workspace:*
+        version: link:../../plugins/components/js
       '@celesta.studio/aivis-speech':
         specifier: workspace:*
-        version: link:../aivis-speech
+        version: link:../../externals/aivis-speech/js
       '@celesta.studio/character':
         specifier: workspace:*
         version: link:../character
-      '@celesta.studio/code':
-        specifier: workspace:*
-        version: link:../code
-      '@celesta.studio/components':
-        specifier: workspace:*
-        version: link:../components
       '@celesta.studio/debug':
         specifier: workspace:*
         version: link:../debug
@@ -804,7 +878,7 @@ importers:
         version: link:../layout
       '@celesta.studio/lottie':
         specifier: workspace:*
-        version: link:../lottie
+        version: link:../../externals/lottie/js
       '@celesta.studio/math':
         specifier: workspace:*
         version: link:../math
@@ -834,7 +908,7 @@ importers:
         version: link:../transitions
       '@celesta.studio/voicevox':
         specifier: workspace:*
-        version: link:../voicevox
+        version: link:../../externals/voicevox/js
       esbuild:
         specifier: ^0.28.0
         version: 0.28.2
@@ -851,98 +925,6 @@ importers:
       ag-psd:
         specifier: ^34.0.0
         version: 34.2.4
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^5.0.3
-        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
-
-  packages/code:
-    dependencies:
-      '@twinkleplop/bash':
-        specifier: ^0.1.7
-        version: 0.1.7
-      '@twinkleplop/core':
-        specifier: 0.3.1
-        version: 0.3.1
-      '@twinkleplop/json':
-        specifier: ^0.1.7
-        version: 0.1.7
-      '@twinkleplop/tsx':
-        specifier: ^0.1.7
-        version: 0.1.7
-      '@twinkleplop/typescript':
-        specifier: ^0.1.7
-        version: 0.1.7
-    devDependencies:
-      '@celesta.studio/react':
-        specifier: workspace:*
-        version: link:../react
-      '@celesta.studio/text':
-        specifier: workspace:*
-        version: link:../text
-      '@types/node':
-        specifier: ^26.0.0
-        version: 26.6.6
-      '@types/react':
-        specifier: ^19.3.0
-        version: 19.3.3
-      react:
-        specifier: ^19.3.0
-        version: 19.3.1
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^5.0.3
-        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
-
-  packages/coeiroink:
-    devDependencies:
-      '@celesta.studio/character':
-        specifier: workspace:*
-        version: link:../character
-      '@types/node':
-        specifier: ^26.0.0
-        version: 26.6.6
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^5.0.3
-        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
-
-  packages/components:
-    dependencies:
-      '@celesta.studio/layout':
-        specifier: workspace:*
-        version: link:../layout
-      '@celesta.studio/math':
-        specifier: workspace:*
-        version: link:../math
-      '@celesta.studio/shapes':
-        specifier: workspace:*
-        version: link:../shapes
-      '@celesta.studio/text':
-        specifier: workspace:*
-        version: link:../text
-      '@celesta.studio/transitions':
-        specifier: workspace:*
-        version: link:../transitions
-    devDependencies:
-      '@celesta.studio/react':
-        specifier: workspace:*
-        version: link:../react
-      '@types/node':
-        specifier: ^26.0.0
-        version: 26.6.6
-      '@types/react':
-        specifier: ^19.3.0
-        version: 19.3.3
-      react:
-        specifier: ^19.3.0
-        version: 19.3.1
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
@@ -1043,31 +1025,6 @@ importers:
         specifier: ^8.3.1
         version: 8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)
 
-  packages/lottie:
-    dependencies:
-      '@celesta.studio/shapes':
-        specifier: workspace:*
-        version: link:../shapes
-    devDependencies:
-      '@celesta.studio/react':
-        specifier: workspace:*
-        version: link:../react
-      '@types/node':
-        specifier: ^26.0.0
-        version: 26.6.6
-      '@types/react':
-        specifier: ^19.3.0
-        version: 19.3.3
-      react:
-        specifier: ^19.3.0
-        version: 19.3.1
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^5.0.3
-        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
-
   packages/math:
     devDependencies:
       '@types/node':
@@ -1165,27 +1122,6 @@ importers:
         specifier: ^5.0.3
         version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
 
-  packages/score:
-    devDependencies:
-      '@celesta.studio/react':
-        specifier: workspace:*
-        version: link:../react
-      '@types/node':
-        specifier: ^26.0.0
-        version: 26.6.6
-      '@types/react':
-        specifier: ^19.3.0
-        version: 19.3.3
-      react:
-        specifier: ^19.3.0
-        version: 19.3.1
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^5.0.3
-        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
-
   packages/shader:
     dependencies:
       '@celesta.studio/math':
@@ -1219,25 +1155,6 @@ importers:
       react:
         specifier: ^19.3.0
         version: 19.3.1
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^5.0.3
-        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
-
-  packages/sharevox:
-    dependencies:
-      '@celesta.studio/voicevox':
-        specifier: workspace:*
-        version: link:../voicevox
-    devDependencies:
-      '@celesta.studio/character':
-        specifier: workspace:*
-        version: link:../character
-      '@types/node':
-        specifier: ^26.0.0
-        version: 26.6.6
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
@@ -1304,21 +1221,6 @@ importers:
         specifier: ^5.0.3
         version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
 
-  packages/voicevox:
-    devDependencies:
-      '@celesta.studio/character':
-        specifier: workspace:*
-        version: link:../character
-      '@types/node':
-        specifier: ^26.0.0
-        version: 26.6.6
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^5.0.3
-        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
-
   packages/web:
     dependencies:
       esbuild-wasm:
@@ -1328,15 +1230,15 @@ importers:
         specifier: ^1.60.0
         version: 1.66.0
     devDependencies:
+      '@celesta-plugin/code':
+        specifier: workspace:*
+        version: link:../../plugins/code/js
+      '@celesta-plugin/components':
+        specifier: workspace:*
+        version: link:../../plugins/components/js
       '@celesta.studio/character':
         specifier: workspace:*
         version: link:../character
-      '@celesta.studio/code':
-        specifier: workspace:*
-        version: link:../code
-      '@celesta.studio/components':
-        specifier: workspace:*
-        version: link:../components
       '@celesta.studio/debug':
         specifier: workspace:*
         version: link:../debug
@@ -1345,7 +1247,7 @@ importers:
         version: link:../layout
       '@celesta.studio/lottie':
         specifier: workspace:*
-        version: link:../lottie
+        version: link:../../externals/lottie/js
       '@celesta.studio/math':
         specifier: workspace:*
         version: link:../math
@@ -1453,6 +1355,104 @@ importers:
         specifier: ^4.0.0
         version: 4.162.0(@types/node@26.6.6)
 
+  plugins/code/js:
+    dependencies:
+      '@twinkleplop/bash':
+        specifier: ^0.1.7
+        version: 0.1.7
+      '@twinkleplop/core':
+        specifier: 0.3.1
+        version: 0.3.1
+      '@twinkleplop/json':
+        specifier: ^0.1.7
+        version: 0.1.7
+      '@twinkleplop/tsx':
+        specifier: ^0.1.7
+        version: 0.1.7
+      '@twinkleplop/typescript':
+        specifier: ^0.1.7
+        version: 0.1.7
+    devDependencies:
+      '@celesta.studio/react':
+        specifier: workspace:*
+        version: link:../../../packages/react
+      '@celesta.studio/text':
+        specifier: workspace:*
+        version: link:../../../packages/text
+      '@types/node':
+        specifier: ^26.0.0
+        version: 26.6.6
+      '@types/react':
+        specifier: ^19.3.0
+        version: 19.3.3
+      react:
+        specifier: ^19.3.0
+        version: 19.3.1
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^5.0.3
+        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
+
+  plugins/components/js:
+    dependencies:
+      '@celesta.studio/layout':
+        specifier: workspace:*
+        version: link:../../../packages/layout
+      '@celesta.studio/math':
+        specifier: workspace:*
+        version: link:../../../packages/math
+      '@celesta.studio/shapes':
+        specifier: workspace:*
+        version: link:../../../packages/shapes
+      '@celesta.studio/text':
+        specifier: workspace:*
+        version: link:../../../packages/text
+      '@celesta.studio/transitions':
+        specifier: workspace:*
+        version: link:../../../packages/transitions
+    devDependencies:
+      '@celesta.studio/react':
+        specifier: workspace:*
+        version: link:../../../packages/react
+      '@types/node':
+        specifier: ^26.0.0
+        version: 26.6.6
+      '@types/react':
+        specifier: ^19.3.0
+        version: 19.3.3
+      react:
+        specifier: ^19.3.0
+        version: 19.3.1
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^5.0.3
+        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
+
+  plugins/score/js:
+    devDependencies:
+      '@celesta.studio/react':
+        specifier: workspace:*
+        version: link:../../../packages/react
+      '@types/node':
+        specifier: ^26.0.0
+        version: 26.6.6
+      '@types/react':
+        specifier: ^19.3.0
+        version: 19.3.3
+      react:
+        specifier: ^19.3.0
+        version: 19.3.1
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^5.0.3
+        version: 5.1.0(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0))
+
   plugins/vrm/js:
     devDependencies:
       '@celesta.studio/character':
@@ -1500,12 +1500,12 @@ importers:
 
   templates:
     dependencies:
+      '@celesta-plugin/components':
+        specifier: workspace:*
+        version: link:../plugins/components/js
       '@celesta.studio/character':
         specifier: workspace:*
         version: link:../packages/character
-      '@celesta.studio/components':
-        specifier: workspace:*
-        version: link:../packages/components
       '@celesta.studio/layout':
         specifier: workspace:*
         version: link:../packages/layout

@@ -1,9 +1,0 @@
-{
-  "id": "sharevox",
-  "name": "SHAREVOX",
-  "version": "0.11.0",
-  "license": "MIT OR Apache-2.0",
-  "module": "../../packages/sharevox/src/index.ts",
-  "licenses": ["../../LICENSE-MIT", "../../LICENSE-APACHE"],
-  "skills": ["skills/celesta-sharevox"]
-}

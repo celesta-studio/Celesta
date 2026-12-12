@@ -82,19 +82,19 @@ Celesta は Remotion のようにパッケージに分かれています。コ�
 | `phrases` / `phraseBoundaries` | `@celesta.studio/text` | 日本語を、`lineBreak: 'phrase'` が 1 行に保つのと同じ BudouX モデルで文節に分割します。 |
 | `useTextMeasurer` | `@celesta.studio/text` | `useTextMetrics()` が 1 つのテキストを計測するように、描画中に任意の数のテキストを計測します。 |
 | `resolveTimedRanges` / `timedRangeAt` | `@celesta.studio/text` | 半開区間のフレーム範囲で表示する要素（字幕、字幕ページ）の空白・重なり・範囲外を検証し、指定フレームの要素を取得します。 |
-| `FrameChrome` | `@celesta.studio/components` | 四隅のブラケット・タイトル・タイムコード・現在のチャプター・プログレスバーを、キャンバスサイズに合わせて画面の周囲に配置します。 |
-| `PatternBackground` | `@celesta.studio/components` | ドット・格子・ストライプ、または独自のマークをキャンバスや指定領域いっぱいに繰り返して描画し、クリップします。フレームに合わせて動かせます。 |
-| `Panel` | `@celesta.studio/components` | 背景・枠線・角丸・影を持つ指定サイズの枠です。子要素は余白の内側に配置され、任意で枠内にクリップできます。 |
-| `Badge` | `@celesta.studio/components` | 計測したテキストのサイズに合わせた `Panel` 上のラベルです。テキスト前の装飾、`cornerRadius="pill"` による半円の両端、`maxWidth` での折り返しに対応します。 |
-| `Counter` / `StatCard` / `formatNumber` | `@celesta.studio/components` | カウントアニメーションする数値を、固定のロケール（既定値 `'en-US'`）・小数桁・接頭辞 / 接尾辞・フォーマッタで整形して描画します。単独でも、ラベルと補足を載せたカードとしても使えます。 |
-| `BarChart` / `Ranking` | `@celesta.studio/components` | 順番に伸びる横棒と、同じ進捗に合わせてカウントアップする数値を描画します。`Ranking` は順位を追加し、行がソート済みかどうかを明示します。 |
-| `Callout` | `@celesta.studio/components` | 計測したタイトルと本文からサイズを決める注釈ボックスと、同じ座標系の対象点へ向かう直線または折れ線の矢印を描画します。[テキスト効果・カメラ・線](/ja/docs/text-camera-lines/)を参照してください。 |
-| `CaptionTrack` | `@celesta.studio/components` | データのみで表示する時間指定の字幕です（`parseSubtitles()` のキューまたは独自の配列）。各フレームの字幕を帯に載せ、行数の上限まで折り返し、強調やフェードイン・アウトを適用します。`render` コールバックで描画方法を差し替えてもキューの時計は共通です。`highlight` は単語ごとのタイミングから発話中の語を色・背景帯・拡大で強調し、`paging` は語数・行数・文・間で区切ったページを順に表示します（日本語は文節単位で区切ります）。 |
-| `MediaFrame` | `@celesta.studio/components` | 画像または動画（`kind` で指定）を `Panel` の枠内に contain / cover で収め、角丸・枠線・キャプションを付けます。動画の再生設定と音声はそのまま保たれます。[画像・動画・音声](/ja/docs/media/)を参照してください。 |
-| `Motion` | `@celesta.studio/components` | 1 つの要素をフェード・移動・拡大縮小で登場させ、記述した状態を保持したあと退場させます。表示区間は親シーケンスの区間、または独自に指定した区間を使います。シーン同士のつなぎには `TransitionSeries` を使います。 |
-| `TitleCard` | `@celesta.studio/components` | チャプター番号・キッカー・タイトル・副題を 1 つのブロックにまとめたタイトル画面です。キャンバスやセーフエリア内で、左・中央・右および上・中央・下に配置します。タイトルは明示的な改行を保ち、収まるまで縮小します。各要素は順番に、または同時に登場します。 |
-| `LowerThird` | `@celesta.studio/components` | 名前と任意の肩書きを、テキストに合わせた帯とアクセントバーでキャンバスやセーフエリアの隅に表示するテロップです。長い行は折り返し、収まるまで縮小します。帯がスライドインしてから各行が続き、親シーケンスの終わりで退場します。 |
-| `TypewriterText` | `@celesta.studio/components` | テキストを 1 文字ずつタイプ表示し、計測した組版位置に線またはブロックのキャレットを配置します。フォントを問わず、`\n` や折り返しにも追従します。 |
+| `FrameChrome` | `@celesta-plugin/components` | 四隅のブラケット・タイトル・タイムコード・現在のチャプター・プログレスバーを、キャンバスサイズに合わせて画面の周囲に配置します。 |
+| `PatternBackground` | `@celesta-plugin/components` | ドット・格子・ストライプ、または独自のマークをキャンバスや指定領域いっぱいに繰り返して描画し、クリップします。フレームに合わせて動かせます。 |
+| `Panel` | `@celesta-plugin/components` | 背景・枠線・角丸・影を持つ指定サイズの枠です。子要素は余白の内側に配置され、任意で枠内にクリップできます。 |
+| `Badge` | `@celesta-plugin/components` | 計測したテキストのサイズに合わせた `Panel` 上のラベルです。テキスト前の装飾、`cornerRadius="pill"` による半円の両端、`maxWidth` での折り返しに対応します。 |
+| `Counter` / `StatCard` / `formatNumber` | `@celesta-plugin/components` | カウントアニメーションする数値を、固定のロケール（既定値 `'en-US'`）・小数桁・接頭辞 / 接尾辞・フォーマッタで整形して描画します。単独でも、ラベルと補足を載せたカードとしても使えます。 |
+| `BarChart` / `Ranking` | `@celesta-plugin/components` | 順番に伸びる横棒と、同じ進捗に合わせてカウントアップする数値を描画します。`Ranking` は順位を追加し、行がソート済みかどうかを明示します。 |
+| `Callout` | `@celesta-plugin/components` | 計測したタイトルと本文からサイズを決める注釈ボックスと、同じ座標系の対象点へ向かう直線または折れ線の矢印を描画します。[テキスト効果・カメラ・線](/ja/docs/text-camera-lines/)を参照してください。 |
+| `CaptionTrack` | `@celesta-plugin/components` | データのみで表示する時間指定の字幕です（`parseSubtitles()` のキューまたは独自の配列）。各フレームの字幕を帯に載せ、行数の上限まで折り返し、強調やフェードイン・アウトを適用します。`render` コールバックで描画方法を差し替えてもキューの時計は共通です。`highlight` は単語ごとのタイミングから発話中の語を色・背景帯・拡大で強調し、`paging` は語数・行数・文・間で区切ったページを順に表示します（日本語は文節単位で区切ります）。 |
+| `MediaFrame` | `@celesta-plugin/components` | 画像または動画（`kind` で指定）を `Panel` の枠内に contain / cover で収め、角丸・枠線・キャプションを付けます。動画の再生設定と音声はそのまま保たれます。[画像・動画・音声](/ja/docs/media/)を参照してください。 |
+| `Motion` | `@celesta-plugin/components` | 1 つの要素をフェード・移動・拡大縮小で登場させ、記述した状態を保持したあと退場させます。表示区間は親シーケンスの区間、または独自に指定した区間を使います。シーン同士のつなぎには `TransitionSeries` を使います。 |
+| `TitleCard` | `@celesta-plugin/components` | チャプター番号・キッカー・タイトル・副題を 1 つのブロックにまとめたタイトル画面です。キャンバスやセーフエリア内で、左・中央・右および上・中央・下に配置します。タイトルは明示的な改行を保ち、収まるまで縮小します。各要素は順番に、または同時に登場します。 |
+| `LowerThird` | `@celesta-plugin/components` | 名前と任意の肩書きを、テキストに合わせた帯とアクセントバーでキャンバスやセーフエリアの隅に表示するテロップです。長い行は折り返し、収まるまで縮小します。帯がスライドインしてから各行が続き、親シーケンスの終わりで退場します。 |
+| `TypewriterText` | `@celesta-plugin/components` | テキストを 1 文字ずつタイプ表示し、計測した組版位置に線またはブロックのキャレットを配置します。フォントを問わず、`\n` や折り返しにも追従します。 |
 | `Center`, `SafeArea`, `Stack`, `Grid`, `Fit`, `LayoutBounds` | `@celesta.studio/layout` | 子のレイヤーを配置します。[レイアウトのヘルパー](/ja/docs/layout/)を参照してください。 |
 | `preloadMedia` / `mediaDurationInFrames` | `@celesta.studio/media-utils` | `prepare()` 内でメディアの長さとサイズを読み込みます。 |
 | `loadAudioSpectrum` / `useAudioSpectrum` / `spectrumAt` | `@celesta.studio/media-utils` | `prepare()` で音声ファイルを解析し、フレームごとの周波数帯と音量を取得します。[画像・動画・音声](/ja/docs/media/)を参照してください。 |

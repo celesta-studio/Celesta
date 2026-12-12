@@ -1,5 +1,5 @@
 import { Group, Rect, Text } from '@celesta.studio/react';
-import { CaptionTrack, PatternBackground } from '@celesta.studio/components';
+import { CaptionTrack, PatternBackground } from '@celesta-plugin/components';
 import { LayoutBounds } from '@celesta.studio/layout';
 import { graphemes, phrases } from '@celesta.studio/text';
 import { C } from '../../components/theme';

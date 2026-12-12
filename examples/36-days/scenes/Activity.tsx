@@ -1,4 +1,4 @@
-import { Callout } from '@celesta.studio/components';
+import { Callout } from '@celesta-plugin/components';
 import type { PolylinePoint } from '@celesta.studio/shapes';
 import { Easings, Group, Rect, progress, useCue, useCurrentFrame } from '@celesta.studio/react';
 import { Polyline, pointOnPolyline } from '@celesta.studio/shapes';

@@ -18,7 +18,7 @@
 
 ## 枠に入れて表示する
 
-`@celesta.studio/components` の `MediaFrame` は、画像や動画を指定した `width` × `height` の枠に収めます。枠は `Panel` によって描画され（背景、メディアの上に描く枠線、角丸、影、`padding` による余白）、下に任意の `caption` を付けられます。メディアの種類は `kind`（`"image"` または `"video"`）で明示し、ファイル名からは推測しません。`fit="contain"`（既定）は全体を中央に表示し、`"cover"` は枠を埋めてはみ出す部分を切り取ります。`Video` には `fit` がないため、`MediaFrame` は動画自体を拡縮して枠に収めます。そのため、動画には元のサイズを示す `sourceWidth` と `sourceHeight` も必要です。`prepare()` で `preloadMedia()` を 1 回呼び出して取得してください。`startFrom`、`playbackRate`、`volume`、`muted`、`loop` はそのまま `Video` に渡されるため、`Sequence` と同時に再生が始まり、音声も単独の `Video` と同様に再生されます。現在は装飾のないシンプルな枠（`variant="plain"`）のみに対応しています。
+`@celesta-plugin/components` の `MediaFrame` は、画像や動画を指定した `width` × `height` の枠に収めます。枠は `Panel` によって描画され（背景、メディアの上に描く枠線、角丸、影、`padding` による余白）、下に任意の `caption` を付けられます。メディアの種類は `kind`（`"image"` または `"video"`）で明示し、ファイル名からは推測しません。`fit="contain"`（既定）は全体を中央に表示し、`"cover"` は枠を埋めてはみ出す部分を切り取ります。`Video` には `fit` がないため、`MediaFrame` は動画自体を拡縮して枠に収めます。そのため、動画には元のサイズを示す `sourceWidth` と `sourceHeight` も必要です。`prepare()` で `preloadMedia()` を 1 回呼び出して取得してください。`startFrom`、`playbackRate`、`volume`、`muted`、`loop` はそのまま `Video` に渡されるため、`Sequence` と同時に再生が始まり、音声も単独の `Video` と同様に再生されます。現在は装飾のないシンプルな枠（`variant="plain"`）のみに対応しています。
 
 ```tsx title="角丸の枠に入れた動画"
 let clip: MediaInfo;

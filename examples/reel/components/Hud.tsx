@@ -1,4 +1,4 @@
-import { FrameChrome } from '@celesta.studio/components';
+import { FrameChrome } from '@celesta-plugin/components';
 import { DURATION, FPS, H, W } from '../constants';
 import { SCENES } from '../timeline';
 
