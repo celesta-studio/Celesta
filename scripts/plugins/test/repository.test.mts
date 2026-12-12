@@ -85,7 +85,7 @@ describe("the repository's plugins", () => {
 
 // The first-party plugins that document a content API for agents; the media
 // plugins (ffmpeg, avfoundation, mediafoundation) have nothing to document.
-const CONTENT_PLUGINS = ['voicevox', 'aivis-speech', 'sharevox', 'coeiroink', 'code', 'score', 'lottie', 'vrm'];
+const CONTENT_PLUGINS = ['code', 'score', 'vrm'];
 
 describe('the first-party content plugins', () => {
   it.each(CONTENT_PLUGINS)('%s ships a skill', (id) => {

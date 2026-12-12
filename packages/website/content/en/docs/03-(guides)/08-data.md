@@ -63,7 +63,7 @@ export default function Film() {
 }
 ```
 
-- `<Theme palette>` names the roles and the derived colors wherever a `<Theme>` color name works: `<Text color>`, a shape's `fill` and `stroke`, and the color props of `@celesta.studio/components`. `colors` given with it win over the palette's, and a nested `<Theme>` adds to it as usual. `useTheme().palette` is the palette in effect.
+- `<Theme palette>` names the roles and the derived colors wherever a `<Theme>` color name works: `<Text color>`, a shape's `fill` and `stroke`, and the color props of `@celesta-plugin/components`. `colors` given with it win over the palette's, and a nested `<Theme>` adds to it as usual. `useTheme().palette` is the palette in effect.
 - `mix(a, b, amount)` is `amount` of the way from `a` to `b`, like CSS `color-mix(in srgb, …)`; `alpha(color, amount)` keeps the color and scales its opacity. Each side is a role, a derived name defined above it, or a hex color.
 - `palettes.property()` is a menu property whose choices are the palette names, so the Properties panel, a `props.json` beside the entry, and the exporter's `--props '{"palette":"paper"}'` or `--props-file` pick a palette. A name that is not a palette is refused before the first frame.
 - Each role must be a `#RRGGBB` or `#RRGGBBAA` color, or `definePalettes()` throws. When `second` has less than 4.5:1 contrast on `ground`, too little for text, it prints a warning that names the palette and the ratio; `palettes.check()` returns the same findings.

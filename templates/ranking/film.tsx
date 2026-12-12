@@ -11,7 +11,7 @@ import {
   progress,
   useCurrentFrame,
 } from '@celesta.studio/react';
-import { Counter } from '@celesta.studio/components';
+import { Counter } from '@celesta-plugin/components';
 import { TextBox } from '@celesta.studio/text';
 import { useProjectProperty } from '@celesta.studio/project';
 

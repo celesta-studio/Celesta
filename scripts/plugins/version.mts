@@ -9,21 +9,18 @@ import { join } from 'node:path';
  * The plugin folders, relative to the repository root, that give Celesta's
  * version: every first-party plugin the registry publishes. Those with a
  * process give it in their Cargo.toml too; the component-only ones
- * (aivis-speech, code, coeiroink, lottie, score, sharevox,
- * voicevox) have no Cargo.toml.
+ * (code, components, score) have no
+ * Cargo.toml. The plugins under externals/ are on their way to repositories
+ * of their own and do not follow it.
  */
 export const FOLLOWS_CELESTA = [
-  'plugins/aivis-speech',
   'plugins/avfoundation',
   'plugins/code',
-  'plugins/coeiroink',
+  'plugins/components',
   'plugins/ffmpeg',
   'plugins/ffmpeg-x264',
-  'plugins/lottie',
   'plugins/mediafoundation',
   'plugins/score',
-  'plugins/sharevox',
-  'plugins/voicevox',
   'plugins/vrm',
 ];
 

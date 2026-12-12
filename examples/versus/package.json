@@ -5,7 +5,7 @@
     "test": "tsc -p bench && vitest run"
   },
   "dependencies": {
-    "@celesta.studio/components": "workspace:*",
+    "@celesta-plugin/components": "workspace:*",
     "@celesta.studio/react": "workspace:*",
     "@celesta.studio/shapes": "workspace:*",
     "react": "^19.3.0"

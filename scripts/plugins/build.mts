@@ -451,9 +451,11 @@ async function buildModule(source: string, out: string, module: string, dependen
   // `react`, `@celesta.studio/*`, other plugins' modules (`@celesta-plugin/*`),
   // and Node's modules stay imports: the CLI points them at its own runtime,
   // and at the dependencies' modules, when it bundles the module into an entry.
-  // The packages first-party plugins are made from (`@celesta.studio/voicevox`)
-  // are bundled instead: they are plugins, and the runtime serves them only for
-  // entries written before they moved, with a warning.
+  // The packages first-party plugins are made from under another name
+  // (`@celesta.studio/voicevox`) are bundled instead: they are plugins, and the
+  // runtime serves them only for entries written before they moved, with a
+  // warning. A package named after its plugin (`@celesta-plugin/code`) is
+  // that plugin's module, so importing it stays an import like any other.
   await fromRuntime('esbuild').build({
     entryPoints: [entry],
     outfile: join(out, 'js', 'index.js'),
@@ -465,7 +467,9 @@ async function buildModule(source: string, out: string, module: string, dependen
         name: 'runtime-imports',
         setup(build: { onResolve: (options: { filter: RegExp }, callback: (args: { path: string }) => unknown) => void }) {
           build.onResolve({ filter: /^(react(\/.*)?|@celesta\.studio\/.+|@celesta-plugin\/.+)$/ }, ({ path }) =>
-            pluginPackages.has(path.split('/').slice(0, 2).join('/')) ? undefined : { path, external: true },
+            !path.startsWith('@celesta-plugin/') && pluginPackages.has(path.split('/').slice(0, 2).join('/'))
+              ? undefined
+              : { path, external: true },
           );
         },
       },

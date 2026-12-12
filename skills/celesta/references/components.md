@@ -1,4 +1,4 @@
-# Ready-made components (`@celesta.studio/components`)
+# Ready-made components (`@celesta-plugin/components`)
 
 High-level layout, motion, typography, and data-visualization components built on Celesta's public primitives. All color and `fontFamily` props accept `<Theme>` names. (For `<CaptionTrack>`, see [subtitles.md](subtitles.md).)
 
@@ -19,7 +19,7 @@ High-level layout, motion, typography, and data-visualization components built o
 - **`<Badge padding? cornerRadius? leading? leadingWidth? gap? maxWidth? …>`**: Auto-sized `Panel` measured from its text (`children` may include `<Span>`) via `useTextMetrics` (requires native inspection/export). Use `cornerRadius="pill"` for chips. If `leading` (icon/dot) is passed, `leadingWidth` is required.
 
 ```tsx
-import { Badge, Panel } from '@celesta.studio/components';
+import { Badge, Panel } from '@celesta-plugin/components';
 
 <Panel x={120} y={600} width={720} height={280} padding={32} fill="#182030" stroke="#2C3A50" cornerRadius={20} clip>
   <Text maxWidth={656} fontSize={32} color="#F4F1EA">Body copy inside padding.</Text>
@@ -35,7 +35,7 @@ import { Badge, Panel } from '@celesta.studio/components';
 Fills the canvas (or `x`, `y`, `width`, `height`, `cornerRadius`) using a single `<Instances>` batch (max `maxMarks`, default `100,000`):
 
 ```tsx
-import { PatternBackground } from '@celesta.studio/components';
+import { PatternBackground } from '@celesta-plugin/components';
 
 <PatternBackground pattern="dots" spacing={64} size={4} background="#101820" color="#ffffff" opacity={0.12} />
 <PatternBackground pattern="stripes" spacing={28} size={10} angle={-30} speedX={28} color="accent" />
@@ -51,7 +51,7 @@ import { PatternBackground } from '@celesta.studio/components';
 - **`<LowerThird title subtitle? placement? safeArea? margin? background? accent? accentWidth? enter? exit? textEnter? stagger? …>`**: Auto-sized corner band (`'bottom-left'` default, `'bottom-center'`, `'bottom-right'`, `'top-left'`, `'top-right'`) with an outer accent bar. Wrap in `<Sequence from durationInFrames>` for its active span.
 
 ```tsx
-import { FrameChrome, LowerThird, TitleCard } from '@celesta.studio/components';
+import { FrameChrome, LowerThird, TitleCard } from '@celesta-plugin/components';
 
 <TitleCard chapter="01" kicker="OVERVIEW" kickerRule title="Code is the cut" subtitle="Celesta" background="ground" color="second" accentColor="accent" />
 <Sequence from={30} durationInFrames={120}>
@@ -64,7 +64,7 @@ import { FrameChrome, LowerThird, TitleCard } from '@celesta.studio/components';
 Animates a single element or subtree at the start (`enter`) and/or end (`exit`) of its window (`from`, `durationInFrames`, or the enclosing `<Sequence>`):
 
 ```tsx
-import { Motion } from '@celesta.studio/components';
+import { Motion } from '@celesta-plugin/components';
 
 <Motion enter="fade-up" exit={{ type: 'fade', durationInFrames: 12 }}>
   <Text x={960} y={540} anchorX={0.5} fontSize={64} color="#ffffff">Enter, hold, exit</Text>
@@ -88,7 +88,7 @@ All share deterministic number formatting (`locale` default `'en-US'`, `decimals
 Measured note box (`width` fixed, height auto-measured from `title` and `text`) connected to `target={{ x, y }}` in parent coordinates:
 
 ```tsx
-import { Callout } from '@celesta.studio/components';
+import { Callout } from '@celesta-plugin/components';
 
 <Callout target={{ x: 960, y: 540 }} x={1220} y={260} width={440}
   side="auto" route="elbow" lineProgress={progress(frame, 0, 20)}
@@ -102,7 +102,7 @@ import { Callout } from '@celesta.studio/components';
 Fits an image or video (`kind="image" | "video"`) into a padded, rounded `Panel` with `fit="contain" | "cover"` and an optional `caption` below:
 
 ```tsx
-import { MediaFrame } from '@celesta.studio/components';
+import { MediaFrame } from '@celesta-plugin/components';
 
 // For kind="video", pass sourceWidth and sourceHeight from preloadMedia() in prepare():
 <MediaFrame kind="video" src="./demo.mp4" sourceWidth={1920} sourceHeight={1080}
@@ -114,7 +114,7 @@ import { MediaFrame } from '@celesta.studio/components';
 Types `children` (supports `<Span>`) at `framesPerChar` (default `1`) from `from` (`0`) with `pauses` (`{ '、': 6, '。': 12 }`) and an accurately placed glyph caret (`caretShape="line" | "block"`, `caretColor`, `blinkFrames`), anchored to the **finished** text box so centered lines never shift while typing:
 
 ```tsx
-import { TypewriterText } from '@celesta.studio/components';
+import { TypewriterText } from '@celesta-plugin/components';
 
 <TypewriterText x={160} y={300} from={12} framesPerChar={2} caretShape="block" fontFamily="JetBrains Mono" fontSize={40} color="#F4F1EA">
   pnpm run build

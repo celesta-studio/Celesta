@@ -26,7 +26,7 @@ describe('isDocumentation', () => {
   it('takes Markdown elsewhere', () => {
     expect(isDocumentation('README.md')).toBe(true);
     expect(isDocumentation('HANDOFF.md')).toBe(true);
-    expect(isDocumentation('packages/code/README.md')).toBe(true);
+    expect(isDocumentation('plugins/code/js/README.md')).toBe(true);
     expect(isDocumentation('plugins/vrm/README.md')).toBe(true);
     expect(isDocumentation('crates/registry-format/README.md')).toBe(true);
     expect(isDocumentation('packaging/FFMPEG-SOURCE.md')).toBe(true);

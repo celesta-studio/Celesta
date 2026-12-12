@@ -10,7 +10,7 @@ import { C, FONT, solid } from '../../components/theme';
 // and its runs are listed underneath. Every diff panel in this film is
 // drawn the same way.
 // The v0.6.0 code as it was shown then, by the package's name of that release.
-const SOURCE = `import { highlightCode } from '@celesta.studio/code';
+const SOURCE = `import { highlightCode } from '@celesta-plugin/code';
 
 const lines = highlightCode(source, {
   language: 'tsx',

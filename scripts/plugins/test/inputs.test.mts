@@ -142,7 +142,7 @@ describe('githubOutputs', () => {
         directory: 'plugins/vrm',
         workspace: 'plugins',
         cargoPackage: 'celesta-plugin-vrm',
-        jsPackage: 'celesta-plugin-vrm-js',
+        jsPackage: '@celesta-plugin/vrm',
         because: 'x',
       },
       {
@@ -170,7 +170,7 @@ describe('githubOutputs', () => {
         'any=true',
         `plugins=${JSON.stringify(byId)}`,
         'directories=plugins/ffmpeg plugins/solo plugins/vrm',
-        'js=--filter celesta-plugin-vrm-js',
+        'js=--filter @celesta-plugin/vrm',
         'cargo<<CARGO_WORKSPACES',
         'plugins -p celesta-codec-ffmpeg -p celesta-plugin-vrm',
         'plugins/solo -p celesta-plugin-solo',
@@ -543,58 +543,45 @@ describe('repositoryPlugins in a scratch pnpm workspace', () => {
 describe("the repository's plugins", () => {
   it('name the packages their modules are made from, which plugin modules bundle', () => {
     expect([...pluginModulePackages(root)].sort()).toEqual([
-      '@celesta.studio/aivis-speech',
-      '@celesta.studio/code',
-      '@celesta.studio/coeiroink',
-      '@celesta.studio/lottie',
-      '@celesta.studio/score',
-      '@celesta.studio/sharevox',
-      '@celesta.studio/voicevox',
-      'celesta-plugin-vrm-js',
+      '@celesta-plugin/code',
+      '@celesta-plugin/components',
+      '@celesta-plugin/score',
+      '@celesta-plugin/vrm',
     ]);
   });
 
   it('are found with their inputs', () => {
     const plugins = repositoryPlugins(root);
     expect(plugins.map(({ id }) => id)).toEqual([
-      'aivis-speech',
       'avfoundation',
       'code',
-      'coeiroink',
+      'components',
       'ffmpeg',
       'ffmpeg-x264',
-      'lottie',
       'mediafoundation',
       'score',
-      'sharevox',
-      'voicevox',
       'vrm',
     ]);
-    const [aivis, avfoundation, code, coeiroink, ffmpeg, gpl, lottie, mediafoundation, score, sharevox, voicevox, vrm] = plugins;
+    const [avfoundation, code, components, ffmpeg, gpl, mediafoundation, score, vrm] = plugins;
 
     // The component-only plugins are made from the workspace packages their
     // modules are in.
-    expect(code).toMatchObject({ directory: 'plugins/code', workspace: null, cargoPackage: null, jsPackage: '@celesta.studio/code' });
+    expect(code).toMatchObject({ directory: 'plugins/code', workspace: null, cargoPackage: null, jsPackage: '@celesta-plugin/code' });
     expect(code.inputs).toEqual(
-      expect.arrayContaining(['plugins/code', 'packages/code', 'packages/react', 'plugins/code/LICENSE-twinkleplop']),
+      expect.arrayContaining(['plugins/code', 'plugins/code/js', 'packages/react', 'plugins/code/LICENSE-twinkleplop']),
     );
-    expect(lottie).toMatchObject({ jsPackage: '@celesta.studio/lottie' });
-    expect(lottie.inputs).toEqual(expect.arrayContaining(['plugins/lottie', 'packages/lottie', 'packages/shapes']));
-    expect(score).toMatchObject({ jsPackage: '@celesta.studio/score' });
-    expect(score.inputs).toEqual(expect.arrayContaining(['plugins/score', 'packages/score', 'packages/react']));
-    for (const [plugin, name] of [[aivis, 'aivis-speech'], [coeiroink, 'coeiroink'], [sharevox, 'sharevox'], [voicevox, 'voicevox']] as const) {
-      expect(plugin).toMatchObject({ jsPackage: `@celesta.studio/${name}` });
-      expect(plugin.inputs).toEqual(expect.arrayContaining([`plugins/${name}`, `packages/${name}`, 'packages/character']));
-    }
+    expect(score).toMatchObject({ jsPackage: '@celesta-plugin/score' });
+    expect(score.inputs).toEqual(expect.arrayContaining(['plugins/score', 'plugins/score/js', 'packages/react']));
+    expect(components).toMatchObject({ directory: 'plugins/components', jsPackage: '@celesta-plugin/components' });
     for (const input of ['crates/media', 'plugins/ffmpeg']) expect(code.inputs).not.toContain(input);
-    // sharevox's module bundles the voicevox package, so it is tested when that changes too.
-    expect(sharevox.inputs).toEqual(expect.arrayContaining(['packages/voicevox']));
+    // components' module imports the layout and shapes packages, so it is tested when they change too.
+    expect(components.inputs).toEqual(expect.arrayContaining(['plugins/components/js', 'packages/layout', 'packages/shapes']));
 
     expect(vrm).toMatchObject({
       directory: 'plugins/vrm',
       workspace: 'plugins',
       cargoPackage: 'celesta-plugin-vrm',
-      jsPackage: 'celesta-plugin-vrm-js',
+      jsPackage: '@celesta-plugin/vrm',
     });
     expect(vrm.inputs).toEqual(
       expect.arrayContaining([

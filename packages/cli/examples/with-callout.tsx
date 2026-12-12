@@ -1,4 +1,4 @@
-import { Callout, Motion, PatternBackground } from '@celesta.studio/components';
+import { Callout, Motion, PatternBackground } from '@celesta-plugin/components';
 import { Composition, Easings, Font, Group, Rect, Text, Theme, progress, useCurrentFrame } from '@celesta.studio/react';
 
 // <Callout> points at something: a box with a title and text, as tall as

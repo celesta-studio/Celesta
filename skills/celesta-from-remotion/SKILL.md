@@ -68,15 +68,15 @@ Imports come from `@celesta.studio/react` unless another package or plugin is na
 | `<Img>`, `<Video>` / `<OffthreadVideo>`, `<Audio>` | `<Image>`, `<Video>`, `<Audio>` | **`startFrom` is in seconds** (`remotionStartFrom / fps`). `<Video>` plays its own audio unless `muted` (topic `media`). |
 | `@remotion/media-utils` (`useAudioData`, `visualizeAudio`) | `preloadMedia`, `loadAudioSpectrum` + `useAudioSpectrum` (`@celesta.studio/media-utils`) | Decode and analyze once in `prepare()`, then read per frame with `useAudioSpectrum` (topic `media`). |
 | `@remotion/lottie` | `<Lottie>` (`@celesta-plugin/lottie`, `celesta plugin add lottie`) | Check unsupported Lottie features with `inspectLottie(data)` (topic `shapes`). |
-| `@remotion/captions` | `<CaptionTrack>` (`@celesta.studio/components`), `parseSubtitles` | Word-by-word highlights and paging differ slightly from browser DOM wrapping; compare rendered frames (topic `subtitles`). |
+| `@remotion/captions` | `<CaptionTrack>` (`@celesta-plugin/components`), `parseSubtitles` | Word-by-word highlights and paging differ slightly from browser DOM wrapping; compare rendered frames (topic `subtitles`). |
 
 ## HTML, CSS, and SVG replacements
 
 | Browser / CSS construct | Celesta equivalent |
 | --- | --- |
-| `<div>`, `<span>`, Tailwind, CSS stylesheets | `<Group>` for grouping, `<Rect>` / `<Panel>` (`@celesta.studio/components`) for boxes/cards, `<Text>` + `<Span>` for typography (`TextStyle`, not CSS). |
+| `<div>`, `<span>`, Tailwind, CSS stylesheets | `<Group>` for grouping, `<Rect>` / `<Panel>` (`@celesta-plugin/components`) for boxes/cards, `<Text>` + `<Span>` for typography (`TextStyle`, not CSS). |
 | `AbsoluteFill`, `position: absolute`, `z-index` | Full-canvas `<Rect width={w} height={h} />` for backgrounds; `x`, `y`, `anchorX`, `anchorY` for placement. Draw order follows JSX sibling order (later siblings on top). |
-| Flexbox / CSS Grid | `<Stack>`, `<Grid>`, `<Center>`, `<Fit>`, `<SafeArea>` (`@celesta.studio/layout`), `<Badge>`/`<Panel>` (`@celesta.studio/components`), or `useTextMetrics()` math. |
+| Flexbox / CSS Grid | `<Stack>`, `<Grid>`, `<Center>`, `<Fit>`, `<SafeArea>` (`@celesta.studio/layout`), `<Badge>`/`<Panel>` (`@celesta-plugin/components`), or `useTextMetrics()` math. |
 | CSS `transform`, `transform-origin`, `@keyframes` | Compute `x`, `y`, `scale`, `rotation`, `skewX`/`Y`, `rotationX`/`Y`, `perspective`, `opacity` from `useCurrentFrame()`. **Set pivots explicitly:** CSS defaults `transform-origin` to `50% 50%`, whereas Celesta defaults `anchorX`/`anchorY` to `0` (top-left; use `anchorX={0.5} anchorY={0.5}`, or `originX`/`originY` on `<Group>`). |
 | `border-radius`, `linear-gradient`, `box-shadow` | `<Rect>` / `<Panel>` with `cornerRadius`, `Paint` gradient objects (`{ type: 'linear' \| 'radial', … }`), and `shadow={{ color, blur, offsetX, offsetY }}`. |
 | `overflow: hidden`, CSS `mask`, `filter` | `<Group clip={{ x, y, width, height, cornerRadius }}>`, `<Group mask={…}>` / `<Mask>`, built-in filter props (`blur`, `brightness`, `contrast`, `saturation`, `hue`, `grayscale`, `vignette`, `chromaKey`, …), or `defineShader` (`@celesta.studio/shader`). |

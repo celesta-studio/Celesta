@@ -1,5 +1,5 @@
 import type { Plugin } from 'esbuild-wasm';
-import { currentPackageName, packageOfPlugin } from '../../react/src/package-scope';
+import { currentPackageName, packageOfPlugin, runtimePackageName } from '../../react/src/package-scope';
 
 /** The packages the web editor provides to compositions. */
 export const runtimeModules = [
@@ -9,23 +9,24 @@ export const runtimeModules = [
   '@celesta.studio/shapes',
   '@celesta.studio/lottie',
   '@celesta.studio/layout',
-  '@celesta.studio/components',
+  '@celesta-plugin/components',
   '@celesta.studio/transitions',
   '@celesta.studio/text',
   '@celesta.studio/debug',
   '@celesta.studio/media-utils',
   '@celesta.studio/character',
-  '@celesta.studio/code',
+  '@celesta-plugin/code',
   '@celesta.studio/shader',
 ] as const;
 
 /**
  * The runtime package an import stands for here: the current name of a
- * package imported by its old scope, and for a first-party plugin made from
- * a package this editor serves (`@celesta-plugin/code`), that package.
+ * package imported by its old scope or by its name before it took its
+ * plugin's (`@celesta.studio/shapes`), and for a first-party plugin served
+ * from a package this editor serves (`@celesta-plugin/voicevox`), that package.
  */
 export function servedModuleName(specifier: string): string {
-  const current = currentPackageName(specifier);
+  const current = runtimePackageName(currentPackageName(specifier));
   return packageOfPlugin(current) ?? current;
 }
 

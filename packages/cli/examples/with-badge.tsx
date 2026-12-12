@@ -1,4 +1,4 @@
-import { Badge, PatternBackground } from '@celesta.studio/components';
+import { Badge, PatternBackground } from '@celesta-plugin/components';
 import { Center } from '@celesta.studio/layout';
 import { Composition, Easings, Font, Rect, Span, Text, Theme, progress, useCurrentFrame } from '@celesta.studio/react';
 

@@ -1,4 +1,4 @@
-import { PatternBackground } from '@celesta.studio/components';
+import { PatternBackground } from '@celesta-plugin/components';
 import { useBeat } from '@celesta.studio/react';
 import { BPM, C } from '../constants';
 

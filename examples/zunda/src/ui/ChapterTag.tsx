@@ -2,7 +2,7 @@
 // 中に置くと、シーンが始まって少ししてから右から滑り込み、シーンの終わりで消える。
 
 import { Rect, Text } from '@celesta.studio/react';
-import { Badge, Motion } from '@celesta.studio/components';
+import { Badge, Motion } from '@celesta-plugin/components';
 
 import { COLOR, FONT, solid } from '../theme.ts';
 

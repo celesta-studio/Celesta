@@ -14,6 +14,18 @@ import { fetchStub, scope, standIn } from './stand-in.mjs';
 
 const require = createRequire(import.meta.url);
 const packages = fileURLToPath(new URL('../../', import.meta.url));
+// The packages that are no longer under packages/, relative to it.
+const MOVED: Record<string, string> = {
+  score: '../plugins/score/js',
+  code: '../plugins/code/js',
+  components: '../plugins/components/js',
+  'aivis-speech': '../externals/aivis-speech/js',
+  coeiroink: '../externals/coeiroink/js',
+  lottie: '../externals/lottie/js',
+  sharevox: '../externals/sharevox/js',
+  voicevox: '../externals/voicevox/js',
+};
+const packageFolder = (name: string) => MOVED[name] ?? name;
 const result = await build({
   entryPoints: [fileURLToPath(new URL('../src/engine.worker.ts', import.meta.url))],
   bundle: true, write: false, format: 'cjs', platform: 'node',
@@ -23,7 +35,7 @@ const result = await build({
     build.onResolve({ filter: /^\.\/entry-dir$/ }, () => ({ path: join(packages, 'react/src/entry-dir.browser.ts') }));
     build.onResolve({ filter: /^@celesta\.studio\/react$/ }, () => ({ path: join(packages, 'react/src/browser.ts') }));
     build.onResolve({ filter: /^@celesta\.studio\/react\/internal$/ }, () => ({ path: join(packages, 'react/src/internal.ts') }));
-    build.onResolve({ filter: /^@celesta\.studio\/[a-z-]+$/ }, args => ({ path: join(packages, args.path.slice('@celesta.studio/'.length), 'src/index.ts') }));
+    build.onResolve({ filter: /^@celesta(\.studio|-plugin)\/[a-z-]+$/ }, args => ({ path: join(packages, packageFolder(args.path.split('/')[1]), 'src/index.ts') }));
     build.onResolve({ filter: /^esbuild-wasm$/ }, () => ({ path: 'esbuild', namespace: 'fixture' }));
     build.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `export async function initialize() {} export {build, transform} from ${JSON.stringify(require.resolve('esbuild-wasm'))};` }));
     build.onResolve({ filter: /esbuild-wasm\/lib\/main\.js$/ }, args => ({ path: args.path, external: true }));
@@ -154,7 +166,7 @@ test('compiles serialize, fonts refresh the same mount, and recompile unmounts t
   // registered with its scene walker.
   const split = await send({ id: 9, type: 'compile', source: `import { React, Assets, Composition } from '@celesta.studio/react';
     import { Center } from '@celesta.studio/layout';
-    import { Badge, Callout, CaptionTrack, Counter, MediaFrame, Panel } from '@celesta.studio/components';
+    import { Badge, Callout, CaptionTrack, Counter, MediaFrame, Panel } from '@celesta-plugin/components';
     import { Circle } from '@celesta.studio/shapes';
     import { Character, CharacterView } from '@celesta.studio/character';
     export default function Root() {
