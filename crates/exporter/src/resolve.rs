@@ -565,11 +565,7 @@ pub fn resolve_preset_output(
         .map(|(video, description)| {
             let base = preset_options(base_video, &choice.video, video)
                 .map(|(base, portable)| (name, base, portable));
-            let video_choice = automatic_x264_options(
-                video,
-                &choice.video,
-                base_video.is_none() && base.is_none(),
-            );
+            let video_choice = automatic_x264_options(video, &choice.video, base_video.is_none());
             let mut primary_warnings = Vec::new();
             match resolved_encoder(
                 video,
