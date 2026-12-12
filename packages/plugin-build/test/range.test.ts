@@ -71,11 +71,36 @@ describe('satisfies', () => {
     expect(satisfies('0.12.0', '>=0.12.0-alpha.2, <0.13.0')).toBe(true);
   });
 
+  // An operator with a wildcard, as the semver crate reads it (VersionReq::matches),
+  // against 0.10.9, 0.11.0-alpha.1, 0.11.0, 0.11.5, 0.12.0-alpha.1, 0.12.0, 1.0.0, 1.3.0.
+  it.each([
+    ['>=0.11.*', '00110111'],
+    ['~0.11.x', '00110000'],
+    ['>0.11.*', '00000111'],
+    ['<=0.11.x', '10110000'],
+    ['=0.11.*', '00110000'],
+    ['^0.11.*', '00110000'],
+    ['<0.11.*', '10000000'],
+    ['>=0.*', '10110111'],
+    ['~0.*.*', '10110100'],
+    ['>=0.11.0-alpha.1, <=0.11.*', '00110000'],
+    ['^1.x.x', '00000011'],
+  ])('reads %s as the semver crate does', (requirement, expected) => {
+    const versions = ['0.10.9', '0.11.0-alpha.1', '0.11.0', '0.11.5', '0.12.0-alpha.1', '0.12.0', '1.0.0', '1.3.0'];
+    expect(versions.map((version) => (satisfies(version, requirement) ? '1' : '0')).join('')).toBe(expected);
+  });
+
+  it('orders numeric pre-release identifiers past 2^53 exactly', () => {
+    expect(satisfies('1.0.0-9007199254740993', '>=1.0.0-9007199254740992, <1.0.0')).toBe(true);
+    expect(satisfies('1.0.0-9007199254740992', '>1.0.0-9007199254740992, <1.0.0')).toBe(false);
+    expect(satisfies('1.0.0-10000000000000000000', '>1.0.0-9999999999999999999, <1.0.0')).toBe(true);
+  });
+
   it('ignores build metadata on the version', () => {
     expect(satisfies('0.11.0+abc', '>=0.11.0, <0.12.0')).toBe(true);
   });
 
-  it.each(['', '>=', '0.11.0 || 0.12.0', '1.2.3+build', '1.*.3', '>=1.*', 'v1.2.3', '01.2.3', '1.2.3.4', '1.2-rc.1', '0.11,', '>= 0.11.0 <0.12.0', '0.11.0 - 0.12.0'])(
+  it.each(['', '>=', '0.11.0 || 0.12.0', '1.2.3+build', '1.*.3', '>=1.2.*-beta', 'v1.2.3', '01.2.3', '1.2.3.4', '1.2-rc.1', '0.11,', '>= 0.11.0 <0.12.0', '0.11.0 - 0.12.0'])(
     'refuses %j',
     (requirement) => {
       expect(() => parseRequirement(requirement)).toThrow();
@@ -97,5 +122,11 @@ describe('checkCelestaRange', () => {
         'plugin.json',
       ),
     ).toThrow('plugin.json: celesta is ">=0.11.0, <0.12.0", which leaves out the celesta-plugin crate 0.10.1');
+  });
+
+  it('names the file whose range it cannot read', () => {
+    expect(() => checkCelestaRange('0.11.0 - 0.12.0', [['@celesta.studio/plugin-build', '0.11.2']], 'plugin.json')).toThrow(
+      /^plugin\.json: celesta: version requirement/,
+    );
   });
 });

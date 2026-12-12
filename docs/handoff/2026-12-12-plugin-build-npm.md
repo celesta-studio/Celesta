@@ -116,6 +116,12 @@ A package of its own rather than a `bin` in `@celesta.studio/plugin-kit`:
   and `.DS_Store` and the other names `isOsJunkName` knows.
 - `version` must be a semver version: it names the download, and the
   registry takes nothing else.
+- The CLI gives no `tools.pluginKit`, so hooks bundle the
+  `@celesta.studio/plugin-kit` the plugin installs (on npm); the guides say
+  to install it.
+- `test/loading.test.mts` in `scripts/plugins` runs `build.mts --help` and
+  `affected.mts` with every package import refused, so a package import
+  added to the scripts themselves fails a test too.
 - `plugin.json` also takes `description` and `homepage` (`https://`), copied
   into the manifest for the registry.
 - A plugin without a program no longer asks `rustc` for the host (it builds
@@ -138,11 +144,11 @@ environment `npm`) shortly before a release, and optionally disallow tokens.
 ## Checks
 
 - `pnpm --dir packages/plugin-build test` (tsc over the tests, then Vitest:
-  303 tests, including the CLI run against a fake `cargo` that writes
+  318 tests, including the CLI run against a fake `cargo` that writes
   `cargo metadata` output and a program, for the manifest, the range checks,
   every `celesta-plugin` in Cargo.lock, `build.target`, crt-static with each
   kind of configuration, the crate licenses, and byte-identical archives).
-- `pnpm --dir scripts/plugins test` (296 tests).
+- `pnpm --dir scripts/plugins test` (298 tests).
 - Every first-party plugin that builds on macOS (`plugins/*` but
   `mediafoundation`, and `examples/plugins/*`) built with the old
   `scripts/plugins/` from `main` and with this branch: `diff -r` of the

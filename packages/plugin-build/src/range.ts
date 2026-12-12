@@ -79,9 +79,8 @@ export function parseRequirement(requirement: string): Comparator[] {
     const minor = minorText === undefined || wildMinor ? undefined : number(minorText, what);
     const patch = patchText === undefined || wildPatch ? undefined : number(patchText, what);
     if (pre !== undefined && patch === undefined) throw new Error(`${what}: a pre-release needs all three numbers`);
-    const wildcard = wildMinor || wildPatch;
-    if (wildcard && given !== undefined && given !== '=') throw new Error(`${what}: a wildcard version takes no operator but =`);
-    const op: Op = wildcard ? '=' : ((given as Op | undefined) ?? '^');
+    // A wildcard leaves its parts out: `>=0.11.*` is `>=0.11`, and a bare `0.11.*` is `=0.11`.
+    const op: Op = (given as Op | undefined) ?? (wildMinor || wildPatch ? '=' : '^');
     return { op, major, minor, patch, pre: prerelease(pre, what) };
   });
 }
@@ -98,7 +97,8 @@ function comparePre(a: string[], b: string[]): number {
     const [x, y] = [a[i]!, b[i]!];
     if (x === y) continue;
     const [xn, yn] = [/^\d+$/.test(x), /^\d+$/.test(y)];
-    if (xn && yn) return Number(x) - Number(y);
+    // Compared as digits, not as numbers, which lose precision past 2^53; neither has a leading zero.
+    if (xn && yn) return x.length !== y.length ? x.length - y.length : x < y ? -1 : 1;
     if (xn !== yn) return xn ? -1 : 1;
     return x < y ? -1 : 1;
   }
@@ -193,7 +193,13 @@ export function satisfies(version: string, requirement: string): boolean {
  */
 export function checkCelestaRange(range: string, versions: ReadonlyArray<readonly [string, string]>, sourcePath: string): void {
   for (const [what, version] of versions) {
-    if (!satisfies(version, range)) {
+    let holds: boolean;
+    try {
+      holds = satisfies(version, range);
+    } catch (error) {
+      throw new Error(`${sourcePath}: celesta: ${(error as Error).message}`);
+    }
+    if (!holds) {
       throw new Error(`${sourcePath}: celesta is ${JSON.stringify(range)}, which leaves out ${what} ${version}`);
     }
   }

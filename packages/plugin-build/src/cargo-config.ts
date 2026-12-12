@@ -163,6 +163,25 @@ export function configuredTarget(configs: readonly CargoConfig[]): string | unde
   return target;
 }
 
+/** The flags of a rustflags string, split on whitespace as Cargo splits it. */
+function words(text: string): string[] {
+  return text.split(/\s+/).filter(Boolean);
+}
+
+/**
+ * The flags `keys` gives, merged across the files as Cargo merges them: the
+ * lists joined, a string in place of what is below it.
+ */
+function mergedFlags(configs: readonly CargoConfig[], keys: readonly string[]): string[] {
+  let flags: string[] = [];
+  for (const { table } of configs) {
+    const value = get(table, keys);
+    if (Array.isArray(value)) flags = [...flags, ...value.map(String)];
+    else if (typeof value === 'string') flags = words(value);
+  }
+  return flags;
+}
+
 /** The environment variable that gives `target.<triple>.rustflags`. */
 function targetRustflagsVariable(triple: string): string {
   return `CARGO_TARGET_${triple.toUpperCase().replace(/[-.]/g, '_')}_RUSTFLAGS`;
@@ -226,23 +245,27 @@ export function addedRustflags(
   flags: readonly string[],
   { env = process.env, cfg }: { env?: NodeJS.ProcessEnv; cfg: () => ReadonlySet<string> },
 ): string[] {
+  // Cargo takes the target's flags only when, joined, they are not empty:
+  // `rustflags = []` or an empty CARGO_TARGET_<TRIPLE>_RUSTFLAGS leaves
+  // build.rustflags in use.
   const fromCfg = (): boolean => {
     let values: ReadonlySet<string> | undefined;
+    const keys = new Set<string>();
     for (const { table } of configs) {
       const targets = get(table, ['target']);
-      if (typeof targets !== 'object' || targets === null) continue;
-      for (const [key, value] of Object.entries(targets as Record<string, unknown>)) {
-        const match = /^cfg\((.*)\)$/s.exec(key.trim());
-        if (match === null || get(value as Record<string, unknown>, ['rustflags']) === undefined) continue;
-        values ??= cfg();
-        if (cfgHolds(match[1]!, values)) return true;
-      }
+      if (typeof targets === 'object' && targets !== null) for (const key of Object.keys(targets)) keys.add(key);
+    }
+    for (const key of keys) {
+      const match = /^cfg\((.*)\)$/s.exec(key.trim());
+      if (match === null || mergedFlags(configs, ['target', key, 'rustflags']).length === 0) continue;
+      values ??= cfg();
+      if (cfgHolds(match[1]!, values)) return true;
     }
     return false;
   };
   const targetKey = ['target', triple, 'rustflags'];
   const fromTarget =
-    env[targetRustflagsVariable(triple)] !== undefined || nearest(configs, targetKey) !== undefined || fromCfg();
+    words(env[targetRustflagsVariable(triple)] ?? '').length > 0 || mergedFlags(configs, targetKey).length > 0 || fromCfg();
   const keys = fromTarget ? targetKey : ['build', 'rustflags'];
   const name = /^[A-Za-z0-9_-]+$/.test(triple) ? triple : JSON.stringify(triple);
   const key = fromTarget ? `target.${name}.rustflags` : 'build.rustflags';

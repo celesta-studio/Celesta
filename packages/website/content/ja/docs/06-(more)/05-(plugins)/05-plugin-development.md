@@ -193,7 +193,7 @@ pnpm add --save-dev @celesta.studio/plugin-build@~0.12.0
 pnpm exec celesta-plugin-build            # plugin.json のあるフォルダで
 ```
 
-モジュールを持つプラグインでは、ビルドが型チェックできるように、モジュールがインポートするものも入れます。`react` と `@types/react`、それに `@celesta.studio/*` のパッケージです。`@celesta.studio/*` のパッケージはまだ npm にありません。同じバージョンの Celesta のリポジトリで `pnpm install && pnpm run build:runtime` を実行してから、`pnpm add --save-dev link:/path/to/celesta/packages/react` のようにリンクしてください。
+モジュールを持つプラグインでは、ビルドが型チェックできるように、モジュールがインポートするものも入れます。`react` と `@types/react`、それに `@celesta.studio/*` のパッケージです。`@celesta.studio/*` のパッケージはまだ npm にありません。同じバージョンの Celesta のリポジトリで `pnpm install && pnpm run build:runtime` を実行してから、`pnpm add --save-dev link:/path/to/celesta/packages/react` のようにリンクしてください。フックを持つプラグインでは、同じバージョンの `@celesta.studio/plugin-kit`（npm にあります）を入れます。フックがインポートする `definePlugin` を、ビルドがそこからバンドルします。
 
 Node.js 22 以降が必要で、プログラムを持つプラグインには Rust（`cargo` と `rustc`）も必要です。プラグインのディレクトリは `dist/<id>/` に書き出します（別の場所は `--out <フォルダ>` で指定します）。Celesta は、これを `--plugin-dir dist`、`CELESTA_PLUGIN_PATH`、アプリの Plugins タブで追加したフォルダから読み込みます。
 

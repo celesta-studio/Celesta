@@ -189,7 +189,9 @@ function typeRoots(folder: string): string[] {
 
 /** `path` with symbolic links resolved: those of its nearest existing ancestor when it does not exist. */
 function realPath(path: string): string {
-  if (existsSync(path)) return realpathSync(path);
+  // The native call gives the folder's own letter case, so a path written in
+  // another case still compares equal on a case-insensitive disk.
+  if (existsSync(path)) return realpathSync.native(path);
   const parent = dirname(path);
   return parent === path ? path : join(realPath(parent), basename(path));
 }
@@ -753,16 +755,19 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
         ...(manifest.ambientTypes !== undefined ? ['types'] : []),
         ...(manifest.skills ?? []),
       ];
-      const files = ['celesta-plugin.json', ...programs];
-      const shipped = (path: string) =>
-        !isOsJunkName(basename(path)) &&
-        (files.some((file) => file === path || file.startsWith(`${path}/`)) ||
-          trees.some((tree) => tree === path || path.startsWith(`${tree}/`) || tree.startsWith(`${path}/`)));
       const archives: [string, string | undefined][] = [];
       if (options.registry !== undefined) archives.push([join(resolve(options.registry), plugin.id, `${archiveTarget}.zip`), undefined]);
       if (options.download !== undefined) {
         archives.push([join(resolve(options.download), `${plugin.cargoPackage ?? plugin.id}-${manifest.version}-${archiveTarget}.zip`), plugin.id]);
       }
+      const files = ['celesta-plugin.json', ...programs];
+      // An archive this run writes into the output folder (as --download into bin/<target>/) is not its own content.
+      const written = archives.map(([archive]) => realPath(archive));
+      const shipped = (path: string) =>
+        !isOsJunkName(basename(path)) &&
+        !written.includes(realPath(join(out, ...path.split('/')))) &&
+        (files.some((file) => file === path || file.startsWith(`${path}/`)) ||
+          trees.some((tree) => tree === path || path.startsWith(`${tree}/`) || tree.startsWith(`${path}/`)));
       for (const [path, folder] of archives) {
         const bytes = orFail(() => zipPlugin(out, { programs, folder, include: shipped }));
         mkdirSync(dirname(path), { recursive: true });

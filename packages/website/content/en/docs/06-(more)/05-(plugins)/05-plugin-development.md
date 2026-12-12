@@ -193,7 +193,7 @@ pnpm add --save-dev @celesta.studio/plugin-build@~0.12.0
 pnpm exec celesta-plugin-build            # in the folder that holds plugin.json
 ```
 
-A plugin with a module also installs what the module imports, so that the build can type-check it: `react` and `@types/react`, and the `@celesta.studio/*` packages. Those are not on npm yet: link them from a checkout of the same Celesta version, after `pnpm install && pnpm run build:runtime` there, as in `pnpm add --save-dev link:/path/to/celesta/packages/react`.
+A plugin with a module also installs what the module imports, so that the build can type-check it: `react` and `@types/react`, and the `@celesta.studio/*` packages. Those are not on npm yet: link them from a checkout of the same Celesta version, after `pnpm install && pnpm run build:runtime` there, as in `pnpm add --save-dev link:/path/to/celesta/packages/react`. A plugin with hooks installs `@celesta.studio/plugin-kit` of the same version, which is on npm: the build bundles the `definePlugin` the hooks import from it.
 
 It needs Node.js 22 or later, and Rust (`cargo` and `rustc`) for a plugin with a program. It writes the plugin directory to `dist/<id>/` (`--out <folder>` for another place), which Celesta loads from `--plugin-dir dist`, from `CELESTA_PLUGIN_PATH`, or from a folder added in the app's Plugins tab.
 

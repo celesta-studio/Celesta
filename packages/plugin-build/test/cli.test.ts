@@ -64,7 +64,8 @@ beforeEach(() => {
   const noDeps = { workspace_root: plugin, target_directory: join(plugin, 'target'), packages: [self] };
   writeFileSync(
     join(plugin, 'metadata'),
-    `console.log(JSON.stringify(process.argv.includes('--no-deps') ? ${JSON.stringify(noDeps)} : ${JSON.stringify(graph)}));\n`,
+    "require('node:fs').appendFileSync(require('node:path').join(__dirname, 'ran-metadata.txt'), process.argv.slice(2).join(' ') + '\\n');\n" +
+      `console.log(JSON.stringify(process.argv.includes('--no-deps') ? ${JSON.stringify(noDeps)} : ${JSON.stringify(graph)}));\n`,
   );
   writeFileSync(
     join(plugin, 'build'),
@@ -221,6 +222,9 @@ describe('celesta-plugin-build', () => {
     expect(result.status, result.stderr).toBe(0);
     expect(cargoRun().args).toEqual(expect.arrayContaining(['--target', WINDOWS]));
     expect(manifest().executable).toEqual({ 'windows-x86_64': 'bin/windows-x86_64/acme-demo.exe' });
+    // The static C runtime and the crate licenses follow that target too.
+    expect(cargoRun().args).toEqual(expect.arrayContaining(['--config', `build.rustflags=["-C","target-feature=+crt-static"]`]));
+    expect(readFileSync(join(plugin, 'ran-metadata.txt'), 'utf8')).toContain(`--filter-platform ${WINDOWS} `);
 
     const given = build(['--target', LINUX]);
     expect(given.status, given.stderr).toBe(0);
@@ -300,6 +304,19 @@ describe('celesta-plugin-build', () => {
       `target.${WINDOWS}.rustflags=${CRT}`,
     ],
     ['a cfg the target does not meet', `[target.'cfg(unix)']\nrustflags = ["--cfg", "acme"]\n`, {}, `build.rustflags=${CRT}`],
+    // Empty target flags leave build.rustflags in use, as Cargo does.
+    [
+      "the target's empty rustflags",
+      `[target.${WINDOWS}]\nrustflags = []\n[build]\nrustflags = "--cfg acme"\n`,
+      {},
+      'build.rustflags="--cfg acme -C target-feature=+crt-static"',
+    ],
+    [
+      "the target's rustflags set empty in the environment",
+      '[build]\nrustflags = ["--cfg", "acme"]\n',
+      { [`CARGO_TARGET_${WINDOWS.toUpperCase().replace(/-/g, '_')}_RUSTFLAGS`]: '' },
+      `build.rustflags=${CRT}`,
+    ],
     [
       "the target's rustflags from the environment",
       '[build]\nrustflags = ["--cfg", "other"]\n',
@@ -324,8 +341,9 @@ describe('celesta-plugin-build', () => {
 
   it('writes the same archives every time, naming every target in the manifest', () => {
     const targets = 'linux-x86_64,macos-aarch64,windows-x86_64';
-    // The registry's archive lands in the output folder itself (dist/acme.demo), and the next run leaves it out.
-    const args = ['--target', LINUX, '--targets', targets, '--registry', 'dist', '--download', 'dist/release'];
+    // The registry's archive lands in the output folder itself (dist/acme.demo), and the download in the
+    // program's folder, which the archives take whole: the next run leaves both out.
+    const args = ['--target', LINUX, '--targets', targets, '--registry', 'dist', '--download', 'dist/acme.demo/bin/linux-x86_64'];
     // Another target's program an earlier run left stays out of this target's archives,
     // as do the rest of what the output folder holds and the build did not write.
     mkdirSync(join(out(), 'bin', 'macos-aarch64'), { recursive: true });
@@ -346,7 +364,7 @@ describe('celesta-plugin-build', () => {
       'windows-x86_64': 'bin/windows-x86_64/acme-demo.exe',
     });
     const registry = join(out(), 'linux-x86_64.zip');
-    const download = join(plugin, 'dist', 'release', 'acme-demo-0.2.0-linux-x86_64.zip');
+    const download = join(out(), 'bin', 'linux-x86_64', 'acme-demo-0.2.0-linux-x86_64.zip');
     const entries = readZip(registry);
     expect(entries.map(([path, mode]) => [path, mode])).toEqual([
       ['bin/linux-x86_64/acme-demo', '100755'],
