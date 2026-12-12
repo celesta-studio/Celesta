@@ -20,7 +20,7 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 
 The second `--plugin-dir` gives the exporter the media plugin, whose build needs the FFmpeg development libraries (see [Build from source](/en/docs/build-from-source/)).
 
-A plugin can live in a repository of its own. Its program depends on the `celesta-plugin` crate from crates.io (`celesta-plugin = "0.10"`), which links nothing of Celesta. Its module still needs a checkout of the Celesta repository to build, because the `@celesta.studio/*` packages it imports (all but [`@celesta.studio/plugin-kit`](#hooks)) are not on npm: build it with the checkout's `node scripts/plugins/build.mts <the plugin's folder>`. The samples' [`README.md`](https://github.com/celesta-studio/Celesta/blob/main/examples/plugins/README.md) says what the script expects of such a plugin.
+A plugin can live in a repository of its own. Its program depends on the `celesta-plugin` crate from crates.io (`celesta-plugin = "0.10"`), which links nothing of Celesta, and the npm package `@celesta.studio/plugin-build` builds it without a checkout of Celesta: see [Build a plugin outside Celesta's repository](#build-a-plugin-outside-celestas-repository).
 
 ## Plugin parts and the manifest
 
@@ -62,7 +62,7 @@ To offer components in the desktop app's Add menu, list them in the manifest's `
 
 `name` is the component the module exports: a capital letter, then letters, digits, or `_`. `label` is what the menu says (the name when absent). With `src` (`"image"` or `"video"`), the component is added like an Image: the app asks for a file and writes `src`, `x`, `y`, and `width`. `"src": "model"` is for a file the plugin reads itself, such as a 3D model: list the file types it takes in `extensions` (lowercase letters and digits without the dot, each once, such as `["glb"]`), and give its layer's width over its height in `aspect` (from 1/16384 to 16384; required) so the app draws the box at that shape. The app then accepts only a file of those types and writes `src`, `x`, `y`, and `width` as for an Image. Since it writes no `height`, the component's own default aspect must equal `aspect`, or the layer will not match the box that was drawn. Without `src`, the component is drawn as a box and gets `x`, `y`, `width`, and `height`. `props` are written after those: names made of letters, digits, and `_`, with strings, numbers, and booleans as values, and none of the props the drawing writes. A manifest with `components` needs a `module`.
 
-Every manifest gives `celesta`, the Celesta versions the plugin works with, as a Cargo version range such as `">=0.10.0, <0.11.0"`. It covers what the program relies on beyond the protocol (`protocol` is the format of its messages alone: `1` for a content plugin, which stays `1` while features such as 3D scenes are added on top of it, and `2` for a [media plugin](/en/docs/media-plugins/)) and the `react` and `@celesta.studio/*` APIs the module uses, which come with Celesta at its version. A pre-release of Celesta, such as `0.10.0-beta.1`, is in a range only when a bound of the range names a pre-release of the same version, as in `">=0.10.0-beta.1, <0.11.0"`. The repository's `scripts/plugins/build.mts` writes the range for you, from the Celesta it builds against up to that Celesta's next minor release (before 1.0) or next major release.
+Every manifest gives `celesta`, the Celesta versions the plugin works with, as a Cargo version range such as `">=0.10.0, <0.11.0"`. It covers what the program relies on beyond the protocol (`protocol` is the format of its messages alone: `1` for a content plugin, which stays `1` while features such as 3D scenes are added on top of it, and `2` for a [media plugin](/en/docs/media-plugins/)) and the `react` and `@celesta.studio/*` APIs the module uses, which come with Celesta at its version. A pre-release of Celesta, such as `0.10.0-beta.1`, is in a range only when a bound of the range names a pre-release of the same version, as in `">=0.10.0-beta.1, <0.11.0"`. The repository's `scripts/plugins/build.mts` writes the range for you, from the Celesta it builds against up to that Celesta's next minor release (before 1.0) or next major release. A plugin built with `celesta-plugin-build` writes the range in its `plugin.json`, and the build checks it (see [Build a plugin outside Celesta's repository](#build-a-plugin-outside-celestas-repository)).
 
 A manifest may give `license`, the license the plugin is distributed under, as an [SPDX license expression](https://spdx.github.io/spdx-spec/v3.0.1/annexes/spdx-license-expressions/): `"MIT"`, `"MIT OR Apache-2.0"` when the user may choose, `"(MIT OR Apache-2.0) AND LGPL-2.1-or-later"` when several apply together. It describes the plugin as you distribute it, with what it bundles, not its source alone. For a license outside the [SPDX license list](https://spdx.org/licenses/), such as a proprietary one, write an identifier of your own that starts with `LicenseRef-` and say what it names in `licenseRefs`:
 
@@ -183,6 +183,52 @@ A plugin lists the plugins it needs in its manifest's `dependencies`, from plugi
 The registry publishes each version's `dependencies` in its `index/<id>.json`. It accepts a version at publish only when each plugin it needs is one the registry has, other than the plugin itself and not a media plugin, with a published version the requirement matches, so publish the plugins your plugin needs first. It does not check that every plugin in a project fits together: that depends on the project, and Celesta checks it when it locks one.
 
 To develop a plugin that needs another inside a project, build it into one of the project's folders and list it in `plugins.dependencies`. Then `celesta plugin install` locks it from its folder (`local`) and locks what it needs with it. A plugin in `plugins.paths` that the config does not list brings no dependencies.
+
+## Build a plugin outside Celesta's repository
+
+A plugin kept in a repository of its own builds with `celesta-plugin-build`, from the npm package `@celesta.studio/plugin-build`. It is the build Celesta uses for its own plugins and needs no checkout of Celesta. Install the version of the Celesta you build for as a development dependency, as with `@celesta.studio/plugin-kit` (pre-releases are under the `next` tag):
+
+```sh
+pnpm add --save-dev @celesta.studio/plugin-build@~0.12.0
+pnpm exec celesta-plugin-build            # in the folder that holds plugin.json
+```
+
+A plugin with a module also installs what the module imports, so that the build can type-check it: `react` and `@types/react`, and the `@celesta.studio/*` packages. Those are not on npm yet: link them from a checkout of the same Celesta version, after `pnpm install && pnpm run build:runtime` there, as in `pnpm add --save-dev link:/path/to/celesta/packages/react`.
+
+It needs Node.js 22 or later, and Rust (`cargo` and `rustc`) for a plugin with a program. It writes the plugin directory to `dist/<id>/` (`--out <folder>` for another place), which Celesta loads from `--plugin-dir dist`, from `CELESTA_PLUGIN_PATH`, or from a folder added in the app's Plugins tab.
+
+`plugin.json` takes the manifest's keys and a few the build reads:
+
+```json
+{
+  "id": "acme.demo",
+  "version": "0.2.0",
+  "celesta": ">=0.12.0, <0.13.0",
+  "description": "Draws demos.",
+  "homepage": "https://github.com/acme/celesta-plugin-demo",
+  "license": "MIT OR Apache-2.0",
+  "licenses": ["LICENSE-MIT", "LICENSE-APACHE"],
+  "cargoPackage": "celesta-plugin-demo",
+  "module": "js/index.ts",
+  "components": [{ "name": "Demo", "label": "Demo", "src": "model", "extensions": ["demo"], "aspect": 1 }]
+}
+```
+
+- `celesta` is required. The build copies it into the manifest as it is, and stops unless it includes the build's own version and each version of the `celesta-plugin` crate in the plugin's `Cargo.lock`, such as `celesta is ">=0.11.0, <0.12.0", which leaves out @celesta.studio/plugin-build 0.12.0`.
+- `cargoPackage` is the Cargo package, and binary, of the program, built with `cargo build --release --locked`; its version must be `plugin.json`'s. On Windows the program links the C runtime statically, so it needs no Visual C++ runtime DLLs.
+- `module` is the component module's entry, `index.ts`. The build type-checks it against the `@celesta.studio/*` packages the plugin installs and bundles it into `js/index.js`, leaving `react`, `@celesta.studio/*`, and other plugins' modules to the Celesta that loads it.
+- `licenses` are copied into `licenses/`. For a plugin with a program, the build adds the license texts of the crates the program is built from in `licenses/rust/<crate>-<version>/`, with their names, versions, licenses, and repositories in `licenses/rust-packages.json`, and names the crates whose license files it did not find.
+- `description` and `homepage` (an `https://` URL) are shown by the registry; Celesta does not read them.
+- `hooks`, `ambientTypes`, `skills`, `dependencies`, `license`, `licenseRefs`, and the others work as this chapter describes.
+
+Each system builds its own program, so a release builds on each target with the whole list of targets, and writes the archives:
+
+```sh
+pnpm exec celesta-plugin-build --targets linux-x86_64,macos-aarch64,windows-x86_64 \
+  --registry dist/registry --download dist/release
+```
+
+`--targets` makes each target's manifest name every target's program, so that the archives of all targets carry the same manifest. `--registry <folder>` writes `<folder>/<id>/<target>.zip`, which holds the plugin directory's contents at its root, for the registry; a plugin without a program has one archive, `any.zip`. `--download <folder>` writes `<folder>/<cargoPackage or id>-<version>-<target>.zip`, which holds the plugin directory itself, for a release page. The archives have the same bytes whenever the same files go in: the entries are sorted and dated 1980-01-01, the program is marked 0755 and the other files 0644, and another target's program left in the plugin directory by an earlier run stays out. `celesta-plugin-build --help` lists the other options.
 
 ## In Celesta's repository
 
