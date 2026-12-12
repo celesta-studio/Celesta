@@ -57,11 +57,24 @@ pub(super) fn resolve_first_available<R>(
     for output in outputs {
         match resolve(output) {
             Ok(resolved) => {
-                let warning = first_error.as_ref().map(|error| PageWarning::PassedOver {
-                    first: format_name(&outputs[0]),
-                    used: format_name(output),
-                    reason: resolution_error(error),
-                });
+                let warning = first_error
+                    .as_ref()
+                    .filter(|error| {
+                        !matches!(error,
+                        ExportError::ComponentUnavailable {
+                            component,
+                            reason: celesta_exporter::UnavailableReason::NoDefaultEncoder {
+                                kind: ComponentKind::VideoEncoder, codec
+                            }
+                        } if cfg!(target_os = "linux")
+                            && component.plugin == "ffmpeg" && component.component == "mp4"
+                            && codec == "avc1")
+                    })
+                    .map(|error| PageWarning::PassedOver {
+                        first: format_name(&outputs[0]),
+                        used: format_name(output),
+                        reason: resolution_error(error),
+                    });
                 return Ok((resolved, output.clone(), warning));
             }
             Err(error) => {
@@ -180,7 +193,9 @@ pub(crate) enum Asked {
     /// A preset: the encoders it names count as chosen, as does leaving
     /// the audio out.
     Preset(Box<PresetOutput>),
-    /// The user file's `last`, or the defaults: nothing counts as chosen
+    /// The user file's `last`, whose named video encoder is restored for export.
+    Last(Option<PresetEncoder>),
+    /// The defaults: nothing counts as chosen
     /// but audio left out where the muxer takes audio.
     Defaults,
     /// A container change, from [`ExportModel::container_choice`].
@@ -229,6 +244,7 @@ pub(crate) struct ExportModel {
     described: HashMap<usize, Described>,
     choice: Option<DialogChoice>,
     chosen: Chosen,
+    restored_video: bool,
     pub(crate) project: PresetFileState,
     pub(crate) user: PresetFileState,
     plugin_presets: Vec<Preset>,
@@ -275,6 +291,7 @@ impl ExportModel {
             described,
             choice: None,
             chosen: Chosen::default(),
+            restored_video: false,
             project,
             user,
             plugin_presets,
@@ -464,15 +481,40 @@ impl ExportModel {
         selected: Option<(PresetSource, String)>,
         asked: Asked,
     ) {
-        let video = resolved.video.as_ref().map(pick);
+        let mut video = resolved.video.as_ref().map(pick);
+        let base_video = match &asked {
+            Asked::Preset(base) => base.video.as_ref(),
+            Asked::Last(video) => video.as_ref(),
+            _ => None,
+        };
+        if let Some(base) = base_video.filter(|base| base.component.is_none())
+            && let Some(encoder) = &resolved.video
+            && let Some(pick) = &mut video
+            && linux_ffmpeg_hardware(&pick.component)
+        {
+            pick.settings.extend(
+                base.options
+                    .iter()
+                    .filter(|(key, value)| encoder.settings.get(*key) == Some(*value))
+                    .map(|(key, value)| (key.clone(), value.clone())),
+            );
+        }
         let audio = resolved.audio.as_ref().map(pick);
         let takes_audio = takes_audio(&resolved.muxer.entry);
         let previous = self.choice.take();
+        self.restored_video = match &asked {
+            Asked::Last(Some(saved)) => saved.component.as_ref().is_some_and(|component| {
+                component
+                    .parse::<ComponentRef>()
+                    .is_ok_and(|name| video.as_ref().is_some_and(|pick| pick.component == name))
+            }),
+            _ => false,
+        };
         self.chosen = match asked {
             Asked::Preset(base) => {
                 preset_chosen(&base, video.as_ref(), audio.as_ref(), takes_audio)
             }
-            Asked::Defaults => Chosen {
+            Asked::Defaults | Asked::Last(_) => Chosen {
                 video: false,
                 video_aside: None,
                 audio: if audio.is_none() && takes_audio {
@@ -744,18 +786,21 @@ impl ExportModel {
         self.plugin_presets.iter().collect()
     }
 
-    /// The choice as an export takes it: every component named and every
-    /// given setting a value. `Err` says why it cannot be exported: a
+    /// The choice as an export takes it, keeping automatic Linux hardware
+    /// selection eligible for fallback. `Err` says why it cannot be exported: a
     /// component still being checked or unavailable, or an invalid field.
     pub(crate) fn output_choice(&self) -> Result<OutputChoice, String> {
         let Some(choice) = &self.choice else {
             return Err(self.error.clone().unwrap_or_else(|| CHECKING.to_owned()));
         };
         self.usable(&choice.muxer, ComponentKind::Muxer)?;
-        let video = match &choice.video {
+        let mut video = match &choice.video {
             Some(video) => self.encoder_choice(video, ComponentKind::VideoEncoder)?,
             None => EncoderChoice::default(),
         };
+        if self.automatic_linux_video() {
+            video.component = None;
+        }
         let audio = match &choice.audio {
             Some(audio) => {
                 AudioChoice::Encode(self.encoder_choice(audio, ComponentKind::AudioEncoder)?)
@@ -781,7 +826,41 @@ impl ExportModel {
         self.muxer(muxer)?.extensions.first().cloned()
     }
 
-    /// The choice as a preset (or `last`) saves it: its components, and of
+    fn automatic_linux_video(&self) -> bool {
+        !self.chosen.video
+            && !self.restored_video
+            && self
+                .pick(Track::Video)
+                .is_some_and(|video| linux_ffmpeg_hardware(&video.component))
+    }
+
+    pub(crate) fn saved_last(&self) -> PresetOutput {
+        let mut output = self.saved_output();
+        if self.automatic_linux_video()
+            && let Some(video) = &mut output.video
+        {
+            video.component = None;
+            if let Some(pick) = self.pick(Track::Video) {
+                for key in ["bitrate", "rateControl"] {
+                    if let Some(value) = pick.settings.get(key) {
+                        video.options.insert(key.into(), value.clone());
+                    }
+                }
+                if video.options.contains_key("bitrate")
+                    && !video.options.contains_key("rateControl")
+                    && let Some(schema) = self.encoder_schema(Track::Video)
+                    && let Some(mode) = schema.iter().find(|field| field.key == "rateControl")
+                {
+                    video
+                        .options
+                        .insert("rateControl".into(), mode.default.clone());
+                }
+            }
+        }
+        output
+    }
+
+    /// The choice as a preset saves it: its components, and of
     /// each encoder the visible settings that differ from their defaults.
     pub(crate) fn saved_output(&self) -> PresetOutput {
         let Some(choice) = &self.choice else {
@@ -1073,6 +1152,12 @@ fn inputs(settings: &Settings) -> BTreeMap<String, SettingInput> {
         .collect()
 }
 
+fn linux_ffmpeg_hardware(reference: &ComponentRef) -> bool {
+    cfg!(target_os = "linux")
+        && reference.plugin == "ffmpeg"
+        && matches!(reference.component.as_str(), "h264_nvenc" | "h264_vaapi")
+}
+
 /// What a container change leaves of an audio encoder chosen before it
 /// (`chosen`): set aside while the new muxer takes no audio, still chosen
 /// when the resolve kept it, else the muxer's default.
@@ -1291,11 +1376,25 @@ mod tests {
                         let mut description = ComponentDescription::unavailable(info.kind, id, "");
                         description.available = true;
                         description.reason = None;
-                        if info.reference == reference("b/x264") {
+                        if matches!(
+                            (info.reference.plugin.as_str(), id),
+                            ("b", "x264") | ("ffmpeg-x264", "libx264")
+                        ) {
                             description.settings = x264_settings();
                         }
                         if info.reference == reference("b/aac") {
                             description.settings = aac_settings();
+                        }
+                        if linux_ffmpeg_hardware(&info.reference) {
+                            description.settings = [
+                                json!({"key": "rateControl", "type": "select", "label": "Mode",
+                                    "options": [{"value": "bitrate", "label": "Average bitrate"}],
+                                    "default": "bitrate"}),
+                                json!({"key": "bitrate", "type": "number", "label": "Bitrate",
+                                    "default": 8000000}),
+                            ]
+                            .map(|field| serde_json::from_value(field).unwrap())
+                            .into();
                         }
                         description
                     }
@@ -1550,6 +1649,211 @@ mod tests {
         };
         assert_eq!(audio.component, Some(reference("b/aac")));
         assert!(audio.options.is_empty());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn automatic_linux_hardware_is_not_pinned_for_export() {
+        let mut ffmpeg = bundled();
+        ffmpeg.id = "ffmpeg".into();
+        ffmpeg.media.video_encoders.insert(
+            0,
+            video_encoder("h264_nvenc", "H.264 (NVIDIA NVENC)", "avc1"),
+        );
+        ffmpeg
+            .media
+            .video_encoders
+            .push(video_encoder("h264_vaapi", "H.264 (VA-API)", "avc1"));
+        let registry = MediaRegistry::new(vec![ffmpeg]);
+        let mut model = resolved_model(&registry, "export.mp4");
+        let nvenc = reference("ffmpeg/h264_nvenc");
+        assert_eq!(model.pick(Track::Video).unwrap().component, nvenc);
+        assert_eq!(model.output_choice().unwrap().video.component, None);
+        model.choose_encoder(Track::Video, Some(nvenc.clone()));
+        assert_eq!(model.output_choice().unwrap().video.component, Some(nvenc));
+        let last = serde_json::from_value(json!({
+            "video": {"component": "ffmpeg/h264_vaapi"}
+        }))
+        .unwrap();
+        let resolved = resolve(
+            &registry,
+            &OutputChoice::default(),
+            Some(("last", &last)),
+            "export.mp4",
+        );
+        model.apply(&resolved, None, Asked::Last(last.video));
+        let vaapi = reference("ffmpeg/h264_vaapi");
+        assert_eq!(model.pick(Track::Video).unwrap().component, vaapi);
+        assert_eq!(model.output_choice().unwrap().video.component, Some(vaapi));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_portable_preset_keeps_default_equal_hardware_settings_for_fallback() {
+        let mut ffmpeg = bundled();
+        ffmpeg.id = "ffmpeg".into();
+        ffmpeg
+            .media
+            .video_encoders
+            .insert(0, video_encoder("h264_nvenc", "NVENC", "avc1"));
+        let registry = MediaRegistry::new(vec![ffmpeg]);
+        let mut model = resolved_model(&registry, "export.mp4");
+        let base: PresetOutput = serde_json::from_value(json!({
+            "video": { "options": { "rateControl": "bitrate", "bitrate": 8000000 } }
+        }))
+        .unwrap();
+        let resolved = resolve(
+            &registry,
+            &OutputChoice::default(),
+            Some(("YouTube 1080p", &base)),
+            "export.mp4",
+        );
+        model.apply(&resolved, None, Asked::Preset(Box::new(base)));
+        let video = model.output_choice().unwrap().video;
+        assert_eq!(video.component, None);
+        assert_eq!(
+            video.options["bitrate"],
+            SettingInput::Value(number(8_000_000.0))
+        );
+        assert_eq!(
+            video.options["rateControl"],
+            SettingInput::Value(string("bitrate"))
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn reopening_an_automatic_nvenc_export_keeps_its_x264_fallback() {
+        let mut ffmpeg = bundled();
+        ffmpeg.id = "ffmpeg".into();
+        ffmpeg
+            .media
+            .video_encoders
+            .retain(|encoder| encoder.id != "x264");
+        ffmpeg
+            .media
+            .video_encoders
+            .insert(0, video_encoder("h264_nvenc", "NVENC", "avc1"));
+        let x264 = plugin(
+            "ffmpeg-x264",
+            MediaOrigin::User,
+            MediaManifest {
+                video_encoders: vec![video_encoder("libx264", "H.264 (x264)", "avc1")],
+                ..MediaManifest::default()
+            },
+        );
+        let registry = MediaRegistry::new(vec![ffmpeg, x264]);
+        let last = resolved_model(&registry, "export.mp4").saved_last();
+        assert_eq!(last.video.as_ref().unwrap().component, None);
+        let reopened = resolve(
+            &registry,
+            &OutputChoice::default(),
+            Some(("last", &last)),
+            "export.mp4",
+        );
+        let mut page = resolved_model(&registry, "export.mp4");
+        page.apply(&reopened, None, Asked::Last(last.video));
+        assert_eq!(
+            page.pick(Track::Video).unwrap().component,
+            reference("ffmpeg/h264_nvenc")
+        );
+        let choice = page.output_choice().unwrap();
+        assert_eq!(choice.video.component, None);
+        let export = resolve_preset_output(
+            &choice,
+            None,
+            Path::new("export.mp4"),
+            &registry,
+            &mut |plugin| description(&registry, plugin, &[("ffmpeg/h264_nvenc", "no NVENC")]),
+        )
+        .unwrap();
+        assert_eq!(
+            export.video.unwrap().reference,
+            reference("ffmpeg-x264/libx264")
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn reopening_an_automatic_vaapi_export_preserves_its_bitrate_with_x264() {
+        let mut ffmpeg = bundled();
+        ffmpeg.id = "ffmpeg".into();
+        ffmpeg
+            .media
+            .video_encoders
+            .retain(|encoder| encoder.id != "x264");
+        ffmpeg
+            .media
+            .video_encoders
+            .push(video_encoder("h264_vaapi", "VA-API", "avc1"));
+        let registry = MediaRegistry::new(vec![ffmpeg.clone()]);
+        let mut page = resolved_model(&registry, "export.mp4");
+        assert_eq!(
+            page.pick(Track::Video).unwrap().component,
+            reference("ffmpeg/h264_vaapi")
+        );
+        let x264 = plugin(
+            "ffmpeg-x264",
+            MediaOrigin::User,
+            MediaManifest {
+                video_encoders: vec![video_encoder("libx264", "H.264 (x264)", "avc1")],
+                ..MediaManifest::default()
+            },
+        );
+        let registry = MediaRegistry::new(vec![ffmpeg, x264]);
+        let reopen = |last: PresetOutput| {
+            let reopened = resolve(
+                &registry,
+                &OutputChoice::default(),
+                Some(("last", &last)),
+                "export.mp4",
+            );
+            let mut page = resolved_model(&registry, "export.mp4");
+            page.apply(&reopened, None, Asked::Last(last.video));
+            let export = resolve(
+                &registry,
+                &page.output_choice().unwrap(),
+                None,
+                "export.mp4",
+            );
+            export.video.unwrap()
+        };
+
+        let untouched = reopen(page.saved_last());
+        assert_eq!(untouched.reference, reference("ffmpeg-x264/libx264"));
+        assert_eq!(untouched.settings["rateControl"], string("crf"));
+        assert_eq!(untouched.settings["crf"], number(18.0));
+        assert!(!untouched.settings.contains_key("bitrate"));
+
+        page.set_setting(Track::Video, "bitrate", number(5_000_000.0));
+        let video = reopen(page.saved_last());
+        assert_eq!(video.reference, reference("ffmpeg-x264/libx264"));
+        assert_eq!(video.settings["rateControl"], string("vbr"));
+        assert_eq!(video.settings["bitrate"], number(5_000_000.0));
+
+        page.set_setting(Track::Video, "bitrate", number(8_000_000.0));
+        let video = reopen(page.saved_last());
+        assert_eq!(video.settings["rateControl"], string("vbr"));
+        assert_eq!(video.settings["bitrate"], number(8_000_000.0));
+
+        let vaapi = MediaRegistry::new(vec![registry.plugin(0).clone()]);
+        let last = page.saved_last();
+        let reopened = resolve(
+            &vaapi,
+            &OutputChoice::default(),
+            Some(("last", &last)),
+            "export.mp4",
+        );
+        let mut page = resolved_model(&vaapi, "export.mp4");
+        page.apply(&reopened, None, Asked::Last(last.video));
+        assert_eq!(
+            page.pick(Track::Video).unwrap().component,
+            reference("ffmpeg/h264_vaapi")
+        );
+        let video = reopen(page.saved_last());
+        assert_eq!(video.reference, reference("ffmpeg-x264/libx264"));
+        assert_eq!(video.settings["rateControl"], string("vbr"));
+        assert_eq!(video.settings["bitrate"], number(8_000_000.0));
     }
 
     #[test]
@@ -2269,6 +2573,35 @@ mod tests {
             message.contains("Media Feature Pack is missing"),
             "{message}"
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_without_an_h264_encoder_opens_on_mov_without_a_warning() {
+        let mut ffmpeg = registry_with_mov().plugins()[1].clone();
+        ffmpeg.id = "ffmpeg".into();
+        ffmpeg
+            .media
+            .video_encoders
+            .retain(|encoder| encoder.id == "prores");
+        ffmpeg.media.video_encoders.extend([
+            video_encoder("h264_nvenc", "NVENC", "avc1"),
+            video_encoder("h264_vaapi", "VA-API", "avc1"),
+        ]);
+        let registry = MediaRegistry::new(vec![ffmpeg]);
+        let outputs = model(&registry).first_outputs(None);
+        assert_eq!(outputs[0], PathBuf::from("export.mp4"));
+        let (_, output, warning) = first_available(
+            &registry,
+            &outputs,
+            &[
+                ("ffmpeg/h264_nvenc", "no NVIDIA GPU"),
+                ("ffmpeg/h264_vaapi", "no VA-API device"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(output, PathBuf::from("export.mov"));
+        assert_eq!(warning, None);
     }
 
     #[test]

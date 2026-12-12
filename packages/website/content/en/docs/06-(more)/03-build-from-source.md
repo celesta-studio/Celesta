@@ -61,7 +61,7 @@ The script builds static FFmpeg libraries. On Debian and Ubuntu, install the
 native dependencies and the editor's system libraries first:
 
 ```sh title="Native build dependencies"
-sudo apt-get install -y build-essential nasm pkg-config curl xz-utils zlib1g-dev libx264-dev libvpx-dev libopus-dev libmp3lame-dev libclang-dev
+sudo apt-get install -y build-essential nasm pkg-config curl xz-utils zlib1g-dev libx264-dev libvpx-dev libopus-dev libmp3lame-dev libva-dev libclang-dev
 sudo apt-get install -y libasound2-dev libxkbcommon-x11-dev libfontconfig-dev
 for variant in standard x264; do
   FFMPEG_VARIANT="$variant" scripts/build-ffmpeg-linux.sh "$PWD/plugins/target/ffmpeg/$variant"
@@ -70,8 +70,9 @@ export PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/standard/lib/pkgconfig"
 export FFMPEG_X264_PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/x264/lib/pkgconfig"
 ```
 
-The standard build needs `libopus-dev`, `libvpx-dev`, and `libmp3lame-dev`; the
-x264 build needs `libx264-dev`.
+The standard build needs `libopus-dev`, `libvpx-dev`, `libmp3lame-dev`, and
+`libva-dev`; the x264 build needs `libx264-dev`. The build script downloads
+the pinned NVENC headers; no GPU is needed to build either variant.
 
 :::
 ::::

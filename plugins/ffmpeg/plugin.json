@@ -18,6 +18,10 @@
       }
     ],
     "videoEncoders": [
+      { "id": "h264_nvenc", "name": "H.264 (NVIDIA NVENC)", "codecs": ["avc1"],
+        "inputFormats": ["nv12", "rgba8", "rgba16"], "os": ["linux"] },
+      { "id": "h264_vaapi", "name": "H.264 (VA-API)", "codecs": ["avc1"],
+        "inputFormats": ["nv12", "rgba8", "rgba16"], "os": ["linux"] },
       { "id": "prores", "name": "ProRes (prores_ks)", "codecs": ["ap4h", "apch"],
         "inputFormats": ["rgba16"] },
       { "id": "vp9", "name": "VP9 (libvpx)", "codecs": ["vp09"],

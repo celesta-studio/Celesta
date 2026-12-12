@@ -1,6 +1,6 @@
 Celesta 本体の実行ファイルは FFmpeg をリンクしません。FFmpeg の 2 構成のうち、アプリに同梱するのは標準の `ffmpeg`（LGPL）だけです。デコード、ProRes、VP9、AAC、Opus、PCM、MP4・MOV・WebM のマルチプレクサーを提供します。個別のダウンロードで `ffmpeg-x264/libx264`（GPL の H.264）を追加できます。Linux の Docker イメージには両方のプラグインが入っているため、ダウンロードせずに MP4 を書き出せます。標準版だけでも H.264 の読み込みと、ProRes/MOV、WebM（アルファ付き VP9、Opus）の書き出しが使えます。
 
-macOS は `avfoundation`、Windows は `mediafoundation` も同梱します。OS のメディア機能を MIT/Apache-2.0 で利用するプラグインです。H.264 のエンコーダーはユーザーが追加した x264 より優先され、利用可能なら MP4 の既定の映像エンコーダーになります。標準 FFmpeg がマルチプレクサーと AAC を担当します。Linux の MP4 には `ffmpeg-x264` が必要です。どの OS でも x264 を選ぶには `ffmpeg-x264/libx264` を明示します。[書き出しガイド](/ja/docs/export/)もご覧ください。
+macOS は `avfoundation`、Windows は `mediafoundation` も同梱します。OS のメディア機能を MIT/Apache-2.0 で利用するプラグインです。H.264 のエンコーダーはユーザーが追加した x264 より優先され、利用可能なら MP4 の既定の映像エンコーダーになります。標準 FFmpeg がマルチプレクサーと AAC を担当します。Linux では標準 FFmpeg の NVENC または VA-API で H.264 を書き出せます。対応 GPU がない場合は追加配布の `ffmpeg-x264` を利用できます。どの OS でも x264 を選ぶには `ffmpeg-x264/libx264` を明示します。[書き出しガイド](/ja/docs/export/)もご覧ください。
 
 識別子が変わったのは `ffmpeg/libx264` だけです。これを指定するプリセットやコマンドは `ffmpeg-x264/libx264` に変更してください（別名はありません）。`ffmpeg/opus` と `ffmpeg/vp9` は以前のリリースと同じ識別子です。ローカルビルドでは GPL 構成を含むシステム FFmpeg 8.1.x も使えます。配布用ビルドでライセンスを明示的に検査します。追加版は libx264 がないビルドも拒否します。[ソースからのビルド](/ja/docs/build-from-source/)をご覧ください。
 
@@ -10,7 +10,7 @@ macOS は `avfoundation`、Windows は `mediafoundation` も同梱します。OS
 
 | ダウンロード | 追加する機能 | 必要な用途 |
 | --- | --- | --- |
-| `ffmpeg-x264` | `ffmpeg-x264/libx264`（GPL） | libx264 による H.264。Linux の MP4 に必要 |
+| `ffmpeg-x264` | `ffmpeg-x264/libx264`（GPL） | ソフトウェア H.264。エンコード対応 GPU がない Linux での MP4 など |
 
 ファイル名は `Celesta-plugin-ffmpeg-x264-<version>-<os>-<arch>.zip` です（例：`Celesta-plugin-ffmpeg-x264-0.10.0-macos-arm64.zip`）。アプリと同じリリースを使ってください。ZIP にはマニフェスト、実行ファイル、必要なネイティブライブラリ、ライセンス文書をまとめた `ffmpeg-x264` フォルダが 1 つ入ります。FFmpeg を別途インストールする必要はありません。0.10.0 の次のリリースから、Linux x64 版には glibc 2.35 以降（Ubuntu 22.04 LTS、Debian 12 またはそれ以降のリリース）が必要です。0.10.0 の Linux x64 版には glibc 2.38 以降（Ubuntu 24.04 以降）が必要です。
 

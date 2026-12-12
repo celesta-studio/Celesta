@@ -240,6 +240,13 @@ impl Exporter {
             metadata.frame_rate,
             file.path(),
         )?;
+        let open_warnings = session.take_video_open_warnings();
+        if !open_warnings.is_empty() {
+            progress(ExportProgress::Output(session.output_plan()));
+        }
+        for warning in open_warnings {
+            progress(ExportProgress::Warning(warning));
+        }
         let mut react_audio = Vec::new();
         let mut react_subtitles = Vec::new();
         let project_refs = project

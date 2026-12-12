@@ -284,11 +284,10 @@ impl ExportPage {
                 Some((preset_label(&name), output.clone())),
                 Asked::Preset(Box::new(output)),
             ),
-            InitialBase::Last(output) => (
-                None,
-                Some((LAST_EXPORT.to_owned(), output)),
-                Asked::Defaults,
-            ),
+            InitialBase::Last(output) => {
+                let asked = Asked::Last(output.video.clone());
+                (None, Some((LAST_EXPORT.to_owned(), output)), asked)
+            }
             InitialBase::None => (None, None, Asked::Defaults),
         };
         let outputs = self
@@ -599,7 +598,7 @@ impl ExportPage {
         cx.emit(ExportPageEvent::Export {
             choice,
             extension,
-            last: self.model.saved_output(),
+            last: self.model.saved_last(),
         });
         true
     }

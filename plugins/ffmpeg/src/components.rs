@@ -31,6 +31,10 @@ const X264_PRESETS: [&str; 9] = [
 pub(crate) enum VideoCodec {
     /// H.264 through libx264.
     X264,
+    #[cfg(target_os = "linux")]
+    Nvenc,
+    #[cfg(target_os = "linux")]
+    Vaapi,
     /// ProRes 4444 or 422 HQ through `prores_ks`.
     ProRes,
     /// VP9 through libvpx.
@@ -38,19 +42,31 @@ pub(crate) enum VideoCodec {
 }
 
 impl VideoCodec {
-    pub(crate) const ALL: [Self; 3] = [Self::X264, Self::ProRes, Self::Vp9];
+    pub(crate) const ALL: &'static [Self] = &[
+        Self::X264,
+        #[cfg(target_os = "linux")]
+        Self::Nvenc,
+        #[cfg(target_os = "linux")]
+        Self::Vaapi,
+        Self::ProRes,
+        Self::Vp9,
+    ];
 
     /// The component's id.
     pub(crate) const fn id(self) -> &'static str {
         match self {
             Self::X264 => "libx264",
+            #[cfg(target_os = "linux")]
+            Self::Nvenc => "h264_nvenc",
+            #[cfg(target_os = "linux")]
+            Self::Vaapi => "h264_vaapi",
             Self::ProRes => "prores",
             Self::Vp9 => "vp9",
         }
     }
 
     pub(crate) fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|codec| codec.id() == id)
+        Self::ALL.iter().copied().find(|codec| codec.id() == id)
     }
 
     /// The FFmpeg build that serves it: a GPL encoder must not land in the
@@ -58,6 +74,8 @@ impl VideoCodec {
     pub(crate) const fn profile(self) -> Profile {
         match self {
             Self::X264 => Profile::X264,
+            #[cfg(target_os = "linux")]
+            Self::Nvenc | Self::Vaapi => Profile::Standard,
             Self::ProRes | Self::Vp9 => Profile::Standard,
         }
     }
@@ -66,8 +84,18 @@ impl VideoCodec {
     pub(crate) const fn encoder(self) -> &'static str {
         match self {
             Self::X264 => "libx264",
+            #[cfg(target_os = "linux")]
+            Self::Nvenc | Self::Vaapi => self.id(),
             Self::ProRes => "prores_ks",
             Self::Vp9 => "libvpx-vp9",
+        }
+    }
+
+    pub(crate) const fn hardware(self) -> bool {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Nvenc | Self::Vaapi => true,
+            _ => false,
         }
     }
 
@@ -85,6 +113,10 @@ impl VideoCodec {
             ],
             Self::ProRes => vec![PixelFormat::Rgba16],
             Self::Vp9 => vec![PixelFormat::Yuv420p, PixelFormat::Rgba16],
+            #[cfg(target_os = "linux")]
+            Self::Nvenc | Self::Vaapi => {
+                vec![PixelFormat::Nv12, PixelFormat::Rgba8, PixelFormat::Rgba16]
+            }
         }
     }
 
@@ -92,6 +124,29 @@ impl VideoCodec {
     pub(crate) fn settings(self) -> Vec<SettingField> {
         match self {
             Self::X264 => x264_settings(),
+            #[cfg(target_os = "linux")]
+            Self::Nvenc | Self::Vaapi => vec![
+                select(
+                    "rateControl",
+                    "Mode",
+                    &[("bitrate", "Average bitrate")],
+                    "bitrate",
+                ),
+                integer(
+                    "bitrate",
+                    "Bitrate (bit/s)",
+                    100_000.0,
+                    100_000_000.0,
+                    8_000_000.0,
+                ),
+                integer(
+                    "keyframeInterval",
+                    "Keyframe interval (frames)",
+                    1.0,
+                    600.0,
+                    60.0,
+                ),
+            ],
             Self::ProRes => vec![select(
                 "profile",
                 "Profile",
@@ -344,26 +399,42 @@ pub(crate) fn availability(encoder: &str) -> Result<(), String> {
 }
 
 /// What `describe` answers: every component the manifest declares.
-pub(crate) fn describe() -> Vec<ComponentDescription> {
+pub(crate) fn describe(profile: Profile) -> Vec<ComponentDescription> {
     let mut components = vec![ComponentDescription {
         available: true,
         reason: None,
         ..ComponentDescription::unavailable(ComponentKind::Decoder, DECODER_ID, "")
     }];
     components.extend(
-        VideoCodec::ALL.map(|codec| match availability(codec.encoder()) {
-            Ok(()) => ComponentDescription {
-                available: true,
-                reason: None,
-                settings: codec.settings(),
-                input_formats: codec.input_formats(),
-                transports: vec!["sharedMemory".to_owned(), "pipe".to_owned()],
-                ..ComponentDescription::unavailable(ComponentKind::VideoEncoder, codec.id(), "")
-            },
-            Err(reason) => {
-                ComponentDescription::unavailable(ComponentKind::VideoEncoder, codec.id(), reason)
-            }
-        }),
+        VideoCodec::ALL
+            .iter()
+            .copied()
+            .filter(|codec| codec.profile() == profile)
+            .map(|codec| {
+                match if codec.hardware() {
+                    crate::video_encoder::probe(codec).map_err(|error| error.to_string())
+                } else {
+                    availability(codec.encoder())
+                } {
+                    Ok(()) => ComponentDescription {
+                        available: true,
+                        reason: None,
+                        settings: codec.settings(),
+                        input_formats: codec.input_formats(),
+                        transports: vec!["sharedMemory".to_owned(), "pipe".to_owned()],
+                        ..ComponentDescription::unavailable(
+                            ComponentKind::VideoEncoder,
+                            codec.id(),
+                            "",
+                        )
+                    },
+                    Err(reason) => ComponentDescription::unavailable(
+                        ComponentKind::VideoEncoder,
+                        codec.id(),
+                        reason,
+                    ),
+                }
+            }),
     );
     components.extend(AudioCodec::ALL.map(|codec| match codec.availability() {
         Ok(()) => ComponentDescription {
@@ -520,7 +591,22 @@ fn x264_settings() -> Vec<SettingField> {
     );
     tune.advanced = true;
     tune.description = Some("An x264 tune, such as film or animation.".to_owned());
-    vec![preset, rate_control, crf, bitrate, bit_depth, tune]
+    vec![
+        preset,
+        rate_control,
+        crf,
+        bitrate,
+        bit_depth,
+        tune,
+        #[cfg(target_os = "linux")]
+        integer(
+            "keyframeInterval",
+            "Keyframe interval (frames)",
+            1.0,
+            600.0,
+            250.0,
+        ),
+    ]
 }
 
 #[cfg(test)]
@@ -583,7 +669,7 @@ mod tests {
     #[test]
     fn no_field_is_labelled_as_its_group() {
         let codecs = VideoCodec::ALL
-            .into_iter()
+            .iter()
             .map(|codec| codec.settings())
             .chain(AudioCodec::ALL.into_iter().map(|codec| codec.settings()));
         for field in codecs.flatten() {

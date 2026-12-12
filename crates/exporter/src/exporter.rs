@@ -262,6 +262,13 @@ impl Exporter {
             frame_rate,
             file.path(),
         )?;
+        let open_warnings = session.take_video_open_warnings();
+        if !open_warnings.is_empty() {
+            progress(ExportProgress::Output(session.output_plan()));
+        }
+        for warning in open_warnings {
+            progress(ExportProgress::Warning(warning));
+        }
 
         if !session.encodes_audio() {
             if self.options.loudness.is_some() {

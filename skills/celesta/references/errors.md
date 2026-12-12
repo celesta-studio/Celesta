@@ -55,7 +55,7 @@ Fast symptom-to-fix lookup. CLI `--json` and MCP failures include `error.code` (
 | --- | --- |
 | `video export requires non-zero even dimensions` (`unsupported_dimensions`) | Use even `width` and `height` (e.g. `1920×1080`). |
 | `no muxer writes .<ext> files` (`unsupported_output`) | Add `--frame` / `--frames` / `--every` for `.png`/`.jpg`/`.webp`, or ensure the `ffmpeg` media plugin is available (`CELESTA_PLUGIN_PATH` in source builds). |
-| `<plugin/id> is unavailable` (`component_unavailable`) | Run `--list-components --check`. On Linux MP4 needs `ffmpeg-x264` (or export `.mov`/`.webm`); if unapproved, allow in app or pass `--allow-plugin`. |
+| `<plugin/id> is unavailable` (`component_unavailable`) | Run `--list-components --check`. On Linux, if neither NVENC nor VA-API is available, install `ffmpeg-x264` for MP4 (or export `.mov`/`.webm`); if unapproved, allow in app or pass `--allow-plugin`. |
 | `unknown preset "<name>"` (`unknown_preset`) | Check `export-presets.json` case-sensitively. For x264 speed presets, pass `--video-encoder ffmpeg-x264/libx264 --video-option preset=<name>`. |
 | `plugins_unsatisfied` / `celesta.lock …` | Run `celesta plugin install` (or `celesta plugin update` if Celesta minor version changed, with user agreement). Never hand-edit `celesta.lock`. |
 

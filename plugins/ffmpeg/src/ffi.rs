@@ -81,6 +81,17 @@ pub(crate) struct Frame(*mut AVFrame);
 unsafe impl Send for Frame {}
 
 impl Frame {
+    pub(crate) fn empty() -> Result<Self, MediaError> {
+        // SAFETY: allocation has no inputs and the returned frame is owned here.
+        let frame = unsafe { av_frame_alloc() };
+        if frame.is_null() {
+            return Err(MediaError::Codec(
+                "FFmpeg could not allocate a frame".to_owned(),
+            ));
+        }
+        Ok(Self(frame))
+    }
+
     /// A frame with buffers for `width`x`height` pixels of `format`.
     pub(crate) fn video(
         format: AVPixelFormat,
@@ -90,12 +101,7 @@ impl Frame {
         // SAFETY: a frame from `av_frame_alloc`, whose fields are set before
         // `av_frame_get_buffer` allocates for them.
         unsafe {
-            let frame = Self(av_frame_alloc());
-            if frame.0.is_null() {
-                return Err(MediaError::Codec(
-                    "FFmpeg could not allocate a frame".to_owned(),
-                ));
-            }
+            let frame = Self::empty()?;
             (*frame.0).format = format as c_int;
             (*frame.0).width = dimension(width)?;
             (*frame.0).height = dimension(height)?;

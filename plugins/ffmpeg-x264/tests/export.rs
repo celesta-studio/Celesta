@@ -42,16 +42,18 @@ use std::sync::{Arc, Mutex};
 /// Both FFmpeg programs, each linked against its own build and started as
 /// Celesta starts a media plugin.
 fn plugins() -> Vec<RegisteredPlugin> {
-    [
-        celesta_codec_ffmpeg::registered(),
-        celesta_codec_ffmpeg_x264::registered(),
-    ]
-    .into_iter()
-    .map(|mut plugin| {
-        plugin.factory = program::factory(&plugin.id);
-        plugin
-    })
-    .collect()
+    let mut standard = celesta_codec_ffmpeg::registered();
+    standard
+        .media
+        .video_encoders
+        .retain(|encoder| !matches!(encoder.id.as_str(), "h264_nvenc" | "h264_vaapi"));
+    [standard, celesta_codec_ffmpeg_x264::registered()]
+        .into_iter()
+        .map(|mut plugin| {
+            plugin.factory = program::factory(&plugin.id);
+            plugin
+        })
+        .collect()
 }
 
 /// Registers [`plugins`] for every export.

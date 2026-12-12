@@ -8,8 +8,9 @@ export ProRes/MOV and WebM (VP9 with alpha, Opus) without addons.
 macOS also bundles `avfoundation`, and Windows `mediafoundation`, using their
 system media frameworks under MIT/Apache-2.0. Their H.264 encoders outrank a
 user-installed x264 download and provide default MP4 video when available;
-the standard FFmpeg plugin supplies the muxer and AAC. On Linux, MP4 needs
-`ffmpeg-x264`. Explicitly name `ffmpeg-x264/libx264` to choose it on any OS.
+the standard FFmpeg plugin supplies the muxer and AAC. On Linux, the standard
+plugin can also encode H.264 with NVENC or VA-API; the optional `ffmpeg-x264`
+is the software alternative. Explicitly name `ffmpeg-x264/libx264` to choose it on any OS.
 See the [export guide](/en/docs/export/).
 
 Only `ffmpeg/libx264` moved: presets and commands that name it must use
@@ -25,7 +26,7 @@ choose the ZIP matching your OS and CPU architecture:
 
 | Download | Adds | Needed for |
 | --- | --- | --- |
-| `ffmpeg-x264` | `ffmpeg-x264/libx264` (GPL) | libx264 H.264; required for MP4 on Linux |
+| `ffmpeg-x264` | `ffmpeg-x264/libx264` (GPL) | Software H.264, including MP4 on Linux without a supported encoder GPU |
 
 Files are named `Celesta-plugin-ffmpeg-x264-<version>-<os>-<arch>.zip`
 (for example `Celesta-plugin-ffmpeg-x264-0.10.0-macos-arm64.zip`). Use the same
@@ -42,7 +43,7 @@ allow the added plugin when prompted. For command-line use, allow it in the
 app first, pass `--allow-plugin ffmpeg-x264`, or pass its parent folder with
 `--plugin-dir`.
 
-Linux MP4 needs x264. macOS/Windows can use bundled native H.264. WebM needs
+Linux MP4 can use NVENC, VA-API, or x264. macOS/Windows can use bundled native H.264. WebM needs
 no download. Without an H.264 encoder, choose **QuickTime · ffmpeg** for
 ProRes/MOV or **WebM · ffmpeg** for VP9, or export still images. Media decoding stays in the standard plugin. Browser
 MP4 export uses WebCodecs and does not use these native plugins.

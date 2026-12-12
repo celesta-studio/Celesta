@@ -6,13 +6,17 @@ Celesta writes a video with three media components: a muxer, which writes the fi
 
 | Extension | Muxer | Video encoder | Audio encoder |
 | --- | --- | --- | --- |
-| `.mp4`, `.m4v` | `ffmpeg/mp4` | `avfoundation/h264` (macOS), `mediafoundation/h264` (Windows), `ffmpeg-x264/libx264` (Linux) | `ffmpeg/aac` (AAC) |
+| `.mp4`, `.m4v` | `ffmpeg/mp4` | `avfoundation/h264` (macOS), `mediafoundation/h264` (Windows), or the first available of `ffmpeg/h264_nvenc`, `ffmpeg-x264/libx264`, and `ffmpeg/h264_vaapi` in that order (Linux) | `ffmpeg/aac` (AAC) |
 | `.mov` | `ffmpeg/mov` | `ffmpeg/prores` (ProRes 4444) | `ffmpeg/pcm` (24-bit PCM) |
 | `.webm` | `ffmpeg/webm` | `ffmpeg/vp9` (VP9 with alpha) | `ffmpeg/opus` (Opus, 48 kHz) |
 
 `--list-components` lists every installed component with its kind and plugin, including Celesta's built-in image components (`builtin/png` and the others, shown as `built-in`), which write still frames only (see [Still frames and contact sheets](/en/docs/export-formats/#still-frames-and-contact-sheets)); add `--check` to ask each plugin whether its components work on this computer, which starts each plugin once. `--describe <plugin/id>` shows one component's settings: each key with its type, default, and choices or range. Both print JSON with `--json`, and neither takes a source or an output.
 
 `--video-encoder` and `--audio-encoder` choose an encoder other than the muxer's default, and `--muxer` a muxer other than the extension's. When that muxer does not list the output's extension, it still writes the file, and the export warns, such as `ffmpeg/webm does not write .mp4 files; the file is written as WebM anyway`. `--audio-encoder none` writes a video without audio, and cannot be given with `--audio-option`; nor can `--audio-option` be given when the muxer takes no audio and no audio encoder is named. `--video-option key=value` and `--audio-option key=value` set the chosen encoder's settings, read by each setting's type; repeat them for more settings. A key the encoder does not have, or a value it does not take, fails before anything renders. The FFmpeg plugin that comes with Celesta has these settings in this release, and the export page shows each by its label, such as **Speed preset** for x264's `preset` and **Mode** for its `rateControl` (`--describe` shows those of any installed component):
+
+On Linux, when x264 is selected automatically and no preset supplies video
+settings, `--video-option bitrate=N` selects VBR if `rateControl` is omitted
+or set to `bitrate`. If you name x264 explicitly, use `rateControl=vbr`.
 
 | Component | Key | Values (default) |
 | --- | --- | --- |
@@ -89,7 +93,7 @@ Components are named `<plugin>/<component>`, and `"audio": "none"` leaves the so
 
 `--preset <name>` exports with a preset. The name is looked up in the file `--preset-file <path>` names, then in the project's file, then in yours, then in presets declared by installed media plugins (`media.presets` in a plugin's manifest), and the first match is used. A project or user preset with the same name overrides a plugin-provided preset; when a project preset has the same name as one of yours, the export warns that it hides yours. A name found nowhere fails with the error code `unknown_preset`. x264's preset is the setting above, not an export preset: `--preset veryfast` fails with `unknown_preset`; use `--video-encoder ffmpeg-x264/libx264 --video-option preset=veryfast` instead. Without `--json`, an error's hint is printed on a `hint:` line after its message. A `--preset-file` that is missing or is not a presets file is rejected with the arguments.
 
-The standard `ffmpeg` media plugin provides five official MP4 presets for major video platforms in its manifest (`media.presets`). Each selects `ffmpeg/mp4` and leaves the video and audio encoder components unnamed so it uses the platform's default H.264 and AAC encoders (`avfoundation/h264` on macOS, `mediafoundation/h264` on Windows, `ffmpeg-x264/libx264` on Linux; `ffmpeg/aac` everywhere) with average-bitrate rate control (`bitrate` on native encoders, `vbr` on x264):
+The standard `ffmpeg` media plugin provides five official MP4 presets for major video platforms in its manifest (`media.presets`). Each selects `ffmpeg/mp4` and leaves the video and audio encoder components unnamed so it uses the platform's default H.264 and AAC encoders listed above with average-bitrate rate control:
 
 | Preset | Video bitrate | Audio bitrate | Notes |
 | --- | --- | --- | --- |

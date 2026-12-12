@@ -13,6 +13,8 @@
 # libopus, and LAME development files; on Debian and Ubuntu:
 #
 #   sudo apt-get install -y build-essential nasm pkg-config curl xz-utils zlib1g-dev libx264-dev libvpx-dev libopus-dev libmp3lame-dev
+# Linux standard also needs libva-dev. NVIDIA's build-time headers are
+# downloaded below; the NVIDIA driver is only needed at runtime for NVENC.
 #
 # FFmpeg finds LAME without pkg-config, in the compiler's own paths; set
 # LAME_PREFIX to a prefix holding include/lame/lame.h and lib/libmp3lame
@@ -84,6 +86,20 @@ if [[ "$actual" != "$sha256" ]]; then
 fi
 mkdir "$work/src"
 tar -xf "$work/ffmpeg.tar" -C "$work/src" --strip-components=1
+if [[ "$(uname -s)" == Linux && "$variant" == standard ]]; then
+  nv_version=12.1.14.0
+  nv_sha256=2fefaa227d2a3b4170797796425a59d1dd2ed5fd231db9b4244468ba327acd0b
+  curl -fsSL --retry 3 "https://codeload.github.com/FFmpeg/nv-codec-headers/tar.gz/refs/tags/n$nv_version" -o "$work/nv-codec-headers.tar.gz"
+  if [[ "$(sha256sum "$work/nv-codec-headers.tar.gz" | awk '{print $1}')" != "$nv_sha256" ]]; then
+    echo "nv-codec-headers $nv_version failed its SHA-256 check" >&2
+    exit 1
+  fi
+  mkdir "$work/nv-codec-headers"
+  tar -xf "$work/nv-codec-headers.tar.gz" -C "$work/nv-codec-headers" --strip-components=1
+  make -C "$work/nv-codec-headers" PREFIX="$work/nv" install
+  export PKG_CONFIG_PATH="$work/nv/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+  codec_flags+=(--enable-ffnvcodec --enable-nvenc --enable-vaapi)
+fi
 cd "$work/src"
 
 # On Linux Celesta links these libraries statically (ez-ffmpeg's `static`
