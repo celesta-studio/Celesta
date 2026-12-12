@@ -337,6 +337,93 @@ jobs:
           for crate in $CRATES; do args+=(-p "$crate"); done
           cargo publish --manifest-path plugins/Cargo.toml --locked --no-verify "${args[@]}"
 
+  update-homebrew:
+    name: Update Homebrew tap
+    needs: [validate, release]
+    if: github.repository == 'celesta-studio/Celesta' && needs.validate.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: homebrew-tap
+      queue: max
+    steps:
+      - name: Read the published macOS DMG checksum
+        id: dmg
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          asset="Celesta-${VERSION}-macos-arm64.dmg"
+          release="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG")"
+          if ! sha256="$(jq -er --arg asset "$asset" '
+            select(.draft == false and .prerelease == false)
+            | [.assets[] | select(.name == $asset and .state == "uploaded")]
+            | select(length == 1) | .[0].digest | strings
+            | select(test("^sha256:[a-f0-9]{64}$")) | ltrimstr("sha256:")
+          ' <<< "$release")"; then
+            echo "::error::Expected one uploaded $asset with a SHA-256 digest in stable release $RELEASE_TAG"
+            exit 1
+          fi
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Create a token for the tap
+        id: tap-token
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          client-id: ${{ vars.HOMEBREW_TAP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
+          owner: celesta-studio
+          repositories: homebrew-tap
+          permission-contents: write
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: celesta-studio/homebrew-tap
+          ref: main
+          token: ${{ steps.tap-token.outputs.token }}
+          path: tap
+
+      - name: Update and push the cask
+        working-directory: tap
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          SHA256: ${{ steps.dmg.outputs.sha256 }}
+        run: |
+          python3 - "$VERSION" "$SHA256" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          version, sha256 = sys.argv[1:]
+          cask = Path("Casks/celesta.rb")
+          source = cask.read_text(encoding="utf-8")
+          version_line = re.compile(r'^  version "([0-9]+\.[0-9]+\.[0-9]+)"$', re.MULTILINE)
+          sha256_line = re.compile(r'^  sha256 "[a-f0-9]{64}"$', re.MULTILINE)
+          cask_versions = version_line.findall(source)
+          if len(cask_versions) != 1 or len(sha256_line.findall(source)) != 1:
+              sys.exit(f"Expected one version and one SHA-256 stanza in {cask}")
+
+          current_version = cask_versions[0]
+          if tuple(map(int, version.split("."))) < tuple(map(int, current_version.split("."))):
+              print(f"Skipping {version} because the tap already has {current_version}")
+              sys.exit(0)
+
+          updated = version_line.sub(f'  version "{version}"', source)
+          updated = sha256_line.sub(f'  sha256 "{sha256}"', updated)
+          if updated != source:
+              cask.write_text(updated, encoding="utf-8")
+          PY
+
+          git add -- Casks/celesta.rb
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "chore(cask): update Celesta to $RELEASE_TAG"
+          git push origin HEAD:refs/heads/main
+
   # The website's download buttons point at the release it deploys for, so a
   # pre-release leaves the website on the latest full release.
   deploy-website:
