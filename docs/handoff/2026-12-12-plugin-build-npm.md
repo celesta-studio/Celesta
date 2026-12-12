@@ -107,7 +107,9 @@ A package of its own rather than a `bin` in `@celesta.studio/plugin-kit`:
 - `--out` may not be, or hold, the plugin's folder: the build replaces its
   `js/`, `licenses/`, `skills/`, and `types/`.
 - The archives hold what the manifest names and the licenses: the manifest,
-  this target's program, `js/` with a module or hooks, `types/` with
+  this target's program with the rest of its folder (`bin/<target>/`, for
+  the native libraries it loads, as the registry design allows), `js/` with
+  a module or hooks, `types/` with
   ambient types, the skills. The output folder is not cleaned between runs,
   so what else it holds stays out: other targets' programs, files of a
   former configuration, tsc's scratch folders, an archive written there,

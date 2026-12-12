@@ -335,6 +335,9 @@ describe('celesta-plugin-build', () => {
       writeFileSync(join(out(), stale), 'stale');
     }
     writeFileSync(join(out(), '.DS_Store'), 'finder');
+    // A library the program loads, beside it, goes with it.
+    mkdirSync(join(out(), 'bin', 'linux-x86_64'), { recursive: true });
+    writeFileSync(join(out(), 'bin', 'linux-x86_64', 'libacme.so'), 'library');
     const first = build(args);
     expect(first.status, first.stderr).toBe(0);
     expect(manifest().executable).toEqual({
@@ -347,6 +350,7 @@ describe('celesta-plugin-build', () => {
     const entries = readZip(registry);
     expect(entries.map(([path, mode]) => [path, mode])).toEqual([
       ['bin/linux-x86_64/acme-demo', '100755'],
+      ['bin/linux-x86_64/libacme.so', '100644'],
       ['celesta-plugin.json', '100644'],
       ['licenses/LICENSE-MIT', '100644'],
       ['licenses/rust-packages.json', '100644'],

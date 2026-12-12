@@ -94,8 +94,12 @@ pnpm exec celesta-plugin-build --targets linux-x86_64,macos-aarch64,windows-x86_
 
 The archives are the same bytes whenever the same files go in: their entries
 are sorted, dated 1980-01-01, and marked 0755 for the program and 0644 for
-the rest. Another target's program that an earlier run left in the plugin
-directory stays out of this target's archives.
+the rest. They hold what the manifest names and the licenses: the manifest,
+this target's program with the rest of its folder (`bin/<target>/`, where
+the native libraries the program loads go, such as DLLs), `js/`, `types/`,
+and the skills. Anything else in the plugin directory stays out: another
+target's program an earlier run left there, files of a former
+configuration, an archive written there, and `.DS_Store`.
 
 `--target <triple>` builds for another Rust target, `--skip-js` reuses the
 JavaScript an earlier run built, and `--help` lists every option.

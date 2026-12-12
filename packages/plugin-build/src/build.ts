@@ -735,7 +735,8 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     console.log(`${plugin.id}: ${out}${executables}`);
 
     // The archives: what the manifest names, from this run (the manifest,
-    // this target's program, the module and hooks, the ambient types, the
+    // this target's program with the folder it is in, which holds the native
+    // libraries it loads, the module and hooks, the ambient types, the
     // skills) and the licenses. The output folder is not cleaned between
     // runs, so anything else in it (other targets' programs, files of a
     // former configuration, tsc's scratch folders, an archive written there,
@@ -747,6 +748,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       const programs = archiveTarget === 'any' ? [] : [manifest.executable?.[here]].filter((path) => path !== undefined);
       const trees = [
         'licenses',
+        ...programs.map((program) => dirname(program)),
         ...(manifest.module !== undefined || manifest.hooks !== undefined ? ['js'] : []),
         ...(manifest.ambientTypes !== undefined ? ['types'] : []),
         ...(manifest.skills ?? []),
