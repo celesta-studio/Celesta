@@ -19,8 +19,8 @@
   "dependencies": {
     "@celesta.studio/aivis-speech": "workspace:*",
     "@celesta.studio/character": "workspace:*",
-    "@celesta.studio/code": "workspace:*",
-    "@celesta.studio/components": "workspace:*",
+    "@celesta-plugin/code": "workspace:*",
+    "@celesta-plugin/components": "workspace:*",
     "@celesta.studio/debug": "workspace:*",
     "@celesta.studio/layout": "workspace:*",
     "@celesta.studio/lottie": "workspace:*",

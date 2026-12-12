@@ -1,4 +1,4 @@
-import { Counter, PatternBackground, StatCard } from '@celesta.studio/components';
+import { Counter, PatternBackground, StatCard } from '@celesta-plugin/components';
 import { Composition, Easings, Font, Text, Theme } from '@celesta.studio/react';
 
 // <Counter> is a <Text> that counts to `value`, printed with formatNumber():

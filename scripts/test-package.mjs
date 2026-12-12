@@ -196,7 +196,7 @@ export default function Root() {
     'Package must include the TypeScript support template',
   );
   assert.ok(
-    existsSync(join(runtime, 'react/dist/project-types/node_modules/@celesta.studio/code/dist/index.d.ts')),
+    existsSync(join(runtime, 'react/dist/project-types/node_modules/@celesta-plugin/code/dist/index.d.ts')),
     'Set Up TypeScript must include Code declarations',
   );
   assert.ok(
@@ -213,7 +213,7 @@ export default function Root() {
   );
   writeFileSync(entry, `
 import { Composition } from '@celesta.studio/react';
-import { Code, codeCharacterCount } from '@celesta.studio/code';
+import { Code, codeCharacterCount } from '@celesta-plugin/code';
 import { Center } from '@celesta.studio/layout';
 import { Circle } from '@celesta.studio/shapes';
 import { lipSyncFromVoicevox } from '@celesta.studio/voicevox';

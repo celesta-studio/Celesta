@@ -22,16 +22,16 @@ Check this table before hand-rolling math, timing, text measurement, or UI primi
 | Summing scene start frames by hand | `defineScenes` + `<Scenes>`, `<Series>` + `computeSeries`, or `<TransitionSeries>` + `computeTransitionSeries` | `@celesta.studio/react` / `transitions` |
 | `from={i * 6}` loops | `<Stagger each={6}>` | `@celesta.studio/react` |
 | BPM frame math | `useBeat({ bpm })`, `beatAt(frame, fps, { bpm })` | `@celesta.studio/react` |
-| Nested `<Transition>` for enter + hold + exit | `<Motion enter="fade-up" exit="fade">` | `@celesta.studio/components` |
-| `<Group clip>` + `<Rect>` + manual `x={PAD}` card | `<Panel width height padding fill stroke cornerRadius shadow clip>` | `@celesta.studio/components` |
-| Measured `<Rect>` pill behind `<Text>` | `<Badge cornerRadius="pill" …>` | `@celesta.studio/components` |
-| Loops of `<Rect>` dots, grids, or stripes | `<PatternBackground pattern="dots" \| "grid" \| "stripes" …>` | `@celesta.studio/components` |
-| Corner brackets + timecode + chapter progress bar | `<FrameChrome corners timecode chapters progress scenes={SCENES} />` | `@celesta.studio/components` |
-| Staggered chapter/kicker/title/subtitle screen | `<TitleCard chapter kicker title subtitle … />` | `@celesta.studio/components` |
-| Speaker/topic corner band | `<LowerThird title subtitle placement="bottom-left" />` | `@celesta.studio/components` |
-| `useCountUp` + `toLocaleString` + card | `<Counter>`, `<StatCard>`, `<BarChart>`, `<Ranking>`, `formatNumber` | `@celesta.studio/components` |
-| Note box + pointer line/arrow to `(x, y)` | `<Callout target={{ x, y }} x y width title text />` | `@celesta.studio/components` |
-| Framed `contain`/`cover` `<Video>` + caption | `<MediaFrame kind="video" sourceWidth sourceHeight width height fit caption />` | `@celesta.studio/components` |
-| `useTypewriter` + manual blinking cursor `<Rect>` | `<TypewriterText caretShape="block">…</TypewriterText>`, `typewriterFrames(…)` | `@celesta.studio/components` / `text` |
-| Timed SRT/karaoke caption band | `<CaptionTrack cues highlight paging />` | `@celesta.studio/components` |
+| Nested `<Transition>` for enter + hold + exit | `<Motion enter="fade-up" exit="fade">` | `@celesta-plugin/components` |
+| `<Group clip>` + `<Rect>` + manual `x={PAD}` card | `<Panel width height padding fill stroke cornerRadius shadow clip>` | `@celesta-plugin/components` |
+| Measured `<Rect>` pill behind `<Text>` | `<Badge cornerRadius="pill" …>` | `@celesta-plugin/components` |
+| Loops of `<Rect>` dots, grids, or stripes | `<PatternBackground pattern="dots" \| "grid" \| "stripes" …>` | `@celesta-plugin/components` |
+| Corner brackets + timecode + chapter progress bar | `<FrameChrome corners timecode chapters progress scenes={SCENES} />` | `@celesta-plugin/components` |
+| Staggered chapter/kicker/title/subtitle screen | `<TitleCard chapter kicker title subtitle … />` | `@celesta-plugin/components` |
+| Speaker/topic corner band | `<LowerThird title subtitle placement="bottom-left" />` | `@celesta-plugin/components` |
+| `useCountUp` + `toLocaleString` + card | `<Counter>`, `<StatCard>`, `<BarChart>`, `<Ranking>`, `formatNumber` | `@celesta-plugin/components` |
+| Note box + pointer line/arrow to `(x, y)` | `<Callout target={{ x, y }} x y width title text />` | `@celesta-plugin/components` |
+| Framed `contain`/`cover` `<Video>` + caption | `<MediaFrame kind="video" sourceWidth sourceHeight width height fit caption />` | `@celesta-plugin/components` |
+| `useTypewriter` + manual blinking cursor `<Rect>` | `<TypewriterText caretShape="block">…</TypewriterText>`, `typewriterFrames(…)` | `@celesta-plugin/components` / `text` |
+| Timed SRT/karaoke caption band | `<CaptionTrack cues highlight paging />` | `@celesta-plugin/components` |
 | Manual audio volume ducking keyframes under voice | `<Audio duck={{ under: 'voice' }} />`, or `duckingVolume(plan, …)` | `@celesta.studio/react` / `character` |

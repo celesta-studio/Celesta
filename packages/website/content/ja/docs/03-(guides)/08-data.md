@@ -63,7 +63,7 @@ export default function Film() {
 }
 ```
 
-- `<Theme palette>` を指定すると、役割名と派生色名が `<Theme>` の色名として使えるようになります。`<Text color>`、図形の `fill` や `stroke`、`@celesta.studio/components` の色に関する props など、`<Theme>` の色名が使えるすべての場所で利用できます。同時に渡した `colors` はパレットの色より優先され、入れ子にした `<Theme>` は従来どおり色名を追加します。現在適用されているパレットは `useTheme().palette` で取得できます。
+- `<Theme palette>` を指定すると、役割名と派生色名が `<Theme>` の色名として使えるようになります。`<Text color>`、図形の `fill` や `stroke`、`@celesta-plugin/components` の色に関する props など、`<Theme>` の色名が使えるすべての場所で利用できます。同時に渡した `colors` はパレットの色より優先され、入れ子にした `<Theme>` は従来どおり色名を追加します。現在適用されているパレットは `useTheme().palette` で取得できます。
 - `mix(a, b, amount)` は `a` から `b` へ `amount` の割合だけ混合した色を返し、CSS の `color-mix(in srgb, …)` と同じ動作をします。`alpha(color, amount)` は色を保ったまま不透明度を `amount` 倍にします。色を指定する各引数（`a`、`b`、`color`）には、役割名、それより上で定義した派生色名、または 16 進カラーコードを指定できます。
 - `palettes.property()` はパレット名を選択肢とするメニュープロパティです。**Properties** パネル、エントリと同じフォルダの `props.json`、エクスポーターの `--props '{"palette":"paper"}'` や `--props-file` からパレットを選択できます。定義されていないパレット名は、最初のフレームを描画する前に拒否されます。
 - 各役割には `#RRGGBB` または `#RRGGBBAA` 形式の色を指定する必要があります。それ以外の形式では `definePalettes()` が例外を送出します。`ground` に対する `second` のコントラスト比が文字に十分な 4.5:1 未満の場合、パレット名と比率を含む警告が出力されます。同じ検証結果は `palettes.check()` でも取得できます。

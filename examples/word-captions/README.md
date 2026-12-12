@@ -3,7 +3,7 @@
 Captions lit word by word, the way vertical short videos set them: the word
 being spoken changes color, grows, or sits on a band, and a long line is
 shown a page at a time. Fifteen seconds at 30 fps, 1080 × 1920, in three
-five-second takes on `<CaptionTrack>` from `@celesta.studio/components`.
+five-second takes on `<CaptionTrack>` from `@celesta-plugin/components`.
 
 ![poster](poster.jpg)
 

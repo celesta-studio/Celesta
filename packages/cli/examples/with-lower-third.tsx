@@ -1,4 +1,4 @@
-import { LowerThird } from '@celesta.studio/components';
+import { LowerThird } from '@celesta-plugin/components';
 import { Composition, Font, Rect, Sequence, Theme } from '@celesta.studio/react';
 
 // <LowerThird> puts a name and a role on a band sized to them, in a corner

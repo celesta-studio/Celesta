@@ -14,7 +14,7 @@ const projectTypes = fileURLToPath(new URL('../dist/project-types/tsconfig.json'
 
 const ENTRY = `import { Composition, Span, Text, useTextMetrics } from '@celesta.studio/react';
 import type { FontFamily, TextStyle } from '@celesta.studio/react';
-import { Code } from '@celesta.studio/code';
+import { Code } from '@celesta-plugin/code';
 import { TextBox } from '@celesta.studio/text';
 
 const SANS = ['Inter', 'Noto Sans JP'] as const;

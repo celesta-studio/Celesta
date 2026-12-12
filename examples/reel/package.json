@@ -2,7 +2,7 @@
   "name": "@celesta.studio/example-reel",
   "private": true,
   "dependencies": {
-    "@celesta.studio/components": "workspace:*",
+    "@celesta-plugin/components": "workspace:*",
     "@celesta.studio/react": "workspace:*",
     "react": "^19.3.0"
   },

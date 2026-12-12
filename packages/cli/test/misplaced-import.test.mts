@@ -52,6 +52,24 @@ test('an entry importing the scope before @celesta.studio still uses the runtime
   ]);
 });
 
+test('an entry importing a bundled first-party plugin no plugin folder holds uses the bundled package', () => {
+  const response = load(
+    `import { Composition } from '@celesta.studio/react';\nimport { Badge } from '@celesta-plugin/components';\n` +
+      `export default () => <Composition width={Badge ? 10 : 0} height={10} fps={1} durationInFrames={1} />;\n`,
+  );
+  assert.equal(response.error, undefined);
+  assert.equal(response.config?.width, 10);
+  assert.equal(response.legacyImports, undefined);
+});
+
+test('an entry importing a first-party plugin the runtime does not bundle still needs the plugin', () => {
+  const response = load(
+    `import { Composition } from '@celesta.studio/react';\nimport { synth } from '@celesta-plugin/score';\n` +
+      `export default () => <Composition width={synth ? 10 : 0} height={10} fps={1} durationInFrames={1} />;\n`,
+  );
+  assert.match(String(response.error), /score/);
+});
+
 test('an entry importing only the current names reports no legacy imports', () => {
   const response = load(
     `import { Composition } from '@celesta.studio/react';\n` +

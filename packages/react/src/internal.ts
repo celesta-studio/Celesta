@@ -25,7 +25,7 @@ export type {
   SubtitleDescriptor,
 } from './render';
 export type { HostNode } from './reconciler';
-export { currentPackageName, movedToPlugin, packageOfPlugin } from './package-scope';
+export { currentPackageName, movedToPlugin, packageOfPlugin, runtimePackageName } from './package-scope';
 export { markPrimitive, sourceChain } from './source-chain';
 export type { LayerSourceEntry, LayerSourceReport, ReceivedProps, SourcePos, TimingWindow } from './source-chain';
 export { registerHostElement } from './host-elements';

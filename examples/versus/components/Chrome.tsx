@@ -1,4 +1,4 @@
-import { PatternBackground, TitleCard } from '@celesta.studio/components';
+import { PatternBackground, TitleCard } from '@celesta-plugin/components';
 import { Easings, Group, Rect } from '@celesta.studio/react';
 import { C, FONT, TOOL, W, type ToolId } from '../constants';
 import { Label } from './Label';

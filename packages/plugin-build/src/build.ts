@@ -569,7 +569,9 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     // and at the dependencies' modules, when it bundles the module into an entry.
     // The packages in `bundled` are bundled instead (Celesta's first-party
     // plugins are made from `@celesta.studio/voicevox` and its like, which the
-    // runtime serves only for entries written before they moved).
+    // runtime serves only for entries written before they moved). A package
+    // named after its plugin (`@celesta-plugin/code`) is that plugin's module,
+    // so importing it stays an import even when it is in `bundled`.
     await (
       await tools.esbuild()
     ).build({
@@ -583,7 +585,9 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
           name: 'runtime-imports',
           setup(build) {
             build.onResolve({ filter: /^(react(\/.*)?|@celesta\.studio\/.+|@celesta-plugin\/.+)$/ }, ({ path }) =>
-              bundled.has(path.split('/').slice(0, 2).join('/')) ? undefined : { path, external: true },
+              !path.startsWith('@celesta-plugin/') && bundled.has(path.split('/').slice(0, 2).join('/'))
+                ? undefined
+                : { path, external: true },
             );
           },
         },

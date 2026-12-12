@@ -5,11 +5,11 @@ import * as celesta from '../../react/src/browser';
 import { mount, setAudioDecoder, setTextMeasurer } from '../../react/src/internal';
 import type { EntryComponent, MountedComposition } from '../../react/src/internal';
 import * as character from '../../character/src/index';
-import * as codeComponents from '../../code/src/index';
-import * as components from '../../components/src/index';
+import * as codeComponents from '../../../plugins/code/js/src/index';
+import * as components from '../../../plugins/components/js/src/index';
 import * as debug from '../../debug/src/index';
 import * as layout from '../../layout/src/index';
-import * as lottie from '../../lottie/src/index';
+import * as lottie from '../../../externals/lottie/js/src/index';
 import * as mediaUtils from '../../media-utils/src/index';
 import * as shader from '../../shader/src/index';
 import * as shapes from '../../shapes/src/index';
@@ -30,13 +30,13 @@ const modules: Record<(typeof runtimeModules)[number], unknown> = {
   '@celesta.studio/shapes': shapes,
   '@celesta.studio/lottie': lottie,
   '@celesta.studio/layout': layout,
-  '@celesta.studio/components': components,
+  '@celesta-plugin/components': components,
   '@celesta.studio/transitions': transitions,
   '@celesta.studio/text': text,
   '@celesta.studio/debug': debug,
   '@celesta.studio/media-utils': mediaUtils,
   '@celesta.studio/character': character,
-  '@celesta.studio/code': codeComponents,
+  '@celesta-plugin/code': codeComponents,
   // Its color filters run here; custom shaders fail when a frame draws them.
   '@celesta.studio/shader': shader,
 };

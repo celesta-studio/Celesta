@@ -162,10 +162,10 @@ when its module loads, as `@celesta.studio/character` does for `<CharacterView>`
 `<Dialogue>`; the walker rejects unregistered element types. State that the
 CLI installs (the text measurer and media probe) lives in the core.
 Ready-made, high-level components that compose the primitives (such as
-`<FrameChrome>`) go in `@celesta.studio/components` rather than the core, and use
+`<FrameChrome>`) go in `@celesta-plugin/components` rather than the core, and use
 only the public APIs of the core and the other `@celesta.studio/*` packages, never
 `@celesta.studio/react/internal`.
-`@celesta.studio/code`, `@celesta.studio/lottie`, `@celesta.studio/voicevox`, and
+`@celesta-plugin/code`, `@celesta.studio/lottie`, `@celesta.studio/voicevox`, and
 `@celesta.studio/aivis-speech` are also the first-party registry plugins `code`,
 `lottie`, `voicevox`, and `aivis-speech` (`plugins/<id>/plugin.json` points at
 each package's `src/index.ts`), imported as `@celesta-plugin/<id>`. No package a
@@ -208,14 +208,14 @@ not `registerHostElement()`.
 | `celesta-cli` | The `celesta` command (`publish = false`; packaged as `Celesta-cli`): `celesta plugin search`, `info`, `add`, `remove`, `install` (`--locked`, `--offline`, `--global`), `update`, `list`, `audit`, and `gc` over `celesta-registry-client`; the run's `Session` (registry, store, caches; `CELESTA_REGISTRY`/`CELESTA_REGISTRY_ROOT_KEY` override), the bounded advisory refresh, and `celesta.config.json` edits that keep every other key and value text (`ProjectConfig`, now in `celesta-registry-client`); see [`docs/handoff/2026-11-14-celesta-command.md`](docs/handoff/2026-11-14-celesta-command.md). It also has `celesta skills sync [--force] [--dry-run]` and `celesta skills list`, and runs the sync after `plugin add`, `remove`, `install` (not `--global`), and `update`; see [`docs/handoff/2026-12-06-plugin-agent-skills.md`](docs/handoff/2026-12-06-plugin-agent-skills.md) |
 | `celesta-plugin-flag` | `examples/plugins/flag`, a sample plugin program; with `beep-voice` beside it, built by `scripts/plugins/build.mts`. |
 | `celesta-plugin-turntable` | `examples/plugins/turntable`, a sample plugin program that returns a 3D scene; built by `scripts/plugins/build.mts`. |
-| `celesta-plugin-vrm` | `plugins/vrm`, the VRM avatar plugin's program, with `<Vrm>` in `plugins/vrm/js` (`celesta-plugin-vrm-js`). A member of the first-party plugins' workspace, `plugins/Cargo.toml`, which the root workspace excludes; built into a plugin directory by `scripts/plugins/build.mts`. See [`docs/handoff/2026-11-03-plugin-vrm.md`](docs/handoff/2026-11-03-plugin-vrm.md). |
+| `celesta-plugin-vrm` | `plugins/vrm`, the VRM avatar plugin's program, with `<Vrm>` in `plugins/vrm/js` (`@celesta-plugin/vrm`). A member of the first-party plugins' workspace, `plugins/Cargo.toml`, which the root workspace excludes; built into a plugin directory by `scripts/plugins/build.mts`. See [`docs/handoff/2026-11-03-plugin-vrm.md`](docs/handoff/2026-11-03-plugin-vrm.md). |
 | `packages/math` (`@celesta.studio/math`) | Pure, React-free math utilities for compositions. |
 | `packages/react` (`@celesta.studio/react`) | Core components, hooks, animation helpers, reconciler, and scene walker. |
 | `packages/shapes` (`@celesta.studio/shapes`) | Lines, polylines, paths, circles, ellipses, arrows, triangles, polygons, stars, pies, and hearts, plus generators for their path commands. |
-| `packages/lottie` (`@celesta.studio/lottie`) | `<Lottie>`: Lottie JSON animations drawn as paths, groups, and masks; see [`docs/handoff/2026-10-19-lottie.md`](docs/handoff/2026-10-19-lottie.md). The `lottie` plugin's module. |
+| `externals/lottie/js` (`@celesta.studio/lottie`) | `<Lottie>`: Lottie JSON animations drawn as paths, groups, and masks; see [`docs/handoff/2026-10-19-lottie.md`](docs/handoff/2026-10-19-lottie.md). The `lottie` plugin's module. |
 | `packages/shader` (`@celesta.studio/shader`) | `defineShader`: custom WGSL filters for a layer's `shader` prop. |
 | `packages/layout` (`@celesta.studio/layout`) | Layout containers and `Camera`. |
-| `packages/components` (`@celesta.studio/components`) | High-level components built on the core's public API, such as `FrameChrome`, `PatternBackground`, `Panel`, `Badge`, `Counter`, `StatCard`, `BarChart`, `Callout`, `MediaFrame`, and `CaptionTrack`. |
+| `plugins/components/js` (`@celesta-plugin/components`) | High-level components built on the core's public API, such as `FrameChrome`, `PatternBackground`, `Panel`, `Badge`, `Counter`, `StatCard`, `BarChart`, `Callout`, `MediaFrame`, and `CaptionTrack`. |
 | `packages/transitions` (`@celesta.studio/transitions`) | `Transition` and `TransitionSeries`. |
 | `packages/text` (`@celesta.studio/text`) | Text motion, box-fitted text, emphasis by grapheme range, and timed frame ranges shared by captions and dialogue subtitles. |
 | `packages/character` (`@celesta.studio/character`) | Characters, dialogue, subtitles, lip sync, blinking, and PSD presets. |
@@ -223,12 +223,12 @@ not `registerHostElement()`.
 | `packages/project` (`@celesta.studio/project`) | Companion project data, properties, and timeline layers. |
 | `packages/debug` (`@celesta.studio/debug`) | Debug overlays. |
 | `packages/plugin-kit` (`@celesta.studio/plugin-kit`) | The types of plugin hooks (`definePlugin`, the `bundler` hook); see [`docs/handoff/2026-12-08-plugin-hooks-design.md`](docs/handoff/2026-12-08-plugin-hooks-design.md). Published to npm with each release, at Celesta's version; see [`docs/handoff/2026-12-09-plugin-kit-npm.md`](docs/handoff/2026-12-09-plugin-kit-npm.md). |
-| `packages/code` (`@celesta.studio/code`) | Syntax-highlighted code components; the `code` plugin's module. |
-| `packages/voicevox` (`@celesta.studio/voicevox`) | VOICEVOX AudioQuery lip sync; the `voicevox` plugin's module. |
-| `packages/aivis-speech` (`@celesta.studio/aivis-speech`) | AivisSpeech AudioQuery and WAV lip sync; the `aivis-speech` plugin's module. |
-| `packages/sharevox` (`@celesta.studio/sharevox`) | SHAREVOX narration, timing, and lip sync over `@celesta.studio/voicevox`'s `prepareNarrationWith`; the `sharevox` plugin's module, which bundles `@celesta.studio/voicevox`, not bundled in the runtime. See [`docs/handoff/2026-12-05-sharevox.md`](docs/handoff/2026-12-05-sharevox.md). |
-| `packages/coeiroink` (`@celesta.studio/coeiroink`) | COEIROINK v2 narration, timing, and lip sync over COEIROINK's own `/v1/*` API, timed from the engine's predicted mora durations; the `coeiroink` plugin's module, independent of `@celesta.studio/voicevox` and not bundled in the runtime. See [`docs/handoff/2026-12-05-coeiroink.md`](docs/handoff/2026-12-05-coeiroink.md). |
-| `packages/score` (`@celesta.studio/score`) | Sound effects, drums, and notes written as data and synthesized deterministically to a WAV in `prepare()`; the `score` plugin's module, not bundled in the runtime. See [`docs/handoff/2026-11-22-score-synth.md`](docs/handoff/2026-11-22-score-synth.md). |
+| `plugins/code/js` (`@celesta-plugin/code`) | Syntax-highlighted code components; the `code` plugin's module. |
+| `externals/voicevox/js` (`@celesta.studio/voicevox`) | VOICEVOX AudioQuery lip sync; the `voicevox` plugin's module. |
+| `externals/aivis-speech/js` (`@celesta.studio/aivis-speech`) | AivisSpeech AudioQuery and WAV lip sync; the `aivis-speech` plugin's module. |
+| `externals/sharevox/js` (`@celesta.studio/sharevox`) | SHAREVOX narration, timing, and lip sync over `@celesta.studio/voicevox`'s `prepareNarrationWith`; the `sharevox` plugin's module, which bundles `@celesta.studio/voicevox`, not bundled in the runtime. See [`docs/handoff/2026-12-05-sharevox.md`](docs/handoff/2026-12-05-sharevox.md). |
+| `externals/coeiroink/js` (`@celesta.studio/coeiroink`) | COEIROINK v2 narration, timing, and lip sync over COEIROINK's own `/v1/*` API, timed from the engine's predicted mora durations; the `coeiroink` plugin's module, independent of `@celesta.studio/voicevox` and not bundled in the runtime. See [`docs/handoff/2026-12-05-coeiroink.md`](docs/handoff/2026-12-05-coeiroink.md). |
+| `plugins/score/js` (`@celesta-plugin/score`) | Sound effects, drums, and notes written as data and synthesized deterministically to a WAV in `prepare()`; the `score` plugin's module, not bundled in the runtime. See [`docs/handoff/2026-11-22-score-synth.md`](docs/handoff/2026-11-22-score-synth.md). |
 | `packages/cli` (`@celesta.studio/cli`) | Entry CLI the bridge spawns; depends on every package it serves. |
 | `packages/exporter` (`@celesta.studio/exporter`) | Node.js API that runs `celesta-exporter --json` for scripts (`exportVideo` with `preset`, `presetFile`, `muxer`, `videoEncoder`, `audioEncoder`; `exportStills` with `muxer` and `videoEncoder`; `listComponents`, `describeComponent`); not part of the runtime. |
 | `packages/web` (`@celesta.studio/web`) | Browser evaluator, Canvas preview, and WebCodecs MP4 export; see [`packages/web/README.md`](packages/web/README.md). |

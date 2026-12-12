@@ -1,4 +1,4 @@
-import { BarChart, PatternBackground, Ranking } from '@celesta.studio/components';
+import { BarChart, PatternBackground, Ranking } from '@celesta-plugin/components';
 import { Composition, Easings, Font, Text, Theme } from '@celesta.studio/react';
 
 // <BarChart> draws one row per item: a label column, a bar from 0, and the

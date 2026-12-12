@@ -19,9 +19,10 @@
 // specifiers, aliases, and multi-line lists; a moved name joins an existing
 // import from its new package. `import * as C from '@celesta.studio/react'`
 // cannot be rewritten safely, so the moved names it uses are reported instead.
-// Every quoted `@celesta/…` specifier becomes `@celesta.studio/…`. A
-// package.json beside a migrated file has its `@celesta/…` dependencies
-// renamed, and one that lists `@celesta.studio/react` gets the new packages with
+// Every quoted `@celesta/…` specifier becomes `@celesta.studio/…`, and one
+// of a package that became a first-party plugin (`@celesta.studio/code`)
+// becomes `@celesta-plugin/…` (`@celesta-plugin/code`). A
+// package.json beside a migrated file has those dependencies renamed too, and one that lists `@celesta.studio/react` gets the new packages with
 // the same version range. --dry-run reports without writing; --check also exits
 // 1 when anything would change, or when an `import * as` namespace uses a moved
 // name.
@@ -77,6 +78,9 @@ export const movedExports = {
 const CORE = '@celesta.studio/react';
 const LEGACY_SCOPE = '@celesta/';
 const LEGACY_SPECIFIER = /(['"`])@celesta\/(?=[a-z])/g;
+/** The packages that became first-party plugins, now named `@celesta-plugin/<id>`. */
+const PLUGIN_PACKAGES = ['code', 'components', 'score'];
+const PLUGIN_SPECIFIER = new RegExp(`(['"\`])@celesta(?:\\.studio)?\\/(${PLUGIN_PACKAGES.join('|')})(?=['"\`/])`, 'g');
 const PACKAGE_ORDER = [CORE, ...Object.keys(movedExports)];
 const NEW_HOME = new Map(Object.entries(movedExports).flatMap(([pkg, names]) => names.map((name) => [name, pkg])));
 const DECLARATION = /\b(import|export)(\s+type)?\s*\{([^}]*)\}\s*from\s*(['"])(@celesta\.studio\/[a-z-]+)\4(\s*;)?/g;
@@ -134,7 +138,7 @@ function lineOf(text, offset) {
  * names now come from, and warnings for what it could not rewrite.
  */
 export function migrateSource(input) {
-  const text = input.replace(LEGACY_SPECIFIER, '$1@celesta.studio/');
+  const text = input.replace(PLUGIN_SPECIFIER, '$1@celesta-plugin/$2').replace(LEGACY_SPECIFIER, '$1@celesta.studio/');
   const renamed = text !== input;
   const declarations = [];
   for (const match of text.matchAll(DECLARATION)) {
@@ -267,7 +271,8 @@ function nearestManifest(file) {
 }
 
 /**
- * Renames `@celesta/…` dependencies to `@celesta.studio/…` and adds `packages`
+ * Renames `@celesta/…` dependencies to `@celesta.studio/…` (or, for a package
+ * that became a first-party plugin, either scope to `@celesta-plugin/…`) and adds `packages`
  * beside `@celesta.studio/react` in whichever dependency list has it. Returns
  * what it renamed and added.
  */
@@ -278,6 +283,11 @@ export function addDependencies(manifestText, packages) {
   for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) {
     if (!manifest[field]) continue;
     manifest[field] = Object.fromEntries(Object.entries(manifest[field]).map(([name, range]) => {
+      const plugin = /^@celesta(?:\.studio)?\/([a-z-]+)$/.exec(name)?.[1];
+      if (plugin !== undefined && PLUGIN_PACKAGES.includes(plugin)) {
+        renamed.push(name);
+        return [`@celesta-plugin/${plugin}`, range];
+      }
       if (!name.startsWith(LEGACY_SCOPE)) return [name, range];
       renamed.push(name);
       return [`@celesta.studio/${name.slice(LEGACY_SCOPE.length)}`, range];

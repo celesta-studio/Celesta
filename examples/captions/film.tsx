@@ -12,8 +12,8 @@ import {
   useCurrentFrame,
 } from '@celesta.studio/react';
 import { Character, CharacterView, Dialogue } from '@celesta.studio/character';
-import { CaptionTrack } from '@celesta.studio/components';
-import type { CaptionCue, CaptionTrackProps } from '@celesta.studio/components';
+import { CaptionTrack } from '@celesta-plugin/components';
+import type { CaptionCue, CaptionTrackProps } from '@celesta-plugin/components';
 import type { AssetReference, SubtitleCue } from '@celesta.studio/react';
 import type { CharacterViewReference, SubtitleRenderProps } from '@celesta.studio/character';
 import captions from './captions.srt';

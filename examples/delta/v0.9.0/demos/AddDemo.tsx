@@ -1,5 +1,5 @@
 import { Easings, Group, Rect, Text, interpolate } from '@celesta.studio/react';
-import { PatternBackground, Panel } from '@celesta.studio/components';
+import { PatternBackground, Panel } from '@celesta-plugin/components';
 import { Ellipse } from '@celesta.studio/shapes';
 import { C, FONT, solid } from '../../components/theme';
 import type { DemoProps } from '../program';

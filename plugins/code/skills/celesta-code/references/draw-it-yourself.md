@@ -58,7 +58,7 @@ const characters = Array.from(line.text);
 ```
 
 Type the lines one per beat, here 20 frames apart at two source code points
-per frame (`packages/code/examples/lines.tsx` is a complete version):
+per frame (`plugins/code/js/examples/lines.tsx` is a complete version):
 
 ```tsx
 function LineByLine() {

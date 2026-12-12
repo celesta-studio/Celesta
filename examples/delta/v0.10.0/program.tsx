@@ -1,7 +1,7 @@
 import type { ComponentType, ReactNode } from 'react';
 import { Easings, Group, Rect, Sequence, Span, Text, interpolate, useCurrentFrame, useScene } from '@celesta.studio/react';
 import type { CodeLanguage } from '@celesta-plugin/code';
-import { CaptionTrack, LowerThird } from '@celesta.studio/components';
+import { CaptionTrack, LowerThird } from '@celesta-plugin/components';
 import { LayoutBounds } from '@celesta.studio/layout';
 import { Backdrop } from '../components/Backdrop';
 import { Delta } from '../components/Delta';

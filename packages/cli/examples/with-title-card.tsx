@@ -1,4 +1,4 @@
-import { PatternBackground, TitleCard } from '@celesta.studio/components';
+import { PatternBackground, TitleCard } from '@celesta-plugin/components';
 import { Composition, Font, Sequence, Theme } from '@celesta.studio/react';
 
 // <TitleCard> stacks a chapter number, kicker, title, and subtitle inside

@@ -16,6 +16,12 @@ rmSync(destination, { recursive: true, force: true });
 
 const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
 const celesta = Object.keys(manifest.dependencies).filter((name) => name.startsWith('@celesta.studio/'));
+// The first-party plugins whose packages are named after them
+// (`@celesta-plugin/code`) and that the runtime bundles: an import of one
+// that no installed plugin answers is the bundled package
+// (packages/cli/src/cli.ts), and its names before the rename were
+// `@celesta.studio/<id>` and `@celesta/<id>`.
+const bundledPlugins = Object.keys(manifest.dependencies).filter((name) => name.startsWith('@celesta-plugin/'));
 // Packages added after the move to `@celesta.studio`, which never had an
 // `@celesta/` name to map.
 const BORN_SCOPED = new Set(['@celesta.studio/plugin-kit']);
@@ -44,7 +50,7 @@ function copyTypes(name, parent) {
     copyTypes(dependency, directory);
   }
 }
-for (const name of celesta) {
+for (const name of [...celesta, ...bundledPlugins]) {
   copyTypes(name, source);
 }
 copyTypes('@types/react', source);
@@ -83,11 +89,19 @@ writeJson(join(destination, 'tsconfig.json'), {
           .filter((name) => !BORN_SCOPED.has(name))
           .map((name) => [name.replace('@celesta.studio/', '@celesta/'), [`./node_modules/${name}`]]),
       ),
+      // The bundled plugins' packages by the names they had before.
+      ...Object.fromEntries(
+        bundledPlugins.flatMap((name) => {
+          const id = name.slice('@celesta-plugin/'.length);
+          return [`@celesta.studio/${id}`, `@celesta/${id}`].map((old) => [old, [`./node_modules/${name}`]]);
+        }),
+      ),
       // Other packages' declarations import the core runtime's internals.
       '@celesta.studio/react/internal': ['./node_modules/@celesta.studio/react/dist/internal.d.ts'],
       // Installed content plugins' modules; Celesta copies their declarations
-      // into ./plugins/<id>/ (crates/react-bridge/src/project_types.rs).
-      '@celesta-plugin/*': ['./plugins/*'],
+      // into ./plugins/<id>/ (crates/react-bridge/src/project_types.rs). A
+      // bundled plugin no installed one answers falls back to its package.
+      '@celesta-plugin/*': ['./plugins/*', './node_modules/@celesta-plugin/*'],
       react: ['./node_modules/@types/react'],
       'react/*': ['./node_modules/@types/react/*'],
     },

@@ -37,7 +37,7 @@ export const PRS: readonly (readonly [number, string])[] = [
   [420, 'test(react): cover deeply nested sequences opening on time'],
   [421, 'React：Text にフォント・色の省略 props と、名前で引ける Theme を追加する'],
   [422, 'feat(text, character): look up <Theme> names in fitted, animated, and dialogue text'],
-  [423, 'feat(components): add @celesta.studio/components with FrameChrome'],
+  [423, 'feat(components): add @celesta-plugin/components with FrameChrome'],
   [424, 'feat(components): add PatternBackground for dots, grids, stripes, and custom marks'],
   [426, 'feat(components): add Panel for sized boxes with padding, border, shadow, and clip'],
   [427, "feat(components): add Motion for an element's entrance, hold, and exit"],

@@ -1,5 +1,5 @@
 import { Easings, Group, Rect, Text, progress } from '@celesta.studio/react';
-import { Callout, Motion, PatternBackground } from '@celesta.studio/components';
+import { Callout, Motion, PatternBackground } from '@celesta-plugin/components';
 import { Circle } from '@celesta.studio/shapes';
 import { Delta, trianglePoints } from '../../components/Delta';
 import { C } from '../../components/theme';

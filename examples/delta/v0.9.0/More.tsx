@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Easings, Group, Rect, Sequence, Text, Video, interpolate, progress, useCurrentFrame, useScene } from '@celesta.studio/react';
-import { Badge } from '@celesta.studio/components';
+import { Badge } from '@celesta-plugin/components';
 import { Polyline } from '@celesta.studio/shapes';
 import { useFitText } from '@celesta.studio/text';
 import { Delta } from '../components/Delta';

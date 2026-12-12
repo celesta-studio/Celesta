@@ -282,7 +282,7 @@ For a CI runner outside Cloudflare, authenticate Wrangler with the `CLOUDFLARE_A
 
 The landing page's editor accepts one self-contained TSX file; showcase entries load their full
 source projects from the repository's `examples/`. Runtime imports are limited to
-`@celesta.studio/react`, `@celesta.studio/math`, `@celesta.studio/code`, and `react`. esbuild WASM compiles the
+`@celesta.studio/react`, `@celesta.studio/math`, `@celesta-plugin/code`, and `react`. esbuild WASM compiles the
 visitor's code in a Worker, Celesta's React reconciler produces each `Scene`, and `@celesta.studio/web`
 draws it on a canvas for preview and MP4 export (WebCodecs H.264/AAC via Mediabunny). The
 preview is silent; constant-rate, constant-volume audio clips are mixed into the export. Media

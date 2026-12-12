@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Badge } from '@celesta.studio/components';
+import { Badge } from '@celesta-plugin/components';
 import { Center } from '@celesta.studio/layout';
 import { Easings, Group, Rect, progress, useCurrentFrame, useVideoConfig } from '@celesta.studio/react';
 import { CHAPTERS } from '../chapters';

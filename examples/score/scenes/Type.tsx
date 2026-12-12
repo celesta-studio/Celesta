@@ -1,4 +1,4 @@
-import { TypewriterText } from '@celesta.studio/components';
+import { TypewriterText } from '@celesta-plugin/components';
 import { Group, Rect, Text } from '@celesta.studio/react';
 
 import { COMMAND, HEIGHT, INK, MUTED, PAPER, TYPING, WIDTH } from '../constants';

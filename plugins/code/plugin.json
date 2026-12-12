@@ -3,7 +3,7 @@
   "name": "Code",
   "version": "0.11.0",
   "license": "MIT OR Apache-2.0",
-  "module": "../../packages/code/src/index.ts",
+  "module": "js/src/index.ts",
   "licenses": ["../../LICENSE-MIT", "../../LICENSE-APACHE", "LICENSE-twinkleplop"],
   "skills": ["skills/celesta-code"]
 }

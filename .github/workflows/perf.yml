@@ -37,8 +37,8 @@ on:
       # These packages are bundled into the React runtime used by the scenes.
       - "packages/character/src/**"
       - "packages/cli/src/**"
-      - "packages/code/src/**"
-      - "packages/components/src/**"
+      - "plugins/code/js/src/**"
+      - "plugins/components/js/src/**"
       - "packages/layout/src/**"
       - "packages/math/src/**"
       - "packages/media-utils/src/**"

@@ -81,7 +81,7 @@ Validation runs before `prepare()` and rejects undeclared keys (in `--props` / `
 - **`registerComponent`:** Call at module top level using a `type` alias (not an `interface`) for JSON-compatible props; set `required: true` in the schema iff the TypeScript prop is required (`getComponentSchema(name)` reads it back), and set `settings.reactEntry` in `.celesta.json`:
 
   ```tsx
-  import { LowerThird } from '@celesta.studio/components';
+  import { LowerThird } from '@celesta-plugin/components';
   import { registerComponent } from '@celesta.studio/react';
 
   type CardProps = { name: string; role?: string };
