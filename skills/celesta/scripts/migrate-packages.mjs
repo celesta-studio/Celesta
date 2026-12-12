@@ -325,7 +325,10 @@ function main(argv) {
   for (const target of targets.length > 0 ? targets : ['.']) {
     for (const file of sourceFiles(target)) {
       const source = readFileSync(file, 'utf8');
-      if (!source.includes(CORE) && !source.includes(LEGACY_SCOPE)) continue;
+      // A file importing only a package that became a plugin
+      // (`@celesta.studio/components`) still needs migrating. `search`
+      // ignores the global regex's lastIndex.
+      if (!source.includes(CORE) && !source.includes(LEGACY_SCOPE) && source.search(PLUGIN_SPECIFIER) === -1) continue;
       const result = migrateSource(source);
       for (const warning of result.warnings) console.warn(`${file}:${warning.replace(/^line /, '')}`);
       warnings += result.warnings.length;
