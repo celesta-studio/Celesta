@@ -1,6 +1,6 @@
 use crate::EDITOR_DEMO_PROJECT;
-use crate::audio::{AudioCacheKey, CachedAudioDecoder};
-use crate::audio_cache::DiskAudioCache;
+use crate::audio::{AudioCache, AudioMixRequest};
+use crate::audio_cache::{AudioCacheId, CachedAudio, DiskAudioCache};
 use crate::edit_history::{EditHistory, HistoryEntry, Texts, write_all_recorded};
 use crate::editor_launch::{
     Invocation, LaunchError, editor_invocation, editor_value, parse_login_shell_output,
@@ -60,7 +60,7 @@ use crate::preview::{
     splice_component_resolutions, strip_missing_components,
 };
 use celesta_composition::{
-    Animatable, AssetLocation, AudioClip, EvaluatedTransform, GroupMask, Keyframe,
+    Animatable, AssetLocation, AudioClip, AudioGraph, EvaluatedTransform, GroupMask, Keyframe,
     KeyframeAnimation, KeyframeAnimationType, Layer, LayerContent, LayerEffects, LayerFilter,
     LayerShader, MaskMode, Point, Rational, ResolvedAsset, Scene, ShaderSource, Time, TimeRange,
 };
@@ -69,7 +69,7 @@ use celesta_exporter::{
     AudioChoice, AudioLoudness, EncoderChoice, EncoderPlan, ExportCancellation, ExportProgress,
     LoudnessTarget, OutputChoice, OutputPlan, PresetOutput, PresetsFile, SettingInput,
 };
-use celesta_media::{AudioBuffer, AudioDecoder, SettingValue};
+use celesta_media::{AudioBuffer, MediaBackend, MediaRegistry, SettingValue};
 use celesta_project::{Project, TrackKind};
 use celesta_react_bridge::{
     ComponentResolutions, ElementKind, LayerSource, LayerSourceReport, PrimitivePropertyField,
@@ -670,45 +670,135 @@ fn track_levels_follow_the_active_clip_and_master_drag_is_clamped() {
     assert_eq!(master_volume_from_drag(1.0, 22.0, 176.0), 1.25);
 }
 
-#[test]
-fn audio_decoder_reuses_session_pcm_cache() {
-    let path = PathBuf::from("/does/not/need/to/exist.wav");
-    let key = AudioCacheKey {
-        path: path.clone(),
-        sample_rate: 48_000,
-        channels: 2,
+fn score_request(root: &Path) -> AudioMixRequest {
+    let score = celesta_react_bridge::ReactAudioClipDescriptor {
+        src: "./score.wav".to_owned(),
+        source_start: 0.0,
+        playback_rate: Animatable::Static(1.0),
+        volume: Animatable::Static(1.0),
+        muted: false,
+        start: 0.0,
+        duration: 1.0,
+        r#loop: false,
+        video: false,
+        pitch: Animatable::Static(0.0),
+        preserve_pitch: false,
+        fade_in: 0.0,
+        fade_out: 0.0,
+        duck_group: None,
+        duck: None,
     };
-    let expected = AudioBuffer {
-        sample_rate: 48_000,
-        channels: 2,
-        samples: vec![0.25, -0.25],
-    };
-    let mut decoder = CachedAudioDecoder::new();
-    decoder.buffers.insert(key, expected.clone());
-
-    let decoded = decoder.decode_audio(&path, 48_000, 2).unwrap();
-
-    assert_eq!(decoded, expected);
+    AudioMixRequest {
+        graph: AudioGraph {
+            sample_rate: 48_000,
+            master_volume: 1.0,
+            clips: celesta_react_bridge::react_audio_clips(&[score], root).unwrap(),
+        },
+        asset_root: root.to_owned(),
+        duration: Time::new(1, 1),
+    }
 }
 
 #[test]
-fn audio_decoder_reuses_pcm_cache_across_sessions() {
-    let root = crate::scratch::scratch_dir("editor-disk-cache");
-    let path = root.join("voice.wav");
-    fs::write(&path, b"not valid audio; cache must be used").unwrap();
-    let expected = AudioBuffer {
-        sample_rate: 48_000,
-        channels: 2,
-        samples: vec![0.25, -0.25],
+fn audio_reload_picks_up_same_length_overwrite() {
+    check_audio_reload(48_000, 20);
+}
+
+#[test]
+fn audio_reload_picks_up_shorter_source_with_same_mtime() {
+    check_audio_reload(24_000, 10);
+}
+
+fn check_audio_reload(replacement_frames: u32, modified: u64) {
+    let root = crate::scratch::scratch_dir("editor-audio-reload");
+    let path = root.join("score.wav");
+    let write_score = |frames: u32, sample: i16, modified: u64| {
+        // Stereo 16-bit PCM. Pin the timestamps so the test needs no sleep.
+        let size = frames * 4;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + size).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16_u32.to_le_bytes());
+        wav.extend(1_u16.to_le_bytes());
+        wav.extend(2_u16.to_le_bytes());
+        wav.extend(48_000_u32.to_le_bytes());
+        wav.extend(192_000_u32.to_le_bytes());
+        wav.extend(4_u16.to_le_bytes());
+        wav.extend(16_u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend(size.to_le_bytes());
+        wav.extend(sample.to_le_bytes().repeat(frames as usize * 2));
+        fs::write(&path, wav).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(modified))
+            .unwrap();
     };
-    let disk_cache = DiskAudioCache::new(root.join("cache"));
-    disk_cache.store(&path, &expected, &[0.25]).unwrap();
-    let mut decoder = CachedAudioDecoder::with_disk_cache(disk_cache);
+    let mut cache = AudioCache::new(DiskAudioCache::new(root.join("cache")));
+    let registry = std::sync::Arc::new(MediaRegistry::new(vec![celesta_codec_test::registered()]));
+    let mut check_mix = |frames: u32, amplitude: f32| {
+        let backend = MediaBackend::with_registry(registry.clone());
+        let request = score_request(&root);
+        let output = cache.mix(&request, backend, || false).unwrap();
+        let waveform = &output.clip_waveforms[&request.graph.clips[0].id];
+        assert_eq!(output.buffer.frame_count(), 48_000);
+        assert_eq!(waveform.len(), 512);
+        for (values, end) in [
+            (&output.buffer.samples, frames as usize * 2),
+            (waveform, frames as usize * waveform.len() / 48_000),
+        ] {
+            assert!(
+                values[..end].iter().all(|&v| v == amplitude),
+                "expected {amplitude}, got {}",
+                values[0]
+            );
+            assert!(
+                values[end..].iter().all(|&v| v == 0.0),
+                "expected silence after {frames} frames"
+            );
+        }
+    };
+    write_score(48_000, 8192, 10);
+    check_mix(48_000, 0.25);
+    write_score(replacement_frames, 16384, modified);
+    check_mix(replacement_frames, 0.5);
+    fs::remove_dir_all(root).unwrap();
+}
 
-    let decoded = decoder.decode_audio(&path, 48_000, 2).unwrap();
+#[test]
+fn audio_decoder_reuses_unchanged_pcm_and_waveform_from_disk_then_memory() {
+    let root = crate::scratch::scratch_dir("editor-disk-cache");
+    let path = root.join("score.wav");
+    fs::write(&path, b"not valid audio; cache must be used").unwrap();
+    let expected = CachedAudio {
+        buffer: AudioBuffer {
+            sample_rate: 48_000,
+            channels: 2,
+            samples: vec![0.25, -0.25],
+        },
+        waveform: vec![0.25],
+    };
+    let disk = DiskAudioCache::new(root.join("cache"));
+    let id = AudioCacheId::read(&path, 48_000, 2).unwrap();
+    disk.store(id, &expected).unwrap();
+    let mut cache = AudioCache::new(disk);
+    let request = score_request(&root);
+    let mut check_hit = || {
+        let output = cache.mix(&request, MediaBackend::new(), || false).unwrap();
+        assert_eq!(&output.buffer.samples[..2], &expected.buffer.samples);
+        assert_eq!(
+            output.clip_waveforms[&request.graph.clips[0].id],
+            expected.waveform
+        );
+    };
+    check_hit();
+    fs::remove_dir_all(root.join("cache")).unwrap();
+    check_hit();
 
-    assert_eq!(decoded, expected);
-    assert_eq!(decoder.waveforms.values().next().unwrap(), &[0.25]);
+    fs::remove_file(&path).unwrap();
+    assert!(cache.mix(&request, MediaBackend::new(), || false).is_err());
     fs::remove_dir_all(root).unwrap();
 }
 

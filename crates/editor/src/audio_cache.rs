@@ -21,6 +21,39 @@ pub(crate) struct CachedAudio {
     pub(crate) waveform: Vec<f32>,
 }
 
+/// The same source snapshot identifies the in-memory and on-disk PCM.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AudioCacheId {
+    hash: u64,
+    sample_rate: u32,
+    channels: u16,
+}
+
+impl AudioCacheId {
+    pub(crate) fn read(source: &Path, sample_rate: u32, channels: u16) -> io::Result<Self> {
+        let canonical = fs::canonicalize(source)?;
+        let metadata = fs::metadata(&canonical)?;
+        let modified = metadata
+            .modified()?
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "mtime predates Unix epoch"))?;
+        let mut identity = vec![metadata.len()];
+        #[cfg(unix)]
+        identity.extend([metadata.dev(), metadata.ino()]);
+        identity.extend([
+            modified.as_secs(),
+            modified.subsec_nanos().into(),
+            sample_rate.into(),
+            channels.into(),
+        ]);
+        Ok(Self {
+            hash: entry_key(&canonical, &identity),
+            sample_rate,
+            channels,
+        })
+    }
+}
+
 pub(crate) struct DiskAudioCache {
     root: PathBuf,
     max_bytes: u64,
@@ -43,20 +76,15 @@ impl DiskAudioCache {
         Self { root, max_bytes }
     }
 
-    pub(crate) fn load(
-        &self,
-        source: &Path,
-        sample_rate: u32,
-        channels: u16,
-    ) -> io::Result<Option<CachedAudio>> {
-        let path = self.entry_path(source, sample_rate, channels)?;
+    pub(crate) fn load(&self, id: AudioCacheId) -> io::Result<Option<CachedAudio>> {
+        let path = self.entry_path(id);
         let file = match File::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
         let cached = decode(&file)?;
-        if cached.buffer.sample_rate != sample_rate || cached.buffer.channels != channels {
+        if cached.buffer.sample_rate != id.sample_rate || cached.buffer.channels != id.channels {
             return Err(invalid_cache("cache format does not match its key"));
         }
         // Windows only updates timestamps through a handle opened with write access.
@@ -67,18 +95,13 @@ impl DiskAudioCache {
         Ok(Some(cached))
     }
 
-    pub(crate) fn store(
-        &self,
-        source: &Path,
-        buffer: &AudioBuffer,
-        waveform: &[f32],
-    ) -> io::Result<()> {
-        let path = self.entry_path(source, buffer.sample_rate, buffer.channels)?;
+    pub(crate) fn store(&self, id: AudioCacheId, audio: &CachedAudio) -> io::Result<()> {
+        let path = self.entry_path(id);
         // `.tmp`, not `.pcm`, so `prune` never counts or removes a file
         // another store is still writing.
         let mut temporary = StagedFile::beside(&path, ".tmp")?;
         let mut writer = BufWriter::new(temporary.as_file_mut());
-        encode(&mut writer, buffer, waveform)?;
+        encode(&mut writer, &audio.buffer, &audio.waveform)?;
         writer
             .into_inner()
             .map_err(|error| error.into_error())?
@@ -88,24 +111,8 @@ impl DiskAudioCache {
         Ok(())
     }
 
-    fn entry_path(&self, source: &Path, sample_rate: u32, channels: u16) -> io::Result<PathBuf> {
-        let canonical = fs::canonicalize(source)?;
-        let metadata = fs::metadata(&canonical)?;
-        let modified = metadata
-            .modified()?
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "mtime predates Unix epoch"))?;
-        let mut identity = vec![metadata.len()];
-        #[cfg(unix)]
-        identity.extend([metadata.dev(), metadata.ino()]);
-        identity.extend([
-            modified.as_secs(),
-            modified.subsec_nanos().into(),
-            sample_rate.into(),
-            channels.into(),
-        ]);
-        let key = entry_key(&canonical, &identity);
-        Ok(self.root.join(format!("{key:016x}.pcm")))
+    fn entry_path(&self, id: AudioCacheId) -> PathBuf {
+        self.root.join(format!("{:016x}.pcm", id.hash))
     }
 
     fn prune(&self) -> io::Result<()> {
@@ -351,15 +358,17 @@ mod tests {
         };
         let waveform = vec![0.25, 0.5];
 
-        cache.store(&source, &buffer, &waveform).unwrap();
-        let loaded = cache.load(&source, 48_000, 2).unwrap().unwrap();
-        assert_eq!(loaded.buffer, buffer);
-        assert_eq!(loaded.waveform, waveform);
+        let audio = CachedAudio { buffer, waveform };
+        let id = |rate, channels| AudioCacheId::read(&source, rate, channels).unwrap();
+        cache.store(id(48_000, 2), &audio).unwrap();
+        let loaded = cache.load(id(48_000, 2)).unwrap().unwrap();
+        assert_eq!(loaded.buffer, audio.buffer);
+        assert_eq!(loaded.waveform, audio.waveform);
+        assert!(cache.load(id(44_100, 2)).unwrap().is_none());
+        assert!(cache.load(id(48_000, 1)).unwrap().is_none());
 
         fs::write(&source, b"second version").unwrap();
-        assert!(cache.load(&source, 48_000, 2).unwrap().is_none());
-        assert!(cache.load(&source, 44_100, 2).unwrap().is_none());
-        assert!(cache.load(&source, 48_000, 1).unwrap().is_none());
+        assert!(cache.load(id(48_000, 2)).unwrap().is_none());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -370,11 +379,12 @@ mod tests {
         let source = root.join("voice.wav");
         fs::write(&source, b"source").unwrap();
         let cache = DiskAudioCache::new(root.join("cache"));
-        let entry = cache.entry_path(&source, 48_000, 2).unwrap();
+        let id = AudioCacheId::read(&source, 48_000, 2).unwrap();
+        let entry = cache.entry_path(id);
         fs::create_dir_all(entry.parent().unwrap()).unwrap();
         fs::write(&entry, MAGIC).unwrap();
 
-        assert!(cache.load(&source, 48_000, 2).is_err());
+        assert!(cache.load(id).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -395,10 +405,12 @@ mod tests {
         let entry_size = HEADER_LEN + (buffer.samples.len() + waveform.len()) as u64 * 4;
         let cache = DiskAudioCache::with_max_bytes(root.join("cache"), entry_size * 2);
 
-        cache.store(&sources[0], &buffer, &waveform).unwrap();
-        cache.store(&sources[1], &buffer, &waveform).unwrap();
-        let first = cache.entry_path(&sources[0], 48_000, 2).unwrap();
-        let second = cache.entry_path(&sources[1], 48_000, 2).unwrap();
+        let audio = CachedAudio { buffer, waveform };
+        let ids = sources.map(|path| AudioCacheId::read(&path, 48_000, 2).unwrap());
+        cache.store(ids[0], &audio).unwrap();
+        cache.store(ids[1], &audio).unwrap();
+        let first = cache.entry_path(ids[0]);
+        let second = cache.entry_path(ids[1]);
         File::options()
             .write(true)
             .open(&first)
@@ -416,12 +428,12 @@ mod tests {
             )
             .unwrap();
 
-        cache.load(&sources[0], 48_000, 2).unwrap().unwrap();
-        cache.store(&sources[2], &buffer, &waveform).unwrap();
+        cache.load(ids[0]).unwrap().unwrap();
+        cache.store(ids[2], &audio).unwrap();
 
         assert!(first.exists());
         assert!(!second.exists());
-        assert!(cache.entry_path(&sources[2], 48_000, 2).unwrap().exists());
+        assert!(cache.entry_path(ids[2]).exists());
         fs::remove_dir_all(root).unwrap();
     }
 
