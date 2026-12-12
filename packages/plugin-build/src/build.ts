@@ -377,6 +377,15 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     if (isWithin(realPath(source), realPath(out))) {
       fail(`${sourcePath}: the output ${out} is, or holds, the plugin's folder, whose files the build would replace; pass another --out`);
     }
+    // An archive written into the plugin directory would be in the plugin Celesta loads, and in the next run's archives.
+    for (const [option, folder] of [
+      ['--registry', options.registry === undefined ? undefined : join(resolve(options.registry), plugin.id)],
+      ['--download', options.download === undefined ? undefined : resolve(options.download)],
+    ] as const) {
+      if (folder !== undefined && isWithin(realPath(folder), realPath(out))) {
+        fail(`${sourcePath}: ${option} writes into the plugin directory ${out}; pass a folder outside it`);
+      }
+    }
     // Each run replaces <out>/skills, so it must not hold, or be held by, a skill it copies from.
     const outSkills = realPath(join(out, 'skills'));
     for (const { from } of skills) {
@@ -693,6 +702,11 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       if (cargoVersion === undefined) fail(`${cargoToml} is in no workspace with the package ${cargoPackage}`);
       orFail(() => pluginVersion(plugin, cargoVersion, sourcePath));
       const executable = buildExecutable(source, out, cargoPackage, targetDirectory, target);
+      // A program an earlier run built under another name (cargoPackage renamed) would ship beside this one.
+      const former = previous.executable?.[here];
+      if (former !== undefined && former !== executable[here] && /^bin\/[^/]+\/[^/]+$/.test(former) && !former.includes('..')) {
+        rmSync(join(out, ...former.split('/')), { force: true });
+      }
       const named =
         releaseTargets === undefined
           ? { ...kept, ...executable }
@@ -751,7 +765,8 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       const trees = [
         'licenses',
         ...programs.map((program) => dirname(program)),
-        ...(manifest.module !== undefined || manifest.hooks !== undefined ? ['js'] : []),
+        // A module rebuilds js/ whole; hooks alone write js/hooks.mjs, beside what a former module left.
+        ...(manifest.module !== undefined ? ['js'] : []),
         ...(manifest.ambientTypes !== undefined ? ['types'] : []),
         ...(manifest.skills ?? []),
       ];
@@ -760,12 +775,9 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       if (options.download !== undefined) {
         archives.push([join(resolve(options.download), `${plugin.cargoPackage ?? plugin.id}-${manifest.version}-${archiveTarget}.zip`), plugin.id]);
       }
-      const files = ['celesta-plugin.json', ...programs];
-      // An archive this run writes into the output folder (as --download into bin/<target>/) is not its own content.
-      const written = archives.map(([archive]) => realPath(archive));
+      const files = ['celesta-plugin.json', ...programs, ...(manifest.module === undefined && manifest.hooks !== undefined ? [manifest.hooks] : [])];
       const shipped = (path: string) =>
         !isOsJunkName(basename(path)) &&
-        !written.includes(realPath(join(out, ...path.split('/')))) &&
         (files.some((file) => file === path || file.startsWith(`${path}/`)) ||
           trees.some((tree) => tree === path || path.startsWith(`${tree}/`) || tree.startsWith(`${path}/`)));
       for (const [path, folder] of archives) {

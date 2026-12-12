@@ -347,9 +347,7 @@ describe('celesta-plugin-build', () => {
 
   it('writes the same archives every time, naming every target in the manifest', () => {
     const targets = 'linux-x86_64,macos-aarch64,windows-x86_64';
-    // The registry's archive lands in the output folder itself (dist/acme.demo), and the download in the
-    // program's folder, which the archives take whole: the next run leaves both out.
-    const args = ['--target', LINUX, '--targets', targets, '--registry', 'dist', '--download', 'dist/acme.demo/bin/linux-x86_64'];
+    const args = ['--target', LINUX, '--targets', targets, '--registry', 'dist/registry', '--download', 'dist/release'];
     // Another target's program an earlier run left stays out of this target's archives,
     // as do the rest of what the output folder holds and the build did not write.
     mkdirSync(join(out(), 'bin', 'macos-aarch64'), { recursive: true });
@@ -369,8 +367,8 @@ describe('celesta-plugin-build', () => {
       'macos-aarch64': 'bin/macos-aarch64/acme-demo',
       'windows-x86_64': 'bin/windows-x86_64/acme-demo.exe',
     });
-    const registry = join(out(), 'linux-x86_64.zip');
-    const download = join(out(), 'bin', 'linux-x86_64', 'acme-demo-0.2.0-linux-x86_64.zip');
+    const registry = join(plugin, 'dist', 'registry', 'acme.demo', 'linux-x86_64.zip');
+    const download = join(plugin, 'dist', 'release', 'acme-demo-0.2.0-linux-x86_64.zip');
     const entries = readZip(registry);
     expect(entries.map(([path, mode]) => [path, mode])).toEqual([
       ['bin/linux-x86_64/acme-demo', '100755'],
@@ -387,6 +385,42 @@ describe('celesta-plugin-build', () => {
     expect(second.status, second.stderr).toBe(0);
     expect(readFileSync(registry).equals(bytes[0]!)).toBe(true);
     expect(readFileSync(download).equals(bytes[1]!)).toBe(true);
+  });
+
+  it.each([
+    ['--registry', 'dist'],
+    ['--download', 'dist/acme.demo/bin/linux-x86_64'],
+  ])('refuses %s %s, which writes into the plugin directory', (option, folder) => {
+    const result = build(['--target', LINUX, option, folder]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`${option} writes into the plugin directory ${out()}`);
+  });
+
+  it('drops the program an earlier run built under another name', () => {
+    expect(build(['--target', LINUX]).status).toBe(0);
+    writeFileSync(join(plugin, 'Cargo.toml'), '[package]\nname = "acme-renamed"\nversion = "0.2.0"\n');
+    writePluginJson({ cargoPackage: 'acme-renamed', licenses: ['LICENSE-MIT'] });
+    const metadata = readFileSync(join(plugin, 'metadata'), 'utf8').replaceAll('acme-demo', 'acme-renamed');
+    writeFileSync(join(plugin, 'metadata'), metadata);
+    const result = build(['--target', LINUX]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(readdirSync(join(out(), 'bin', 'linux-x86_64'))).toEqual(['acme-renamed']);
+  });
+
+  it('archives only the hooks of a plugin whose module is gone', () => {
+    mkdirSync(join(plugin, 'js'));
+    writeFileSync(join(plugin, 'js', 'index.ts'), 'export const length: number = 2;\n');
+    writeFileSync(join(plugin, 'js', 'hooks.ts'), 'export default {};\n');
+    writePluginJson({ module: 'js/index.ts' });
+    expect(build([]).status).toBe(0);
+    writePluginJson({ hooks: 'js/hooks.ts' });
+    const result = build(['--registry', 'dist/registry']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(join(out(), 'js', 'index.js'))).toBe(true);
+    expect(readZip(join(plugin, 'dist', 'registry', 'acme.demo', 'any.zip')).map(([path]) => path)).toEqual([
+      'celesta-plugin.json',
+      'js/hooks.mjs',
+    ]);
   });
 
   it('refuses --targets that leave out the target this run builds', () => {

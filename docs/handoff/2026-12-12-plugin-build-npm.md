@@ -111,11 +111,15 @@ A package of its own rather than a `bin` in `@celesta.studio/plugin-kit`:
 - The archives hold what the manifest names and the licenses: the manifest,
   this target's program with the rest of its folder (`bin/<target>/`, for
   the native libraries it loads, as the registry design allows), `js/` with
-  a module or hooks, `types/` with
-  ambient types, the skills. The output folder is not cleaned between runs,
-  so what else it holds stays out: other targets' programs, files of a
-  former configuration, tsc's scratch folders, an archive written there,
-  and `.DS_Store` and the other names `isOsJunkName` knows.
+  a module (`js/hooks.mjs` alone with hooks and no module, since only a
+  module build clears `js/`), `types/` with ambient types, the skills. The
+  output folder is not cleaned between runs, so what else it holds stays
+  out: other targets' programs, files of a former configuration, tsc's
+  scratch folders, and `.DS_Store` and the other names `isOsJunkName`
+  knows. A program built under a former `cargoPackage` (the previous
+  manifest's path for this target) is removed. `--registry` and
+  `--download` may not write into the plugin directory, where an archive
+  would be in the plugin Celesta loads and in the next run's archives.
 - `version` must be a semver version: it names the download, and the
   registry takes nothing else.
 - The CLI gives no `tools.pluginKit`, so hooks bundle the
@@ -146,7 +150,7 @@ environment `npm`) shortly before a release, and optionally disallow tokens.
 ## Checks
 
 - `pnpm --dir packages/plugin-build test` (tsc over the tests, then Vitest:
-  319 tests, including the CLI run against a fake `cargo` that writes
+  323 tests, including the CLI run against a fake `cargo` that writes
   `cargo metadata` output and a program, for the manifest, the range checks,
   every `celesta-plugin` in Cargo.lock, `build.target`, crt-static with each
   kind of configuration, the crate licenses, and byte-identical archives).

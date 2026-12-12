@@ -18,7 +18,9 @@ imports, which the build type-checks it against: `react`, `@types/react`,
 and the `@celesta.studio/*` packages. Those are not on npm yet: link them
 from a checkout of the same Celesta version, after
 `pnpm install && pnpm run build:runtime` there
-(`pnpm add --save-dev link:/path/to/celesta/packages/react`).
+(`pnpm add --save-dev link:/path/to/celesta/packages/react`). A plugin with
+hooks installs `@celesta.studio/plugin-kit` of the same version, which is
+on npm: the build bundles the `definePlugin` the hooks import from it.
 
 ## Building
 
@@ -96,10 +98,12 @@ The archives are the same bytes whenever the same files go in: their entries
 are sorted, dated 1980-01-01, and marked 0755 for the program and 0644 for
 the rest. They hold what the manifest names and the licenses: the manifest,
 this target's program with the rest of its folder (`bin/<target>/`, where
-the native libraries the program loads go, such as DLLs), `js/`, `types/`,
-and the skills. Anything else in the plugin directory stays out: another
-target's program an earlier run left there, files of a former
-configuration, an archive written there, and `.DS_Store`.
+the native libraries the program loads go, such as DLLs, and which goes in
+whole), `js/` (`js/hooks.mjs` alone without a module), `types/`, and the
+skills. Anything else in the plugin directory stays out: another target's
+program an earlier run left there, files of a former configuration, and
+`.DS_Store`. A program built under a former `cargoPackage` is removed, and
+`--registry` and `--download` may not write into the plugin directory.
 
 `--target <triple>` builds for another Rust target, `--skip-js` reuses the
 JavaScript an earlier run built, and `--help` lists every option.
