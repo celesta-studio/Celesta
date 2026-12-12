@@ -6,13 +6,17 @@ Celesta は動画を 3 つのメディアコンポーネントで書き出しま
 
 | 拡張子 | マルチプレクサー | 映像エンコーダー | 音声エンコーダー |
 | --- | --- | --- | --- |
-| `.mp4`、`.m4v` | `ffmpeg/mp4` | `avfoundation/h264`（macOS）、`mediafoundation/h264`（Windows）、`ffmpeg-x264/libx264`（Linux） | `ffmpeg/aac`（AAC） |
+| `.mp4`、`.m4v` | `ffmpeg/mp4` | `avfoundation/h264`（macOS）、`mediafoundation/h264`（Windows）、または `ffmpeg/h264_nvenc`、`ffmpeg-x264/libx264`、`ffmpeg/h264_vaapi` の順で最初に利用可能なもの（Linux） | `ffmpeg/aac`（AAC） |
 | `.mov` | `ffmpeg/mov` | `ffmpeg/prores`（ProRes 4444） | `ffmpeg/pcm`（24 bit PCM） |
 | `.webm` | `ffmpeg/webm` | `ffmpeg/vp9`（アルファ付き VP9） | `ffmpeg/opus`（Opus、48 kHz） |
 
 `--list-components` は、インストールされているすべてのコンポーネントを種類とプラグインとともに一覧表示します。Celesta に組み込みの画像コンポーネント（`builtin/png` など。`built-in` と表示されます）も含まれ、これらは静止画だけを書き出します（[静止画とコンタクトシート](/ja/docs/export-formats/#静止画とコンタクトシート)を参照）。`--check` を加えると、各プラグインにそのコンポーネントがこのコンピューターで使えるかを問い合わせます（プラグインを 1 回ずつ起動します）。`--describe <プラグイン/id>` は、1 つのコンポーネントの設定を、キーごとに型、既定値、選択肢または範囲とともに表示します。どちらも `--json` で JSON を出力し、ソースも出力も取りません。
 
 `--video-encoder` と `--audio-encoder` はマルチプレクサーの既定とは別のエンコーダーを、`--muxer` は拡張子とは別のマルチプレクサーを選びます。そのマルチプレクサーが出力の拡張子を挙げていなくてもファイルは書き出され、`ffmpeg/webm does not write .mp4 files; the file is written as WebM anyway` のような警告が出ます。`--audio-encoder none` は音声のない動画を書き出します。`--audio-option` とは一緒に指定できません。マルチプレクサーが音声を受け付けず、音声エンコーダーも指定していないときも、`--audio-option` は指定できません。`--video-option key=value` と `--audio-option key=value` は選んだエンコーダーの設定を指定し、値はその設定の型で読まれます。複数の設定は繰り返して指定します。エンコーダーにないキーや受け付けない値は、描画を始める前に失敗します。Celesta の標準・追加 FFmpeg プラグインには、このリリースでは次の設定があります。書き出しページではそれぞれラベルで表示され、たとえば x264 の `preset` は **Speed preset**、`rateControl` は **Mode** です（インストールされているコンポーネントの設定は `--describe` で確認できます）。
+
+Linux で x264 が自動選択され、プリセットに映像設定がない場合、`--video-option bitrate=N` を指定すると、
+`rateControl` を省略したとき、または `bitrate` に設定したときは VBR になります。
+x264 を明示的に選ぶ場合は `rateControl=vbr` を指定してください。
 
 | コンポーネント | キー | 値（既定値） |
 | --- | --- | --- |
@@ -89,7 +93,7 @@ MCP の `export_video` ツールと `@celesta.studio/exporter` は、同じ選�
 
 `--preset <名前>` でプリセットを使って書き出します。名前は `--preset-file <パス>` で指定したファイル、プロジェクトのファイル、自分のファイル、インストール済みメディアプラグインのマニフェスト（`media.presets`）が提供するプリセットの順に探し、最初に見つかったものを使います。プロジェクトや自分のファイルに同じ名前のプリセットがあれば、プラグイン提供のプリセットより優先されます。プロジェクトのプリセットが自分のプリセットと同じ名前のときは、自分のほうが隠れることを警告します。どこにもない名前はエラーコード `unknown_preset` で失敗します。x264 のプリセットは書き出しプリセットではなく上の設定です。`--preset veryfast` は `unknown_preset` で失敗します。代わりに `--video-encoder ffmpeg-x264/libx264 --video-option preset=veryfast` を使います。`--json` を付けないときは、エラーのヒントはメッセージのあとの `hint:` の行に表示されます。`--preset-file` のファイルがないか、プリセットファイルでないときは、引数の誤りとして拒否されます。
 
-標準の `ffmpeg` メディアプラグインのマニフェスト（`media.presets`）には、主要な動画プラットフォーム向けの 5 つの公式 MP4 プリセットが含まれています。いずれも `ffmpeg/mp4` を指定し、映像・音声エンコーダーのコンポーネント名は省いているため、実行環境の既定の H.264/AAC エンコーダー（macOS は `avfoundation/h264`、Windows は `mediafoundation/h264`、Linux は `ffmpeg-x264/libx264`、音声はいずれも `ffmpeg/aac`）と平均ビットレート制御（ネイティブエンコーダーでは `bitrate`、x264 では `vbr`）で書き出されます。
+標準の `ffmpeg` メディアプラグインのマニフェスト（`media.presets`）には、主要な動画プラットフォーム向けの 5 つの公式 MP4 プリセットが含まれています。いずれも `ffmpeg/mp4` を指定し、映像・音声エンコーダーのコンポーネント名は省いているため、上の表にある実行環境の既定の H.264/AAC エンコーダーと平均ビットレート制御で書き出されます。
 
 | プリセット名 | 映像ビットレート | 音声ビットレート | 備考 |
 | --- | --- | --- | --- |

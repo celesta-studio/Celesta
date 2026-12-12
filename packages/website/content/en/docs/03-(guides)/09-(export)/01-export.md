@@ -13,9 +13,24 @@ Open the [web editor](/en/#playground), change or open a TSX composition, and ch
 Of the FFmpeg builds, app packages bundle only standard `ffmpeg`. ProRes/MOV
 and WebM (VP9 and Opus) work without downloads. macOS also bundles
 `avfoundation/h264`, Windows `mediafoundation/h264`; when available, they
-provide default MP4 video and outrank downloaded x264. Linux needs
-**ffmpeg-x264** for H.264/MP4. Explicitly name `ffmpeg-x264/libx264` to select
+provide default MP4 video and outrank downloaded x264. On Linux, standard
+`ffmpeg` offers `ffmpeg/h264_nvenc` and `ffmpeg/h264_vaapi` with a compatible
+GPU and driver. Automatic MP4 export prefers NVENC, then the optional
+**ffmpeg-x264** software encoder, and considers VA-API only if neither
+is available. If automatically selected NVENC cannot open, export tries
+another compatible encoder. An explicitly selected encoder does not fall
+back. Explicitly name `ffmpeg-x264/libx264` to select
 it on any OS; see [Optional codec downloads](/en/docs/media-plugins/#optional-codec-downloads).
+
+Linux CLI tarballs and registry ZIPs built on Ubuntu 22.04 bundle libva 2.14
+and libdrm. Newer system drivers may also require a newer libdrm than the
+bundled one.
+VA-API may be unavailable with a newer distribution's driver if it requires a
+newer libva driver ABI. If the ABI is compatible but the driver is installed
+outside the bundled libva's Debian/Ubuntu search path, set
+`LIBVA_DRIVERS_PATH` to the directory containing the driver (for example,
+`/usr/lib64/dri` on Fedora or `/usr/lib/dri` on Arch). This does not fix an ABI
+mismatch. Use x264 or NVENC if VA-API is unavailable.
 
 With no saved export settings, the export page starts with a container whose default
 encoders are installed: MP4 when H.264 is installed, otherwise ProRes/MOV for a

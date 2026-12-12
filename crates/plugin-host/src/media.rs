@@ -272,7 +272,8 @@ impl MediaManifest {
     /// with no `extensions` or `video`, or a default that is not among the
     /// codecs it takes, and a `priority` that is not a whole number in
     /// `i32`'s range (read as 0). Codecs are kept as families
-    /// ([`codec_family`]), extensions lowercase without the dot.
+    /// ([`codec_family`]), extensions lowercase without the dot. An entry
+    /// with an `os` list is only read on the platforms it names.
     pub fn from_json(value: Value) -> (Self, Vec<String>) {
         let mut problems = Vec::new();
         let Value::Object(mut media) = value else {
@@ -506,6 +507,20 @@ fn read_entries<T: DeserializeOwned>(
     };
     let mut kept: Vec<T> = Vec::new();
     for (index, entry) in entries.into_iter().enumerate() {
+        if let Some(platforms) = entry.get("os") {
+            let Some(platforms) = platforms
+                .as_array()
+                .filter(|os| !os.is_empty() && os.iter().all(Value::is_string))
+            else {
+                problems.push(format!(
+                    "media.{key}[{index}].os must be a non-empty list of OS names"
+                ));
+                continue;
+            };
+            if !platforms.iter().any(|os| os == std::env::consts::OS) {
+                continue;
+            }
+        }
         let mut entry = match serde_json::from_value::<T>(entry) {
             Ok(entry) => entry,
             Err(error) => {
@@ -1397,6 +1412,30 @@ mod tests {
                   "defaultVideo": "vp09", "defaultAudio": "opus" }
             ]
         })
+    }
+
+    #[test]
+    fn media_entries_can_target_an_os() {
+        let (media, problems) = MediaManifest::from_json(serde_json::json!({
+            "videoEncoders": [
+                { "id": "native", "name": "Native", "codecs": ["avc1"], "os": [std::env::consts::OS] },
+                { "id": "other", "name": "Other", "codecs": ["avc1"], "os": ["unknown-os"] },
+                { "id": "plain", "name": "Plain", "codecs": ["vp09"] },
+                { "id": "invalid", "name": "Invalid", "codecs": ["avc1"], "os": "linux" }
+            ]
+        }));
+        assert_eq!(
+            media
+                .video_encoders
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["native", "plain"]
+        );
+        assert_eq!(
+            problems,
+            ["media.videoEncoders[3].os must be a non-empty list of OS names"]
+        );
     }
 
     /// The media plugin `p` that `media` declares, discovered, with the

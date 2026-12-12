@@ -18,6 +18,59 @@ use ffmpeg_sys_next::{
 };
 use std::collections::BTreeSet;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn available_linux_hardware_encoders_return_decodable_h264_from_nv12_and_rgba() {
+    use celesta_media::VideoEncoderRequest;
+    use encoding::encode_frames;
+
+    let mut codec = FfmpegCodec::new();
+    let description = codec.describe().unwrap();
+    const SIZE: u32 = 256;
+    for id in ["h264_nvenc", "h264_vaapi"] {
+        let described = description.iter().find(|entry| entry.id == id).unwrap();
+        if !described.available {
+            eprintln!("{id}: {}", described.reason.as_deref().unwrap());
+            continue;
+        }
+        for format in [PixelFormat::Nv12, PixelFormat::Rgba8] {
+            let opened = codec
+                .video_encoder()
+                .unwrap()
+                .open_video(&VideoEncoderRequest {
+                    component: id,
+                    settings: &Settings::new(),
+                    width: SIZE,
+                    height: SIZE,
+                    frame_rate: Rational::new(30, 1),
+                    timescale: 30,
+                    offered: &[format, PixelFormat::Rgba8],
+                    color: &Color::bt709_limited(),
+                })
+                .unwrap();
+            assert_eq!(opened.input, format);
+            assert!(!opened.alpha);
+            let pixels = SIZE as usize * SIZE as usize;
+            let frames = (0..6).map(|index| match format {
+                PixelFormat::Nv12 => [vec![64 + index; pixels], vec![128; pixels / 2]].concat(),
+                _ => [64 + index, 128, 192, 255].repeat(pixels),
+            });
+            let (packets, config) = encode_frames(&mut codec, opened.session, frames);
+            assert_eq!(packets.len(), 6, "{id}");
+            assert!(packets[0].key, "{id}");
+            assert!(config.codec.starts_with("avc1."), "{id}: {config:?}");
+            let frames = decode("h264", config.description.as_deref(), &packets);
+            assert_eq!(frames.len(), 6, "{id}");
+            assert!(
+                frames
+                    .iter()
+                    .all(|frame| frame.size == (SIZE as i32, SIZE as i32)),
+                "{id}"
+            );
+        }
+    }
+}
+
 #[test]
 fn prores_takes_only_rgba16() {
     let mut codec = FfmpegCodec::new();
@@ -684,6 +737,15 @@ fn manifest_ids(key: &str) -> BTreeSet<String> {
         .as_array()
         .unwrap_or_else(|| panic!("plugin.json declares {key}"))
         .iter()
+        .filter(|entry| {
+            entry.get("os").is_none_or(|platforms| {
+                platforms
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|os| os == std::env::consts::OS)
+            })
+        })
         .map(|entry| entry["id"].as_str().unwrap().to_owned())
         .collect()
 }

@@ -12,6 +12,7 @@ use celesta_media::{
     SettingValue, Settings, default_rank,
 };
 use celesta_plugin_host::{MediaMuxerEntry, MediaOrigin, RESERVED_PLUGIN_ID, codec_family};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -53,6 +54,7 @@ pub struct ResolvedOutput {
     pub muxer: ResolvedMuxer,
     pub video: Option<ResolvedEncoder>,
     pub audio: Option<ResolvedEncoder>,
+    pub(crate) video_fallbacks: Vec<ResolvedEncoder>,
     /// What the export is told before it starts: a preset's stale values
     /// and components, left out or replaced by defaults, and choices that
     /// work but may surprise (a muxer named for another extension).
@@ -497,6 +499,44 @@ pub fn resolve_preset_output(
         }
     };
 
+    let mut alternatives = if cfg!(target_os = "linux")
+        && choice.video.component.is_none()
+        && base_video.is_none_or(|base| base.component.is_none())
+        && let Some(video) = video
+        && linux_ffmpeg_encoder(video, "h264_nvenc")
+    {
+        let mut has_other_encoder = false;
+        encoder_candidates(
+            registry,
+            &components,
+            ComponentKind::VideoEncoder,
+            muxer,
+            entry.default_video.as_ref().or(entry.video.first()),
+        )
+        .into_iter()
+        .skip_while(|candidate| candidate.reference != video.reference)
+        .skip(1)
+        .filter_map(|candidate| {
+            let description = descriptions.available(candidate).ok()?;
+            if linux_ffmpeg_encoder(candidate, "h264_vaapi") {
+                if has_other_encoder {
+                    return None;
+                }
+            } else {
+                has_other_encoder = true;
+            }
+            let base = preset_options(base_video, &choice.video, candidate)
+                .map(|(base, portable)| (name, base, portable));
+            let choice = automatic_x264_options(candidate, &choice.video, base.is_none());
+            let mut warnings = Vec::new();
+            let encoder =
+                resolved_encoder(candidate, description, &choice, base, &mut warnings).ok()?;
+            Some((encoder, warnings))
+        })
+        .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let muxer_description = descriptions.available(muxer)?;
     let video = match video {
         Some(video) => Some((video, descriptions.available(video)?)),
@@ -525,7 +565,25 @@ pub fn resolve_preset_output(
         .map(|(video, description)| {
             let base = preset_options(base_video, &choice.video, video)
                 .map(|(base, portable)| (name, base, portable));
-            resolved_encoder(video, description, &choice.video, base, &mut warnings)
+            let video_choice = automatic_x264_options(video, &choice.video, base_video.is_none());
+            let mut primary_warnings = Vec::new();
+            match resolved_encoder(
+                video,
+                description,
+                &video_choice,
+                base,
+                &mut primary_warnings,
+            ) {
+                Err(ExportError::InvalidOption { .. }) if !alternatives.is_empty() => {
+                    let (encoder, selected_warnings) = alternatives.remove(0);
+                    warnings.extend(selected_warnings);
+                    Ok(encoder)
+                }
+                result => {
+                    warnings.extend(primary_warnings);
+                    result
+                }
+            }
         })
         .transpose()?;
     let base_audio = match base_audio {
@@ -543,6 +601,10 @@ pub fn resolve_preset_output(
         muxer,
         video,
         audio,
+        video_fallbacks: alternatives
+            .into_iter()
+            .map(|(encoder, _)| encoder)
+            .collect(),
         warnings,
     })
 }
@@ -821,11 +883,12 @@ fn check_writes(
     })
 }
 
-/// The first available `kind` encoder writing `codec`: the muxer's own
-/// plugin's first, then by [`default_rank`] and search order; a project's
-/// only when it is the muxer's. When none is
-/// available, the first candidate's reason; with none at all, the muxer
-/// is unavailable.
+/// The first available `kind` encoder writing `codec`: Linux FFmpeg VA-API
+/// sorts last; otherwise the muxer's own plugin comes first, then
+/// [`default_rank`] and search order. A project encoder is eligible only
+/// when it belongs to the muxer's plugin. If no encoder is available,
+/// report the first failure other than an optional Linux hardware probe,
+/// or report that the muxer has no default encoder.
 fn default_encoder<'a>(
     registry: &MediaRegistry,
     components: &'a [MediaComponentInfo],
@@ -834,26 +897,16 @@ fn default_encoder<'a>(
     codec: Option<&String>,
     descriptions: &mut Descriptions<'_>,
 ) -> Result<&'a MediaComponentInfo, ExportError> {
-    let rank = |info: &MediaComponentInfo| {
-        if info.plugin == muxer.plugin {
-            return Some((false, None));
-        }
-        default_rank(registry.plugin(info.plugin)).map(|rank| (true, Some(rank)))
-    };
-    let accepted: Vec<String> = codec.into_iter().cloned().collect();
-    let mut candidates: Vec<&MediaComponentInfo> = components
-        .iter()
-        .filter(|info| {
-            info.kind == kind && rank(info).is_some() && writes_any_codec(info, &accepted)
-        })
-        .collect();
-    candidates.sort_by_key(|info| rank(info));
     let mut first_reason = None;
-    for candidate in candidates {
+    for candidate in encoder_candidates(registry, components, kind, muxer, codec) {
         match descriptions.available(candidate) {
             Ok(_) => return Ok(candidate),
             Err(error) => {
-                first_reason.get_or_insert(error);
+                if !linux_ffmpeg_encoder(candidate, "h264_nvenc")
+                    && !linux_ffmpeg_encoder(candidate, "h264_vaapi")
+                {
+                    first_reason.get_or_insert(error);
+                }
             }
         }
     }
@@ -876,6 +929,63 @@ fn default_encoder<'a>(
             },
         }),
     )
+}
+
+fn linux_ffmpeg_encoder(info: &MediaComponentInfo, id: &str) -> bool {
+    cfg!(target_os = "linux") && info.reference.plugin == "ffmpeg" && info.reference.component == id
+}
+
+fn encoder_candidates<'a>(
+    registry: &MediaRegistry,
+    components: &'a [MediaComponentInfo],
+    kind: ComponentKind,
+    muxer: &MediaComponentInfo,
+    codec: Option<&String>,
+) -> Vec<&'a MediaComponentInfo> {
+    let rank = |info: &MediaComponentInfo| {
+        if info.plugin == muxer.plugin {
+            return Some((false, None));
+        }
+        default_rank(registry.plugin(info.plugin)).map(|rank| (true, Some(rank)))
+    };
+    let accepted: Vec<String> = codec.into_iter().cloned().collect();
+    let mut candidates: Vec<_> = components
+        .iter()
+        .filter(|info| {
+            info.kind == kind && rank(info).is_some() && writes_any_codec(info, &accepted)
+        })
+        .collect();
+    candidates.sort_by_key(|info| (linux_ffmpeg_encoder(info, "h264_vaapi"), rank(info)));
+    candidates
+}
+
+fn automatic_x264_options<'a>(
+    encoder: &MediaComponentInfo,
+    choice: &'a EncoderChoice,
+    without_preset_options: bool,
+) -> Cow<'a, EncoderChoice> {
+    if cfg!(target_os = "linux")
+        && encoder.reference.plugin == "ffmpeg-x264"
+        && encoder.reference.component == "libx264"
+        && choice.component.is_none()
+        && without_preset_options
+        && choice.options.contains_key("bitrate")
+        && match choice.options.get("rateControl") {
+            None => true,
+            Some(SettingInput::Text(mode) | SettingInput::Value(SettingValue::String(mode))) => {
+                mode == "bitrate"
+            }
+            Some(_) => false,
+        }
+    {
+        let mut choice = choice.clone();
+        choice
+            .options
+            .insert("rateControl".into(), SettingInput::Text("vbr".into()));
+        Cow::Owned(choice)
+    } else {
+        Cow::Borrowed(choice)
+    }
 }
 
 fn resolved_encoder(
@@ -1193,8 +1303,25 @@ mod tests {
         let mut description = ComponentDescription::unavailable(info.kind, info.entry.id(), "");
         description.available = true;
         description.reason = None;
-        if info.reference == reference("b/x264") {
+        if matches!(
+            info.reference.to_string().as_str(),
+            "b/x264" | "ffmpeg-x264/libx264"
+        ) {
             description.settings = x264_settings();
+        }
+        if info.reference == reference("ffmpeg/h264_nvenc") {
+            let mut bitrate = x264_settings()
+                .into_iter()
+                .find(|field| field.key == "bitrate")
+                .unwrap();
+            bitrate.visible_when.clear();
+            let mode = serde_json::from_value(json!({
+                "key": "rateControl", "type": "select", "label": "Mode",
+                "options": [{"value": "bitrate", "label": "Average bitrate"}],
+                "default": "bitrate"
+            }))
+            .unwrap();
+            description.settings = vec![mode, bitrate];
         }
         description
     }
@@ -1268,6 +1395,149 @@ mod tests {
             },
             ..OutputChoice::default()
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_h264() -> MediaRegistry {
+        let mut ffmpeg = bundled();
+        ffmpeg.id = "ffmpeg".into();
+        ffmpeg.media.video_encoders = vec![video_encoder("h264_nvenc", "NVENC", "avc1")];
+        let mut x264 = bundled();
+        x264.id = "ffmpeg-x264".into();
+        x264.media.muxers.clear();
+        x264.media.video_encoders = vec![video_encoder("libx264", "x264", "avc1")];
+        registry(vec![ffmpeg, x264])
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn automatic_linux_h264_selects_an_encoder_that_accepts_crf() {
+        let registry = linux_h264();
+        let mut choice = OutputChoice::default();
+        choice.video.options.insert("crf".into(), text("20"));
+        let output = resolve(&registry, &choice, "film.mp4").unwrap();
+        let video = output.video.unwrap();
+        assert_eq!(video.reference, reference("ffmpeg-x264/libx264"));
+        assert_eq!(video.settings["crf"], num(20.0));
+        choice.video.component = Some(reference("ffmpeg/h264_nvenc"));
+        assert!(matches!(
+            resolve(&registry, &choice, "film.mp4"),
+            Err(ExportError::InvalidOption { key, .. }) if key == "crf"
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn automatic_linux_h264_preserves_bitrate_in_the_x264_fallback() {
+        let registry = linux_h264();
+        let mut choice = OutputChoice::default();
+        choice
+            .video
+            .options
+            .insert("bitrate".into(), text("5000000"));
+        let output = resolve(&registry, &choice, "film.mp4").unwrap();
+        assert_eq!(
+            output.video.unwrap().reference,
+            reference("ffmpeg/h264_nvenc")
+        );
+        let [fallback] = output.video_fallbacks.as_slice() else {
+            panic!("expected one fallback");
+        };
+        assert_eq!(fallback.reference, reference("ffmpeg-x264/libx264"));
+        assert_eq!(fallback.settings["rateControl"], string("vbr"));
+        assert_eq!(fallback.settings["bitrate"], num(5_000_000.0));
+        choice
+            .video
+            .options
+            .insert("rateControl".into(), SettingInput::Value(string("bitrate")));
+        choice
+            .video
+            .options
+            .insert("bitrate".into(), SettingInput::Value(num(8_000_000.0)));
+        let output = resolve(&registry, &choice, "film.mp4").unwrap();
+        let codec = &output.video_fallbacks[0];
+        assert_eq!(codec.settings["rateControl"], string("vbr"));
+        assert_eq!(codec.settings["bitrate"], num(8_000_000.0));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn automatic_linux_x264_primary_accepts_hardware_bitrate_options() {
+        let registry = linux_h264();
+        let mut choice = OutputChoice::default();
+        choice
+            .video
+            .options
+            .insert("rateControl".into(), text("bitrate"));
+        choice
+            .video
+            .options
+            .insert("bitrate".into(), text("8000000"));
+        let output = resolve_output(
+            &choice,
+            Path::new("film.mp4"),
+            &registry,
+            &PresetLookup::default(),
+            &mut describer(&registry, &[("ffmpeg/h264_nvenc", "no NVENC")]),
+        )
+        .unwrap();
+        let video = output.video.unwrap();
+        assert_eq!(video.reference, reference("ffmpeg-x264/libx264"));
+        assert_eq!(video.settings["rateControl"], string("vbr"));
+        assert_eq!(video.settings["bitrate"], num(8_000_000.0));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_vaapi_is_only_automatic_without_another_available_h264_encoder() {
+        let mut plugins = linux_h264().plugins().to_vec();
+        plugins[0]
+            .media
+            .video_encoders
+            .push(video_encoder("h264_vaapi", "VA-API", "avc1"));
+        let registry = registry(plugins);
+        let choice = OutputChoice::default();
+        let resolved = resolve(&registry, &choice, "film.mp4").unwrap();
+        assert_eq!(
+            resolved.video.unwrap().reference,
+            reference("ffmpeg/h264_nvenc")
+        );
+        assert_eq!(resolved.video_fallbacks.len(), 1);
+        assert_eq!(
+            resolved.video_fallbacks[0].reference,
+            reference("ffmpeg-x264/libx264")
+        );
+
+        for (unavailable, expected) in [
+            (
+                vec![("ffmpeg/h264_nvenc", "no NVENC")],
+                "ffmpeg-x264/libx264",
+            ),
+            (
+                vec![
+                    ("ffmpeg/h264_nvenc", "no NVENC"),
+                    ("ffmpeg-x264/libx264", "no x264"),
+                ],
+                "ffmpeg/h264_vaapi",
+            ),
+        ] {
+            let resolved = resolve_output(
+                &choice,
+                Path::new("film.mp4"),
+                &registry,
+                &PresetLookup::default(),
+                &mut describer(&registry, &unavailable),
+            )
+            .unwrap();
+            assert_eq!(resolved.video.unwrap().reference, reference(expected));
+            assert!(resolved.video_fallbacks.is_empty());
+        }
+        let explicit = resolve(&registry, &with_video("ffmpeg/h264_vaapi"), "film.mp4").unwrap();
+        assert_eq!(
+            explicit.video.unwrap().reference,
+            reference("ffmpeg/h264_vaapi")
+        );
+        assert!(explicit.video_fallbacks.is_empty());
     }
 
     fn with_audio(component: &str) -> OutputChoice {
