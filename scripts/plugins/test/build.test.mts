@@ -198,14 +198,7 @@ describe('build.mts', () => {
     expect(manifest()).not.toHaveProperty('skills');
   });
 
-  it('refuses an output folder that overlaps a skill folder, and leaves the skill there', () => {
-    const skill = join(plugin, 'skills', 'demo-skill');
-    mkdirSync(skill, { recursive: true });
-    writeFileSync(join(skill, 'SKILL.md'), '---\nname: demo-skill\ndescription: Does demo things.\n---\nBody\n');
-    writeFileSync(
-      join(plugin, 'plugin.json'),
-      JSON.stringify({ id: 'demo', version: '0.1.0', cargoPackage: 'demo-plugin', skills: ['skills/demo-skill'] }),
-    );
+  it("refuses an output folder that is the plugin's own folder", () => {
     // --out . puts the plugin directory at ./demo, the plugin's own folder.
     const result = spawnSync(process.execPath, [script, 'demo', '--out', '.', '--skip-js', '--target', LINUX], {
       cwd: tree,
@@ -213,7 +206,26 @@ describe('build.mts', () => {
       env: { ...process.env, CARGO: process.execPath },
     });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(`the output ${join(plugin, 'skills')} overlaps the skill ${skill}`);
+    expect(result.stderr).toContain(`the output ${plugin} is, or holds, the plugin's folder`);
+    expect(existsSync(join(tree, 'ran-build'))).toBe(false);
+  });
+
+  it('refuses an output folder that overlaps a skill folder, and leaves the skill there', () => {
+    // --out demo/out puts the plugin directory at demo/out/demo, whose skills/ holds the skill.
+    const skill = join(plugin, 'out', 'demo', 'skills', 'demo-skill');
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, 'SKILL.md'), '---\nname: demo-skill\ndescription: Does demo things.\n---\nBody\n');
+    writeFileSync(
+      join(plugin, 'plugin.json'),
+      JSON.stringify({ id: 'demo', version: '0.1.0', cargoPackage: 'demo-plugin', skills: ['out/demo/skills/demo-skill'] }),
+    );
+    const result = spawnSync(process.execPath, [script, 'demo', '--out', join('demo', 'out'), '--skip-js', '--target', LINUX], {
+      cwd: tree,
+      encoding: 'utf8',
+      env: { ...process.env, CARGO: process.execPath },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`the output ${join(plugin, 'out', 'demo', 'skills')} overlaps the skill ${skill}`);
     expect(readFileSync(join(skill, 'SKILL.md'), 'utf8')).toContain('name: demo-skill');
     expect(existsSync(join(tree, 'ran-build'))).toBe(false);
   });
@@ -621,12 +633,16 @@ describe('build.mts with hooks and ambient declarations', () => {
   }, 60_000);
 
   it('fails before building when the output types/ overlaps the ambientTypes folder', () => {
-    const result = buildHooks([], '.');
+    // --out demo/out puts the plugin directory at demo/out/demo, whose types/ is the ambientTypes folder.
+    const types = join(plugin, 'out', 'demo', 'types');
+    cpSync(join(plugin, 'types'), types, { recursive: true });
+    writeSource({ id: 'demo', version: '0.1.0', hooks: 'js/hooks.ts', ambientTypes: 'out/demo/types/ambient.d.ts' });
+    const result = buildHooks([], join('demo', 'out'));
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(
-      `${join(plugin, 'plugin.json')}: the output ${join(plugin, 'types')} overlaps the ambientTypes folder ${join(plugin, 'types')}; pass another --out`,
+      `${join(plugin, 'plugin.json')}: the output ${types} overlaps the ambientTypes folder ${types}; pass another --out`,
     );
-    expect(existsSync(join(plugin, 'js', 'hooks.mjs'))).toBe(false);
+    expect(existsSync(join(plugin, 'out', 'demo', 'js', 'hooks.mjs'))).toBe(false);
   });
 
   describe('the palette sample in a project', () => {

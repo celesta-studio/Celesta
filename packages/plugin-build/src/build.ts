@@ -35,11 +35,10 @@ import {
   pluginVersion,
 } from './manifest.ts';
 import type { Built, PluginManifest, PluginSource } from './manifest.ts';
-import { rustPlatform, rustTriple } from './platform.ts';
+import { rustCfg, rustPlatform, rustTriple } from './platform.ts';
 import { checkCelestaRange } from './range.ts';
 import { cargoGraph, shippedPackages, writeRustLicenses } from './rust-licenses.ts';
 import { isOsJunkName, SKILL_MARKER, skillFolders } from './skills.ts';
-import { zipPlugin } from './zip.ts';
 
 /** What the build runs TypeScript and esbuild with. */
 export interface Tools {
@@ -77,7 +76,11 @@ export interface BuildOptions {
   directories: string[];
   /** Where each plugin goes, as <out>/<id>; by default the dist/ folder beside each plugin's folder. */
   out?: string;
-  /** The Rust target to build for; the host's by default. */
+  /**
+   * The Rust target to build for; by default the one the plugin's Cargo
+   * configuration names with {@link BuildOptions.cargoConfig}, or else the
+   * host's.
+   */
   target?: string;
   /** Reuse the JavaScript an earlier run built for the same range. */
   skipJs?: boolean;
@@ -95,8 +98,14 @@ export interface BuildOptions {
   cargo?: CargoHooks;
   /** Copy the license texts of the crates the program is built from into licenses/rust/. */
   rustLicenses?: boolean;
-  /** Link Windows (MSVC) programs to the C runtime statically, so they need no Visual C++ runtime DLLs. */
+  /**
+   * Link Windows (MSVC) programs to the C runtime statically, so they need
+   * no Visual C++ runtime DLLs: `-C target-feature=+crt-static`, added to the
+   * rustflags the environment or the plugin's Cargo configuration gives.
+   */
   crtStatic?: boolean;
+  /** Build for the target the plugin's Cargo configuration names (`build.target`) when no target is given. */
+  cargoConfig?: boolean;
   /**
    * Every `<os>-<arch>` the plugin is released for: the manifest names each
    * one's program, so every target's archive carries the same manifest.
@@ -218,6 +227,9 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
   const skipJs = options.skipJs ?? false;
   const followers = celesta.kind === 'workspace' ? celesta.followers : new Set<string>();
   const targets = options.targets;
+  // Read only when asked for: the repository's own builds run before its
+  // packages are installed, and this needs smol-toml.
+  const cargoConfig = options.cargoConfig || options.crtStatic ? await import('./cargo-config.ts') : undefined;
   if (targets !== undefined) {
     for (const target of targets) {
       if (!/^[a-z0-9_]+-[a-z0-9_]+$/.test(target)) fail(`--targets: ${JSON.stringify(target)} is not <os>-<arch>, such as macos-aarch64`);
@@ -300,10 +312,11 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     if (plugin.celesta === undefined) {
       fail(`${sourcePath}: celesta is required: the Celesta versions the plugin works with, as a Cargo version requirement such as ">=0.11.0, <0.12.0"`);
     }
-    const versions = { ...celesta.versions };
+    const versions: [string, string][] = Object.entries(celesta.versions);
     if (cargoLock !== undefined && existsSync(cargoLock)) {
+      // Each version it holds: a workspace can lock several.
       for (const version of lockedVersions(readFileSync(cargoLock, 'utf8'), 'celesta-plugin')) {
-        versions[`the celesta-plugin crate in ${cargoLock}`] = version;
+        versions.push([`the celesta-plugin crate in ${cargoLock}`, version]);
       }
     }
     orFail(() => checkCelestaRange(plugin.celesta!, versions, sourcePath));
@@ -320,10 +333,11 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     orFail(() => checkDependencies(plugin, sourcePath, followers));
     // Only a plugin with a program or a list of systems asks rustc for the
     // platform, so one with only JavaScript builds without Rust.
-    const platform =
-      plugin.cargoPackage !== undefined || plugin.os !== undefined
-        ? orFail(() => rustPlatform({ target: options.target, cwd: source }))
-        : undefined;
+    const rust = plugin.cargoPackage !== undefined || plugin.os !== undefined;
+    const target =
+      options.target ??
+      (rust && options.cargoConfig ? orFail(() => cargoConfig!.configuredTarget(cargoConfig!.cargoConfigs(source))) : undefined);
+    const platform = rust ? orFail(() => rustPlatform({ target, cwd: source })) : undefined;
     if (platform !== undefined && !buildsOn(plugin, platform.os)) {
       console.log(`${plugin.id}: skipped, it is built for ${plugin.os?.join(', ')} only`);
       return [];
@@ -350,6 +364,10 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     }
     const skills = orFail(() => skillFolders(source, plugin, sourcePath));
     const out = join(options.out === undefined ? join(dirname(source), 'dist') : resolve(options.out), plugin.id);
+    // The build replaces folders of <out> (js/, licenses/, skills/, types/), so it must not be the plugin's folder or hold it.
+    if (isWithin(realPath(source), realPath(out))) {
+      fail(`${sourcePath}: the output ${out} is, or holds, the plugin's folder, whose files the build would replace; pass another --out`);
+    }
     // Each run replaces <out>/skills, so it must not hold, or be held by, a skill it copies from.
     const outSkills = realPath(join(out, 'skills'));
     for (const { from } of skills) {
@@ -388,7 +406,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     }
     const buildsModule = !skipJs && plugin.module !== undefined;
     const dependencies = buildsModule ? orFail(() => dependencyDeclarations(source, plugin, sourcePath)) : [];
-    return [{ source, sourcePath, plugin, range, here, releaseTargets, licenses, skills, out, manifestPath, previous, dependencies }];
+    return [{ source, sourcePath, plugin, target, range, here, releaseTargets, licenses, skills, out, manifestPath, previous, dependencies }];
   });
 
   const projectTypes = options.projectTypes;
@@ -408,33 +426,42 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
    * @param out The plugin directory.
    * @param targetDirectory Where that workspace builds, as Cargo says.
    */
-  function buildExecutable(source: string, out: string, cargoPackage: string, targetDirectory: string): Record<string, string> {
-    const { os, arch } = orFail(() => rustPlatform({ target: options.target, cwd: source }));
+  function buildExecutable(
+    source: string,
+    out: string,
+    cargoPackage: string,
+    targetDirectory: string,
+    target: string | undefined,
+  ): Record<string, string> {
+    const { os, arch } = orFail(() => rustPlatform({ target, cwd: source }));
     orFail(() => options.cargo?.beforeBuild?.(cargoPackage, source));
     const binary = os === 'windows' ? `${cargoPackage}.exe` : cargoPackage;
     const cargo = process.env.CARGO ?? 'cargo';
     const manifest = join(source, 'Cargo.toml');
     const args = ['build', '--release', '--locked', '--manifest-path', manifest, '--bin', cargoPackage];
-    if (options.target) args.push('--target', options.target);
+    if (target) args.push('--target', target);
     const env = { ...(options.cargo?.environment?.(cargoPackage) ?? process.env) };
     if (options.crtStatic) {
-      const triple = orFail(() => rustTriple({ target: options.target, cwd: source }));
+      const triple = orFail(() => rustTriple({ target, cwd: source }));
       if (triple.endsWith('-windows-msvc')) {
         // Added to the flags the environment gives, which win over Cargo's
-        // configuration; otherwise given as the target's rustflags, which
-        // Cargo adds to those the configuration gives for the target.
+        // configuration; otherwise to the rustflags the configuration gives
+        // (the target's, or else build.rustflags), as cargo-config.ts says.
         const flag = ['-C', 'target-feature=+crt-static'];
         if (env.CARGO_ENCODED_RUSTFLAGS !== undefined) {
           env.CARGO_ENCODED_RUSTFLAGS = [...env.CARGO_ENCODED_RUSTFLAGS.split('\x1f').filter(Boolean), ...flag].join('\x1f');
         } else if (env.RUSTFLAGS !== undefined) {
           env.RUSTFLAGS = `${env.RUSTFLAGS} ${flag.join(' ')}`.trim();
         } else {
-          args.push('--config', `target.${triple}.rustflags=${JSON.stringify(flag)}`);
+          const configs = orFail(() => cargoConfig!.cargoConfigs(source, env));
+          args.push(
+            ...orFail(() => cargoConfig!.addedRustflags(configs, triple, flag, { env, cfg: () => rustCfg({ target: triple, cwd: source }) })),
+          );
         }
       }
     }
     run(cargo, args, { cwd: source, env });
-    const built = join(targetDirectory, ...(options.target ? [options.target] : []), 'release', binary);
+    const built = join(targetDirectory, ...(target ? [target] : []), 'release', binary);
     if (!existsSync(built)) fail(`${built} was not built`);
     orFail(() => options.cargo?.afterBuild?.(cargoPackage, built, source));
     mkdirSync(join(out, 'bin', `${os}-${arch}`), { recursive: true });
@@ -635,7 +662,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     }
   }
 
-  for (const { source, sourcePath, plugin, range, here, releaseTargets, licenses, skills, out, manifestPath, previous, dependencies } of plugins) {
+  for (const { source, sourcePath, plugin, target, range, here, releaseTargets, licenses, skills, out, manifestPath, previous, dependencies } of plugins) {
     mkdirSync(out, { recursive: true });
     // The other platforms' executables an earlier run copied here, while they
     // are, and only when it built them against a Celesta with the same range.
@@ -656,14 +683,14 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       const cargoVersion = versions.get(cargoPackage);
       if (cargoVersion === undefined) fail(`${cargoToml} is in no workspace with the package ${cargoPackage}`);
       orFail(() => pluginVersion(plugin, cargoVersion, sourcePath));
-      const executable = buildExecutable(source, out, cargoPackage, targetDirectory);
+      const executable = buildExecutable(source, out, cargoPackage, targetDirectory, target);
       const named =
         releaseTargets === undefined
           ? { ...kept, ...executable }
           : Object.fromEntries([...releaseTargets].sort().map((target) => [target, programPath(target, cargoPackage)]));
       built = { celesta: range, cargoVersion, executable: named };
       if (options.rustLicenses) {
-        const triple = orFail(() => rustTriple({ target: options.target, cwd: source }));
+        const triple = orFail(() => rustTriple({ target, cwd: source }));
         shipped = orFail(() => shippedPackages(cargoGraph(cargoToml, triple, { cwd: source }), cargoPackage));
       }
     }
@@ -703,16 +730,18 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     // The archives: this target's program and everything else but the other
     // targets' programs, which their own runs add.
     if (options.registry !== undefined || options.download !== undefined) {
-      const target = plugin.cargoPackage === undefined ? 'any' : here;
+      // Loaded here: the repository's own builds write no archives, and run before its packages are installed.
+      const { zipPlugin } = await import('./zip.ts');
+      const archiveTarget = plugin.cargoPackage === undefined ? 'any' : here;
       const otherPrograms = (path: string) => !(path.startsWith('bin/') && path.split('/')[1] !== here);
       const programs = Object.values(manifest.executable ?? {});
       const archives: [string, string | undefined][] = [];
-      if (options.registry !== undefined) archives.push([join(resolve(options.registry), plugin.id, `${target}.zip`), undefined]);
+      if (options.registry !== undefined) archives.push([join(resolve(options.registry), plugin.id, `${archiveTarget}.zip`), undefined]);
       if (options.download !== undefined) {
-        archives.push([join(resolve(options.download), `${plugin.cargoPackage ?? plugin.id}-${manifest.version}-${target}.zip`), plugin.id]);
+        archives.push([join(resolve(options.download), `${plugin.cargoPackage ?? plugin.id}-${manifest.version}-${archiveTarget}.zip`), plugin.id]);
       }
       for (const [path, folder] of archives) {
-        const bytes = orFail(() => zipPlugin(out, { programs, folder, include: target === 'any' ? undefined : otherPrograms }));
+        const bytes = orFail(() => zipPlugin(out, { programs, folder, include: archiveTarget === 'any' ? undefined : otherPrograms }));
         mkdirSync(dirname(path), { recursive: true });
         rmSync(path, { force: true });
         writeFileSync(path, bytes);

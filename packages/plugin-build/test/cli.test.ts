@@ -18,7 +18,8 @@ const other = `>=${major}.${minor + 1}.0, <${major}.${minor + 2}.0`;
 const LINUX = 'x86_64-unknown-linux-gnu';
 const WINDOWS = 'x86_64-pc-windows-msvc';
 
-// A plugin repository in a temporary folder. `CARGO` is Node, run in the
+// A plugin repository in a temporary folder, with an empty CARGO_HOME so
+// that no Cargo configuration of the machine's applies. `CARGO` is Node, run in the
 // plugin's folder, so `cargo metadata ...` and `cargo build ...` run the
 // `metadata` and `build` files there: the first prints what Cargo would
 // (with dependencies or, with --no-deps, without), the second writes the
@@ -85,7 +86,16 @@ function build(args: string[], env: NodeJS.ProcessEnv = {}) {
   return spawnSync(process.execPath, [cli, ...args], {
     cwd: plugin,
     encoding: 'utf8',
-    env: { ...process.env, CARGO: process.execPath, RUSTFLAGS: undefined, CARGO_ENCODED_RUSTFLAGS: undefined, ...env },
+    env: {
+      ...process.env,
+      CARGO: process.execPath,
+      CARGO_HOME: join(plugin, 'cargo-home'),
+      CARGO_BUILD_TARGET: undefined,
+      RUSTFLAGS: undefined,
+      CARGO_ENCODED_RUSTFLAGS: undefined,
+      [`CARGO_TARGET_${WINDOWS.toUpperCase().replace(/-/g, '_')}_RUSTFLAGS`]: undefined,
+      ...env,
+    },
   });
 }
 
@@ -179,15 +189,98 @@ describe('celesta-plugin-build', () => {
     expect(result.status, result.stderr).toBe(0);
   });
 
+  it('checks every celesta-plugin version a Cargo.lock holds', () => {
+    writeFileSync(
+      join(plugin, 'Cargo.lock'),
+      'version = 4\n\n' +
+        `[[package]]\nname = "celesta-plugin"\nversion = "${major + 1}.0.0"\n\n` +
+        `[[package]]\nname = "celesta-plugin"\nversion = "${major}.${minor}.3"\n`,
+    );
+    const refused = build(['--target', LINUX]);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain(`which leaves out the celesta-plugin crate in ${join(plugin, 'Cargo.lock')} ${major + 1}.0.0`);
+  });
+
+  it("refuses an output that is, or holds, the plugin's folder, whose files it would replace", () => {
+    // <out>/acme.demo is the plugin's folder, and then a folder above it.
+    for (const folder of [join(plugin, 'acme.demo'), join(plugin, 'acme.demo', 'inner')]) {
+      mkdirSync(join(folder, 'js'), { recursive: true });
+      writeFileSync(join(folder, 'plugin.json'), JSON.stringify({ id: 'acme.demo', version: '0.2.0', celesta: range, module: 'js/index.ts' }));
+      writeFileSync(join(folder, 'js', 'index.ts'), 'export {};\n');
+      const result = build([folder, '--out', plugin]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`the output ${join(plugin, 'acme.demo')} is, or holds, the plugin's folder`);
+      expect(readFileSync(join(folder, 'js', 'index.ts'), 'utf8')).toBe('export {};\n');
+    }
+  });
+
+  it('builds for the target the Cargo configuration names, unless --target names another', () => {
+    mkdirSync(join(plugin, '.cargo'));
+    writeFileSync(join(plugin, '.cargo', 'config.toml'), `[build]\ntarget = "${WINDOWS}"\n`);
+    const result = build([]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(cargoRun().args).toEqual(expect.arrayContaining(['--target', WINDOWS]));
+    expect(manifest().executable).toEqual({ 'windows-x86_64': 'bin/windows-x86_64/acme-demo.exe' });
+
+    const given = build(['--target', LINUX]);
+    expect(given.status, given.stderr).toBe(0);
+    expect(cargoRun().args).toEqual(expect.arrayContaining(['--target', LINUX]));
+
+    writeFileSync(join(plugin, '.cargo', 'config.toml'), `[build]\ntarget = ["${WINDOWS}", "${LINUX}"]\n`);
+    const several = build([]);
+    expect(several.status).toBe(1);
+    expect(several.stderr).toContain('build.target names');
+  });
+
   it('links a Windows program to the C runtime statically', () => {
     const result = build(['--target', WINDOWS]);
     expect(result.status, result.stderr).toBe(0);
     const { args } = cargoRun();
     expect(args.slice(args.indexOf('--config'), args.indexOf('--config') + 2)).toEqual([
       '--config',
-      `target.${WINDOWS}.rustflags=["-C","target-feature=+crt-static"]`,
+      'build.rustflags=["-C","target-feature=+crt-static"]',
     ]);
     expect(manifest().executable).toEqual({ 'windows-x86_64': 'bin/windows-x86_64/acme-demo.exe' });
+  });
+
+  // Cargo takes rustflags from the target's settings, else from build.rustflags,
+  // and joins a --config list to a list but lets a --config string replace a string.
+  const CRT = '["-C","target-feature=+crt-static"]';
+  it.each([
+    ['build.rustflags as a list', '[build]\nrustflags = ["--cfg", "acme"]\n', {}, `build.rustflags=${CRT}`],
+    ['build.rustflags as a string', '[build]\nrustflags = "--cfg acme"\n', {}, 'build.rustflags="--cfg acme -C target-feature=+crt-static"'],
+    [
+      "the target's rustflags",
+      `[target.${WINDOWS}]\nrustflags = ["--cfg", "acme"]\n[build]\nrustflags = ["--cfg", "other"]\n`,
+      {},
+      `target.${WINDOWS}.rustflags=${CRT}`,
+    ],
+    [
+      "the target's rustflags as a string",
+      `[target.${WINDOWS}]\nrustflags = "--cfg acme"\n`,
+      {},
+      `target.${WINDOWS}.rustflags="--cfg acme -C target-feature=+crt-static"`,
+    ],
+    [
+      'a cfg the target meets',
+      `[target.'cfg(all(windows, target_env = "msvc"))']\nrustflags = ["--cfg", "acme"]\n[build]\nrustflags = ["--cfg", "other"]\n`,
+      {},
+      `target.${WINDOWS}.rustflags=${CRT}`,
+    ],
+    ['a cfg the target does not meet', `[target.'cfg(unix)']\nrustflags = ["--cfg", "acme"]\n`, {}, `build.rustflags=${CRT}`],
+    [
+      "the target's rustflags from the environment",
+      '[build]\nrustflags = ["--cfg", "other"]\n',
+      { [`CARGO_TARGET_${WINDOWS.toUpperCase().replace(/-/g, '_')}_RUSTFLAGS`]: '--cfg acme' },
+      `target.${WINDOWS}.rustflags=${CRT}`,
+    ],
+  ])('adds the static C runtime where the Cargo configuration gives rustflags: %s', (_, config, env, expected) => {
+    mkdirSync(join(plugin, '.cargo'));
+    writeFileSync(join(plugin, '.cargo', 'config.toml'), config);
+    const result = build(['--target', WINDOWS], env);
+    expect(result.status, result.stderr).toBe(0);
+    const { args } = cargoRun();
+    expect(args.slice(args.indexOf('--config'), args.indexOf('--config') + 2)).toEqual(['--config', expected]);
   });
 
   it('adds the static C runtime to RUSTFLAGS when the environment gives them, which win over the configuration', () => {

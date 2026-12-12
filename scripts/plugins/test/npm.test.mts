@@ -158,6 +158,7 @@ describe('stagePackage', () => {
     'packages/plugin-kit': ['dist/index.d.ts', 'dist/index.js'],
     'packages/plugin-build': [
       'dist/build.js',
+      'dist/cargo-config.js',
       'dist/cargo.js',
       'dist/cli.js',
       'dist/licenses.js',

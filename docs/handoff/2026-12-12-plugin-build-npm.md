@@ -46,13 +46,13 @@ A package of its own rather than a `bin` in `@celesta.studio/plugin-kit`:
     the runtime's project types, and the runtime's `tsc` and `esbuild`; the
     package resolves its own `typescript` and `esbuild` and type-checks
     against the `@celesta.studio/*` packages the plugin installs.
-  - `range.ts`: Cargo version requirements and the range check. It checks a
-    requirement's Cargo syntax and rewrites it for npm's `semver`, which
-    matches it: commas become spaces and a bare version gets `^` (`0.11` is
-    `^0.11` in Cargo, `0.11.x` in npm). The comparators and the pre-release
-    rule mean the same in both; `test/range.test.ts` holds the cases as the
-    semver crate answers them, including those where npm's own reading
-    would differ.
+  - `range.ts`: Cargo version requirements and the range check, matched as
+    the semver crate matches them. npm's `semver` was tried and dropped: a
+    comparator with a partial version (`<=0.11`, `~0.11`, `1.*`, `>0.11`)
+    treats pre-releases differently there, which no rewrite into npm ranges
+    can make up for (`>=0.11.0-alpha.1, <=0.11` holds 0.11.0-alpha.1 for npm,
+    not for Cargo). `test/range.test.ts` holds the cases as the semver crate
+    answers them (checked with `VersionReq::matches`).
   - `zip.ts`: deterministic archives written with `fflate`: sorted entries,
     DOS date 1980-01-01 (`new Date(1980, 0, 1)`, since fflate takes the
     local date), Unix mode 0755 for programs and 0644 for the rest, no
@@ -60,6 +60,11 @@ A package of its own rather than a `bin` in `@celesta.studio/plugin-kit`:
     JavaScript, so the bytes do not move with Node's zlib; the same files
     give the same archive in any time zone (checked under UTC,
     Asia/Kolkata, and America/Los_Angeles).
+  - `cargo-config.ts`: the plugin's Cargo configuration, read as Cargo reads
+    it (`$CARGO_HOME`, then `.cargo/config[.toml]` from the farthest folder to
+    the plugin's), with `smol-toml`: `build.target`, which the CLI builds
+    for when neither `--target` nor `CARGO_BUILD_TARGET` gives one, and where
+    the rustflags come from, for crt-static.
   - `rust-licenses.ts`: `cargo metadata --filter-platform <triple>` and the
     normal and build dependencies of `cargoPackage` (not dev ones, not the
     package itself); license texts go to `licenses/rust/<name>-<version>/`
@@ -70,10 +75,26 @@ A package of its own rather than a `bin` in `@celesta.studio/plugin-kit`:
   is now the package's (the repository's wrapper leaves it off, since
   `scripts/package-media-plugins.py` and `package-macos.py` package the
   first-party plugins): the registry and download archives, the crate
-  license lists, and `crt-static` on `-windows-msvc` targets (appended to
-  `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS` when set, otherwise passed as
-  `--config target.<triple>.rustflags`, so a plugin's own `.cargo/config.toml`
-  flags are not dropped).
+  license lists, and `crt-static` on `-windows-msvc` targets. Cargo takes
+  rustflags from one place: `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS`, else
+  the target's (`target.<triple>`, `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`, and each
+  `target.'cfg(…)'` that holds, from `rustc --print cfg`), else
+  `build.rustflags`. The flag goes to that place: appended to the
+  environment variable, or given as `--config` for the key in use. A
+  `--config` list joins the configuration's list, but a string replaces a
+  string and a list beside a string fails ("failed to merge key"), so when
+  the configuration writes the key as a string the build gives that string
+  again with the flag. Checked with real Cargo (`cargo build -v`) for
+  lists, strings, cfg tables, and the environment variables.
+- Nothing the repository loads before `pnpm install` needs a package: CI's
+  `affected.mts` reads plugin.json files through `manifest.ts`, and the
+  Linux image's x264 stage runs `build.mts` with no `node_modules`. So
+  `build.ts` imports `zip.ts` (fflate) only when it writes archives and
+  `cargo-config.ts` (smol-toml) only for the CLI's options;
+  `test/loading.test.ts` loads `build.ts` and `manifest.ts` with every
+  package import refused.
+- `--out` may not be, or hold, the plugin's folder: the build replaces its
+  `js/`, `licenses/`, `skills/`, and `types/`.
 - `plugin.json` also takes `description` and `homepage` (`https://`), copied
   into the manifest for the registry.
 - A plugin without a program no longer asks `rustc` for the host (it builds
@@ -96,14 +117,17 @@ environment `npm`) shortly before a release, and optionally disallow tokens.
 ## Checks
 
 - `pnpm --dir packages/plugin-build test` (tsc over the tests, then Vitest:
-  241 tests, including the CLI run against a fake `cargo` that writes
+  283 tests, including the CLI run against a fake `cargo` that writes
   `cargo metadata` output and a program, for the manifest, the range checks,
-  crt-static, the crate licenses, and byte-identical archives).
-- `pnpm --dir scripts/plugins test` (295 tests).
+  every `celesta-plugin` in Cargo.lock, `build.target`, crt-static with each
+  kind of configuration, the crate licenses, and byte-identical archives).
+- `pnpm --dir scripts/plugins test` (296 tests).
 - Every first-party plugin that builds on macOS (`plugins/*` but
   `mediafoundation`, and `examples/plugins/*`) built with the old
   `scripts/plugins/` from `main` and with this branch: `diff -r` of the
-  outputs is empty (109 files, FFmpeg's `--check-build` included).
+  outputs is empty (109 files, FFmpeg's `--check-build` included). After
+  the review fixes, again for the module and program plugins, `ffmpeg`, and
+  the samples: 105 files, identical.
 - External plugins, from `pnpm pack`'s tarball installed outside the
   workspace:
   - a module-only plugin with a fake `@celesta.studio/react`: built with no

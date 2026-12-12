@@ -23,7 +23,8 @@ default) into <out>/<id>, the plugin directory Celesta loads.
 
 Options:
   --out <dir>             Write plugins under this directory (default: dist).
-  --target <triple>       Build for this Rust target (default: CARGO_BUILD_TARGET or the host).
+  --target <triple>       Build for this Rust target (default: CARGO_BUILD_TARGET, the plugin's
+                          Cargo configuration's build.target, or the host).
   --skip-js               Reuse the JavaScript an earlier run built.
   --targets <os-arch>,... Every target the plugin is released for, such as
                           linux-x86_64,macos-aarch64,windows-x86_64: the manifest names
@@ -87,6 +88,7 @@ try {
     },
     rustLicenses: true,
     crtStatic: true,
+    cargoConfig: true,
     targets: values.targets?.split(/[\s,]+/).filter(Boolean),
     registry: values.registry,
     download: values.download,

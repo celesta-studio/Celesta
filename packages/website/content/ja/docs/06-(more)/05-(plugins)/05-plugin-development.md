@@ -215,7 +215,7 @@ Node.js 22 以降が必要で、プログラムを持つプラグインには Ru
 ```
 
 - `celesta` は必須です。ビルドはこれをそのままマニフェストにコピーします。ビルド自身のバージョンと、プラグインの `Cargo.lock` にある `celesta-plugin` クレートの各バージョンが範囲に入らないときは、`celesta is ">=0.11.0, <0.12.0", which leaves out @celesta.studio/plugin-build 0.12.0` のように示して止まります。
-- `cargoPackage` は、プログラムの Cargo パッケージ（とバイナリ）の名前です。`cargo build --release --locked` でビルドし、そのバージョンは `plugin.json` のバージョンと同じにします。Windows では C ランタイムを静的にリンクするので、プログラムは Visual C++ ランタイムの DLL を必要としません。
+- `cargoPackage` は、プログラムの Cargo パッケージ（とバイナリ）の名前です。`cargo build --release --locked` でビルドし、そのバージョンは `plugin.json` のバージョンと同じにします。ビルドの対象は `--target`、`CARGO_BUILD_TARGET`、プラグインの Cargo の設定（`.cargo/config.toml`）の `build.target` の順に決まり、どれもなければホストです。Windows では C ランタイムを静的にリンクするので、プログラムは Visual C++ ランタイムの DLL を必要としません。ビルドは `-C target-feature=+crt-static` を、環境変数か Cargo の設定にある rustflags のうち、Cargo が実際に使うほうに加えます。
 - `module` は、コンポーネントのモジュールのエントリ `index.ts` です。ビルドはこれを、プラグインに入れた `@celesta.studio/*` のパッケージで型チェックし、`js/index.js` にバンドルします。`react`、`@celesta.studio/*`、ほかのプラグインのモジュールはバンドルせず、読み込む Celesta に任せます。
 - `licenses` のファイルは `licenses/` にコピーします。プログラムを持つプラグインでは、プログラムのビルドに使ったクレートのライセンス文を `licenses/rust/<クレート>-<バージョン>/` に加え、名前・バージョン・ライセンス・リポジトリの一覧を `licenses/rust-packages.json` に書きます。ライセンスファイルが見つからなかったクレートは、ビルドの出力に示します。
 - `description` と `homepage`（`https://` の URL）はレジストリが表示します。Celesta 本体は読みません。

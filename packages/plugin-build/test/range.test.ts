@@ -31,7 +31,6 @@ describe('satisfies', () => {
     ['0.10.9', '>0.10', false],
     ['0.10.0', '<=0.10', true],
     ['0.11.0', '<=0.10', false],
-    // Where npm's own reading would differ, the rewrite keeps Cargo's.
     ['0.11.9', '~0.11', true],
     ['0.11.9', '<0.12', true],
     ['0.11.4', '=0.11', true],
@@ -51,6 +50,20 @@ describe('satisfies', () => {
     expect(satisfies('0.12.0-alpha.10', '>=0.12.0-alpha.9, <0.13.0')).toBe(true);
     expect(satisfies('0.12.0-alpha.2', '*')).toBe(false);
     expect(satisfies('0.13.0-alpha.1', '>=0.12.0-alpha.1, <0.13.0')).toBe(false);
+  });
+
+  // Answers of the semver crate (VersionReq::matches) where npm's semver differs:
+  // a partial version's comparator treats pre-releases its own way.
+  it.each([
+    ['0.11.0-alpha.1', '>=0.11.0-alpha.1, <=0.11', false],
+    ['0.11.3-beta.2', '>=0.11.3-beta.1, ~0.11', false],
+    ['0.12.0-alpha.2', '>0.11, >=0.12.0-alpha.1', true],
+    ['0.11.0-alpha.2', '>=0.11.0-alpha.1, ^0.11', true],
+    ['1.5.0-beta.2', '>=1.5.0-beta.1, 1.*', false],
+    ['0.12.0-alpha.2', '>=0.12.0-alpha.1, <0.13', true],
+    ['0.13.0-alpha.1', '>=0.12.0-alpha.1, <0.13', false],
+  ])('%s in %s with a partial version: %s', (version, requirement, expected) => {
+    expect(satisfies(version, requirement)).toBe(expected);
     expect(satisfies('0.11.0-beta.2', '^0.11.0-beta.1')).toBe(true);
     expect(satisfies('0.11.1-beta.1', '^0.11.0-beta.1')).toBe(false);
     expect(satisfies('0.11.0-beta.2', '0.11.0-beta.1')).toBe(true);
@@ -72,9 +85,17 @@ describe('satisfies', () => {
 
 describe('checkCelestaRange', () => {
   it('names what the range leaves out', () => {
-    expect(() => checkCelestaRange('>=0.11.0, <0.12.0', { '@celesta.studio/plugin-build': '0.11.2' }, 'plugin.json')).not.toThrow();
+    expect(() => checkCelestaRange('>=0.11.0, <0.12.0', [['@celesta.studio/plugin-build', '0.11.2']], 'plugin.json')).not.toThrow();
     expect(() =>
-      checkCelestaRange('>=0.11.0, <0.12.0', { '@celesta.studio/plugin-build': '0.11.2', 'the celesta-plugin crate': '0.10.1' }, 'plugin.json'),
+      checkCelestaRange(
+        '>=0.11.0, <0.12.0',
+        [
+          ['@celesta.studio/plugin-build', '0.11.2'],
+          ['the celesta-plugin crate', '0.11.0'],
+          ['the celesta-plugin crate', '0.10.1'],
+        ],
+        'plugin.json',
+      ),
     ).toThrow('plugin.json: celesta is ">=0.11.0, <0.12.0", which leaves out the celesta-plugin crate 0.10.1');
   });
 });
