@@ -249,7 +249,7 @@ export async function readProjectPlugins(directory: string): Promise<ProjectPlug
 }
 
 /** `file` with symbolic links resolved, or as it is when it does not exist. */
-async function realOrResolved(file: string): Promise<string> {
+export async function realOrResolved(file: string): Promise<string> {
   try {
     return await realpath(file);
   } catch {
@@ -258,7 +258,7 @@ async function realOrResolved(file: string): Promise<string> {
 }
 
 /** Whether `file` is `folder` or inside it, comparing whole path components. */
-function isWithin(file: string, folder: string): boolean {
+export function isWithin(file: string, folder: string): boolean {
   const inside = path.relative(folder, file);
   return inside === '' || (inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside));
 }

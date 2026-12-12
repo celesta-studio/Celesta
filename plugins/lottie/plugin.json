@@ -1,9 +1,0 @@
-{
-  "id": "lottie",
-  "name": "Lottie",
-  "version": "0.11.0",
-  "license": "MIT OR Apache-2.0",
-  "module": "../../packages/lottie/src/index.ts",
-  "licenses": ["../../LICENSE-MIT", "../../LICENSE-APACHE"],
-  "skills": ["skills/celesta-lottie"]
-}

@@ -13,7 +13,7 @@ takes: the plugin directory's contents at the ZIP root, one ZIP per target at
 `executable` names the program of every target in --targets the plugin is
 built for (.github/workflows/plugin-release.yml). With --registry and
 --plugins naming component-only plugins (aivis-speech, code, coeiroink,
-lottie, score, sharevox, voicevox), each of those as its one archive, <out>/<id>/any.zip: they have
+components, lottie, score, sharevox, voicevox), each of those as its one archive, <out>/<id>/any.zip: they have
 no program, so one archive serves every system, and any system can build it.
 """
 
@@ -53,10 +53,20 @@ PLUGINS = {
 }
 # The first-party plugins without a process: a module alone, built from the
 # workspace package of the same name, for the registry's target `any`.
-COMPONENTS = ("aivis-speech", "code", "coeiroink", "lottie", "score", "sharevox", "voicevox")
+COMPONENTS = ("aivis-speech", "code", "coeiroink", "components", "lottie", "score", "sharevox", "voicevox")
 # The plugins that are a separate download on the GitHub release; the others
 # come with Celesta.
 DOWNLOADS = ("ffmpeg-x264",)
+
+
+def plugin_folder(plugin_id):
+    """The source folder of the first-party plugin `plugin_id`: plugins/<id>, or
+    externals/<id> for one on its way to a repository of its own."""
+    for parent in ("plugins", "externals"):
+        folder = ROOT / parent / plugin_id
+        if (folder / "plugin.json").exists():
+            return folder
+    return ROOT / "plugins" / plugin_id
 
 
 def write_archive(plugin, destination, *, contents_at_root=False):
@@ -219,7 +229,7 @@ def package_plugin(plugin_id, output, target, system, arch, args):
     """Build, check and (with a signing identity) sign one plugin, and write
     its ZIP: the download's, or with args.registry the registry's."""
     spec = PLUGINS[plugin_id]
-    source = json.loads((ROOT / "plugins" / plugin_id / "plugin.json").read_text(encoding="utf-8"))
+    source = json.loads((plugin_folder(plugin_id) / "plugin.json").read_text(encoding="utf-8"))
     version = source["version"]
     if args.version is not None and args.version != version:
         raise RuntimeError(f"Requested version {args.version} differs from {plugin_id} {version}")
@@ -235,7 +245,7 @@ def package_plugin(plugin_id, output, target, system, arch, args):
         env = dict(os.environ)
         if system == "macos":
             env["RUSTFLAGS"] = env.get("RUSTFLAGS", "") + " -C link-arg=-Wl,-headerpad_max_install_names"
-        run("node", ROOT / "scripts/plugins/build.mts", ROOT / "plugins" / plugin_id, "--distribution", "--out", stage, env=env)
+        run("node", ROOT / "scripts/plugins/build.mts", plugin_folder(plugin_id), "--distribution", "--out", stage, env=env)
         plugin = stage / plugin_id
         program = packaging.plugin_program(plugin)
         packaging.collect_licenses(plugin, target, names={source["cargoPackage"]}, include_app=False)
@@ -311,7 +321,7 @@ def package_plugin(plugin_id, output, target, system, arch, args):
 def package_component(plugin_id, output, args):
     """Build one component-only plugin and write its registry archive,
     <output>/<id>/any.zip."""
-    source = json.loads((ROOT / "plugins" / plugin_id / "plugin.json").read_text(encoding="utf-8"))
+    source = json.loads((plugin_folder(plugin_id) / "plugin.json").read_text(encoding="utf-8"))
     version = source["version"]
     if args.version is not None and args.version != version:
         raise RuntimeError(f"Requested version {args.version} differs from {plugin_id} {version}")
@@ -323,7 +333,7 @@ def package_component(plugin_id, output, args):
         raise RuntimeError(f"Output already exists: {destination}")
     with tempfile.TemporaryDirectory(prefix="component-plugin-", dir=output) as directory:
         stage = Path(directory)
-        run("node", ROOT / "scripts/plugins/build.mts", ROOT / "plugins" / plugin_id, "--out", stage)
+        run("node", ROOT / "scripts/plugins/build.mts", plugin_folder(plugin_id), "--out", stage)
         plugin = stage / plugin_id
         manifest = json.loads((plugin / "celesta-plugin.json").read_text(encoding="utf-8"))
         if "executable" in manifest or ("module" not in manifest and "hooks" not in manifest):
@@ -366,7 +376,7 @@ def main():
         args.plugins = list(DOWNLOADS)
         if args.registry:
             args.plugins = [plugin_id for plugin_id in PLUGINS if builds_on(
-                json.loads((ROOT / "plugins" / plugin_id / "plugin.json").read_text(encoding="utf-8")), system)]
+                json.loads((plugin_folder(plugin_id) / "plugin.json").read_text(encoding="utf-8")), system)]
     compiler = run("rustc", "-vV", capture=True)
     target = next(line.removeprefix("host: ") for line in compiler.splitlines() if line.startswith("host: "))
     args.out = (args.out or ROOT / ("target/registry" if args.registry else "target/packages")).resolve()

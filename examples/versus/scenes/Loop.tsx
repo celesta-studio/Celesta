@@ -1,4 +1,4 @@
-import { BarChart } from '@celesta.studio/components';
+import { BarChart } from '@celesta-plugin/components';
 import { Easings, Group, Rect, progress, useCurrentFrame } from '@celesta.studio/react';
 import { Footnote, Header, ToolTag } from '../components/Chrome';
 import { Label } from '../components/Label';

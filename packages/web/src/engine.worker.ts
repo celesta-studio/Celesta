@@ -5,11 +5,11 @@ import * as celesta from '../../react/src/browser';
 import { mount, setAudioDecoder, setTextMeasurer } from '../../react/src/internal';
 import type { EntryComponent, MountedComposition } from '../../react/src/internal';
 import * as character from '../../character/src/index';
-import * as codeComponents from '../../code/src/index';
-import * as components from '../../components/src/index';
+import * as codeComponents from '../../../plugins/code/js/src/index';
+import * as components from '../../../plugins/components/js/src/index';
 import * as debug from '../../debug/src/index';
 import * as layout from '../../layout/src/index';
-import * as lottie from '../../lottie/src/index';
+import * as lottie from '../../../externals/lottie/js/src/index';
 import * as mediaUtils from '../../media-utils/src/index';
 import * as shader from '../../shader/src/index';
 import * as shapes from '../../shapes/src/index';
@@ -17,7 +17,7 @@ import * as text from '../../text/src/index';
 import * as transitions from '../../transitions/src/index';
 import type { CompileOptions } from './engine';
 import { audioBytes, decodeAudioBytes } from './audio-decode';
-import { currentPackageName } from '../../react/src/package-scope';
+import { currentPackageName, runtimePackageName } from '../../react/src/package-scope';
 import { projectFiles, runtimeModules, servedModuleName } from './project-files';
 import { loadFonts, loadedFamilies, requireLoadedFonts, resetFonts } from './fonts';
 import { loadFeatureFonts, textMeasurer, withLoadedFallback } from './text-layout';
@@ -30,13 +30,13 @@ const modules: Record<(typeof runtimeModules)[number], unknown> = {
   '@celesta.studio/shapes': shapes,
   '@celesta.studio/lottie': lottie,
   '@celesta.studio/layout': layout,
-  '@celesta.studio/components': components,
+  '@celesta-plugin/components': components,
   '@celesta.studio/transitions': transitions,
   '@celesta.studio/text': text,
   '@celesta.studio/debug': debug,
   '@celesta.studio/media-utils': mediaUtils,
   '@celesta.studio/character': character,
-  '@celesta.studio/code': codeComponents,
+  '@celesta-plugin/code': codeComponents,
   // Its color filters run here; custom shaders fail when a frame draws them.
   '@celesta.studio/shader': shader,
 };
@@ -77,7 +77,8 @@ async function handle(data: Request) {
       const module: { exports: Record<string, unknown> } = { exports: {} };
       const warned = new Set<string>();
       const require = (name: string): unknown => {
-        const current = currentPackageName(name);
+        // The name the CLI's legacy-import warning gives too.
+        const current = runtimePackageName(currentPackageName(name));
         if (current !== name && !warned.has(name)) {
           warned.add(name);
           console.warn(`${name} is an old name; import ${current} instead.`);

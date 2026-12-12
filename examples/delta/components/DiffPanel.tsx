@@ -1,6 +1,6 @@
 import { Group, Rect, Text, useTextMetrics } from '@celesta.studio/react';
 import { highlightCode } from '@celesta-plugin/code';
-import { Panel } from '@celesta.studio/components';
+import { Panel } from '@celesta-plugin/components';
 import type { CodeLanguage } from '@celesta-plugin/code';
 import { codeTheme } from './codeTheme';
 import { C, FONT, solid } from './theme';

@@ -176,6 +176,26 @@ test('the scope before @celesta.studio is renamed, in sources and manifests', ()
   assert.equal(text, '{\n  "dependencies": {\n    "@celesta.studio/react": "workspace:*",\n    "@celesta.studio/text": "workspace:*",\n    "react": "^18.3.1"\n  }\n}\n');
 });
 
+test('the command migrates a file that imports only a package that became a plugin', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'celesta-migrate-'));
+  try {
+    const scene = "import { Badge } from '@celesta.studio/components';\nexport const Label = () => <Badge>Hi</Badge>;\n";
+    writeFileSync(join(dir, 'Label.tsx'), scene);
+    writeFileSync(join(dir, 'package.json'), '{\n  "dependencies": {\n    "@celesta.studio/components": "workspace:*"\n  }\n}\n');
+
+    const checked = spawnSync(process.execPath, [script, dir, '--check'], { encoding: 'utf8' });
+    assert.equal(checked.status, 1, checked.stdout);
+    assert.match(checked.stdout, /would update .*Label\.tsx/);
+
+    const migrated = spawnSync(process.execPath, [script, dir], { encoding: 'utf8' });
+    assert.equal(migrated.status, 0, migrated.stderr);
+    assert.equal(readFileSync(join(dir, 'Label.tsx'), 'utf8'), scene.replace('@celesta.studio/components', '@celesta-plugin/components'));
+    assert.equal(readFileSync(join(dir, 'package.json'), 'utf8'), '{\n  "dependencies": {\n    "@celesta-plugin/components": "workspace:*"\n  }\n}\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the command migrates a project, and --check reports without writing', () => {
   const dir = mkdtempSync(join(tmpdir(), 'celesta-migrate-'));
   try {

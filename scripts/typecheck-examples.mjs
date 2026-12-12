@@ -7,7 +7,8 @@
 // An example whose celesta.config.json declares first-party plugins
 // (`plugins.dependencies`, such as `code`) gets their declarations in
 // `.celesta/plugins/<id>/`, as Celesta copies an installed plugin's: this
-// script builds those plugins from plugins/<id> with scripts/plugins/build.mts
+// script builds those plugins from plugins/<id> (or externals/<id>, for one
+// on its way to its own repository) with scripts/plugins/build.mts
 // first, so the check needs no registry download. So does one the example
 // imports without declaring it (examples/score, which runs from a
 // `--plugin-dir` until the plugin is published).
@@ -63,9 +64,14 @@ function importedPlugins(project) {
 
 const samples = join(examples, 'plugins');
 
-/** Whether `id` is a first-party plugin under plugins/. */
+/** The folder of the first-party plugin `id`, under plugins/ or externals/; undefined if there is none. */
+function firstPartyFolder(id) {
+  return ['plugins', 'externals'].map((parent) => join(root, parent, id)).find((folder) => existsSync(join(folder, 'plugin.json')));
+}
+
+/** Whether `id` is a first-party plugin under plugins/ or externals/. */
 function isFirstParty(id) {
-  return existsSync(join(root, 'plugins', id, 'plugin.json'));
+  return firstPartyFolder(id) !== undefined;
 }
 
 /** Whether `id` is a sample plugin under examples/plugins/. */
@@ -106,7 +112,7 @@ const plugins = [...new Set(targets.flatMap((name) => firstPartyPlugins(join(exa
 for (const id of plugins) {
   if (!isFirstParty(id)) {
     console.error(
-      `An example declares the plugin ${id}, which is neither a first-party plugin under plugins/ nor a sample under examples/plugins/`,
+      `An example declares the plugin ${id}, which is neither a first-party plugin under plugins/ or externals/ nor a sample under examples/plugins/`,
     );
     process.exit(1);
   }
@@ -115,7 +121,7 @@ const built = plugins.length ? mkdtempSync(join(tmpdir(), 'celesta-example-plugi
 if (built) {
   const { status } = spawnSync(
     process.execPath,
-    [join(root, 'scripts', 'plugins', 'build.mts'), ...plugins.map((id) => join(root, 'plugins', id)), '--out', built],
+    [join(root, 'scripts', 'plugins', 'build.mts'), ...plugins.map((id) => firstPartyFolder(id)), '--out', built],
     { stdio: 'inherit' },
   );
   if (status !== 0) {

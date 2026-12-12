@@ -1,5 +1,5 @@
 import { Audio, Group, Rect, Sequence, Subtitles, Text, interpolate, useCurrentFrame } from '@celesta.studio/react';
-import { FrameChrome } from '@celesta.studio/components';
+import { FrameChrome } from '@celesta-plugin/components';
 import { Path } from '@celesta.studio/shapes';
 import { C, FONT, H, W, solid } from '../components/theme';
 import { CAPTIONS, CAPTION_LANGUAGES } from './captions';

@@ -159,7 +159,7 @@ Reveals children only where the mask subtree draws (the mask itself is not drawn
 
 ## Theme and role palettes
 
-`<Theme>` provides named fonts (single family or font stack array) and hex colors to all descendants (`Rect`, `Text`, `Span`, `@celesta.studio/shapes`, `@celesta.studio/components`, `useTextMetrics`, `useFitText`):
+`<Theme>` provides named fonts (single family or font stack array) and hex colors to all descendants (`Rect`, `Text`, `Span`, `@celesta.studio/shapes`, `@celesta-plugin/components`, `useTextMetrics`, `useFitText`):
 
 ```tsx
 <Theme fonts={{ display: 'Inter', body: ['Inter', 'Noto Sans JP'] }}

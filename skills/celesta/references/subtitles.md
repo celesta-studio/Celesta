@@ -1,6 +1,6 @@
 # Subtitle files and timed captions (SRT / WebVTT)
 
-`parseSubtitles`, `formatSubtitles`, and `<Subtitles>` come from `@celesta.studio/react`; `<CaptionTrack>` comes from `@celesta.studio/components`.
+`parseSubtitles`, `formatSubtitles`, and `<Subtitles>` come from `@celesta.studio/react`; `<CaptionTrack>` comes from `@celesta-plugin/components`.
 
 ## Contents
 
@@ -31,7 +31,7 @@ const cues = parseSubtitles(rawSrt, { fps: 30 });
 Draws timed cues on a styled band inside `safeArea` and automatically registers them with `<Subtitles>` for `--subtitles` export (pass `subtitles={false}` on secondary tracks to avoid duplicate export cues):
 
 ```tsx
-import { CaptionTrack } from '@celesta.studio/components';
+import { CaptionTrack } from '@celesta-plugin/components';
 
 <CaptionTrack
   cues={cues}

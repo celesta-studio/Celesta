@@ -45,7 +45,7 @@ export const CHAPTERS: readonly Chapter[] = [
     key: 'components',
     title: 'COMPONENTS',
     headline: <>The parts you kept <Span style={accent}>rewriting</Span>.</>,
-    body: '@celesta.studio/components: counters, stat cards, bar charts, badges, panels, patterns, frame chrome and media frames, each measured, timed and themed.',
+    body: '@celesta-plugin/components: counters, stat cards, bar charts, badges, panels, patterns, frame chrome and media frames, each measured, timed and themed.',
     file: 'film.tsx',
     code: '<StatCard label="PULL REQUESTS" value={49}\n  delay={4} fill="orange" />',
     merged: [[432, 'Counter, StatCard, BarChart'], [431, 'Badge'], [426, 'Panel'], [424, 'PatternBackground'], [423, 'FrameChrome'], [436, 'MediaFrame']],

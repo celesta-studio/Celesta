@@ -136,7 +136,7 @@ describe('followerIds', () => {
     expect([...ids].sort()).toEqual(
       FOLLOWS_CELESTA.map((folder) => JSON.parse(readFileSync(join(repository, folder, 'plugin.json'), 'utf8')).id).sort(),
     );
-    expect(ids.has('voicevox')).toBe(true);
+    expect(ids.has('code')).toBe(true);
     for (const folder of FOLLOWS_CELESTA) expect(ids.has(basename(folder))).toBe(true);
   });
 });

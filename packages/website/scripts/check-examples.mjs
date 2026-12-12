@@ -19,7 +19,9 @@ if (!existsSync(join(template, 'version.json'))) {
   console.error(`Missing ${template}. Run \`pnpm run build:runtime\` at the repository root first.`);
   process.exit(1);
 }
-const PLUGINS = ['aivis-speech', 'code', 'lottie', 'voicevox'];
+// The bundled plugins whose packages are still `@celesta.studio/<id>`; those
+// named `@celesta-plugin/<id>` (code) resolve through the support's paths.
+const PLUGINS = ['aivis-speech', 'lottie', 'voicevox'];
 
 const support = join(website, '.celesta');
 rmSync(support, { recursive: true, force: true });

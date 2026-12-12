@@ -1,4 +1,4 @@
-import { MediaFrame, PatternBackground } from '@celesta.studio/components';
+import { MediaFrame, PatternBackground } from '@celesta-plugin/components';
 import { preloadMedia } from '@celesta.studio/media-utils';
 import type { MediaInfo } from '@celesta.studio/media-utils';
 import { Composition, Easings, Font, Text, Theme, progress, useCurrentFrame } from '@celesta.studio/react';

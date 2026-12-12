@@ -1,5 +1,5 @@
-import { PatternBackground } from '@celesta.studio/components';
-import type { PatternTile } from '@celesta.studio/components';
+import { PatternBackground } from '@celesta-plugin/components';
+import type { PatternTile } from '@celesta-plugin/components';
 import { Composition, Font, Group, Text, Theme } from '@celesta.studio/react';
 import type { ReactNode } from 'react';
 

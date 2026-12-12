@@ -1,4 +1,4 @@
-import { TypewriterText } from '@celesta.studio/components';
+import { TypewriterText } from '@celesta-plugin/components';
 import { Easings, Group, Rect, interpolate, progress, useCurrentFrame, useTextMetrics } from '@celesta.studio/react';
 import { Camera } from '@celesta.studio/layout';
 import { Label, textStyle } from '../components/Label';

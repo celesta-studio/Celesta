@@ -3,7 +3,7 @@
   "name": "Score",
   "version": "0.11.0",
   "license": "MIT OR Apache-2.0",
-  "module": "../../packages/score/src/index.ts",
+  "module": "js/src/index.ts",
   "licenses": ["../../LICENSE-MIT", "../../LICENSE-APACHE"],
   "skills": ["skills/celesta-score"]
 }

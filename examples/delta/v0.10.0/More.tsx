@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Easings, Group, Rect, Sequence, Text, interpolate, progress, useCurrentFrame } from '@celesta.studio/react';
-import { Badge } from '@celesta.studio/components';
+import { Badge } from '@celesta-plugin/components';
 import { useFitText } from '@celesta.studio/text';
 import { Backdrop } from '../components/Backdrop';
 import { C, FONT, H, W, solid } from '../components/theme';

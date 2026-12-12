@@ -3,8 +3,9 @@ name: Plugin release
 # Builds the first-party plugins for each target and publishes them to
 # registry.celesta.studio, on the same release tags as package.yml: those with
 # a process (ffmpeg, ffmpeg-x264, avfoundation, mediafoundation, vrm) once per
-# target, and the component-only ones (aivis-speech, code, coeiroink, lottie, score, sharevox, voicevox)
-# once, for the target `any`. The
+# target, and the component-only ones (aivis-speech, code, coeiroink,
+# components, lottie, score, sharevox, voicevox; those but code, components,
+# and score from externals/) once, for the target `any`. The
 # registry allows this workflow's tag runs through the PUBLISH_WORKFLOW_REFS
 # entry `celesta-studio/Celesta/.github/workflows/plugin-release.yml@refs/tags/v*`,
 # so keep this file's name. There is no workflow_dispatch: a run from a
@@ -65,7 +66,7 @@ jobs:
             echo "Release $RELEASE_TAG does not match the workspace version $version in Cargo.toml" >&2
             exit 1
           fi
-          for manifest in plugins/*/plugin.json; do
+          for manifest in plugins/*/plugin.json externals/*/plugin.json; do
             plugin_version="$(node -p "require('./$manifest').version")"
             if [[ "$plugin_version" != "$version" ]]; then
               echo "$manifest gives $plugin_version, not the workspace version $version; run node scripts/plugins/bump-version.mts" >&2
@@ -260,7 +261,7 @@ jobs:
           # PLUGIN_TARGETS is split into one argument per target on purpose.
           # shellcheck disable=SC2086
           python3 scripts/package-media-plugins.py --registry --targets $PLUGIN_TARGETS \
-            --version "$VERSION" --plugins aivis-speech code coeiroink lottie score sharevox voicevox
+            --version "$VERSION" --plugins aivis-speech code coeiroink components lottie score sharevox voicevox
 
       - uses: actions/upload-artifact@v7.0.2
         with:

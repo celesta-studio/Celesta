@@ -25,7 +25,9 @@ import {
   listPrimitiveProperties,
   mount,
   movedToPlugin,
+  packageOfPlugin,
   prepareDependencies,
+  runtimePackageName,
   setAudioDecoder,
   setMediaProbe,
   setNondeterminismSource,
@@ -65,12 +67,14 @@ import {
   WAITING_PLUGIN_PATH_ENV,
   findPlugins,
   hookPlugins,
+  isWithin,
   readProjectPlugins,
+  realOrResolved,
   resolvePluginImport,
   standInSource,
   undeclaredRunHints,
 } from './plugins';
-import type { StandIn } from './plugins';
+import type { Plugins, ProjectPlugins, StandIn } from './plugins';
 import {
   NODE_REQUIRE_NAMESPACE,
   packageDirectory,
@@ -665,7 +669,7 @@ function misplacedImportError(error: unknown): Error | undefined {
   const { dependencies } = require('../package.json') as { dependencies: Record<string, string> };
   let from: string | undefined;
   let provider: string | undefined;
-  for (const pkg of Object.keys(dependencies).filter((dependency) => dependency.startsWith('@celesta.studio/'))) {
+  for (const pkg of Object.keys(dependencies).filter((dependency) => dependency.startsWith('@celesta.studio/') || dependency.startsWith('@celesta-plugin/'))) {
     try {
       if (pathToFileURL(require.resolve(pkg)).href === requested) from = pkg;
       else if (name in (require(pkg) as object)) provider ??= pkg;
@@ -760,8 +764,37 @@ const SHARED_RUNTIME = /^(react(?:\/jsx(?:-dev)?-runtime)?|@celesta(?:\.studio)?
  */
 function resolveSharedRuntime(specifier: string, devRuntime: boolean): string {
   return require.resolve(
-    devRuntime && specifier === 'react/jsx-dev-runtime' ? '@celesta.studio/react/jsx-dev-runtime' : currentPackageName(specifier),
+    devRuntime && specifier === 'react/jsx-dev-runtime'
+      ? '@celesta.studio/react/jsx-dev-runtime'
+      : runtimePackageName(currentPackageName(specifier)),
   );
+}
+
+/**
+ * This CLI's file for the first-party plugin import `specifier`
+ * (`@celesta-plugin/code`) when the CLI bundles that plugin's package, no
+ * plugin with its id is installed or waiting, and the entry's project does
+ * not declare it (a declared plugin keeps the project's hint, such as one to
+ * download it); undefined otherwise.
+ */
+function bundledPlugin(
+  specifier: string,
+  plugins: Plugins,
+  waiting: Plugins,
+  project: ProjectPlugins | undefined,
+): string | undefined {
+  const id = PLUGIN_SPECIFIER.exec(specifier)?.[1];
+  if (id === undefined) return undefined;
+  if (plugins.found.some((plugin) => plugin.id === id) || waiting.found.some((plugin) => plugin.id === id)) return undefined;
+  if (project?.declared.includes(id)) return undefined;
+  const name = packageOfPlugin(specifier);
+  if (name === undefined) return undefined;
+  try {
+    return require.resolve(name);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'MODULE_NOT_FOUND') return undefined;
+    throw error;
+  }
 }
 
 async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<LoadedEntry> {
@@ -862,7 +895,7 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
   const sharedRuntime: import('esbuild').Plugin = {
       name: 'shared-runtime',
       setup(build) {
-        build.onResolve({ filter: SHARED_RUNTIME }, (args) => {
+        build.onResolve({ filter: SHARED_RUNTIME }, async (args) => {
           let resolved: string;
           try {
             resolved = resolveSharedRuntime(args.path, sourceLocations);
@@ -871,14 +904,30 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
             return { errors: [{ text: `${args.path} is not a Celesta package` }] };
           }
           const current = currentPackageName(args.path);
-          // Still the bundled package, with a warning naming the plugin.
-          const plugin = movedToPlugin(current);
-          if (current !== args.path || plugin !== undefined) {
+          // Still the bundled package, with a warning naming the plugin. A
+          // package that took its plugin's name (`@celesta-plugin/code`)
+          // answers that plugin's import too, so only its name changes and
+          // nothing needs installing.
+          const moved = movedToPlugin(current);
+          const renamed = moved !== undefined && runtimePackageName(current) !== current;
+          const plugin = renamed ? undefined : moved;
+          // An installed or waiting plugin's module is not the project's to
+          // change, so its old names are not reported. esbuild gives the
+          // files a module imports by their real paths, so both sides are
+          // compared real.
+          const importer = await realOrResolved(args.importer);
+          const inPlugin = async (found: Plugins) => {
+            for (const known of found.found) {
+              if (isWithin(importer, await realOrResolved(known.directory))) return true;
+            }
+            return false;
+          };
+          if ((current !== args.path || moved !== undefined) && !(await inPlugin(await plugins)) && !(await inPlugin(await waiting))) {
             const file = path.relative(entryDirectory, args.importer).split(path.sep).join('/');
             if (!legacyImports.some((known) => known.file === file && known.specifier === args.path)) {
               legacyImports.push(
                 plugin === undefined
-                  ? { file, specifier: args.path, current }
+                  ? { file, specifier: args.path, current: renamed ? `@celesta-plugin/${moved}` : current }
                   : { file, specifier: args.path, current: `@celesta-plugin/${plugin}`, plugin: pluginRequirement(plugin) },
               );
             }
@@ -893,6 +942,15 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
           const standIns = process.env[WAITING_IMPORTS_ENV] === 'stand-in';
           let resolved = resolvePluginImport(args.path, await plugins, await waiting, standIns);
           if ('error' in resolved) {
+            // A first-party plugin this CLI bundles (`@celesta-plugin/code`)
+            // that no plugin folder holds, installed or waiting, and that the
+            // project does not declare, is the bundled package, shared with
+            // the runtime as `@celesta.studio/*` is.
+            const bundled = bundledPlugin(args.path, await plugins, await waiting, await project);
+            if (bundled !== undefined) {
+              const required = args.kind === 'require-call' || args.kind === 'require-resolve';
+              return { path: required ? bundled : pathToFileURL(bundled).href, external: true };
+            }
             // The entry's project says what would install a plugin it declares.
             resolved = resolvePluginImport(args.path, await plugins, await waiting, standIns, await project);
           }

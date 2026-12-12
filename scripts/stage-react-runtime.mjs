@@ -36,7 +36,7 @@ function copyPackage(name, parent) {
       if (parts.includes('.v8-cache')) return false;
       // Workspace packages contain development files that are not part of
       // the installed runtime. Registry packages otherwise keep their publish set.
-      if (name.startsWith('@celesta.studio/')) {
+      if (name.startsWith('@celesta.studio/') || name.startsWith('@celesta-plugin/')) {
         const top = parts[0];
         return top === 'dist' || top === 'package.json' || /^(readme|licen[cs]e)(\.|$)/i.test(top);
       }

@@ -69,13 +69,13 @@ export default function Root() {
 Violating these throws at evaluation time or causes preview/export mismatches:
 
 1. **Static root `<Composition>`.** The default export returns one `<Composition>` (or a fragment of `<Composition id="…">` roots with unique non-empty `id`s, selected via `--composition <id>`). `width`, `height`, `fps`, and `durationInFrames` must be positive integers fixed at load time—never derived from `useCurrentFrame()`. Video export requires **even** `width` and `height`.
-2. **No DOM, HTML, or CSS.** `<div>`, `<span>`, `className`, and CSS strings throw `unsupported element`. Build scenes with `Rect`, `Text`, `Group`, `Image`, `Video`, `Audio`, `@celesta.studio/shapes`, `@celesta.studio/layout`, and `@celesta.studio/components`.
+2. **No DOM, HTML, or CSS.** `<div>`, `<span>`, `className`, and CSS strings throw `unsupported element`. Build scenes with `Rect`, `Text`, `Group`, `Image`, `Video`, `Audio`, `@celesta.studio/shapes`, `@celesta.studio/layout`, and `@celesta-plugin/components`.
 3. **`<Text>` children are strings, numbers, or `<Span>`.** Use template literals for values and `<Span>` for inline color/weight/font runs—no arbitrary elements inside `<Text>`.
 4. **Hex colors or `<Theme>` names only.** Use `#RRGGBB` or `#RRGGBBAA` (no `#RGB`, `rgb()`, or CSS color names). Shape `fill` and `<Text color>` accept hex strings or `<Theme>` color names; `TextStyle.fill` requires a `Paint` object (`{ type: 'solid', color: '#ffffff' }` or a gradient).
 5. **Pure frame functions.** Frames render out of order. Never read `Math.random()`, `Date.now()`, `performance.now()`, `new Date()`, timers, `useEffect`, or mutable cross-frame state during render (Celesta freezes clocks and reseeds `Math.random()` per frame, emitting a `nondeterministic_render` warning). Use `random(seed)` and `noise(seed, t)` from `@celesta.studio/math`.
 6. **Async work belongs in `prepare()`.** Network fetches, `fs` reads, `preloadMedia()`, `loadAudioSpectrum()`, `measureText()`, `fitText()`, `planDialogue()`, `prepareNarration()`, `loadLipSync()`, `loadPsdPreset()`, and `score.prepare()` run once in `export async function prepare()`. Store results in module-level variables with offline fallbacks. Use `useTextMetrics()` / `useFitText()` to measure text synchronously during render.
 7. **Entry-relative asset paths.** Relative paths resolve from the `.tsx` entry's folder (or `.celesta.json`'s folder). `http(s)://` URLs are cached permanently per URL; append a query (`?v=2`) to invalidate. Never write to `process.stdout` in an entry (stdout carries the runtime bridge protocol; `console.log` goes to stderr).
-8. **Never `npm install` bundled packages or plugins.** `react` and all `@celesta.studio/*` packages come from Celesta's bundled runtime; `@celesta-plugin/<id>` comes from installed plugins (`celesta plugin add <id>`). Only third-party npm libraries belong in `package.json`.
+8. **Never `npm install` bundled packages or plugins.** `react` and all `@celesta.studio/*` packages come from Celesta's bundled runtime; `@celesta-plugin/<id>` comes from installed plugins (`celesta plugin add <id>`), except `@celesta-plugin/code` and `@celesta-plugin/components`, which Celesta includes and which run without adding anything. Only third-party npm libraries belong in `package.json`.
 9. **Anchors and time units differ between React and JSON.**
    - React `x`/`y` place the **top-left** (`anchorX`/`anchorY` default to `0`; `Path` has no anchor). JSON `transform.position` places the **center** (`anchor` defaults to `0.5`) and defaults to `(0, 0)`.
    - React sequences use frames (`from`, `durationInFrames`) while media trims (`startFrom`, `fadeIn`, `fadeOut`) use seconds. JSON uses rational seconds `{ "value": n, "timescale": d }`. Build React audio keyframes with `frameKeyframes()`.
@@ -102,7 +102,6 @@ Violating these throws at evaluation time or causes preview/export mismatches:
 | --- | --- |
 | `@celesta.studio/react` | `Composition`, `Sequence`, `Loop`, `Series`/`computeSeries`, `Scenes`/`defineScenes`/`useScene`/`ScenePlaceholder`, `SceneBoundary`/`SceneRenderError`, `listChapters`, `Stagger`, `FreezeFrame`, `MotionBlur`, `Trail`, `Group`, `Mask`, `Rect`, `Text`, `Span`, `Instances`, `Static`, `PluginLayer`, `Scene3D`/`useScene3D` (several 3D plugin layers in one space), `Theme`/`useTheme`, `definePalettes`/`mix`/`alpha`/`contrastRatio`, `Image`, `Video`, `Audio`, `Font`/`googleFont`, `Assets`, `useCurrentFrame`/`useCurrentTime`/`useVideoConfig`/`useIsPreview`/`useDebugGuides`, `interpolate`, `interpolateColor`, `Easings`, `spring`, `progress`, `keyframes`, `frameKeyframes`, `useBeat`/`beatAt`, `useCue`/`cueAt`, `frameToTimecode`/`timecodeToFrame`, `parseSubtitles`/`formatSubtitles`/`Subtitles`, `measureText`/`useTextMetrics`/`textCaret`, `registerComponent`/`getComponentSchema`, `defineProjectProperties`/`getProjectProperty`/`listProjectProperties` |
 | `@celesta.studio/shapes` | `Path`, `Line`, `Polyline`, `Circle`, `Ellipse`, `Arrow`, `Triangle`, `Polygon`, `Star`, `Pie`, `Heart`, `{triangle,polygon,star,pie,heart}Path`, `pointOnPolyline`, `pointOnPath`/`tangentOnPath`, `measurePath`/`getLength`/`getPointAtLength`/`getTangentAtLength`, `trimPath`, `interpolatePath`, `parseSvgPath`/`toSvgPath` |
-| `@celesta.studio/components` | `Panel`, `Badge`, `PatternBackground`, `FrameChrome`, `TitleCard`, `LowerThird`, `Motion`, `Counter`, `StatCard`, `BarChart`, `Ranking`, `formatNumber`, `Callout`, `MediaFrame`, `CaptionTrack`, `TypewriterText` |
 | `@celesta.studio/layout` | `Center`, `Stack`, `Grid`, `Fit`, `SafeArea`, `safeAreaInsets`, `LayoutBounds`, `useLayoutBounds`, `Camera` |
 | `@celesta.studio/transitions` | `TransitionSeries`, `computeTransitionSeries`, `useTransitionSeriesScene`, `useTransitionVolume`, `defineTransition`, `Transition`, `applyTransition`, `crossfade`, `dissolve`, `slide`, `wipe`, `iris`, `clockWipe`, `zoom`, `blur`, `flip`, `cube` |
 | `@celesta.studio/text` | `TextReveal`, `useTypewriter`, `typewriterFrames`, `useCountUp`, `TextBox`, `fitText`, `useFitText`, `useTextMeasurer`, `phrases`, `phraseBoundaries`, `emphasisContent`/`resolveEmphasis`/`sliceEmphasis`/`graphemes`, `resolveTimedRanges`/`timedRangeAt` |
@@ -117,10 +116,11 @@ Legacy `@celesta/*` imports warn in favor of `@celesta.studio/*`; run `node <ski
 
 ### First-party registry plugins (`@celesta-plugin/<id>`)
 
-Add to a project with `celesta plugin add <id>` when the user wants the plugin (see [plugins.md](references/plugins.md)):
+Add to a project with `celesta plugin add <id>` when the user wants the plugin (see [plugins.md](references/plugins.md)). `code` and `components` are included with Celesta: import them without adding them, and add one only to pin its version:
 
 | Plugin | Provides |
 | --- | --- |
+| `@celesta-plugin/components` | `Panel`, `Badge`, `PatternBackground`, `FrameChrome`, `TitleCard`, `LowerThird`, `Motion`, `Counter`, `StatCard`, `BarChart`, `Ranking`, `formatNumber`, `Callout`, `MediaFrame`, `CaptionTrack`, `TypewriterText` |
 | `@celesta-plugin/code` | `Code`, `codeThemes`, `useCodePoint`, `codeCharacterCount`, `tokenizeCode`, `highlightCode`, `codeLines` |
 | `@celesta-plugin/lottie` | `Lottie`, `inspectLottie`, `lottieFrameAt` |
 | `@celesta-plugin/score` | `defineScore`, `ScoreAudio`, `parsePitch`, `PATCH_NAMES`, `DRUM_NAMES`, `EFFECT_NAMES` |

@@ -1,4 +1,4 @@
-import { TypewriterText } from '@celesta.studio/components';
+import { TypewriterText } from '@celesta-plugin/components';
 import { Composition, Font, Rect, Span, Text, Theme } from '@celesta.studio/react';
 
 // <TypewriterText> types its text out with a caret after it, timed as

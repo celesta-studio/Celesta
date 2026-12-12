@@ -1,4 +1,4 @@
-import { FrameChrome } from '@celesta.studio/components';
+import { FrameChrome } from '@celesta-plugin/components';
 import { BONE } from '../constants';
 
 // Global frame HUD: corner brackets, timecode, and a film-long progress line.

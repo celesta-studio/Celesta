@@ -4,7 +4,7 @@
 // imports. Entries use the bundled runtime, so projects get matching types
 // without an install.
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolvePackageManifest } from '../../../scripts/resolve-package-manifest.mjs';
@@ -16,6 +16,18 @@ rmSync(destination, { recursive: true, force: true });
 
 const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
 const celesta = Object.keys(manifest.dependencies).filter((name) => name.startsWith('@celesta.studio/'));
+// The first-party plugins whose packages are named after them
+// (`@celesta-plugin/code`) and that the runtime bundles: an import of one
+// that no installed plugin answers is the bundled package
+// (packages/cli/src/cli.ts), and its names before the rename were
+// `@celesta.studio/<id>` and `@celesta/<id>`.
+const bundledPlugins = Object.keys(manifest.dependencies).filter((name) => name.startsWith('@celesta-plugin/'));
+// The plugins on their way to repositories of their own (externals/<id>) whose
+// `@celesta.studio/<id>` packages the runtime bundles: an import of
+// `@celesta-plugin/<id>` that no installed plugin answers is that package.
+const bundledExternals = celesta.filter((name) =>
+  existsSync(join(source, '..', '..', 'externals', name.slice('@celesta.studio/'.length), 'plugin.json')),
+);
 // Packages added after the move to `@celesta.studio`, which never had an
 // `@celesta/` name to map.
 const BORN_SCOPED = new Set(['@celesta.studio/plugin-kit']);
@@ -44,7 +56,7 @@ function copyTypes(name, parent) {
     copyTypes(dependency, directory);
   }
 }
-for (const name of celesta) {
+for (const name of [...celesta, ...bundledPlugins]) {
   copyTypes(name, source);
 }
 copyTypes('@types/react', source);
@@ -83,11 +95,26 @@ writeJson(join(destination, 'tsconfig.json'), {
           .filter((name) => !BORN_SCOPED.has(name))
           .map((name) => [name.replace('@celesta.studio/', '@celesta/'), [`./node_modules/${name}`]]),
       ),
+      // The bundled plugins' packages by the names they had before.
+      ...Object.fromEntries(
+        bundledPlugins.flatMap((name) => {
+          const id = name.slice('@celesta-plugin/'.length);
+          return [`@celesta.studio/${id}`, `@celesta/${id}`].map((old) => [old, [`./node_modules/${name}`]]);
+        }),
+      ),
+      // The bundled externals by their plugin names, an installed plugin first.
+      ...Object.fromEntries(
+        bundledExternals.map((name) => {
+          const id = name.slice('@celesta.studio/'.length);
+          return [`@celesta-plugin/${id}`, [`./plugins/${id}`, `./node_modules/${name}`]];
+        }),
+      ),
       // Other packages' declarations import the core runtime's internals.
       '@celesta.studio/react/internal': ['./node_modules/@celesta.studio/react/dist/internal.d.ts'],
       // Installed content plugins' modules; Celesta copies their declarations
-      // into ./plugins/<id>/ (crates/react-bridge/src/project_types.rs).
-      '@celesta-plugin/*': ['./plugins/*'],
+      // into ./plugins/<id>/ (crates/react-bridge/src/project_types.rs). A
+      // bundled plugin no installed one answers falls back to its package.
+      '@celesta-plugin/*': ['./plugins/*', './node_modules/@celesta-plugin/*'],
       react: ['./node_modules/@types/react'],
       'react/*': ['./node_modules/@types/react/*'],
     },

@@ -506,7 +506,7 @@ export function typewriterFrames(text: string, options: TypingOptions = {}): num
  * ```
  *
  * For typed text with a caret, use `<TypewriterText>` from
- * `@celesta.studio/components`: it times the typing with this hook and places the
+ * `@celesta-plugin/components`: it times the typing with this hook and places the
  * caret on the measured layout, so any font, `\n`, and wrapping work.
  *
  * `content` may hold `<Span>`: pass `length` to `style.visibleCharacters` of

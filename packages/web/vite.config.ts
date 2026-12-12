@@ -2,6 +2,18 @@ import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
 
 const packages = fileURLToPath(new URL('..', import.meta.url));
+// The packages that are no longer under packages/: first-party plugins under
+// plugins/ and those on their way out under externals/.
+const moved: Record<string, string> = {
+  score: '../plugins/score/js',
+  code: '../plugins/code/js',
+  components: '../plugins/components/js',
+  'aivis-speech': '../externals/aivis-speech/js',
+  coeiroink: '../externals/coeiroink/js',
+  lottie: '../externals/lottie/js',
+  sharevox: '../externals/sharevox/js',
+  voicevox: '../externals/voicevox/js',
+};
 
 export default defineConfig({
   base: './',
@@ -14,6 +26,10 @@ export default defineConfig({
     { find: /^@celesta\.studio\/react\/internal$/, replacement: `${packages}/react/src/internal.ts` },
     { find: /^@celesta\.studio\/react\/internal\/animated-number$/, replacement: `${packages}/react/src/animated-number.ts` },
     { find: /^@celesta\.studio\/media-utils\/duck$/, replacement: `${packages}/media-utils/src/duck.ts` },
+    ...Object.entries(moved).map(([name, folder]) => ({
+      find: new RegExp(`^@celesta(?:\\.studio|-plugin)\\/${name}$`),
+      replacement: `${packages}/${folder}/src/index.ts`,
+    })),
     { find: /^@celesta\.studio\/([a-z-]+)$/, replacement: `${packages}/$1/src/index.ts` },
   ] },
   build: {

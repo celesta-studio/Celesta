@@ -86,7 +86,19 @@ export function covers(input: string, path: string): boolean {
 }
 
 /**
- * The folders under plugins/ that hold no plugin: the built plugin
+ * The folders that hold the repository's plugins: plugins/, and externals/
+ * for those on their way to repositories of their own. externals/ may be
+ * missing.
+ */
+const PLUGIN_PARENTS = ['plugins', 'externals'];
+
+/** The plugin parent folders (see {@link PLUGIN_PARENTS}) under `real` that exist. */
+function pluginParents(real: string): string[] {
+  return PLUGIN_PARENTS.map((parent) => join(real, parent)).filter((folder, i) => i === 0 || existsSync(folder));
+}
+
+/**
+ * The folders under plugins/ (or externals/) that hold no plugin: the built plugin
  * directories and the plugins workspace's build output. A folder whose name
  * starts with `.` (an editor's, such as .idea) holds none either.
  */
@@ -97,8 +109,9 @@ function holdsNoPlugin(name: string): boolean {
 }
 
 /**
- * Every plugins/<folder>/plugin.json under `root` (the repository's folder),
- * sorted by `id`, with its inputs. Every folder under plugins/ but dist,
+ * Every plugins/<folder>/plugin.json and externals/<folder>/plugin.json under
+ * `root` (the repository's folder), sorted by `id`, with its inputs. Every
+ * folder under plugins/ or externals/ but dist,
  * target, and the dot folders must have one, so a plugin whose plugin.json is
  * missing fails rather than goes untested, and a symbolic link there (to a
  * plugin folder elsewhere, or anything else) is refused rather than passed
@@ -114,8 +127,7 @@ export function repositoryPlugins(root: string): PluginInputs[] {
     if (turbo === undefined) turbo = readTurboConfig(real);
     return turbo;
   };
-  const pluginsFolder = join(real, 'plugins');
-  const plugins = readdirSync(pluginsFolder, { withFileTypes: true })
+  const plugins = pluginParents(real).flatMap((pluginsFolder) => readdirSync(pluginsFolder, { withFileTypes: true })
     .filter((entry) => {
       if (holdsNoPlugin(entry.name)) return false;
       // `isDirectory()` is false for a link to a folder, which would otherwise
@@ -123,7 +135,7 @@ export function repositoryPlugins(root: string): PluginInputs[] {
       if (entry.isSymbolicLink()) {
         throw new Error(
           `${repositoryPath(real, join(pluginsFolder, entry.name))}: a symbolic link; ` +
-            'a plugin under plugins/ must be a folder there',
+            `a plugin under ${repositoryPath(real, pluginsFolder)}/ must be a folder there`,
         );
       }
       return entry.isDirectory();
@@ -133,11 +145,11 @@ export function repositoryPlugins(root: string): PluginInputs[] {
       if (!existsSync(join(source, 'plugin.json'))) {
         throw new Error(
           `${repositoryPath(real, source)}: no plugin.json; ` +
-            'every folder under plugins/ but dist, target, and the dot folders is a plugin',
+            `every folder under ${repositoryPath(real, pluginsFolder)}/ but dist, target, and the dot folders is a plugin`,
         );
       }
       return pluginInputs(real, source, workspaces, turboConfig);
-    })
+    }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return withDependencyInputs(plugins);
 }
@@ -157,7 +169,7 @@ function withDependencyInputs(plugins: PluginInputs[]): PluginInputs[] {
         seen.add(id);
         const dependency = byId.get(id);
         if (dependency === undefined) {
-          throw new Error(`${dependent.directory}/plugin.json: dependencies has ${id}, which is no plugin under plugins/`);
+          throw new Error(`${dependent.directory}/plugin.json: dependencies has ${id}, which is no plugin under plugins/ or externals/`);
         }
         for (const input of dependency.inputs) inputs.add(input);
         visit(dependency);
@@ -170,7 +182,7 @@ function withDependencyInputs(plugins: PluginInputs[]): PluginInputs[] {
 
 /**
  * The names of the packages the modules of the repository's plugins belong to,
- * such as `@celesta.studio/voicevox` for plugins/voicevox. They are plugins,
+ * such as `@celesta.studio/voicevox` for externals/voicevox. They are plugins,
  * not part of the runtime a module's imports resolve to, so a plugin module
  * that imports one (`@celesta.studio/sharevox` imports
  * `@celesta.studio/voicevox`) bundles it.
@@ -179,9 +191,8 @@ function withDependencyInputs(plugins: PluginInputs[]): PluginInputs[] {
  */
 export function pluginModulePackages(root: string): Set<string> {
   const real = realpathSync(root);
-  const pluginsFolder = join(real, 'plugins');
   const names = new Set<string>();
-  for (const entry of readdirSync(pluginsFolder, { withFileTypes: true })) {
+  for (const pluginsFolder of pluginParents(real)) for (const entry of readdirSync(pluginsFolder, { withFileTypes: true })) {
     if (holdsNoPlugin(entry.name) || !entry.isDirectory()) continue;
     const sourcePath = join(pluginsFolder, entry.name, 'plugin.json');
     if (!existsSync(sourcePath)) continue;
@@ -229,7 +240,7 @@ function pluginInputs(
   const directory = repositoryPath(root, source);
   // The package the module belongs to: the nearest package.json above it
   // (js/package.json for plugins/vrm's js/src/index.ts, or the workspace
-  // package a first-party plugin is made from, such as packages/code).
+  // package a first-party plugin is made from, such as plugins/code/js).
   const packageJson =
     plugin.module === undefined
       ? join(source, 'js', 'package.json')

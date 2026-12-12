@@ -1,4 +1,4 @@
-import { MediaFrame } from '@celesta.studio/components';
+import { MediaFrame } from '@celesta-plugin/components';
 import { Easings, Group, Rect, progress, useCurrentFrame } from '@celesta.studio/react';
 import { Label } from '../components/Label';
 import { C, FONT, TOOL } from '../constants';
