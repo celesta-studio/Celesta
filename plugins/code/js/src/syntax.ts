@@ -23,13 +23,21 @@ export interface CodeToken {
 // `file#1` started a comment. A bash word only ends at a metacharacter, so once
 // a word starts, stay in it: the word is one token, and the keyword/builtin
 // reclassifier only ever sees whole words. A word starting with `-` is a flag,
-// one `parameter` token. `$((...))` and `${...}` keep upstream's rules, where
-// these characters are operators.
+// one `parameter` token. `heredoc_rest`, the rest of a heredoc opener line
+// after its delimiter, has its own copy of the word and `-` rules, so it is
+// rewritten too. `$((...))` and `${...}` keep upstream's rules, where these
+// characters are operators.
 const bashWordCharacters = ['_', '-', '.', '/', ',', '~', '@', '%', ':', '#'];
 const bashWordRange: GrammarRule['range'] = [['a', 'z'], ['A', 'Z'], ['0', '9']];
 
-function wordBash(state: 'main' | 'cmd_sub' | 'conditional'): GrammarRule[] {
-  const rules = bashGrammar.states[state].rules ?? [];
+/**
+ * The bash grammar states whose word rule wordBash rewrites, and, in all but
+ * `conditional`, whose `-` rule.
+ */
+export const bashWordStates = ['main', 'cmd_sub', 'conditional', 'heredoc_rest'] as const;
+
+function wordBash(state: typeof bashWordStates[number]): GrammarRule[] {
+  const rules = bashGrammar.states[state]?.rules ?? [];
   const word = rules.findIndex(rule => rule.token === 'identifier' && rule.range);
   if (word < 0) throw new Error(`Unexpected twinkleplop bash grammar in ${state}`);
   const result = rules.slice();
@@ -44,13 +52,17 @@ function wordBash(state: 'main' | 'cmd_sub' | 'conditional'): GrammarRule[] {
   return result;
 }
 
+// The grammar cannot look behind, so a `-` directly after a quote, a variable
+// or `=` also starts a flag. Bash only reads a flag at the start of a word:
+// `"$name"-backup.txt`, `${dir}-old` and `a=-1` are each one word, so a flag
+// token that does not start a word goes back to being part of it.
+const bashWordSeparators = new Set([' ', '\t', '\n', '\r', '|', '&', ';', '(', ')', '<', '>']);
+
 const bash = create_language(compile(define_grammar({
   ...bashGrammar,
   states: {
     ...bashGrammar.states,
-    main: { rules: wordBash('main') },
-    cmd_sub: { rules: wordBash('cmd_sub') },
-    conditional: { rules: wordBash('conditional') },
+    ...Object.fromEntries(bashWordStates.map(state => [state, { rules: wordBash(state) }])),
     word: { rules: [{ token: 'identifier', match: bashWordCharacters, range: bashWordRange }, { any: true, exit: true }] },
     flag: { rules: [{ token: 'parameter', match: bashWordCharacters, range: bashWordRange }, { any: true, exit: true }] },
   },
@@ -81,6 +93,11 @@ export function tokenizeCode(source: string, language: CodeLanguage = 'text'): C
     offset = end;
   }
   append('plain', offset, source.length);
+  if (language === 'bash') {
+    for (const token of result) {
+      if (token.type === 'parameter' && token.text.startsWith('-') && token.start > 0 && !bashWordSeparators.has(source[token.start - 1])) token.type = 'identifier';
+    }
+  }
   if (language === 'json') {
     for (let start = 0; start < result.length; start++) {
       if (result[start].type !== 'string' || !result[start].text.startsWith('"')) continue;

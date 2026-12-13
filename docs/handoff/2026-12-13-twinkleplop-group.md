@@ -24,11 +24,16 @@ package puts two versions of another in the CLI's runtime closure, which
 - `plugins/code/js/package.json` moves to `@twinkleplop/core@0.4.1` (still an
   exact pin, since `syntax.ts` rewrites the bash grammar through
   `@twinkleplop/core/compile`) and `^0.1.10` for bash, json, tsx and
-  typescript. The lockfile changes only those entries.
+  typescript. The lockfile changes only those entries. The four languages are
+  now pinned exactly too; see
+  [`2026-12-13-code-bash-heredoc-words.md`](2026-12-13-code-bash-heredoc-words.md).
 
 core 0.4 adds open (streaming) input, `range` rendering and `stable_end`;
 Celesta tokenizes the complete source, so none of it is used. `wordBash`'s
-assumptions about the bash grammar's rules still hold in 0.1.10.
+assumptions about the bash grammar's rules still hold in 0.1.10, but since
+0.1.7 the grammar has also gained the `heredoc_rest` state with its own copy of
+the rules, which this change missed; see
+[`2026-12-13-code-bash-heredoc-words.md`](2026-12-13-code-bash-heredoc-words.md).
 
 Whether to keep twinkleplop was weighed at the same time. It stays: its
 published comparison (Node 22, 2026-10) tokenizes TypeScript at 9 to 19 MB/s,

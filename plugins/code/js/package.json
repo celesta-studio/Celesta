@@ -27,11 +27,11 @@
     "react": "^19.3.0"
   },
   "dependencies": {
-    "@twinkleplop/bash": "^0.1.10",
+    "@twinkleplop/bash": "0.1.10",
     "@twinkleplop/core": "0.4.1",
-    "@twinkleplop/json": "^0.1.10",
-    "@twinkleplop/tsx": "^0.1.10",
-    "@twinkleplop/typescript": "^0.1.10"
+    "@twinkleplop/json": "0.1.10",
+    "@twinkleplop/tsx": "0.1.10",
+    "@twinkleplop/typescript": "0.1.10"
   },
   "devDependencies": {
     "@celesta.studio/react": "workspace:*",
