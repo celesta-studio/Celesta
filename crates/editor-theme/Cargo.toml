@@ -5,13 +5,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-rust-version.workspace = true
+# gpui-pre 0.3.16 calls str::trim_prefix, stable since Rust 1.100.
+rust-version = "1.100"
 
 [dependencies]
-gpui-kit = "0.11"
+gpui-kit = "0.13"
 celesta-project.workspace = true
 
 [dev-dependencies]
 # GPUI's test context, for running `init` in the theme's tests. gpui-kit's
 # own `test-support` feature pulls a taffy that conflicts with gpui-pre's.
-gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+# Any 0.3: gpui-kit pins gpui-pre exactly, and Cargo resolves this to that
+# same version, so raising gpui-kit alone moves it (Renovate leaves it alone).
+gpui = { package = "gpui-pre", version = "0.3", features = ["test-support"] }

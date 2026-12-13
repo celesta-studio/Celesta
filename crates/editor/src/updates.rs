@@ -204,7 +204,7 @@ fn show(notice: &Notice, cx: &mut App) {
 
 /// The window a notice goes to: the front window if it is an editor, else
 /// the first editor window, else any window.
-fn front_window(cx: &App) -> Option<WindowHandle<Root>> {
+pub(crate) fn front_window(cx: &App) -> Option<WindowHandle<Root>> {
     let is_editor = |handle: &WindowHandle<Root>| {
         handle
             .read(cx)

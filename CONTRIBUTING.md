@@ -6,7 +6,7 @@ running the checks, and where things live in the repository. Read
 
 ## Build from source
 
-To run from source, use Rust 1.89 or later, Node.js 26, the pnpm version in
+To run from source, use Rust 1.100 or later, Node.js 26, the pnpm version in
 [`package.json`](package.json), and your platform's native build tools.
 [`mise.toml`](mise.toml) pins the Node.js and pnpm versions CI uses.
 Prepare the **FFmpeg 8.1.x development libraries** using the

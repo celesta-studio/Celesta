@@ -312,7 +312,7 @@ fn run() -> anyhow::Result<()> {
 
         // physical: platform window sizes.
         let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(960.0), px(600.0))),
@@ -373,11 +373,18 @@ fn run() -> anyhow::Result<()> {
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             },
-        )
-        .expect("could not open the Celesta window");
-        cx.activate(true);
-        // Once a window is there to tell the user.
-        updates::check_on_launch(cx);
+        );
+        // Detached: dropping the task before it finishes would cancel the
+        // window.
+        cx.spawn(async move |cx| {
+            opening.await.expect("could not open the Celesta window");
+            cx.update(|cx| {
+                cx.activate(true);
+                // Once a window is there to tell the user.
+                updates::check_on_launch(cx);
+            });
+        })
+        .detach();
     });
     Ok(())
 }

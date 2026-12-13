@@ -158,6 +158,16 @@
       "separateMajorMinor": false
     },
     {
+      "description": "gpui-kit pins gpui-pre exactly, and the editor's gpui dev-dependency (package gpui-pre) asks for any 0.3, which Cargo resolves to gpui-kit's pin. So gpui-kit's own updates move gpui-pre; an update of gpui-pre alone cannot resolve, and gpui-pre is published hours before the gpui-kit that pins it.",
+      "matchDatasources": [
+        "crate"
+      ],
+      "matchPackageNames": [
+        "gpui-pre"
+      ],
+      "enabled": false
+    },
+    {
       "description": "makit and makit-runtime are released together from mika-f/makit, and the website pins both to the same version.",
       "matchSourceUrls": [
         "https://github.com/mika-f/makit"
