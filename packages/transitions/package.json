@@ -1,9 +1,24 @@
 {
   "name": "@celesta.studio/transitions",
   "version": "0.11.0",
-  "private": true,
   "description": "Enter/exit transitions and TransitionSeries for Celesta compositions.",
+  "homepage": "https://celesta.natsuneko.cat/en/docs/",
+  "bugs": "https://github.com/celesta-studio/Celesta/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/celesta-studio/Celesta.git",
+    "directory": "packages/transitions"
+  },
   "license": "MIT OR Apache-2.0",
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -28,7 +43,7 @@
     "@celesta.studio/shapes": "workspace:*"
   },
   "peerDependencies": {
-    "@celesta.studio/react": "0.0.0",
+    "@celesta.studio/react": "workspace:^",
     "react": "^19.3.0"
   },
   "devDependencies": {

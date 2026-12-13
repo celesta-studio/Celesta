@@ -210,9 +210,9 @@ jobs:
         run: |
           pnpm --dir packages/react run codegen --locked --timings
           pnpm run build:runtime
-          # Not in the runtime: the plugin build's npm package, whose
-          # packing scripts/plugins' tests check.
-          pnpm --filter @celesta.studio/plugin-build run build
+          # The npm packages, some not in the runtime (the plugin build,
+          # the exporter, score), whose packing scripts/plugins' tests check.
+          pnpm $(node scripts/plugins/npm-packages.mts --filters) run build
 
       # Not beside the Rust build: many of these tests keep vitest's 5 second
       # timeout and spawn processes, which time out on a runner whose cores

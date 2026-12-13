@@ -1,15 +1,19 @@
-// What publish-npm.mts needs to publish the packages in NPM_PACKAGES
-// (version.mts): the checks a package must pass, the dist-tag a version
+// What publish-npm.mts needs to publish the packages npmPackages
+// (version.mts) names: the checks a package must pass, the dist-tag a version
 // goes to, what the registry already has (npm view), and the folder pnpm
 // publishes, a copy of the package with the repository's license files
-// added, with what it packs (npm pack).
+// added and its workspace dependencies given as versions, with what it packs
+// (npm pack).
 import { execFile, spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { copyFileSync, cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join, posix } from 'node:path';
 import { promisify } from 'node:util';
 
 const REPOSITORY = 'celesta-studio/Celesta';
 const REPOSITORY_URL = /^git\+https:\/\/github\.com\/celesta-studio\/Celesta(\.git)?$/;
+
+/** The npm scopes a published package may be in. */
+export const SCOPES = ['@celesta.studio/', '@celesta-plugin/'];
 
 /** The license files at the repository root that every package carries. */
 export const LICENSE_FILES = ['LICENSE-MIT', 'LICENSE-APACHE'];
@@ -61,8 +65,9 @@ interface Manifest {
 export function checkPublishable(manifest: Manifest, folder: string, celestaVersion: string): void {
   const path = `${folder}/package.json`;
   if (manifest.private === true) throw new Error(`${path}: it is private`);
-  if (typeof manifest.name !== 'string' || !manifest.name.startsWith('@celesta.studio/')) {
-    throw new Error(`${path}: name must be in the @celesta.studio scope`);
+  const name = manifest.name;
+  if (typeof name !== 'string' || !SCOPES.some((scope) => name.startsWith(scope))) {
+    throw new Error(`${path}: name must be in the @celesta.studio or @celesta-plugin scope`);
   }
   if (manifest.version !== celestaVersion) {
     throw new Error(`${path}: version ${String(manifest.version)} is not Celesta's ${celestaVersion}; run node scripts/plugins/bump-version.mts`);
@@ -132,21 +137,96 @@ export function missingEntryPoints(
   return [...targets].filter((target) => !files.includes(target)).sort();
 }
 
+/** The dependency fields a published package.json keeps. */
+const DEPENDENCY_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'] as const;
+
+/**
+ * `spec`, a dependency on `name` given with pnpm's workspace protocol, as
+ * the range the published package gives: `workspace:*` is `version` itself,
+ * `workspace:^` and `workspace:~` are `^version` and `~version`, and
+ * `workspace:<range>` is the range. Any other spec is returned as it is.
+ */
+export function publishedRange(spec: string, version: string): string {
+  if (!spec.startsWith('workspace:')) return spec;
+  const range = spec.slice('workspace:'.length);
+  if (range === '*') return version;
+  if (range === '^' || range === '~') return `${range}${version}`;
+  return range;
+}
+
+/**
+ * The package.json pnpm publishes for `manifest` (read from `path`, which
+ * errors name): each dependency on a workspace package given as the range of
+ * the version `published` has for it, and without devDependencies, which a
+ * package's users never install. `published` names the packages already
+ * published, or published before this one, by name; a workspace dependency
+ * on any other package is refused, as the published package could not be
+ * installed.
+ */
+export function publishedManifest(
+  manifest: Record<string, unknown>,
+  published: ReadonlyMap<string, string>,
+  path: string,
+): Record<string, unknown> {
+  const { devDependencies: _, ...rest } = manifest;
+  const result: Record<string, unknown> = { ...rest };
+  for (const field of DEPENDENCY_FIELDS) {
+    const dependencies = manifest[field] as Record<string, string> | undefined;
+    if (dependencies === undefined) continue;
+    result[field] = Object.fromEntries(
+      Object.entries(dependencies).map(([name, spec]) => {
+        if (!spec.startsWith('workspace:')) return [name, spec];
+        const version = published.get(name);
+        if (version === undefined) {
+          throw new Error(
+            `${path}: its ${field} has ${name}, which is not published to npm: it is private, or comes after this package ` +
+              '(npmPackages in scripts/plugins/version.mts)',
+          );
+        }
+        return [name, publishedRange(spec, version)];
+      }),
+    );
+  }
+  return result;
+}
+
 /**
  * Copies the package in `folder` (relative to `root`), without its
  * node_modules, into a folder of its own under `into`, with the repository's
  * license files beside its package.json, and returns that folder, which pnpm
- * publishes. The package's own files list then decides what goes in.
+ * publishes. The package's own files list then decides what goes in. Its
+ * package.json is {@link publishedManifest}'s, with `published`.
  */
-export function stagePackage(root: string, folder: string, into: string): string {
+export function stagePackage(root: string, folder: string, into: string, published: ReadonlyMap<string, string>): string {
   const source = join(root, folder);
-  const stage = join(into, basename(folder));
+  // A plugin's package is in its js/ folder: the folder is named after the plugin.
+  const stage = join(into, basename(folder.replace(/\/js$/, '')));
   cpSync(source, stage, {
     recursive: true,
     filter: (path) => !path.slice(source.length).split(/[\\/]/).some((part) => part === 'node_modules' || part === '.turbo'),
   });
   for (const file of LICENSE_FILES) copyFileSync(join(root, file), join(stage, file));
+  const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
+  const path = `${folder}/package.json`;
+  writeFileSync(join(stage, 'package.json'), `${JSON.stringify(publishedManifest(manifest, published, path), null, 2)}\n`);
   return stage;
+}
+
+/**
+ * The files the `/// <reference path="..." />` directives of the packed
+ * declaration files (`files`, packed paths, in the package staged at
+ * `stage`) point at that `files` lacks, as packed paths: a declaration of the
+ * package's own, such as one for a file type, left out of its files list.
+ */
+export function missingReferences(stage: string, files: string[]): string[] {
+  const missing = new Set<string>();
+  for (const file of files.filter((path) => path.endsWith('.d.ts'))) {
+    for (const [, target] of readFileSync(join(stage, file), 'utf8').matchAll(/^\/\/\/\s*<reference\s+path="([^"]+)"/gm)) {
+      const packed = posix.normalize(posix.join(posix.dirname(file), target!));
+      if (!files.includes(packed)) missing.add(packed);
+    }
+  }
+  return [...missing].sort();
 }
 
 /** The files `npm pack` would put in the package staged at `stage`, sorted. */

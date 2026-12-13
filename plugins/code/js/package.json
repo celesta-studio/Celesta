@@ -1,9 +1,24 @@
 {
   "name": "@celesta-plugin/code",
   "version": "0.11.0",
-  "private": true,
   "description": "Optional syntax-highlighted code components for Celesta compositions.",
+  "homepage": "https://celesta.natsuneko.cat/en/docs/code/",
+  "bugs": "https://github.com/celesta-studio/Celesta/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/celesta-studio/Celesta.git",
+    "directory": "plugins/code/js"
+  },
   "license": "MIT OR Apache-2.0",
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -14,16 +29,17 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "README.md"],
   "sideEffects": false,
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "tsc -b test && vitest run",
     "check:examples": "tsc -p tsconfig.examples.json"
   },
   "peerDependencies": {
-    "@celesta.studio/react": "0.0.0",
+    "@celesta.studio/react": "workspace:^",
     "react": "^19.3.0"
   },
   "dependencies": {

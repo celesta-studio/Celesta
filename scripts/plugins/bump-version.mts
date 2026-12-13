@@ -23,16 +23,16 @@
 // build metadata is refused, since the registry refuses it.
 //
 // The package.json of each package published to npm with Celesta's releases
-// (NPM_PACKAGES in version.mts) is bumped too. The other
-// packages/*/package.json and templates/package.json are not; edit them by
-// hand.
+// (npmPackages in version.mts: each workspace package not marked private) is
+// bumped too. The private ones, such as templates/package.json, are not;
+// edit them by hand.
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { FOLLOWS_CELESTA, NPM_PACKAGES, bumpCargoToml, bumpPluginJson, workspaceVersion } from './version.mts';
+import { FOLLOWS_CELESTA, bumpCargoToml, bumpPluginJson, npmPackages, workspaceVersion } from './version.mts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -111,7 +111,7 @@ function bumped(from: string, to: string): [string, string][] {
       ];
     }),
     // package.json has one "version", as plugin.json does.
-    ...NPM_PACKAGES.map((folder): [string, string] => {
+    ...npmPackages(root).map((folder): [string, string] => {
       const packageJson = `${folder}/package.json`;
       return [packageJson, bumpPluginJson(read(packageJson), from, to, packageJson)];
     }),

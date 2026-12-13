@@ -1,10 +1,19 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { bumpCargoToml, bumpPluginJson, followerIds, FOLLOWS_CELESTA, workspaceVersion } from '../version.mts';
+import {
+  bumpCargoToml,
+  bumpPluginJson,
+  followerIds,
+  FOLLOWS_CELESTA,
+  npmPackages,
+  workspaceFolders,
+  workspaceVersion,
+} from '../version.mts';
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
@@ -138,5 +147,83 @@ describe('followerIds', () => {
     );
     expect(ids.has('code')).toBe(true);
     for (const folder of FOLLOWS_CELESTA) expect(ids.has(basename(folder))).toBe(true);
+  });
+});
+
+describe('npmPackages', () => {
+  const trees: string[] = [];
+  afterEach(() => {
+    for (const tree of trees.splice(0)) rmSync(tree, { recursive: true, force: true });
+  });
+
+  /** A workspace of `packages` (folder to package.json) listed by `workspace` (pnpm-workspace.yaml). */
+  function tree(workspace: string, packages: Record<string, object>): string {
+    const root = mkdtempSync(join(tmpdir(), 'npm-packages-'));
+    trees.push(root);
+    writeFileSync(join(root, 'pnpm-workspace.yaml'), workspace);
+    for (const [folder, manifest] of Object.entries(packages)) {
+      mkdirSync(join(root, folder), { recursive: true });
+      writeFileSync(join(root, folder, 'package.json'), JSON.stringify(manifest));
+    }
+    return root;
+  }
+
+  const workspace = 'packages:\n  - "packages/*"\n  - plugins/*/js # modules\n\nallowBuilds:\n  esbuild: false\n';
+
+  it('publishes each package not marked private, after the workspace packages it depends on', () => {
+    const root = tree(workspace, {
+      'packages/a-layout': { name: '@x/layout', dependencies: { '@x/math': 'workspace:*', fflate: '^0.8.4' } },
+      'packages/b-react': { name: '@x/react', dependencies: { '@x/math': 'workspace:*' } },
+      'packages/c-shapes': { name: '@x/shapes', peerDependencies: { '@x/react': 'workspace:^' } },
+      'packages/z-math': { name: '@x/math' },
+      'packages/cli': { name: '@x/cli', private: true, dependencies: { '@x/layout': 'workspace:*' } },
+      'plugins/code/js': { name: '@y/code', peerDependencies: { '@x/react': 'workspace:^' } },
+      'plugins/code/js/node_modules/dep': { name: 'dep' },
+      'externals/lottie/js': { name: '@x/lottie' },
+    });
+    expect(workspaceFolders(root)).toEqual([
+      'packages/a-layout',
+      'packages/b-react',
+      'packages/c-shapes',
+      'packages/cli',
+      'packages/z-math',
+      'plugins/code/js',
+    ]);
+    expect(npmPackages(root)).toEqual([
+      'packages/z-math',
+      'packages/a-layout',
+      'packages/b-react',
+      'packages/c-shapes',
+      'plugins/code/js',
+    ]);
+  });
+
+  it('refuses packages that depend on one another', () => {
+    const root = tree(workspace, {
+      'packages/a': { name: '@x/a', dependencies: { '@x/b': 'workspace:*' } },
+      'packages/b': { name: '@x/b', peerDependencies: { '@x/a': 'workspace:^' } },
+    });
+    expect(() => npmPackages(root)).toThrow('workspace packages depend on one another: @x/a -> @x/b -> @x/a');
+  });
+
+  it('refuses a packages list it cannot read', () => {
+    expect(() => workspaceFolders(tree('packages:\n  - "!packages/cli"\n', {}))).toThrow('negated pattern !packages/cli');
+    expect(() => workspaceFolders(tree('packages: ["packages/*"]\n', {}))).toThrow('no packages list');
+    expect(() => workspaceFolders(tree('packages:\n  packages/*\n', {}))).toThrow('cannot read "packages/*"');
+  });
+
+  it("publishes the repository's packages each after those it depends on, and none under externals/", () => {
+    const folders = npmPackages(repository);
+    expect(folders).toContain('packages/react');
+    expect(folders.filter((folder) => folder.startsWith('externals/'))).toEqual([]);
+    const names = folders.map((folder) => JSON.parse(readFileSync(join(repository, folder, 'package.json'), 'utf8')));
+    names.forEach((manifest, index) => {
+      const before = new Set(names.slice(0, index).map(({ name }) => name));
+      for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+        for (const [name, spec] of Object.entries((manifest[field] ?? {}) as Record<string, string>)) {
+          if (spec.startsWith('workspace:')) expect(before, `${manifest.name} needs ${name}`).toContain(name);
+        }
+      }
+    });
   });
 });

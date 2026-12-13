@@ -56,11 +56,11 @@ jobs:
               exit 1
             fi
           done
-          # The npm packages published with the release (NPM_PACKAGES in scripts/plugins/version.mts).
-          for package in plugin-kit plugin-build; do
-            package_version="$(node -p "require('./packages/$package/package.json').version")"
+          # The npm packages published with the release (npmPackages in scripts/plugins/version.mts).
+          for folder in $(node scripts/plugins/npm-packages.mts); do
+            package_version="$(node -p "require('./$folder/package.json').version")"
             if [[ "$package_version" != "$version" ]]; then
-              echo "packages/$package/package.json gives $package_version, not the workspace version $version; run node scripts/plugins/bump-version.mts" >&2
+              echo "$folder/package.json gives $package_version, not the workspace version $version; run node scripts/plugins/bump-version.mts" >&2
               exit 1
             fi
           done
@@ -91,9 +91,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The packages, without the npm packages verify-npm built.
       - uses: actions/download-artifact@v8.0.2
         with:
           path: dist
+          pattern: celesta-*
           merge-multiple: true
 
       - name: Create release
@@ -148,7 +150,11 @@ jobs:
 
   # Builds the npm packages and runs their publish with --dry-run: each is
   # checked (not private, at the release's version, with its repository
-  # folder), packed with the repository's license files, and sent nowhere.
+  # folder, depending only on packages published before it), packed with the
+  # repository's license files, and sent nowhere. The npm job publishes what
+  # this job built, uploaded as the npm-packages artifact, without building:
+  # @celesta.studio/react's build generates its bindings with Cargo, and no
+  # crate's build script should run where an npm token can be minted.
   verify-npm:
     name: Verify npm packages
     needs: validate
@@ -156,26 +162,44 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: 1.100.1
+
       # Node.js and pnpm as mise.lock pins them.
       - uses: jdx/mise-action@v5.4.0
         with:
           version: 2026.11.9
           cache_save: false
 
-      # The packages alone, without install scripts, as the publish job does.
-      - run: pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-kit..." --filter "@celesta.studio/plugin-build..."
+      # The packages and what they depend on, without install scripts.
+      - run: pnpm install --frozen-lockfile --ignore-scripts $(node scripts/plugins/npm-packages.mts --filters)
+
+      # @celesta.studio/react's src/generated/, from the Rust types.
+      - name: Generate bindings
+        run: pnpm --dir packages/react run codegen --locked
 
       - name: Build
-        run: pnpm --filter @celesta.studio/plugin-kit --filter @celesta.studio/plugin-build run build
+        run: pnpm $(node scripts/plugins/npm-packages.mts --filters) run build
 
       - name: Publish (dry run)
         run: node scripts/plugins/publish-npm.mts --dry-run
+
+      # Not celesta-*: the release takes those as its assets.
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: npm-packages
+          path: |
+            packages/*/dist
+            plugins/*/js/dist
+          if-no-files-found: error
 
   # npm trusts this workflow (package.yml) in the npm environment for each
   # package (trusted publishing), so no token is stored: pnpm publish
   # exchanges the job's OIDC token for one that lasts the publish, and adds
   # provenance. A rerun publishes only what an earlier attempt left. See
-  # docs/handoff/2026-12-09-plugin-kit-npm.md.
+  # docs/handoff/2026-12-09-plugin-kit-npm.md and
+  # docs/handoff/2026-12-14-npm-packages.md.
   npm:
     name: Publish npm packages
     needs: [release]
@@ -192,12 +216,12 @@ jobs:
           version: 2026.11.9
           cache_save: false
 
-      # This job can mint an npm token, so it installs only the packages it
-      # publishes and runs no dependency's install script.
-      - run: pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-kit..." --filter "@celesta.studio/plugin-build..."
-
-      - name: Build
-        run: pnpm --filter @celesta.studio/plugin-kit --filter @celesta.studio/plugin-build run build
+      # This job can mint an npm token, so it installs and builds nothing: it
+      # publishes the packages verify-npm built and checked.
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: npm-packages
+          path: .
 
       - name: Publish
         run: node scripts/plugins/publish-npm.mts
