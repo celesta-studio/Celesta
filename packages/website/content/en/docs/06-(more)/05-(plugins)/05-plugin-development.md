@@ -20,7 +20,7 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 
 The second `--plugin-dir` gives the exporter the media plugin, whose build needs the FFmpeg development libraries (see [Build from source](/en/docs/build-from-source/)).
 
-A plugin can live in a repository of its own. Its program depends on the `celesta-plugin` crate from crates.io of the Celesta it builds for (`celesta-plugin = "0.12"` for Celesta 0.12), which links nothing of Celesta, and the npm package `@celesta.studio/plugin-build` builds it without a checkout of Celesta. A module still needs a checkout for now: the `@celesta.studio/*` packages it imports are not on npm yet. See [Build a plugin outside Celesta's repository](#build-a-plugin-outside-celestas-repository).
+A plugin can live in a repository of its own. Its program depends on the `celesta-plugin` crate from crates.io of the Celesta it builds for (`celesta-plugin = "0.12"` for Celesta 0.12), which links nothing of Celesta, and the npm package `@celesta.studio/plugin-build` builds it without a checkout of Celesta. The `@celesta.studio/*` packages a module imports are on npm too. See [Build a plugin outside Celesta's repository](#build-a-plugin-outside-celestas-repository).
 
 ## Plugin parts and the manifest
 
@@ -203,7 +203,7 @@ pnpm add --save-dev @celesta.studio/plugin-build@~0.12.0
 pnpm exec celesta-plugin-build            # in the folder that holds plugin.json
 ```
 
-A plugin with a module also installs what the module imports, so that the build can type-check it: `react` and `@types/react`, and the `@celesta.studio/*` packages. Those are not on npm yet: link them from a checkout of the same Celesta version, after `pnpm install && pnpm run build:runtime` there, as in `pnpm add --save-dev link:/path/to/celesta/packages/react`. A plugin with hooks installs `@celesta.studio/plugin-kit` of the same version, which is on npm: the build bundles the `definePlugin` the hooks import from it.
+A plugin with a module also installs what the module imports as development dependencies, so that the build can type-check it: `react` and `@types/react`, and the `@celesta.studio/*` packages and `@celesta-plugin/*` modules it imports, at the version of the Celesta it builds for, as in `pnpm add --save-dev @celesta.studio/react@~0.12.0 @celesta.studio/layout@~0.12.0`. They are on npm with Celesta's version (pre-releases under the `next` tag): `@celesta.studio/react`, `math`, `media-utils`, `layout`, `shapes`, `text`, `shader`, `project`, `character`, `debug`, `transitions`, and `exporter`, and the modules of the included plugins `@celesta-plugin/code`, `components`, and `score`. The build bundles none of them: Celesta supplies its own when it loads the plugin. A plugin with hooks installs `@celesta.studio/plugin-kit` of the same version: the build bundles the `definePlugin` the hooks import from it.
 
 It needs Node.js 22 or later, and Rust (`cargo` and `rustc`) for a plugin with a program. It writes the plugin directory to `dist/<id>/` (`--out <folder>` for another place), which Celesta loads from `--plugin-dir dist`, from `CELESTA_PLUGIN_PATH`, or from a folder added in the app's Plugins tab.
 

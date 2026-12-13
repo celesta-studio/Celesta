@@ -1,9 +1,24 @@
 {
   "name": "@celesta.studio/text",
   "version": "0.11.0",
-  "private": true,
   "description": "Text animation (TextReveal, typewriter, count-up), box-fitted text, emphasis by grapheme range, Japanese phrase splitting (BudouX), render-time text measurement, and half-open timed ranges for Celesta compositions.",
+  "homepage": "https://celesta.natsuneko.cat/en/docs/",
+  "bugs": "https://github.com/celesta-studio/Celesta/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/celesta-studio/Celesta.git",
+    "directory": "packages/text"
+  },
   "license": "(MIT OR Apache-2.0) AND Apache-2.0",
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -26,7 +41,7 @@
     "@celesta.studio/math": "workspace:*"
   },
   "peerDependencies": {
-    "@celesta.studio/react": "0.0.0",
+    "@celesta.studio/react": "workspace:^",
     "react": "^19.3.0"
   },
   "devDependencies": {

@@ -4,7 +4,7 @@
 import { random, randomRange, noise } from '@celesta.studio/math';
 ```
 
-Choose **File → Set Up TypeScript** for editor types (see [Your first React composition](/en/docs/react-compositions/)), or use it in the [web editor](/en/#playground), which accepts `@celesta.studio/react`, `@celesta.studio/math`, and `react`. The package is not published to npm yet.
+Choose **File → Set Up TypeScript** for editor types (see [Your first React composition](/en/docs/react-compositions/)), or use it in the [web editor](/en/#playground), which accepts `@celesta.studio/react`, `@celesta.studio/math`, and `react`. The package is on npm too, for the types and tests of code kept outside Celesta, such as a plugin's module; a composition does not install it.
 
 This chapter covers randomness. [Noise & fbm](/en/docs/math-noise/) covers smooth drift, and [shaping, waves & geometry](/en/docs/math-shaping/) covers the everyday helpers.
 

@@ -2,7 +2,7 @@
 // the plugins that give it too: each such plugin's Cargo package and its
 // plugin.json carry Celesta's version, and bump-version.mts bumps them all
 // together. The rewrites are line by line, so every other byte stays.
-import { readFileSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -30,11 +30,79 @@ export const FOLLOWS_CELESTA = [
 ];
 
 /**
- * The package folders, relative to the repository root, published to npm
- * with Celesta's releases (scripts/plugins/publish-npm.mts): their
- * package.json gives Celesta's version, and bump-version.mts bumps it.
+ * The package folders pnpm-workspace.yaml under `root` names, relative to
+ * `root`, with `/` between their parts, sorted. Its `packages` must be a
+ * list of plain globs, one a line (`- "packages/*"`), as pnpm reads them;
+ * a negated one (`!`) is refused rather than read wrongly.
  */
-export const NPM_PACKAGES = ['packages/plugin-kit', 'packages/plugin-build'];
+export function workspaceFolders(root: string): string[] {
+  const lines = readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8').split(/\r?\n/);
+  const start = lines.findIndex((line) => /^packages:\s*(#.*)?$/.test(line));
+  if (start === -1) throw new Error('pnpm-workspace.yaml: no packages list');
+  const folders = new Set<string>();
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*(#.*)?$/.test(line)) continue;
+    // The next key ends the list.
+    if (!/^\s/.test(line)) break;
+    const item = /^\s+-\s+(["']?)([^"'#]+?)\1\s*(#.*)?$/.exec(line);
+    if (!item) throw new Error(`pnpm-workspace.yaml: cannot read ${JSON.stringify(line.trim())} in packages`);
+    const pattern = item[2]!;
+    if (pattern.startsWith('!')) throw new Error(`pnpm-workspace.yaml: negated pattern ${pattern} is not supported`);
+    for (const manifest of globSync(`${pattern}/package.json`, { cwd: root })) {
+      const folder = manifest.replaceAll('\\', '/').replace(/\/package\.json$/, '');
+      if (!folder.split('/').includes('node_modules')) folders.add(folder);
+    }
+  }
+  return [...folders].sort();
+}
+
+/** The fields of a package.json whose workspace dependencies a published package needs. */
+const DEPENDENCY_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'];
+
+/**
+ * The package folders, relative to `root` (the repository's folder),
+ * published to npm with Celesta's releases (scripts/plugins/publish-npm.mts):
+ * every workspace package whose package.json is not `"private": true`. Their
+ * package.json gives Celesta's version, and bump-version.mts bumps it. A
+ * package comes after the workspace packages it depends on, which are
+ * published first; the others are in the order of their folders.
+ *
+ * So a new package is either published or marked private: publish-npm.mts
+ * refuses one that is not ready (checkPublishable in npm.mts), and
+ * scripts/plugins' tests check each in every pull request. Private now:
+ * `@celesta.studio/cli` and `@celesta.studio/web`, which depend on the
+ * plugins under externals/; those plugins, on their way to repositories of
+ * their own; `templates`, which the CLI copies; `plugins/vrm/js`, which only
+ * the plugin's build bundles; and the website, logos, examples, and scripts.
+ */
+export function npmPackages(root: string): string[] {
+  const packages = new Map<string, { folder: string; depends: string[] }>();
+  for (const folder of workspaceFolders(root)) {
+    const manifest = JSON.parse(readFileSync(join(root, folder, 'package.json'), 'utf8'));
+    if (manifest.private === true) continue;
+    const depends = DEPENDENCY_FIELDS.flatMap((field) =>
+      Object.entries((manifest[field] ?? {}) as Record<string, string>)
+        .filter(([, spec]) => spec.startsWith('workspace:'))
+        .map(([name]) => name),
+    );
+    packages.set(manifest.name, { folder, depends: depends.sort() });
+  }
+  const order: string[] = [];
+  const state = new Map<string, 'visiting' | 'done'>();
+  const visit = (name: string, path: string[]): void => {
+    const entry = packages.get(name);
+    // A dependency on a private package is publish-npm.mts's to refuse.
+    if (entry === undefined || state.get(name) === 'done') return;
+    if (state.get(name) === 'visiting') throw new Error(`workspace packages depend on one another: ${[...path, name].join(' -> ')}`);
+    state.set(name, 'visiting');
+    for (const dependency of entry.depends) visit(dependency, [...path, name]);
+    state.set(name, 'done');
+    order.push(entry.folder);
+  };
+  const byFolder = [...packages].sort(([, a], [, b]) => (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0));
+  for (const [name] of byFolder) visit(name, []);
+  return order;
+}
 
 /**
  * The ids of the plugins in {@link FOLLOWS_CELESTA}, from their plugin.json

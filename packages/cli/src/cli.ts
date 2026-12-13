@@ -772,7 +772,8 @@ function resolveSharedRuntime(specifier: string, devRuntime: boolean): string {
 
 /**
  * This CLI's file for the first-party plugin import `specifier`
- * (`@celesta-plugin/code`) when the CLI bundles that plugin's package, no
+ * (`@celesta-plugin/code`) when the CLI bundles that plugin's package (one
+ * of its dependencies), no
  * plugin with its id is installed or waiting, and the entry's project does
  * not declare it (a declared plugin keeps the project's hint, such as one to
  * download it); undefined otherwise.
@@ -789,6 +790,10 @@ function bundledPlugin(
   if (project?.declared.includes(id)) return undefined;
   const name = packageOfPlugin(specifier);
   if (name === undefined) return undefined;
+  // Only a package this CLI depends on is bundled with it. Another one Node.js
+  // finds, such as one a pnpm workspace hoists, is not the runtime's.
+  const { dependencies } = require('../package.json') as { dependencies: Record<string, string> };
+  if (!Object.prototype.hasOwnProperty.call(dependencies, name)) return undefined;
   try {
     return require.resolve(name);
   } catch (error) {

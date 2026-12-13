@@ -139,9 +139,12 @@ own `pnpm run build` skips codegen. `.cargo/config.toml` sets the export
 directory and maps large integers to TypeScript `number` for the bridge's JSON
 protocol.
 
-The Celesta packages are not published to npm: user entries resolve `react`
-and every `@celesta.studio/*` package to the bundled runtime, which is `@celesta.studio/cli`
-and its dependency closure. The CLI build stages their declarations,
+User entries resolve `react` and every `@celesta.studio/*` package to the
+bundled runtime, which is `@celesta.studio/cli` and its dependency closure.
+Most of those packages are also published to npm with each release, for the
+types and tests of code kept outside Celesta, such as a plugin's module; the
+CLI, `@celesta.studio/web`, and the plugins under `externals/` are not. See
+[`docs/handoff/2026-12-14-npm-packages.md`](docs/handoff/2026-12-14-npm-packages.md). The CLI build stages their declarations,
 `@types/react`, `@types/node`, and a base tsconfig in `dist/project-types/`.
 File > Set Up TypeScript copies these into a project's `.celesta/`; the folder
 variant works before an entry exists. Opening a project refreshes the types
@@ -230,7 +233,7 @@ not `registerHostElement()`.
 | `packages/media-utils` (`@celesta.studio/media-utils`) | Media metadata helpers. |
 | `packages/project` (`@celesta.studio/project`) | Companion project data, properties, and timeline layers. |
 | `packages/debug` (`@celesta.studio/debug`) | Debug overlays. |
-| `packages/plugin-kit` (`@celesta.studio/plugin-kit`) | The types of plugin hooks (`definePlugin`, the `bundler` hook); see [`docs/handoff/2026-12-08-plugin-hooks-design.md`](docs/handoff/2026-12-08-plugin-hooks-design.md). Published to npm with each release, at Celesta's version; see [`docs/handoff/2026-12-09-plugin-kit-npm.md`](docs/handoff/2026-12-09-plugin-kit-npm.md). |
+| `packages/plugin-kit` (`@celesta.studio/plugin-kit`) | The types of plugin hooks (`definePlugin`, the `bundler` hook); see [`docs/handoff/2026-12-08-plugin-hooks-design.md`](docs/handoff/2026-12-08-plugin-hooks-design.md). Published to npm with each release, at Celesta's version, with every other workspace package not marked private (`npmPackages` in `scripts/plugins/version.mts`); see [`docs/handoff/2026-12-09-plugin-kit-npm.md`](docs/handoff/2026-12-09-plugin-kit-npm.md) and [`docs/handoff/2026-12-14-npm-packages.md`](docs/handoff/2026-12-14-npm-packages.md). |
 | `plugins/code/js` (`@celesta-plugin/code`) | Syntax-highlighted code components; the `code` plugin's module. |
 | `externals/voicevox/js` (`@celesta.studio/voicevox`) | VOICEVOX AudioQuery lip sync; the `voicevox` plugin's module. |
 | `externals/aivis-speech/js` (`@celesta.studio/aivis-speech`) | AivisSpeech AudioQuery and WAV lip sync; the `aivis-speech` plugin's module. |

@@ -20,7 +20,7 @@ cargo run -p celesta-exporter -- --react examples/plugins/turntable/demo.tsx tur
 
 2 つ目の `--plugin-dir` で、エクスポーターにメディアプラグインを渡します。メディアプラグインのビルドには FFmpeg の開発ライブラリが必要です（[ソースからのビルド](/ja/docs/build-from-source/)をご覧ください）。
 
-プラグインは、独自のリポジトリに置くこともできます。プログラムは、ビルド対象の Celesta と同じバージョンの、crates.io の `celesta-plugin` クレートに依存します（Celesta 0.12 なら `celesta-plugin = "0.12"`）。このクレートは Celesta 本体を何もリンクしません。ビルドには npm パッケージ `@celesta.studio/plugin-build` を使い、Celesta のリポジトリのクローンはいりません。ただしモジュールは、インポートする `@celesta.studio/*` パッケージがまだ npm にないため、今のところクローンが必要です。[Celesta のリポジトリの外でプラグインをビルドする](#celesta-のリポジトリの外でプラグインをビルドする)を参照してください。
+プラグインは、独自のリポジトリに置くこともできます。プログラムは、ビルド対象の Celesta と同じバージョンの、crates.io の `celesta-plugin` クレートに依存します（Celesta 0.12 なら `celesta-plugin = "0.12"`）。このクレートは Celesta 本体を何もリンクしません。ビルドには npm パッケージ `@celesta.studio/plugin-build` を使い、Celesta のリポジトリのクローンはいりません。モジュールがインポートする `@celesta.studio/*` パッケージも npm にあります。[Celesta のリポジトリの外でプラグインをビルドする](#celesta-のリポジトリの外でプラグインをビルドする)を参照してください。
 
 ## プラグインの構成とマニフェスト
 
@@ -203,7 +203,7 @@ pnpm add --save-dev @celesta.studio/plugin-build@~0.12.0
 pnpm exec celesta-plugin-build            # plugin.json のあるフォルダで
 ```
 
-モジュールを持つプラグインでは、ビルドが型チェックできるように、モジュールがインポートするものも入れます。`react` と `@types/react`、それに `@celesta.studio/*` のパッケージです。`@celesta.studio/*` のパッケージはまだ npm にありません。同じバージョンの Celesta のリポジトリで `pnpm install && pnpm run build:runtime` を実行してから、`pnpm add --save-dev link:/path/to/celesta/packages/react` のようにリンクしてください。フックを持つプラグインでは、同じバージョンの `@celesta.studio/plugin-kit`（npm にあります）を入れます。フックがインポートする `definePlugin` を、ビルドがそこからバンドルします。
+モジュールを持つプラグインでは、ビルドが型チェックできるように、モジュールがインポートするものも開発用の依存として入れます。`react` と `@types/react`、それにモジュールがインポートする `@celesta.studio/*` のパッケージと `@celesta-plugin/*` のモジュールです。`pnpm add --save-dev @celesta.studio/react@~0.12.0 @celesta.studio/layout@~0.12.0` のように、ビルドの対象にする Celesta のバージョンを指定します。これらは Celesta と同じバージョンで npm に公開しています（プレリリースは `next` タグにあります）。対象は `@celesta.studio/react`、`math`、`media-utils`、`layout`、`shapes`、`text`、`shader`、`project`、`character`、`debug`、`transitions`、`exporter` と、同梱のプラグインのモジュール `@celesta-plugin/code`、`components`、`score` です。ビルドはどれもバンドルしません。プラグインを読み込むときに Celesta が自分のものを使います。フックを持つプラグインでは、同じバージョンの `@celesta.studio/plugin-kit` を入れます。フックがインポートする `definePlugin` を、ビルドがそこからバンドルします。
 
 Node.js 22 以降が必要で、プログラムを持つプラグインには Rust（`cargo` と `rustc`）も必要です。プラグインのディレクトリは `dist/<id>/` に書き出します（別の場所は `--out <フォルダ>` で指定します）。Celesta は、これを `--plugin-dir dist`、`CELESTA_PLUGIN_PATH`、アプリの Plugins タブで追加したフォルダから読み込みます。
 

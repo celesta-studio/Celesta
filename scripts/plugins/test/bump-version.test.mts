@@ -48,9 +48,14 @@ const files: Record<string, string> = {
   'externals/sharevox/plugin.json': '{\n  "id": "sharevox",\n  "version": "0.9.0"\n}\n',
   'externals/voicevox/plugin.json': '{\n  "id": "voicevox",\n  "version": "0.9.0"\n}\n',
   // The npm packages published with Celesta's releases.
-  'packages/plugin-kit/package.json':
-    '{\n  "name": "@celesta.studio/plugin-kit",\n  "version": "0.9.0",\n  "peerDependencies": {\n    "esbuild": "^0.28.0"\n  }\n}\n',
-  'packages/plugin-build/package.json': '{\n  "name": "@celesta.studio/plugin-build",\n  "version": "0.9.0"\n}\n',
+  // The workspace: each package not marked private is published to npm, and
+  // bumped, after the packages it depends on. A dependency on another
+  // workspace package gives no version to bump.
+  'pnpm-workspace.yaml': 'packages:\n  - "packages/*"\n',
+  'packages/layout/package.json':
+    '{\n  "name": "@celesta.studio/layout",\n  "version": "0.9.0",\n  "dependencies": {\n    "@celesta.studio/math": "workspace:*"\n  }\n}\n',
+  'packages/math/package.json': '{\n  "name": "@celesta.studio/math",\n  "version": "0.9.0"\n}\n',
+  'packages/templates/package.json': '{\n  "name": "@celesta.studio/templates",\n  "version": "0.9.0",\n  "private": true\n}\n',
 };
 
 let root: string;
@@ -86,6 +91,9 @@ function bump(
   return spawnSync(command, args, { cwd: root, encoding: 'utf8', env: { ...process.env, CARGO } });
 }
 
+// The npm packages' package.json, in the order the bump writes them.
+const npmPackageJsons = 'packages/math/package.json, packages/layout/package.json';
+
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
 const expectUnchanged = () => {
   for (const [path, text] of Object.entries(files)) expect(read(path), path).toBe(text);
@@ -116,8 +124,10 @@ describe('bump-version.mts', () => {
     expect(read('plugins/vrm/Cargo.toml')).toBe(files['plugins/vrm/Cargo.toml'].replace('0.9.0', '0.9.1'));
     expect(read('plugins/code/plugin.json')).toBe(files['plugins/code/plugin.json'].replace('0.9.0', '0.9.1'));
     expect(existsSync(join(root, 'plugins/code/Cargo.toml'))).toBe(false);
-    expect(read('packages/plugin-kit/package.json')).toBe(files['packages/plugin-kit/package.json'].replace('0.9.0', '0.9.1'));
-    expect(read('packages/plugin-build/package.json')).toBe(files['packages/plugin-build/package.json'].replace('0.9.0', '0.9.1'));
+    for (const packageJson of npmPackageJsons.split(', ')) {
+      expect(read(packageJson), packageJson).toBe(files[packageJson].replace('0.9.0', '0.9.1'));
+    }
+    expect(read('packages/templates/package.json')).toBe(files['packages/templates/package.json']);
     expect(result.stdout).toContain('Bump the other packages/*/package.json and templates/package.json by hand.');
   });
 
@@ -210,7 +220,7 @@ describe('bump-version.mts', () => {
         'not written: plugins/ffmpeg-x264/Cargo.toml, plugins/ffmpeg-x264/plugin.json, ' +
         'plugins/mediafoundation/Cargo.toml, plugins/mediafoundation/plugin.json, plugins/score/plugin.json, ' +
         'plugins/vrm/Cargo.toml, plugins/vrm/plugin.json, ' +
-        'packages/plugin-kit/package.json, packages/plugin-build/package.json',
+        npmPackageJsons,
     );
     expect(result.stderr).toContain('the bump was undone, every file is as it was');
     expect(existsSync(join(root, 'ran-update'))).toBe(false);
@@ -247,7 +257,7 @@ describe('bump-version.mts', () => {
         'plugins/ffmpeg-x264/plugin.json, ' +
         'plugins/mediafoundation/Cargo.toml, plugins/mediafoundation/plugin.json, ' +
         'plugins/score/plugin.json, plugins/vrm/Cargo.toml, ' +
-        'plugins/vrm/plugin.json, packages/plugin-kit/package.json, packages/plugin-build/package.json, Cargo.lock, plugins/Cargo.lock',
+        `plugins/vrm/plugin.json, ${npmPackageJsons}, Cargo.lock, plugins/Cargo.lock`,
     );
     expect(result.stderr).toMatch(/not restored: plugins\/ffmpeg\/plugin\.json \(.+\)/);
     expect(read('plugins/ffmpeg/plugin.json')).toBe(files['plugins/ffmpeg/plugin.json'].replace('0.9.0', '0.9.1'));

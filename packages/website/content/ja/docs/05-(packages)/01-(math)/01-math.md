@@ -4,7 +4,7 @@
 import { random, randomRange, noise } from '@celesta.studio/math';
 ```
 
-**File → Set Up TypeScript** でエディタの型を設定します（[最初の React コンポジション](/ja/docs/react-compositions/)を参照してください）。[Web エディター](/ja/#playground)でも `@celesta.studio/react`、`@celesta.studio/math`、`react` を使えます。このパッケージはまだ npm に公開されていません。
+**File → Set Up TypeScript** でエディタの型を設定します（[最初の React コンポジション](/ja/docs/react-compositions/)を参照してください）。[Web エディター](/ja/#playground)でも `@celesta.studio/react`、`@celesta.studio/math`、`react` を使えます。このパッケージは npm にもあります。プラグインのモジュールなど、Celesta の外に置くコードの型とテストに使うためのもので、コンポジションでは入れません。
 
 この章では乱数を扱います。[ノイズと fbm](/ja/docs/math-noise/) では滑らかな揺れ、[整形・波・幾何](/ja/docs/math-shaping/) では日常的なヘルパーを説明します。
 

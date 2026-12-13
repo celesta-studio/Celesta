@@ -1,12 +1,19 @@
-// Publishes the packages in NPM_PACKAGES (version.mts) to npm, at Celesta's
-// version: the release workflow (.github/workflows/package.yml) runs it after
-// the GitHub release, and before it with --dry-run. Each package must pass
-// checkPublishable (npm.mts) and be built (`pnpm run build:runtime`), with
+// Publishes the packages npmPackages (version.mts) names, every workspace
+// package not marked private, to npm, at Celesta's version: the release
+// workflow (.github/workflows/package.yml) runs it after the GitHub release,
+// and before it with --dry-run. Each package must pass checkPublishable
+// (npm.mts) and be built
+// (`pnpm $(node scripts/plugins/npm-packages.mts --filters) run build`), with
 // every entry point its package.json names in what it packs; one the
 // registry already has at this version is skipped, so a rerun publishes
 // only what an earlier run left. A pre-release goes to the `next` dist-tag, a
 // release to `latest`, or to `release-<major>.<minor>` when `latest` is
-// already newer. stagePackage adds the repository's license files to each.
+// already newer. stagePackage adds the repository's license files to each,
+// and gives each dependency on a workspace package (`workspace:*`) as the
+// version it is published at: npmPackages puts a package after those it
+// depends on, which are published first, and one that depends on a private
+// package (such as one under externals/) is refused. Each declaration file
+// a packed one references must be packed too.
 //
 // pnpm publishes, authenticating through npm's trusted publishing: the
 // registry trusts package.yml in the `npm` environment of
@@ -31,11 +38,12 @@ import {
   isPublished,
   latestVersion,
   missingEntryPoints,
+  missingReferences,
   packedFiles,
   pnpmSupportsTrustedPublishing,
   stagePackage,
 } from './npm.mts';
-import { NPM_PACKAGES, workspaceVersion } from './version.mts';
+import { npmPackages, workspaceVersion } from './version.mts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const { values } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false } } });
@@ -58,7 +66,10 @@ if (!pnpmSupportsTrustedPublishing(pnpmVersion)) {
 const staging = mkdtempSync(join(tmpdir(), 'celesta-npm-'));
 process.on('exit', () => rmSync(staging, { recursive: true, force: true }));
 
-for (const folder of NPM_PACKAGES) {
+// The packages published by now, or already published, by name, with their versions.
+const versions = new Map<string, string>();
+
+for (const folder of npmPackages(root)) {
   const manifest = JSON.parse(readFileSync(join(root, folder, 'package.json'), 'utf8'));
   try {
     checkPublishable(manifest, folder, celestaVersion);
@@ -68,12 +79,18 @@ for (const folder of NPM_PACKAGES) {
   const spec = `${manifest.name}@${manifest.version}`;
   if (await isPublished(manifest.name, manifest.version)) {
     console.log(`${spec}: already published`);
+    versions.set(manifest.name, manifest.version);
     continue;
   }
-  const stage = stagePackage(root, folder, staging);
+  let stage: string;
+  try {
+    stage = stagePackage(root, folder, staging, versions);
+  } catch (error) {
+    fail((error as Error).message);
+  }
   const files = packedFiles(stage);
-  const missing = missingEntryPoints(manifest, files);
-  if (missing.length > 0) fail(`${folder} would not hold ${missing.join(', ')}; run pnpm run build:runtime first`);
+  const missing = [...missingEntryPoints(manifest, files), ...missingReferences(stage, files)];
+  if (missing.length > 0) fail(`${folder} would not hold ${missing.join(', ')}; build it first, or add them to its files list`);
   const tag = distTag(manifest.version, await latestVersion(manifest.name));
   console.log(`${spec} (${tag}): ${files.join(', ')}`);
   const published = spawnSync(
@@ -89,4 +106,5 @@ for (const folder of NPM_PACKAGES) {
         'docs/handoff/2026-12-09-plugin-kit-npm.md',
     );
   }
+  versions.set(manifest.name, manifest.version);
 }

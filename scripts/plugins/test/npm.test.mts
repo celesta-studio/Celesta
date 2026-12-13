@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,13 +11,17 @@ import {
   isPublished,
   latestVersion,
   missingEntryPoints,
+  missingReferences,
   packedFiles,
   pnpmSupportsTrustedPublishing,
+  publishedManifest,
+  publishedRange,
   stagePackage,
 } from '../npm.mts';
-import { NPM_PACKAGES, workspaceVersion } from '../version.mts';
+import { npmPackages, workspaceVersion } from '../version.mts';
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const npmFolders = npmPackages(repository);
 const celestaVersion = workspaceVersion(readFileSync(join(repository, 'Cargo.toml'), 'utf8'));
 
 const scratch: string[] = [];
@@ -109,12 +113,21 @@ describe('checkPublishable', () => {
     }
   });
 
+  it('accepts a plugin package, and refuses a package in another scope', () => {
+    const code = (name: string) =>
+      manifest({ name, repository: { type: 'git', url: 'git+https://github.com/celesta-studio/Celesta.git', directory: 'plugins/code/js' } });
+    expect(() => checkPublishable(code('@celesta-plugin/code'), 'plugins/code/js', '0.11.0')).not.toThrow();
+    expect(() => checkPublishable(code('@someone/code'), 'plugins/code/js', '0.11.0')).toThrow(
+      'plugins/code/js/package.json: name must be in the @celesta.studio or @celesta-plugin scope',
+    );
+  });
+
   it('refuses a package without a license or a files list', () => {
     expect(() => checkPublishable(manifest({ license: undefined }), 'packages/plugin-kit', '0.11.0')).toThrow('license');
     expect(() => checkPublishable(manifest({ files: undefined }), 'packages/plugin-kit', '0.11.0')).toThrow('files');
   });
 
-  it.each(NPM_PACKAGES)('accepts the repository package %s', (folder) => {
+  it.each(npmFolders)('accepts the repository package %s', (folder) => {
     const own = JSON.parse(readFileSync(join(repository, folder, 'package.json'), 'utf8'));
     expect(() => checkPublishable(own, folder, celestaVersion)).not.toThrow();
   });
@@ -151,35 +164,88 @@ describe('pnpmSupportsTrustedPublishing', () => {
   });
 });
 
-// The package as built by `pnpm run build:runtime` (repository root).
-describe('stagePackage', () => {
-  // What each package packs besides its README, its package.json and both licenses.
-  const built: Record<string, string[]> = {
-    'packages/plugin-kit': ['dist/index.d.ts', 'dist/index.js'],
-    'packages/plugin-build': [
-      'dist/build.js',
-      'dist/cargo.js',
-      'dist/cli.js',
-      'dist/licenses.js',
-      'dist/manifest.js',
-      'dist/platform.js',
-      'dist/range.js',
-      'dist/rust-licenses.js',
-      'dist/skills.js',
-      'dist/zip.js',
-    ],
-  };
+describe('publishedRange', () => {
+  it("gives a workspace dependency as the range pnpm would publish", () => {
+    expect(publishedRange('workspace:*', '0.11.0')).toBe('0.11.0');
+    expect(publishedRange('workspace:^', '0.11.0')).toBe('^0.11.0');
+    expect(publishedRange('workspace:~', '0.11.0-alpha.1')).toBe('~0.11.0-alpha.1');
+    expect(publishedRange('workspace:>=0.10.0', '0.11.0')).toBe('>=0.10.0');
+    expect(publishedRange('^19.3.0', '0.11.0')).toBe('^19.3.0');
+  });
+});
 
-  it('knows what every published package packs', () => {
-    expect(Object.keys(built).sort()).toEqual([...NPM_PACKAGES].sort());
+describe('publishedManifest', () => {
+  const layout = {
+    name: '@celesta.studio/layout',
+    version: '0.11.0',
+    dependencies: { '@celesta.studio/math': 'workspace:*', fflate: '^0.8.4' },
+    peerDependencies: { '@celesta.studio/react': 'workspace:^', react: '^19.3.0' },
+    devDependencies: { '@celesta.studio/cli': 'workspace:*', vitest: '^5.0.3' },
+  };
+  const published = new Map([
+    ['@celesta.studio/math', '0.11.0'],
+    ['@celesta.studio/react', '0.11.0'],
+  ]);
+
+  it('gives each workspace dependency as a version and leaves the devDependencies out', () => {
+    expect(publishedManifest(layout, published, 'packages/layout/package.json')).toEqual({
+      name: '@celesta.studio/layout',
+      version: '0.11.0',
+      dependencies: { '@celesta.studio/math': '0.11.0', fflate: '^0.8.4' },
+      peerDependencies: { '@celesta.studio/react': '^0.11.0', react: '^19.3.0' },
+    });
   });
 
-  it.each(NPM_PACKAGES)('packs %s with its code, README and both licenses, and nothing else', (folder) => {
+  it('refuses a workspace dependency on a package not published before it', () => {
+    const lottie = { ...layout, dependencies: { '@celesta.studio/lottie': 'workspace:*' } };
+    expect(() => publishedManifest(lottie, published, 'packages/layout/package.json')).toThrow(
+      'packages/layout/package.json: its dependencies has @celesta.studio/lottie, which is not published to npm: it is private',
+    );
+    expect(() => publishedManifest(layout, new Map(), 'packages/layout/package.json')).toThrow(
+      'its dependencies has @celesta.studio/math',
+    );
+  });
+});
+
+describe('missingReferences', () => {
+  it("names a declaration a packed one references that the package would not hold", () => {
+    const stage = mkdtempSync(join(tmpdir(), 'celesta-npm-references-'));
+    scratch.push(stage);
+    mkdirSync(join(stage, 'dist'));
+    writeFileSync(join(stage, 'dist', 'index.d.ts'), '/// <reference path="../wgsl.d.ts" preserve="true" />\nexport {};\n');
+    expect(missingReferences(stage, ['dist/index.d.ts', 'dist/index.js'])).toEqual(['wgsl.d.ts']);
+    writeFileSync(join(stage, 'wgsl.d.ts'), "declare module '*.wgsl' {}\n");
+    expect(missingReferences(stage, ['dist/index.d.ts', 'dist/index.js', 'wgsl.d.ts'])).toEqual([]);
+  });
+});
+
+// The packages as built by `pnpm $(node scripts/plugins/npm-packages.mts --filters) run build`.
+describe('stagePackage', () => {
+  // Each package's version, as the publish has it once the packages before it are published.
+  const versions = new Map(
+    npmFolders.map((folder): [string, string] => {
+      const { name, version } = JSON.parse(readFileSync(join(repository, folder, 'package.json'), 'utf8'));
+      return [name, version];
+    }),
+  );
+  // What a package packs besides its built code, its README, its package.json and both licenses.
+  const declarations: Record<string, string[]> = {
+    'packages/react': ['subtitle-files.d.ts'],
+    'packages/shader': ['wgsl.d.ts'],
+  };
+
+  it.each(npmFolders)('packs %s with its built code, README and both licenses, and nothing else', (folder) => {
     const into = mkdtempSync(join(tmpdir(), 'celesta-npm-stage-'));
     scratch.push(into);
-    const stage = stagePackage(repository, folder, into);
+    const stage = stagePackage(repository, folder, into, versions);
     const files = packedFiles(stage);
-    expect(files).toEqual(['LICENSE-APACHE', 'LICENSE-MIT', 'README.md', ...(built[folder] ?? []), 'package.json'].sort());
-    expect(missingEntryPoints(JSON.parse(readFileSync(join(stage, 'package.json'), 'utf8')), files)).toEqual([]);
+    const own = ['LICENSE-APACHE', 'LICENSE-MIT', 'README.md', 'package.json'];
+    expect(files).toEqual(expect.arrayContaining(own));
+    expect(files.filter((file) => !own.includes(file) && !/^dist\/.+\.(js|d\.ts)$/.test(file))).toEqual(declarations[folder] ?? []);
+    expect(files.some((file) => file.endsWith('.js'))).toBe(true);
+    const staged = readFileSync(join(stage, 'package.json'), 'utf8');
+    expect(missingEntryPoints(JSON.parse(staged), files)).toEqual([]);
+    expect(missingReferences(stage, files)).toEqual([]);
+    expect(staged).not.toContain('workspace:');
   }, 60_000);
 });

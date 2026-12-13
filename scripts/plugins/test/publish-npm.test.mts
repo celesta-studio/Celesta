@@ -1,6 +1,7 @@
 // publish-npm.mts against a stand-in `npm` (which reads the registry and
 // packs) and `pnpm` (which publishes) on PATH that record how they were
-// called. The packages are the repository's, as `pnpm run build:runtime`
+// called. The packages are the repository's, as
+// `pnpm $(node scripts/plugins/npm-packages.mts --filters) run build`
 // (repository root) built them. The stand-ins are shell scripts, so these
 // run outside Windows only.
 import { spawnSync } from 'node:child_process';
@@ -11,7 +12,10 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { npmPackages } from '../version.mts';
+
 const script = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'publish-npm.mts');
+const npmFolders = npmPackages(resolve(dirname(script), '..', '..'));
 
 let bin: string;
 let calls: string;
@@ -60,20 +64,25 @@ afterEach(() => {
 });
 
 describe.skipIf(process.platform === 'win32')('publish-npm.mts', () => {
-  it('dry-runs the publish with pnpm to latest without provenance', () => {
+  it('dry-runs the publish with pnpm to latest without provenance, each package after those it depends on', () => {
     tools();
     const result = run(['--dry-run']);
     expect(result.status, result.stderr).toBe(0);
-    const [call] = published();
-    expect(call).toMatch(/^pnpm publish \S+plugin-kit --tag latest --access public --no-git-checks --dry-run$/);
-  }, 60_000);
+    const calls = published();
+    expect(calls).toHaveLength(npmFolders.length);
+    // stagePackage names a staged package after its folder, or its plugin's.
+    const staged = npmFolders.map((folder) => folder.replace(/\/js$/, '').split('/').pop());
+    calls.forEach((call, index) => {
+      expect(call).toMatch(new RegExp(`^pnpm publish \\S+/${staged[index]} --tag latest --access public --no-git-checks --dry-run$`));
+    });
+  }, 120_000);
 
   it('publishes with provenance, which fails rather than leaving it out', () => {
     tools();
     const result = run();
     expect(result.status, result.stderr).toBe(0);
     expect(published()[0]).toMatch(/ --tag latest --access public --no-git-checks --provenance$/);
-  }, 60_000);
+  }, 120_000);
 
   it('skips a version the registry already has', () => {
     const { version } = JSON.parse(readFileSync(resolve(dirname(script), '..', '..', 'packages', 'plugin-kit', 'package.json'), 'utf8'));
@@ -95,6 +104,6 @@ describe.skipIf(process.platform === 'win32')('publish-npm.mts', () => {
     tools({ publish: 1 });
     const result = run();
     expect(result.status).toBe(1);
-    expect(result.stderr).toMatch(/pnpm publish @celesta\.studio\/plugin-kit@\S+ failed.*trusted publisher.*package\.yml.*--loglevel=debug.*docs\/handoff\/2026-12-09-plugin-kit-npm\.md/s);
+    expect(result.stderr).toMatch(/pnpm publish @celesta\.studio\/math@\S+ failed.*trusted publisher.*package\.yml.*--loglevel=debug.*docs\/handoff\/2026-12-09-plugin-kit-npm\.md/s);
   }, 60_000);
 });
