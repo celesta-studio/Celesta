@@ -407,24 +407,25 @@ jobs:
       group: homebrew-tap
       queue: max
     steps:
-      - name: Read the published macOS DMG checksum
-        id: dmg
+      # The script and the formula template, as the release's tag has them.
+      - uses: actions/checkout@v7.0.1
+        with:
+          path: celesta
+          sparse-checkout: |
+            scripts/update-homebrew-tap.py
+            packaging/homebrew
+          sparse-checkout-cone-mode: false
+
+      # Before a write token exists: the DMG and both CLI archives must be
+      # uploaded, once each, with their digests, in a stable release.
+      - name: Read the published checksums
+        id: digests
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
-          asset="Celesta-${VERSION}-macos-arm64.dmg"
-          release="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG")"
-          if ! sha256="$(jq -er --arg asset "$asset" '
-            select(.draft == false and .prerelease == false)
-            | [.assets[] | select(.name == $asset and .state == "uploaded")]
-            | select(length == 1) | .[0].digest | strings
-            | select(test("^sha256:[a-f0-9]{64}$")) | ltrimstr("sha256:")
-          ' <<< "$release")"; then
-            echo "::error::Expected one uploaded $asset with a SHA-256 digest in stable release $RELEASE_TAG"
-            exit 1
-          fi
-          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          python3 -B celesta/scripts/update-homebrew-tap.py digests "$RUNNER_TEMP/release.json" "$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Create a token for the tap
         id: tap-token
@@ -443,40 +444,19 @@ jobs:
           token: ${{ steps.tap-token.outputs.token }}
           path: tap
 
-      - name: Update and push the cask
+      - name: Update and push the cask and the CLI formula
         working-directory: tap
         env:
           APP_SLUG: ${{ steps.tap-token.outputs.app-slug }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.validate.outputs.version }}
-          SHA256: ${{ steps.dmg.outputs.sha256 }}
+          DMG_SHA256: ${{ steps.digests.outputs.dmg }}
+          MACOS_CLI_SHA256: ${{ steps.digests.outputs.macos-cli }}
+          LINUX_CLI_SHA256: ${{ steps.digests.outputs.linux-cli }}
         run: |
-          python3 - "$VERSION" "$SHA256" <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          version, sha256 = sys.argv[1:]
-          cask = Path("Casks/celesta.rb")
-          source = cask.read_text(encoding="utf-8")
-          version_line = re.compile(r'^  version "([0-9]+\.[0-9]+\.[0-9]+)"$', re.MULTILINE)
-          sha256_line = re.compile(r'^  sha256 "[a-f0-9]{64}"$', re.MULTILINE)
-          cask_versions = version_line.findall(source)
-          if len(cask_versions) != 1 or len(sha256_line.findall(source)) != 1:
-              sys.exit(f"Expected one version and one SHA-256 stanza in {cask}")
-
-          current_version = cask_versions[0]
-          if tuple(map(int, version.split("."))) < tuple(map(int, current_version.split("."))):
-              print(f"Skipping {version} because the tap already has {current_version}")
-              sys.exit(0)
-
-          updated = version_line.sub(f'  version "{version}"', source)
-          updated = sha256_line.sub(f'  sha256 "{sha256}"', updated)
-          if updated != source:
-              cask.write_text(updated, encoding="utf-8")
-          PY
-
-          git add -- Casks/celesta.rb
+          python3 -B ../celesta/scripts/update-homebrew-tap.py update . "$VERSION" \
+            "$DMG_SHA256" "$MACOS_CLI_SHA256" "$LINUX_CLI_SHA256"
+          git add -- Casks/celesta.rb Formula/celesta-cli.rb
           if git diff --cached --quiet; then
             exit 0
           fi
@@ -484,7 +464,7 @@ jobs:
           bot_id="$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)"
           git -c user.name="$bot" \
               -c user.email="${bot_id}+${bot}@users.noreply.github.com" \
-              commit -m "chore(cask): update Celesta to $RELEASE_TAG"
+              commit -m "chore: update Celesta to $RELEASE_TAG"
           git push origin HEAD:refs/heads/main
 
   # The website's download buttons point at the release it deploys for, so a

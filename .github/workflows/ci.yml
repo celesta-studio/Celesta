@@ -262,12 +262,13 @@ jobs:
         run: pnpm --dir packages/website test
 
       # The macOS packaging script's own checks, beside the scripts' tests,
-      # and those of the registry publish client plugin-release.yml runs.
+      # those of the registry publish client plugin-release.yml runs, and the
+      # Homebrew tap update package.yml runs.
       # They mock no Apple tool and no network, so they run anywhere; Linux
       # runs them once.
       - name: Test the macOS packaging checks
         if: steps.scope.outputs.docs-only != 'true' && runner.os == 'Linux'
-        run: python3 -B -m unittest scripts/test_package_macos.py scripts/test_package_media_plugins.py scripts/test_publish_plugins.py
+        run: python3 -B -m unittest scripts/test_package_macos.py scripts/test_package_media_plugins.py scripts/test_publish_plugins.py scripts/test_update_homebrew_tap.py
 
       # ffmpeg-windows.yml's licence check, which runs only before a publish,
       # on status databases shaped like vcpkg's. The runner images carry
