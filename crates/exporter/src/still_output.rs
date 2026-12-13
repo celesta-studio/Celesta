@@ -273,7 +273,10 @@ impl StillOutput {
     /// `rgba8` for a contact `sheet`, and only once it accepted stages
     /// `files` beside `output`, so a refusal leaves no folder behind. All
     /// before anything renders. Returns the resolution's warnings too.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the output choice, staged files, sheet flag, size, and frame rate are separate inputs the still resolution checks before anything renders"
+    )]
     pub(crate) fn open(
         registry: Arc<MediaRegistry>,
         choice: &OutputChoice,

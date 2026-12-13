@@ -132,7 +132,10 @@ impl Exporter {
     /// and encodes the entry into a file staged beside `output_path` (left
     /// in `staged`), then mixes and encodes the audio its frames declared,
     /// or decides it has none.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the entry, runtime, companion project, output, session, staged file, cancellation, and progress are independent state of one React export"
+    )]
     fn encode_react_entry(
         &self,
         entry: &Path,
@@ -341,7 +344,10 @@ impl Exporter {
     /// [`sweep_react_frames`], which evaluates the range's frames as a video
     /// export does (the companion project's layers included), and the audio
     /// is mixed with the companion project's over the export's span.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the bridge, metadata, asset root, companion project, output, session, staged file, cancellation, and progress are independent state of one React audio export"
+    )]
     fn encode_react_audio(
         &self,
         bridge: &mut ReactBridge,

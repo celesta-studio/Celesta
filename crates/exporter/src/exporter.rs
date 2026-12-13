@@ -178,7 +178,10 @@ impl Exporter {
     /// which runs on its own thread beside the render: the span exported,
     /// the mix's loudness, when there is a mix, and how long the render and
     /// the mix took.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the project, asset root, output, session, staged file, cancellation, and progress are independent state of one project export"
+    )]
     fn encode_project(
         &self,
         project: &Project,
