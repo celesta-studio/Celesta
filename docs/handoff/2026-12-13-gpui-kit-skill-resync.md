@@ -56,16 +56,30 @@ What changed in the skills:
   entries: `ResizeHandle`, the `Diff` component, focus-lost restoration, and
   more UI test queries (`find_all`, `click_with_options`, accessibility-label
   queries). Coding-guide links now point to gpui-kit.com.
-- `gpui-kit-design-guides`: wording, link and image-cache changes only.
+- `gpui-kit-design-guides`: wording, link and image-cache changes, and new
+  rules on English names: link text uses the exact English name of an API,
+  component, file or guide, and cross-locale comparison tables keep their
+  technical labels in English. Accessibility names and labels may also stay
+  in English.
 
 The editor needed only the `open_window` change for 0.13 (`main.rs` and
 `about.rs` in #1041). The synced skill covers that change, `detach_and_log_err`
-for detaching, and `run_until_parked` before counting windows in tests.
+for detaching, and `run_until_parked` before using a window opened in a test.
 
 ### Known stale text upstream
 
-Upstream ships these at `v0.13.0`, and upstream `main` has the same text. The
-vendored files stay as upstream ships them; fix them upstream, then resync.
+Upstream ships these at `v0.13.0`. The vendored files stay as upstream ships
+them; fix them upstream, then resync.
+
+Already fixed on upstream `main`, so a later tag picks it up:
+
+- `references/gpui/test-reference.md` (`open_picker`) calls
+  `cx.executor().block_test(opening)`. `TestAppContext::executor()` returns a
+  `BackgroundExecutor`, and `block_test` is only on `ForegroundExecutor`, so
+  it fails with E0599. Upstream `baa7c52a22` (#4414) changed it to
+  `cx.foreground_executor()`.
+
+Upstream `main` has the same text:
 
 - `references/usage.md` (Cargo.toml step) still says `gpui-kit = "0.12"`.
   With 0.12, the examples below it (`open_window(..).detach_and_log_err(cx)`
@@ -75,6 +89,11 @@ vendored files stay as upstream ships them; fix them upstream, then resync.
   `test_element_layout` (whose builder `|_, _| ()` also returns no `Entity`)
   and `test_element_click`. Neither compiles on 0.13: `App::open_window`
   returns a task.
+- `references/gpui/test-reference.md` (`MyComponent` async examples) awaits
+  the `Result` that `WeakEntity::update` returns (`this.update(..).await`),
+  which does not compile.
+- `references/gpui/test.md` still names "GPUI 0.3.8" for the missing Windows
+  headless renderer.
 
 ## Checks
 
