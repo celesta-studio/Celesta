@@ -111,6 +111,13 @@
       "separateMajorMinor": false
     },
     {
+      "description": "mr-boxington tags its CLI releases vX.Y.Z, and mise.toml writes the version without the v. The anchors leave out the mbx-cache-rustc-v… and mbx-cache-store-v… tags upstream puts on the same commits.",
+      "matchDepNames": [
+        "mr-boxington"
+      ],
+      "extractVersion": "^v(?<version>\\d+\\.\\d+\\.\\d+)$"
+    },
+    {
       "description": "mise.toml, mise.lock, and the packageManager fields pin the same pnpm.",
       "matchDepNames": [
         "pnpm"
