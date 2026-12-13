@@ -268,9 +268,25 @@ fn editor_gpu(cx: &App) -> Option<SharedString> {
         })
 }
 
-/// The open About window, if any.
+/// The About window, from the moment it is asked for.
 #[derive(Default)]
-struct AboutWindow(Option<WindowHandle<Root>>);
+enum AboutWindow {
+    #[default]
+    Closed,
+    /// `open_window` has not finished: a second About Celesta before then
+    /// opens no other window.
+    Opening,
+    Open(WindowHandle<Root>),
+}
+
+impl AboutWindow {
+    fn handle(&self) -> Option<WindowHandle<Root>> {
+        match self {
+            Self::Open(handle) => Some(*handle),
+            Self::Closed | Self::Opening => None,
+        }
+    }
+}
 
 impl Global for AboutWindow {}
 
@@ -283,8 +299,11 @@ pub(crate) fn init(cx: &mut App) {
 
 /// Opens the About window, or brings the open one to the front.
 pub(crate) fn show(cx: &mut App) {
-    let open = cx.default_global::<AboutWindow>().0;
-    if let Some(handle) = open
+    let about = cx.default_global::<AboutWindow>();
+    if matches!(about, AboutWindow::Opening) {
+        return;
+    }
+    if let Some(handle) = about.handle()
         && handle
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
@@ -294,27 +313,38 @@ pub(crate) fn show(cx: &mut App) {
     let gpu = editor_gpu(cx);
     // physical: platform window sizes.
     let bounds = Bounds::centered(None, size(px(400.0), px(420.0)), cx);
-    let handle = cx
-        .open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                is_resizable: false,
-                is_minimizable: false,
-                ..TitleBar::window_options()
-            },
-            |window, cx| {
-                let view = cx.new(|cx| AboutView::new(gpu, window, cx));
-                cx.new(|cx| Root::new(view, window, cx))
-            },
-        )
-        .expect("could not open the About window");
-    cx.set_global(AboutWindow(Some(handle)));
+    cx.set_global(AboutWindow::Opening);
+    let opening = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            is_resizable: false,
+            is_minimizable: false,
+            ..TitleBar::window_options()
+        },
+        |window, cx| {
+            let view = cx.new(|cx| AboutView::new(gpu, window, cx));
+            cx.new(|cx| Root::new(view, window, cx))
+        },
+    );
+    // Detached: dropping the task before it finishes would cancel the
+    // window. It fails when the app is quitting, which leaves nothing to show.
+    cx.spawn(async move |cx| {
+        let about = match opening.await {
+            Ok(handle) => AboutWindow::Open(handle),
+            Err(error) => {
+                eprintln!("Celesta: could not open the About window: {error}");
+                AboutWindow::Closed
+            }
+        };
+        cx.update(|cx| cx.set_global(about));
+    })
+    .detach();
 }
 
 /// Closes the About window when it is the only window left, so the app
 /// quits with its last editor window.
 pub(crate) fn close_when_left_alone(cx: &mut App) {
-    let Some(handle) = cx.default_global::<AboutWindow>().0 else {
+    let Some(handle) = cx.default_global::<AboutWindow>().handle() else {
         return;
     };
     let windows = cx.windows();
@@ -646,9 +676,12 @@ mod tests {
     }
 
     fn about_window(cx: &mut TestAppContext) -> WindowHandle<Root> {
+        cx.update(show);
+        cx.run_until_parked();
         cx.update(|cx| {
-            show(cx);
-            cx.global::<AboutWindow>().0.expect("the About window")
+            cx.global::<AboutWindow>()
+                .handle()
+                .expect("the About window")
         })
     }
 
@@ -656,7 +689,18 @@ mod tests {
     fn showing_it_twice_keeps_one_window(cx: &mut TestAppContext) {
         set_up(cx);
         cx.update(show);
+        cx.run_until_parked();
         cx.update(show);
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn showing_it_again_while_it_opens_keeps_one_window(cx: &mut TestAppContext) {
+        set_up(cx);
+        cx.update(show);
+        cx.update(show);
+        cx.run_until_parked();
         assert_eq!(cx.windows().len(), 1);
     }
 
@@ -670,6 +714,7 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.windows().is_empty());
         cx.update(show);
+        cx.run_until_parked();
         assert_eq!(cx.windows().len(), 1);
     }
 
