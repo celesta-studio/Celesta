@@ -163,17 +163,34 @@ test('bash keeps words whole on heredoc opener lines', () => {
   ]);
 });
 
+test('bash reads a flag only at the start of a word', () => {
+  const tokens = (source: string) => tokenizeCode(source, 'bash').filter(token => token.type !== 'plain').map(token => [token.text, token.type]);
+  assert.deepEqual(tokens('cat <<EOF > "$name"-backup.txt\nx\nEOF\n'), [
+    ['cat', 'identifier'], ['<<', 'operator'], ['EOF', 'keyword'], ['>', 'operator'], ['"', 'string'], ['$name', 'variable'],
+    ['"', 'string'], ['-backup.txt', 'identifier'], ['\nx\n', 'string'], ['EOF', 'keyword'],
+  ]);
+  assert.deepEqual(tokens("mv ${dir}-old 'a'-b a=-1 --o=-x|grep -v x;cd -"), [
+    ['mv', 'identifier'], ['${', 'punctuation'], ['dir', 'identifier'], ['}', 'punctuation'], ['-old', 'identifier'],
+    ["'a'", 'string'], ['-b', 'identifier'], ['a', 'identifier'], ['=', 'operator'], ['-1', 'identifier'],
+    ['--o', 'parameter'], ['=', 'operator'], ['-x', 'identifier'], ['|', 'punctuation'], ['grep', 'identifier'],
+    ['-v', 'parameter'], ['x', 'identifier'], [';', 'punctuation'], ['cd', 'builtin'], ['-', 'parameter'],
+  ]);
+});
+
 test('every bash grammar state with a word rule is either rewritten or left on purpose', async () => {
   // syntax.ts rewrites the word and `-` rules state by state. A new upstream
   // state with its own copy of them would split words again unnoticed, so a
   // state that @twinkleplop/bash adds or drops has to be sorted here.
   const { raw_grammar } = await import('@twinkleplop/bash');
   const { bashWordStates } = await import('../src/syntax.js');
+  // Broader than what wordBash looks for: a state with only one of the two
+  // rules, or a word rule without a range, is listed too.
   const withWordRule = Object.entries(raw_grammar.states)
-    .filter(([, state]) => (state.rules ?? []).some(rule => rule.token === 'identifier' && rule.range))
+    .filter(([, state]) => (state.rules ?? []).some(rule => rule.token === 'identifier'
+      || rule.match === '-' || (Array.isArray(rule.match) && rule.match.includes('-'))))
     .map(([name]) => name)
     .sort();
-  // Arithmetic and parameter expansion, where `-` and `.` are operators.
+  // Arithmetic and parameter expansion, where `-` is an operator.
   const upstream = ['arith', 'arith_group', 'param_exp'];
   assert.deepEqual(withWordRule, [...bashWordStates, ...upstream].sort());
 });
