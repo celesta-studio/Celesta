@@ -62,14 +62,19 @@ The editor needed only the `open_window` change for 0.13 (`main.rs` and
 `about.rs` in #1041). The synced skill covers that change, `detach_and_log_err`
 for detaching, and `run_until_parked` before counting windows in tests.
 
-### Known stale example upstream
+### Known stale text upstream
 
-`references/gpui/element-best-practices.md` (the `test_element_layout`
-example) still calls `cx.open_window(Default::default(), |_, _| ()).unwrap()`
-inside `cx.update`. It does not compile on 0.13: `App::open_window` returns a
-task, and the builder must return an `Entity`. Upstream `main` has the same
-text. The vendored file stays as upstream ships it; fix it upstream, then
-resync.
+Upstream ships these at `v0.13.0`, and upstream `main` has the same text. The
+vendored files stay as upstream ships them; fix them upstream, then resync.
+
+- `references/usage.md` (Cargo.toml step) still says `gpui-kit = "0.12"`.
+  With 0.12, the examples below it (`open_window(..).detach_and_log_err(cx)`
+  and the task return type) do not match the API. Use `gpui-kit = "0.13"`.
+- `references/gpui/element-best-practices.md` has two test examples that call
+  `cx.open_window(Default::default(), ..).unwrap()` inside `cx.update`:
+  `test_element_layout` (whose builder `|_, _| ()` also returns no `Entity`)
+  and `test_element_click`. Neither compiles on 0.13: `App::open_window`
+  returns a task.
 
 ## Checks
 
