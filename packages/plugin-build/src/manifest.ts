@@ -276,9 +276,9 @@ export function checkLicense(source: Pick<PluginSource, 'license' | 'licenseRefs
   try {
     parsed = parseSpdx(license);
   } catch (error) {
-    throw new Error(
-      `${sourcePath}: license must be an SPDX license expression (${error instanceof Error ? error.message : String(error)})`,
-    );
+    // spdx-expression-parse throws a TypeError on a truncated expression such as "MIT OR".
+    const reason = error instanceof TypeError ? 'unexpected end of expression' : error instanceof Error ? error.message : String(error);
+    throw new Error(`${sourcePath}: license must be an SPDX license expression (${reason})`);
   }
   if (refs !== undefined && (typeof refs !== 'object' || refs === null || Array.isArray(refs))) {
     throw new Error(`${sourcePath}: licenseRefs must be an object`);

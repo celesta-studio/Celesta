@@ -496,8 +496,8 @@ describe('license', () => {
   );
 
   it('reports the SPDX parser reason for syntactically invalid expressions', () => {
-    expect(check('MIT OR')).toThrow(/license must be an SPDX license expression \(/);
-    expect(check('Not-A-License')).toThrow(/license must be an SPDX license expression \(/);
+    expect(check('MIT OR')).toThrow(`${sourcePath}: license must be an SPDX license expression (unexpected end of expression)`);
+    expect(check('Not-A-License')).toThrow(`${sourcePath}: license must be an SPDX license expression (Unexpected`);
   });
 
   it('wants an entry for each LicenseRef the license names, and no other', () => {
