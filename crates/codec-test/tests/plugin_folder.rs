@@ -78,5 +78,14 @@ fn a_missing_program_says_to_build_it() {
         profile_dir(Path::new("/t/debug/deps/x")),
         Path::new("/t/debug")
     );
+    assert_eq!(
+        profile_dir(Path::new("/t/debug/build/celesta-mcp/0123abcd/out/x")),
+        Path::new("/t/debug")
+    );
     assert_eq!(profile_dir(Path::new("/t/debug/x")), Path::new("/t/debug"));
+    // An `out` folder outside `build/<package>/<hash>` is the executable's own.
+    assert_eq!(
+        profile_dir(Path::new("/t/debug/a/b/out/x")),
+        Path::new("/t/debug/a/b/out")
+    );
 }

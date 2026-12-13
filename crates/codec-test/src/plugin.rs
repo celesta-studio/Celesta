@@ -10,16 +10,22 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// The Cargo profile folder (`target/debug`, say) a test executable was
-/// built into: its own folder, or that folder's parent when it is `deps`,
-/// where Cargo puts test binaries.
+/// built into, where Cargo also puts the workspace's programs: the folder
+/// above `deps/<test>`, as Cargo laid test binaries out before 1.100; the
+/// folder above `build/<package>/<hash>/out/<test>`, as Cargo 1.100's build
+/// directory does; or else the executable's own folder.
 pub fn profile_dir(test_executable: &Path) -> PathBuf {
     let folder = test_executable.parent().unwrap_or(Path::new(""));
-    match folder.parent() {
-        Some(parent) if folder.file_name().is_some_and(|name| name == "deps") => {
-            parent.to_path_buf()
-        }
-        _ => folder.to_path_buf(),
-    }
+    let named = |path: &Path, name: &str| path.file_name().is_some_and(|own| own == name);
+    let mut ancestors = folder.ancestors();
+    let profile = if named(folder, "deps") {
+        ancestors.nth(1)
+    } else if named(folder, "out") && ancestors.nth(3).is_some_and(|build| named(build, "build")) {
+        ancestors.next()
+    } else {
+        None
+    };
+    profile.unwrap_or(folder).to_path_buf()
 }
 
 /// A codec plugin folder, removed when dropped: keep it until the child
