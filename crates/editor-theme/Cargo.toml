@@ -15,4 +15,6 @@ celesta-project.workspace = true
 [dev-dependencies]
 # GPUI's test context, for running `init` in the theme's tests. gpui-kit's
 # own `test-support` feature pulls a taffy that conflicts with gpui-pre's.
-gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
+# Any 0.3: gpui-kit pins gpui-pre exactly, and Cargo resolves this to that
+# same version, so raising gpui-kit alone moves it (Renovate leaves it alone).
+gpui = { package = "gpui-pre", version = "0.3", features = ["test-support"] }

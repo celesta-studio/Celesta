@@ -54,7 +54,9 @@ embed-resource = "3.0.12"
 
 [dev-dependencies]
 # GPUI's test context, for the export page's tests in a headless window.
-gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
+# Any 0.3: gpui-kit pins gpui-pre exactly, and Cargo resolves this to that
+# same version, so raising gpui-kit alone moves it (Renovate leaves it alone).
+gpui = { package = "gpui-pre", version = "0.3", features = ["test-support"] }
 # The export page's tests list the lossless test codec's components.
 celesta-codec-test.workspace = true
 # A signed registry served from a temporary folder.
