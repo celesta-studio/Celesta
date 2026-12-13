@@ -185,6 +185,14 @@
       ],
       "groupName": "Remotion",
       "separateMajorMinor": false
+    },
+    {
+      "description": "@twinkleplop/* are released together from pngwn/twinkleplop, and each language package depends on exact versions of @twinkleplop/core and the language packages it builds on. Updated one at a time, the runtime closure holds two versions of one package and stage-react-runtime.mjs refuses to flatten it.",
+      "matchPackageNames": [
+        "@twinkleplop/**"
+      ],
+      "groupName": "twinkleplop",
+      "separateMajorMinor": false
     }
   ]
 }
