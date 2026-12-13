@@ -41,6 +41,12 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
 
+      # Node.js as mise.lock pins it, which runs scripts/plugins/npm-packages.mts.
+      - uses: jdx/mise-action@v5.4.0
+        with:
+          version: 2026.11.9
+          cache_save: false
+
       - name: Check release tag matches the workspace version
         id: version
         run: |
@@ -56,8 +62,15 @@ jobs:
               exit 1
             fi
           done
-          # The npm packages published with the release (npmPackages in scripts/plugins/version.mts).
-          for folder in $(node scripts/plugins/npm-packages.mts); do
+          # The npm packages published with the release (npmPackages in
+          # scripts/plugins/version.mts). An assignment stops the step when
+          # the script fails, which a loop over its output would not.
+          npm_packages="$(node scripts/plugins/npm-packages.mts)"
+          if [[ -z "$npm_packages" ]]; then
+            echo "scripts/plugins/npm-packages.mts listed no npm packages" >&2
+            exit 1
+          fi
+          for folder in $npm_packages; do
             package_version="$(node -p "require('./$folder/package.json').version")"
             if [[ "$package_version" != "$version" ]]; then
               echo "$folder/package.json gives $package_version, not the workspace version $version; run node scripts/plugins/bump-version.mts" >&2

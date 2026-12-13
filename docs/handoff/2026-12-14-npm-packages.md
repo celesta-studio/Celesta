@@ -81,7 +81,8 @@ Private, so left out:
   gives, or with `--filters` pnpm's `--filter=<name>...` for each,
   so the workflows need not list them.
 - **`.github/workflows/package.yml`.**
-  - `validate` checks the version of every package `npmPackages` gives.
+  - `validate` checks the version of every package `npmPackages` gives,
+    with Node.js from mise; it fails when the script fails or lists none.
   - `verify-npm` installs the packages and their workspace dependencies
     (`--ignore-scripts`), generates `@celesta.studio/react`'s bindings
     (`codegen`, which needs Rust), builds, runs the publish with
@@ -96,6 +97,14 @@ Private, so left out:
 - **`.github/workflows/ci.yml`** builds every npm package before
   `scripts/plugins`' tests, which pack them (`exporter` and `score` are not
   in `build:runtime`).
+- **`packages/cli/src/cli.ts`.** `bundledPlugin` serves a first-party
+  plugin's package in place of the plugin only when the CLI depends on it.
+  Once CI built `@celesta-plugin/score`, the CLI's tests found it through
+  pnpm's hidden hoisting (`node_modules/.pnpm/node_modules`) and ran it
+  instead of reporting that no `score` plugin is installed. The packaged
+  runtime holds only the CLI's dependencies, so it is unchanged.
+- **`plugins/score/js/.gitignore`** ignores its build output, as code's
+  does.
 - **Docs.** The plugin guide (en, ja) installs the packages from npm instead
   of linking a checkout; the math page no longer says it is unpublished.
 
