@@ -269,6 +269,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           RELEASE: ${{ inputs.release }}
         run: |
+          pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-build..."
           optional=()
           if [[ "$RELEASE" == "true" ]]; then optional=(--version "$VERSION"); fi
           python3 scripts/package-media-plugins.py "${optional[@]}"

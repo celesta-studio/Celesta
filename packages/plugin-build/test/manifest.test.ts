@@ -11,7 +11,6 @@ import {
   pluginManifest,
   pluginVersion,
   REGISTRY_ID_PATTERN,
-  REQUIREMENT_PATTERN,
 } from '../src/manifest.ts';
 import type { PluginSource } from '../src/manifest.ts';
 
@@ -192,7 +191,7 @@ describe('checkPluginSource', () => {
     }
     for (const os of ['macOS', 'darwin', 'no-such-os']) {
       expect(() => checkPluginSource({ ...base, os: ['linux', os] }, 'p')).toThrow(
-        `p: os ${JSON.stringify(os)} is not an operating system Rust names (std::env::consts::OS), such as "macos", "linux", or "windows"`,
+        `p: os ${JSON.stringify(os)} is not a supported operating system ("macos", "linux", or "windows")`,
       );
     }
     expect(buildsOn({ id: 'a', os: ['macos'] }, 'linux')).toBe(false);
@@ -294,6 +293,12 @@ describe('checkPluginSource', () => {
     ).not.toThrow();
   });
 
+  it('names the field when a typed key has the wrong type', () => {
+    expect(() =>
+      checkPluginSource({ id: 'x', version: '0.1.0', cargoPackage: 5 } as unknown as PluginSource, sourcePath),
+    ).toThrow(`${sourcePath}: cargoPackage:`);
+  });
+
   it('refuses a key plugin.json may not have, listing the keys it may', () => {
     const source = { id: 'x', version: '0.1.0', module: 'js/index.ts', modules: 'js/index.ts', exe: 'x' };
     expect(() => checkPluginSource(source, sourcePath)).toThrow(
@@ -339,6 +344,15 @@ describe('dependencies', () => {
     const manifest = pluginManifest(source({ voicevox: 'workspace' }), { celesta: celestaRange('0.12.0-alpha.2') }, sourcePath, followers);
     expect(manifest.dependencies).toEqual({ voicevox: '>=0.12.0-alpha.2, <0.13.0' });
     expect(manifest.dependencies?.voicevox).toBe(manifest.celesta);
+
+    const overridden = pluginManifest(
+      source({ voicevox: 'workspace' }),
+      { celesta: '>=0.12.0-alpha.2', workspaceRange: celestaRange('0.12.0-alpha.2') },
+      sourcePath,
+      followers,
+    );
+    expect(overridden.celesta).toBe('>=0.12.0-alpha.2');
+    expect(overridden.dependencies).toEqual({ voicevox: '>=0.12.0-alpha.2, <0.13.0' });
   });
 
   it.each(['0.2', '^0.2.1', '>=0.2.1, <0.4', '=1.2.3-alpha.1', '~1', '*', '0.2.*'])('accepts the requirement %j', (requirement) => {
@@ -474,8 +488,16 @@ describe('license', () => {
     },
   );
 
-  it.each(['', ' MIT', 'MIT ', 'MIT  OR Apache-2.0', 'MIT/Apache-2.0', 'MIT\nOR ISC', 7, null, ['MIT']])('refuses the license %j', (license) => {
-    expect(check(license)).toThrow(`${sourcePath}: license must be an SPDX license expression`);
+  it.each(['', ' MIT', 'MIT ', 'MIT  OR Apache-2.0', 'MIT/Apache-2.0', 'MIT\nOR ISC', 'MIT OR', '((MIT', 'Not-A-License', 7, null, ['MIT']])(
+    'refuses the license %j',
+    (license) => {
+      expect(check(license)).toThrow(`${sourcePath}: license must be an SPDX license expression`);
+    },
+  );
+
+  it('reports the SPDX parser reason for syntactically invalid expressions', () => {
+    expect(check('MIT OR')).toThrow(`${sourcePath}: license must be an SPDX license expression (unexpected end of expression)`);
+    expect(check('Not-A-License')).toThrow(`${sourcePath}: license must be an SPDX license expression (Unexpected`);
   });
 
   it('wants an entry for each LicenseRef the license names, and no other', () => {
@@ -491,7 +513,7 @@ describe('license', () => {
   it('checks each licenseRefs entry', () => {
     const license = 'LicenseRef-A';
     expect(check(license, [])).toThrow(`${sourcePath}: licenseRefs must be an object`);
-    expect(check('LicenseRef-A OR Acme', { Acme: { name: 'Acme' }, 'LicenseRef-A': { name: 'A' } })).toThrow(
+    expect(check(license, { Acme: { name: 'Acme' }, 'LicenseRef-A': { name: 'A' } })).toThrow(
       `${sourcePath}: licenseRefs key "Acme" is not LicenseRef-`,
     );
     expect(check(license, { 'LicenseRef-A': 'A' })).toThrow(`${sourcePath}: licenseRefs.LicenseRef-A must be an object with a name`);
@@ -550,6 +572,5 @@ describe("the registry's patterns", () => {
   it('are those of crates/registry-format/schema/v1/index.schema.json', () => {
     const schema = JSON.parse(readFileSync(new URL('../../../crates/registry-format/schema/v1/index.schema.json', import.meta.url), 'utf8'));
     expect(REGISTRY_ID_PATTERN).toBe(schema.$defs.id.pattern);
-    expect(REQUIREMENT_PATTERN).toBe(schema.$defs.requirement.pattern);
   });
 });

@@ -213,7 +213,7 @@ Node.js 22 以降が必要で、プログラムを持つプラグインには Ru
 {
   "id": "acme.demo",
   "version": "0.2.0",
-  "celesta": ">=0.12.0, <0.13.0",
+  "celesta": ">=0.12.0",
   "description": "Draws demos.",
   "homepage": "https://github.com/acme/celesta-plugin-demo",
   "license": "MIT OR Apache-2.0",
@@ -224,8 +224,8 @@ Node.js 22 以降が必要で、プログラムを持つプラグインには Ru
 }
 ```
 
-- `celesta` は必須です。ビルドはこれをそのままマニフェストにコピーします。ビルド自身のバージョンと、プラグインの `Cargo.lock` にある `celesta-plugin` クレートの各バージョンが範囲に入らないときは、`celesta is ">=0.11.0, <0.12.0", which leaves out @celesta.studio/plugin-build 0.12.0` のように示して止まります。
-- `cargoPackage` は、プログラムの Cargo パッケージ（とバイナリ）の名前です。`cargo build --release --locked` でビルドし、そのバージョンは `plugin.json` のバージョンと同じにします。ビルドの対象は `--target`、`CARGO_BUILD_TARGET`、プラグインの Cargo の設定（`.cargo/config.toml`）の `build.target` の順に決まり、どれもなければホストです。Windows では C ランタイムを静的にリンクするので、プログラムは Visual C++ ランタイムの DLL を必要としません。ビルドは `-C target-feature=+crt-static` を、環境変数か Cargo の設定にある rustflags のうち、Cargo が実際に使うほうに加えます。
+- `celesta` は必須です（`--celesta <範囲>` で上書きできます）。ビルドはこれをそのままマニフェストにコピーします（`">=0.12.0"` のように上限を置かない範囲も指定できます）。ビルド自身のバージョンと、プラグインの `Cargo.lock` にある `celesta-plugin` クレートの各バージョンが範囲に入らないときは、`celesta is ">=0.11.0, <0.12.0", which leaves out @celesta.studio/plugin-build 0.12.0` のように示して止まります。
+- `cargoPackage` は、プログラムの Cargo パッケージ（とバイナリ）の名前です。`cargo build --release --locked` でビルドし、そのバージョンは `plugin.json` のバージョンと同じにします。ビルドの対象は `--target`、`CARGO_BUILD_TARGET` の順に決まり、どちらもなければホストです。Windows（MSVC）では既定で Visual C++ ランタイムに動的リンクされ、ビルドはランタイム DLL を同梱しません。`bin/windows-x86_64/` に DLL を同梱する（または利用者に Visual C++ 再頒布可能パッケージの導入を求める）か、静的リンクする場合はプラグイン側の `.cargo/config.toml` に `[target.'cfg(all(target_os = "windows", target_env = "msvc"))']` と `rustflags = ["-C", "target-feature=+crt-static"]` を設定します。
 - `module` は、コンポーネントのモジュールのエントリ `index.ts` です。ビルドはこれを、プラグインに入れた `@celesta.studio/*` のパッケージで型チェックし、`js/index.js` にバンドルします。`react`、`@celesta.studio/*`、ほかのプラグインのモジュールはバンドルせず、読み込む Celesta に任せます。
 - `licenses` のファイルは `licenses/` にコピーします。プログラムを持つプラグインでは、プログラムのビルドに使ったクレートのライセンス文を `licenses/rust/<クレート>-<バージョン>/` に加え、名前・バージョン・ライセンス・リポジトリの一覧を `licenses/rust-packages.json` に書きます。ライセンスファイルが見つからなかったクレートは、ビルドの出力に示します。
 - `description` と `homepage`（`https://` の URL）はレジストリが表示します。Celesta 本体は読みません。

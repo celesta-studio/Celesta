@@ -1,12 +1,26 @@
 // A plugin directory's manifest (celesta-plugin.json), from the plugin's
-// plugin.json and what the build made. plugin.json gives the version. A
-// plugin with a process gives the same version in its Cargo package; the two
-// are bumped together, and a plugin whose versions differ is refused. The
-// manifest's `celesta` range is the build's to give: Celesta's own plugins
-// take it from the Celesta they are built with, so it does not drift by
-// hand, and a plugin built with the npm package gives it in plugin.json,
-// which the build checks (see range.ts).
-import { parseRequirement } from './range.ts';
+// plugin.json and what the build made. plugin.json gives the version; with a
+// Cargo package it must match that package's version. plugin.json (or
+// `--celesta`) gives the `celesta` range, with monorepo builds falling back
+// to Celesta's own range when omitted (see range.ts).
+import { createRequire } from 'node:module';
+
+import { z } from 'zod';
+
+import { celestaRange, isCargoRequirement, isSemver } from './range.ts';
+
+type SpdxNode = { license: string; exception?: string } | { left: SpdxNode; right: SpdxNode };
+const parseSpdx = createRequire(import.meta.url)('spdx-expression-parse') as (expression: string) => SpdxNode;
+
+export { celestaRange };
+
+/** A license outside the SPDX license list, which a `LicenseRef-*` identifier stands for. */
+export interface LicenseRef {
+  /** The license's name, for display. */
+  name: string;
+  /** Where its text or terms are: an `https://` URL. */
+  url?: string;
+}
 
 /** plugin.json: what a plugin's source has. */
 export interface PluginSource {
@@ -17,9 +31,9 @@ export interface PluginSource {
   version?: string;
   /**
    * The Celesta versions the plugin works with, as a Cargo version
-   * requirement such as `>=0.11.0, <0.12.0`, copied into the manifest. Only
-   * a plugin built with `@celesta.studio/plugin-build` gives it: Celesta's
-   * own build writes the range of the Celesta it builds with.
+   * requirement such as `>=0.12.0` or `>=0.12.0, <0.13.0`, copied into the
+   * manifest. Required for standalone builds unless `--celesta` overrides it;
+   * monorepo builds fall back to Celesta's range when absent.
    */
   celesta?: string;
   /** What the plugin does, in a sentence, which the registry shows; Celesta ignores it. */
@@ -38,24 +52,24 @@ export interface PluginSource {
   skills?: string[];
   /**
    * The license the plugin is distributed under, as an SPDX license
-   * expression such as `(MIT OR Apache-2.0) AND LGPL-2.1-or-later`. The
-   * registry checks it when the plugin is published; see {@link checkLicense}.
+   * expression such as `(MIT OR Apache-2.0) AND LGPL-2.1-or-later`;
+   * validated by {@link checkLicense}.
    */
   license?: string;
   /** What each `LicenseRef-*` identifier in `license` names. */
   licenseRefs?: Record<string, LicenseRef>;
-  components?: object[];
+  components?: Record<string, unknown>[];
   /** What a media plugin offers: its decoders, copied as they are. */
-  media?: object;
+  media?: Record<string, unknown>;
   /**
    * The plugins whose modules it imports (`@celesta-plugin/<id>`), by id, to
    * Cargo version requirements; see {@link checkDependencies}.
    */
   dependencies?: Record<string, string>;
   /**
-   * The operating systems it builds for, as `std::env::consts::OS` names
-   * (such as `["macos"]`); on any other the build skips it. Absent, it builds
-   * everywhere. Not copied into the manifest.
+   * The operating systems it builds for (`"macos"`, `"linux"`, or `"windows"`);
+   * on any other the build skips it. Absent, it builds everywhere. Not copied
+   * into the manifest.
    */
   os?: string[];
   /**
@@ -72,21 +86,12 @@ export interface PluginSource {
   ambientTypes?: string;
 }
 
-/** A license outside the SPDX license list, which a `LicenseRef-*` identifier stands for. */
-export interface LicenseRef {
-  /** The license's name, for display. */
-  name: string;
-  /** Where its text or terms are: an `https://` URL. */
-  url?: string;
-}
-
 /** What the build made. */
 export interface Built {
-  /**
-   * The manifest's `celesta` range: {@link celestaRange} of the Celesta a
-   * first-party plugin is built with, or the range plugin.json gives.
-   */
+  /** The manifest's `celesta` range: plugin.json's / `--celesta`, or the build's default. */
   celesta: string;
+  /** The workspace range `"workspace"` dependencies resolve to (defaults to `celesta`). */
+  workspaceRange?: string;
   /** The version of `cargoPackage`, from Cargo. */
   cargoVersion?: string;
   /** Each platform's process, as `<os>-<arch>` to a path. */
@@ -116,188 +121,156 @@ export interface PluginManifest {
   hooks?: 'js/hooks.mjs';
   /** Ambient declarations a project's TypeScript support includes for what the hooks make importable. */
   ambientTypes?: `types/${string}`;
-  components?: object[];
-  media?: object;
+  components?: Record<string, unknown>[];
+  media?: Record<string, unknown>;
   /** The plugins it needs, by id, to the versions it works with; left out when there are none. */
   dependencies?: Record<string, string>;
   description?: string;
   homepage?: string;
 }
 
-/** The keys plugin.json may have, as PluginSource lists them. */
-const PLUGIN_SOURCE_KEYS = [
-  'id',
-  'name',
-  'version',
-  'celesta',
-  'description',
-  'homepage',
-  'cargoPackage',
-  'module',
-  'roles',
-  'licenses',
-  'skills',
-  'license',
-  'licenseRefs',
-  'components',
-  'media',
-  'dependencies',
-  'os',
-  'hooks',
-  'ambientTypes',
-];
-
-/**
- * Celesta's rule for a plugin id (`is_valid_id` in
- * `crates/plugin-host/src/manifest.rs`): lowercase ASCII letters, digits, `-`,
- * `_`, and `.`, starting with a letter or digit. The build names the plugin's
- * folder under `dist/` after it, so the rule also keeps that folder there.
- */
+/** Celesta's rule for a plugin id (`is_valid_id` in `crates/plugin-host/src/manifest.rs`). */
 const PLUGIN_ID = /^[a-z0-9][a-z0-9._-]*$/;
 
-/**
- * Checks that the plugin `source` (read from `sourcePath`, which errors name)
- * has only the keys PluginSource lists, so a misspelt one is not skipped
- * without a word, has an `id` Celesta accepts (see {@link PLUGIN_ID}) other
- * than `builtin`, which Celesta keeps for its built-in components, does not
- * take both the `content` and `media` roles, has `components`, if any, as a
- * list of objects, and has something to build: a module, a Cargo package, or
- * both, and a module for any components, since Celesta skips a plugin
- * listing components it cannot import (an empty `components` list, which
- * Celesta accepts, needs none). Its `license` and `licenseRefs` are checked
- * by {@link checkLicense}.
- */
+/** The registry's rule for an id (`$defs.id` in `crates/registry-format/schema/v1/index.schema.json`). */
+export const REGISTRY_ID_PATTERN = '^[a-z0-9][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)?$';
+const REGISTRY_ID = new RegExp(REGISTRY_ID_PATTERN);
+
+const LICENSE_REF = /^LicenseRef-[A-Za-z0-9.-]+$/;
+const SPDX_SPACING = /^[A-Za-z0-9.+:()-]+( [A-Za-z0-9.+:()-]+)*$/;
+const SUPPORTED_OS = new Set(['macos', 'linux', 'windows']);
+const WORKSPACE = 'workspace';
+const AMBIENT_TYPES_RULE = "ambientTypes must be a .d.ts file in a folder of its own below the plugin's folder, such as types/ambient.d.ts";
+
+const nonBlankString = (field: string) =>
+  z.string({ error: `${field} must be a string with more than blanks in it` }).refine((s) => s.trim() !== '', {
+    message: `${field} must be a string with more than blanks in it`,
+  });
+
+const httpsUrl = (field: string) =>
+  z
+    .string({ error: `${field} must be a URL that starts with https://` })
+    .refine((s) => s.startsWith('https://') && URL.canParse(s), {
+      message: `${field} must be a URL that starts with https://`,
+    });
+
+const plainObject = (error?: string) => z.record(z.string(), z.unknown(), error === undefined ? undefined : { error });
+
+const PluginSourceSchema = z.strictObject({
+  id: z
+    .string({ error: 'id must be a non-empty string' })
+    .min(1, 'id must be a non-empty string')
+    .superRefine((id, ctx) => {
+      if (!PLUGIN_ID.test(id)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `id ${JSON.stringify(id)} may have only lowercase ASCII letters, digits, -, _, and ., starting with a letter or digit`,
+        });
+      }
+      if (id === 'builtin') {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'the id "builtin" is reserved for the components Celesta has built in',
+        });
+      }
+    }),
+  name: nonBlankString('name').optional(),
+  version: z.unknown().optional(),
+  celesta: z
+    .unknown()
+    .optional()
+    .superRefine((value, ctx) => {
+      if (value === undefined) return;
+      if (typeof value !== 'string' || !isCargoRequirement(value)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `celesta is ${JSON.stringify(value)}, which is not a Cargo version requirement such as ">=0.11.0" or ">=0.11.0, <0.12.0" (no ||, hyphen ranges, or build metadata)`,
+        });
+      }
+    }),
+  description: nonBlankString('description').optional(),
+  homepage: httpsUrl('homepage').optional(),
+  cargoPackage: z.string().min(1).optional(),
+  module: z.string().min(1).optional(),
+  roles: z.array(z.string()).optional(),
+  licenses: z.array(z.string()).optional(),
+  skills: z
+    .array(z.string({ error: 'skills must be a list of folders' }).min(1, 'skills must be a list of folders'), {
+      error: 'skills must be a list of folders',
+    })
+    .optional(),
+  license: z.unknown().optional(),
+  licenseRefs: z.unknown().optional(),
+  components: z.array(plainObject('components must be a list of objects'), { error: 'components must be a list of objects' }).optional(),
+  media: plainObject().optional(),
+  dependencies: z.unknown().optional(),
+  os: z
+    .array(
+      z
+        .string({ error: 'os must be a list of operating systems, such as ["macos"]' })
+        .min(1, 'os must be a list of operating systems, such as ["macos"]'),
+      { error: 'os must be a list of operating systems, such as ["macos"]' },
+    )
+    .min(1, 'os must be a list of operating systems, such as ["macos"]')
+    .optional()
+    .superRefine((list, ctx) => {
+      if (list === undefined) return;
+      const unknown = list.find((name) => !SUPPORTED_OS.has(name));
+      if (unknown !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `os ${JSON.stringify(unknown)} is not a supported operating system ("macos", "linux", or "windows")`,
+        });
+      }
+    }),
+  hooks: z.string({ error: "hooks must be the path of the hooks module's entry" }).min(1, "hooks must be the path of the hooks module's entry").optional(),
+  ambientTypes: z
+    .unknown()
+    .optional()
+    .superRefine((value, ctx) => {
+      if (value === undefined) return;
+      try {
+        if (typeof value !== 'string') throw new Error(AMBIENT_TYPES_RULE);
+        ambientTypesParts(value);
+      } catch (error) {
+        ctx.addIssue({ code: 'custom', message: (error as Error).message });
+      }
+    }),
+});
+
+/** Validates `source` (read from `sourcePath`) against plugin.json's schema and rules. */
 export function checkPluginSource(source: PluginSource, sourcePath: string): void {
-  const unknown = Object.keys(source).filter((key) => !PLUGIN_SOURCE_KEYS.includes(key));
-  if (unknown.length > 0) {
-    throw new Error(
-      `${sourcePath}: unknown key${unknown.length === 1 ? '' : 's'} ${unknown.join(', ')}; plugin.json may have ${PLUGIN_SOURCE_KEYS.join(', ')}`,
-    );
-  }
-  // plugin.json is read as JSON, so `id` and `components` may be anything at all.
-  const id: unknown = source.id;
-  if (typeof id !== 'string' || id === '') {
-    throw new Error(`${sourcePath}: id must be a non-empty string`);
-  }
-  if (!PLUGIN_ID.test(id)) {
-    throw new Error(
-      `${sourcePath}: id ${JSON.stringify(id)} may have only lowercase ASCII letters, digits, -, _, and ., starting with a letter or digit`,
-    );
-  }
-  if (id === 'builtin') {
-    throw new Error(`${sourcePath}: the id "builtin" is reserved for the components Celesta has built in`);
-  }
-  const name: unknown = source.name;
-  if (name !== undefined && (typeof name !== 'string' || name.trim() === '')) {
-    throw new Error(`${sourcePath}: name must be a string with more than blanks in it`);
+  const result = PluginSourceSchema.safeParse(source);
+  if (!result.success) {
+    const issue = result.error.issues[0]!;
+    if (issue.code === 'unrecognized_keys') {
+      const keys = issue.keys;
+      const allowed = Object.keys(PluginSourceSchema.shape).join(', ');
+      throw new Error(`${sourcePath}: unknown key${keys.length === 1 ? '' : 's'} ${keys.join(', ')}; plugin.json may have ${allowed}`);
+    }
+    const field = issue.path.join('.');
+    const root = issue.path[0] === undefined ? '' : String(issue.path[0]);
+    const detail = field !== '' && !issue.message.startsWith(root) ? `${field}: ${issue.message}` : issue.message;
+    throw new Error(`${sourcePath}: ${detail}`);
   }
   if (source.roles?.includes('content') && source.roles.includes('media')) {
     throw new Error(`${sourcePath}: a plugin is either content or media`);
   }
-  const celesta: unknown = source.celesta;
-  if (celesta !== undefined) {
-    if (typeof celesta !== 'string' || !REQUIREMENT.test(celesta)) {
-      throw new Error(
-        `${sourcePath}: celesta is ${JSON.stringify(celesta)}, which is not a Cargo version requirement such as ">=0.11.0, <0.12.0" (no ||, hyphen ranges, or build metadata)`,
-      );
-    }
-    parseRequirement(celesta);
-  }
-  const description: unknown = source.description;
-  if (description !== undefined && (typeof description !== 'string' || description.trim() === '')) {
-    throw new Error(`${sourcePath}: description must be a string with more than blanks in it`);
-  }
-  const homepage: unknown = source.homepage;
-  if (homepage !== undefined && (typeof homepage !== 'string' || !homepage.startsWith('https://') || !URL.canParse(homepage))) {
-    throw new Error(`${sourcePath}: homepage must be a URL that starts with https://`);
-  }
   checkLicense(source, sourcePath);
-  const components: unknown = source.components;
-  if (
-    components !== undefined &&
-    !(Array.isArray(components) && components.every((entry) => typeof entry === 'object' && entry !== null && !Array.isArray(entry)))
-  ) {
-    throw new Error(`${sourcePath}: components must be a list of objects`);
-  }
-  const skills: unknown = source.skills;
-  if (skills !== undefined && !(Array.isArray(skills) && skills.every((entry) => typeof entry === 'string' && entry !== ''))) {
-    throw new Error(`${sourcePath}: skills must be a list of folders`);
-  }
-  const os: unknown = source.os;
-  if (os !== undefined && !(Array.isArray(os) && os.length > 0 && os.every((name) => typeof name === 'string' && name !== ''))) {
-    throw new Error(`${sourcePath}: os must be a list of operating systems, such as ["macos"]`);
-  }
-  // A misspelt system ("macOS", "darwin") would match no host and drop the
-  // plugin from every build without a word.
-  const unknownOs = (os as string[] | undefined)?.find((name) => !OPERATING_SYSTEMS.has(name));
-  if (unknownOs !== undefined) {
-    throw new Error(
-      `${sourcePath}: os ${JSON.stringify(unknownOs)} is not an operating system Rust names (std::env::consts::OS), such as "macos", "linux", or "windows"`,
-    );
-  }
-  const noComponents = source.components === undefined || source.components.length === 0;
-  if (source.module === undefined && !noComponents) {
+  if (source.module === undefined && source.components !== undefined && source.components.length > 0) {
     throw new Error(`${sourcePath}: components need a module to import them from`);
   }
   if (source.module === undefined && source.hooks === undefined && source.cargoPackage === undefined) {
     throw new Error(`${sourcePath}: it has neither a module, hooks, nor a cargoPackage to build`);
   }
-  const hooks: unknown = source.hooks;
-  if (hooks !== undefined && (typeof hooks !== 'string' || hooks === '')) {
-    throw new Error(`${sourcePath}: hooks must be the path of the hooks module's entry`);
-  }
-  const ambientTypes: unknown = source.ambientTypes;
-  if (ambientTypes !== undefined) {
-    try {
-      if (typeof ambientTypes !== 'string') throw new Error(AMBIENT_TYPES_RULE);
-      ambientTypesParts(ambientTypes);
-    } catch (error) {
-      throw new Error(`${sourcePath}: ${(error as Error).message}`);
-    }
-  }
 }
 
-/**
- * The registry's rule for an id (`is_registry_id`): one part, or two joined
- * by `.`. The pattern of `$defs.id` in the registry index's schema
- * (`crates/registry-format/schema/v1/index.schema.json`), which a test keeps
- * this copy equal to; the package carries no schema file.
- */
-export const REGISTRY_ID_PATTERN = '^[a-z0-9][a-z0-9_-]*(\\.[a-z0-9][a-z0-9_-]*)?$';
-const REGISTRY_ID = new RegExp(REGISTRY_ID_PATTERN);
-
-/**
- * A Cargo version requirement (`semver::VersionReq`) as the registry takes
- * one: no `||`, hyphen ranges, or build metadata. The schema's
- * `$defs.requirement`, kept equal to it as {@link REGISTRY_ID_PATTERN} is.
- */
-export const REQUIREMENT_PATTERN =
-  '^([ ]*[*xX][ ]*|[ ]*((=|<=|>=|<|>|~|\\^)[ ]*)?(0|[1-9][0-9]{0,18})(\\.(0|[1-9][0-9]{0,18})(\\.(0|[1-9][0-9]{0,18})(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|\\.[*xX])?|\\.[*xX](\\.[*xX])?)?[ ]*(,[ ]*((=|<=|>=|<|>|~|\\^)[ ]*)?(0|[1-9][0-9]{0,18})(\\.(0|[1-9][0-9]{0,18})(\\.(0|[1-9][0-9]{0,18})(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?|\\.[*xX])?|\\.[*xX](\\.[*xX])?)?[ ]*){0,31})$';
-const REQUIREMENT = new RegExp(REQUIREMENT_PATTERN);
-
-/**
- * The requirement a plugin that follows Celesta's version gives for another
- * such plugin; the build writes {@link celestaRange} in its place.
- */
-const WORKSPACE = 'workspace';
-
-/**
- * Checks the `dependencies` of the plugin `source` (read from `sourcePath`,
- * which errors name): an object whose keys are plugin ids, by Celesta's rule
- * and the registry's (at most one `.`), other than `builtin` and the plugin's
- * own, and whose values are Cargo version requirements the registry takes. A
- * key starting with `@` names a runtime package, which a plugin does not
- * depend on. `"workspace"` is taken only from a plugin in `followers` (the
- * ids of the plugins that follow Celesta's version) for another one there.
- * A media plugin has none: it runs as a program of its own and cannot import
- * a plugin's module.
- */
+/** Validates `source.dependencies`: registry plugin ids to Cargo version requirements. */
 export function checkDependencies(
   source: Pick<PluginSource, 'id' | 'dependencies' | 'roles'>,
   sourcePath: string,
-  followers: ReadonlySet<string>,
+  followers: ReadonlySet<string> = new Set(),
 ): void {
-  // plugin.json is read as JSON, so `dependencies` may be anything at all.
   const dependencies: unknown = source.dependencies;
   if (dependencies === undefined) return;
   if (typeof dependencies !== 'object' || dependencies === null || Array.isArray(dependencies)) {
@@ -329,7 +302,7 @@ export function checkDependencies(
           `${sourcePath}: dependencies.${id} is "${WORKSPACE}", which only a plugin that follows Celesta's version gives, for another such plugin`,
         );
       }
-    } else if (typeof requirement !== 'string' || !REQUIREMENT.test(requirement)) {
+    } else if (typeof requirement !== 'string' || !isCargoRequirement(requirement)) {
       throw new Error(
         `${sourcePath}: dependencies.${id} is ${JSON.stringify(requirement)}, which is not a Cargo version requirement such as "0.2" or ">=0.2.1, <0.4" (no ||, hyphen ranges, or build metadata)`,
       );
@@ -337,37 +310,36 @@ export function checkDependencies(
   }
 }
 
-/** `LicenseRef-` and an SPDX idstring: letters, digits, `.`, and `-`. */
-const LICENSE_REF = /^LicenseRef-[A-Za-z0-9.-]+$/;
+function spdxLicenses(node: SpdxNode): string[] {
+  return 'license' in node ? [node.license] : [...spdxLicenses(node.left), ...spdxLicenses(node.right)];
+}
 
-/**
- * Checks the shape of `source`'s `license` and `licenseRefs` (read from
- * `sourcePath`, which errors name): `license` is an SPDX license expression's
- * characters with single spaces, and `licenseRefs` has an entry, with a
- * `name` and at most an `https://` `url`, for each `LicenseRef-*` identifier
- * the expression names and for nothing else. It does not parse the
- * expression, so that the build needs no installed package: the registry
- * refuses an invalid one when the plugin is published, and this repository's
- * tests parse its own plugins'.
- */
+/** Validates `source.license` as an SPDX expression (parsed by `spdx-expression-parse`) and `source.licenseRefs`. */
 export function checkLicense(source: Pick<PluginSource, 'license' | 'licenseRefs'>, sourcePath: string): void {
-  // plugin.json is read as JSON, so both may be anything at all.
   const license: unknown = source.license;
   const refs: unknown = source.licenseRefs;
   if (license === undefined) {
     if (refs !== undefined) throw new Error(`${sourcePath}: licenseRefs needs a license that names them`);
     return;
   }
-  if (typeof license !== 'string' || !/^[A-Za-z0-9.+:()-]+( [A-Za-z0-9.+:()-]+)*$/.test(license)) {
+  if (typeof license !== 'string' || !SPDX_SPACING.test(license)) {
     throw new Error(
       `${sourcePath}: license must be an SPDX license expression, such as "MIT OR Apache-2.0", with single spaces between its parts`,
     );
+  }
+  let parsed: SpdxNode;
+  try {
+    parsed = parseSpdx(license);
+  } catch (error) {
+    // spdx-expression-parse throws a TypeError on a truncated expression such as "MIT OR".
+    const reason = error instanceof TypeError ? 'unexpected end of expression' : error instanceof Error ? error.message : String(error);
+    throw new Error(`${sourcePath}: license must be an SPDX license expression (${reason})`);
   }
   if (refs !== undefined && (typeof refs !== 'object' || refs === null || Array.isArray(refs))) {
     throw new Error(`${sourcePath}: licenseRefs must be an object`);
   }
   const entries = Object.entries((refs ?? {}) as Record<string, unknown>);
-  const named = new Set(license.split(/[ ()]+/).filter((part) => part.startsWith('LicenseRef-')));
+  const named = new Set(spdxLicenses(parsed).filter((id) => id.startsWith('LicenseRef-')));
   for (const [id, entry] of entries) {
     if (!LICENSE_REF.test(id)) {
       throw new Error(`${sourcePath}: licenseRefs key ${JSON.stringify(id)} is not LicenseRef- and letters, digits, ., or -`);
@@ -396,67 +368,15 @@ export function checkLicense(source: Pick<PluginSource, 'license' | 'licenseRefs
   }
 }
 
-/**
- * The `std::env::consts::OS` values `os` may list: a hand-kept copy of Rust's,
- * which a new value Rust adds has to be added to.
- */
-const OPERATING_SYSTEMS: ReadonlySet<string> = new Set([
-  'aix',
-  'android',
-  'cygwin',
-  'dragonfly',
-  'emscripten',
-  'espidf',
-  'freebsd',
-  'fuchsia',
-  'haiku',
-  'hermit',
-  'horizon',
-  'hurd',
-  'illumos',
-  'ios',
-  'l4re',
-  'linux',
-  'macos',
-  'netbsd',
-  'nto',
-  'nuttx',
-  'openbsd',
-  'psp',
-  'redox',
-  'rtems',
-  'solaris',
-  'solid_asp3',
-  'teeos',
-  'trusty',
-  'tvos',
-  'uefi',
-  'visionos',
-  'vita',
-  'vxworks',
-  'wasi',
-  'watchos',
-  'windows',
-  'xous',
-  'zkvm',
-]);
-
-/** Whether `source` builds on the operating system `os` (`std::env::consts::OS`): it does without an `os` list. */
+/** Whether `source` builds on the operating system `os`: it does without an `os` list. */
 export function buildsOn(source: PluginSource, os: string): boolean {
   return source.os === undefined || source.os.includes(os);
 }
 
-/**
- * The manifest of the plugin `source` (read from `sourcePath`, which errors
- * name) once `built`, with `built.celesta` as its `celesta` range (not
- * plugin.json's, which the build has already checked and passed as that).
- * Its dependencies are checked with `followers`, the ids of the plugins that
- * follow Celesta's version (see {@link checkDependencies}), and each
- * `"workspace"` among them becomes the manifest's `celesta` range.
- */
+/** Builds `celesta-plugin.json` from `source` and `built`. */
 export function pluginManifest(
   source: PluginSource,
-  { celesta, cargoVersion, executable, skills }: Built,
+  { celesta, workspaceRange, cargoVersion, executable, skills }: Built,
   sourcePath: string,
   followers: ReadonlySet<string> = new Set(),
 ): PluginManifest {
@@ -464,7 +384,7 @@ export function pluginManifest(
   checkDependencies(source, sourcePath, followers);
   const dependencies = Object.entries(source.dependencies ?? {}).map(([id, requirement]) => [
     id,
-    requirement === WORKSPACE ? celesta : requirement,
+    requirement === WORKSPACE ? (workspaceRange ?? celesta) : requirement,
   ]);
   return {
     id: source.id,
@@ -493,12 +413,6 @@ export function builtAmbientTypes(ambientTypes: string): `types/${string}` {
   return `types/${ambientTypesParts(ambientTypes).name}`;
 }
 
-/**
- * `ambientTypes`, split into its folder (relative to the plugin's folder,
- * with `/` separators) and its file name; undefined unless it is a `.d.ts`
- * file in a folder below the plugin's folder, without `..` or an absolute
- * start.
- */
 function ambientTypesParts(ambientTypes: string): { folder: string; name: string } {
   const parts = ambientTypes.split(/[\\/]/).filter((part) => part !== '' && part !== '.');
   const name = parts.pop();
@@ -515,31 +429,22 @@ function ambientTypesParts(ambientTypes: string): { folder: string; name: string
   return { folder: parts.join('/'), name };
 }
 
-const AMBIENT_TYPES_RULE = "ambientTypes must be a .d.ts file in a folder of its own below the plugin's folder, such as types/ambient.d.ts";
-
 /** The folder, relative to the plugin's folder, whose `.d.ts` files the build copies for `ambientTypes`. */
 export function ambientTypesFolder(ambientTypes: string): string {
   return ambientTypesParts(ambientTypes).folder;
 }
 
-/**
- * plugin.json's version, once it is checked: it must be a non-empty string,
- * and with a `cargoPackage` it must be `cargoVersion`, that package's version.
- */
+/** Validates `source.version` (strict semver, matching `cargoVersion` when `cargoPackage` is set). */
 export function pluginVersion(
   { version, cargoPackage }: Pick<PluginSource, 'version' | 'cargoPackage'>,
   cargoVersion: string | undefined,
   sourcePath: string,
 ): string {
-  if (version === undefined) {
-    throw new Error(`${sourcePath}: version is required`);
-  }
-  // plugin.json is read as JSON, so `version` may be anything at all.
+  if (version === undefined) throw new Error(`${sourcePath}: version is required`);
   const given: unknown = version;
   if (typeof given !== 'string' || given === '') {
     throw new Error(`${sourcePath}: version must be a non-empty string`);
   }
-  // It names the download (<id>-<version>-<target>.zip), and the registry takes semver versions alone.
   if (!isSemver(given)) {
     throw new Error(`${sourcePath}: version ${JSON.stringify(given)} is not a semver version`);
   }
@@ -552,46 +457,4 @@ export function pluginVersion(
     }
   }
   return version;
-}
-
-/** A semver version: its major, minor, and patch, its pre-release, and its build metadata. */
-const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
-
-/**
- * Whether `identifiers` (a pre-release, or with `numeric` false build
- * metadata) are dot-separated identifiers as semver allows them: none empty,
- * and with `numeric`, none all digits with a leading zero.
- */
-function validIdentifiers(identifiers: string, numeric: boolean): boolean {
-  return identifiers
-    .split('.')
-    .every((identifier) => identifier !== '' && !(numeric && /^0\d+$/.test(identifier)));
-}
-
-/** Whether `version` is a semver version, such as 1.2.3, 1.2.3-beta.1, or 1.2.3+build.5. */
-function isSemver(version: string): boolean {
-  const match = SEMVER.exec(version);
-  if (match === null) return false;
-  const [, , , , pre, build] = match;
-  return (pre === undefined || validIdentifiers(pre, true)) && (build === undefined || validIdentifiers(build, false));
-}
-
-/**
- * The `celesta` range of a plugin built against Celesta `version`: that
- * version (without build metadata) up to the next release that may break it,
- * as Cargo's `^` reads (the next patch below 0.1, the next minor below 1.0,
- * the next major from it), such as `>=0.9.0, <0.10.0`. Celesta's
- * `celesta_range_for` (`crates/plugin-host/src/manifest.rs`) suggests the
- * same.
- */
-export function celestaRange(version: string): string {
-  if (!isSemver(version)) throw new Error(`Celesta's version ${JSON.stringify(version)} is not a semver version`);
-  const [, major, minor, patch, pre] = SEMVER.exec(version)!;
-  const next =
-    major === '0' && minor === '0'
-      ? `0.0.${Number(patch) + 1}`
-      : major === '0'
-        ? `0.${Number(minor) + 1}.0`
-        : `${Number(major) + 1}.0.0`;
-  return `>=${major}.${minor}.${patch}${pre === undefined ? '' : `-${pre}`}, <${next}`;
 }
