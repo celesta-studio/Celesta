@@ -6,6 +6,7 @@ lockfile_version = 3
 version = "2.0.1"
 backend = "packslip:github.com/jdx/mr-boxington"
 specifiers = ["2.0.1"]
+unsupported_platforms = ["macos-x64"]
 
 [tools.mr-boxington."platforms.linux-arm64"]
 checksum = "sha256:faec27e9d539c047f0d6ac3e659acb73d156b9be3b42171201b3c5d752887bd7"

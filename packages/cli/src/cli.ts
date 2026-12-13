@@ -808,7 +808,6 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
     // Keep native helper executables in the app's code directory for signing.
     process.env.ESBUILD_BINARY_PATH = path.join(contents, 'Helpers', 'esbuild');
   }
-  // eslint-disable-next-line global-require -- optional, only needed by this CLI
   const esbuild = require('esbuild') as typeof import('esbuild');
   const legacyImports: LegacyImport[] = [];
   // An installed package's imports of the shared modules come back to this
