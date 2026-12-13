@@ -2,4 +2,4 @@
 mr-boxington = "2.0.1"
 node = "26.15.0"
 pnpm = "12.24.0"
-rust = { version = "1.99.1", mr_boxington = true }
+rust = { version = "1.100.1", mr_boxington = true }

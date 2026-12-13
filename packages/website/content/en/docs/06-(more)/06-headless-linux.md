@@ -17,7 +17,7 @@ Add `fonts-noto-cjk` for Japanese text.
 
 ## 2. Build `celesta`
 
-There is no Linux package of the `celesta` command yet, so build it from source. Use Rust 1.99.1, Node.js 26, and the pnpm version in the root `package.json` (12.17.0), as CI does:
+There is no Linux package of the `celesta` command yet, so build it from source. Use Rust 1.100.1, Node.js 26, and the pnpm version in the root `package.json` (12.17.0), as CI does:
 
 ```sh title="Build celesta"
 git clone https://github.com/celesta-studio/Celesta.git ~/celesta

@@ -45,8 +45,8 @@ Per-task specifications, implementation details, and validation results live in
     CI's `cargo fmt --check` on Linux);
   - Visual Studio 2022 Build Tools, "Desktop development with C++",
     including a Windows 11 SDK (10.0.22621 or later), for MSVC;
-  - `rustup toolchain install 1.99.1 --component clippy,rustfmt` and
-    `rustup override set 1.99.1` in the checkout (`mise.toml` pins Rust
+  - `rustup toolchain install 1.100.1 --component clippy,rustfmt` and
+    `rustup override set 1.100.1` in the checkout (`mise.toml` pins Rust
     through `mr-boxington`, which is macOS-only);
   - Node.js and pnpm at `mise.toml`'s versions, through `mise` with
     `MISE_DISABLE_TOOLS=rust,mr-boxington` (as CI sets it) or the official

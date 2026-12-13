@@ -11,7 +11,7 @@
 # The image renders with Mesa's software Vulkan driver (lavapipe), so it needs
 # no GPU. See packaging/linux/README.md.
 
-FROM rust:1.99.1-slim-bookworm AS rust-toolchain
+FROM rust:1.100.1-slim-bookworm AS rust-toolchain
 FROM node:26-bookworm-slim AS node-toolchain
 
 # --- Native plugin build: keep the same Ubuntu 22.04 baseline as the ZIP ---
