@@ -1,6 +1,8 @@
-// A plugin directory's manifest (celesta-plugin.json), validated from
-// plugin.json with Zod and spdx-expression-parse and combined with what the
-// build produced.
+// A plugin directory's manifest (celesta-plugin.json), from the plugin's
+// plugin.json and what the build made. plugin.json gives the version; with a
+// Cargo package it must match that package's version. plugin.json (or
+// `--celesta`) gives the `celesta` range, with monorepo builds falling back
+// to Celesta's own range when omitted (see range.ts).
 import { createRequire } from 'node:module';
 
 import { z } from 'zod';
@@ -14,40 +16,87 @@ export { celestaRange };
 
 /** A license outside the SPDX license list, which a `LicenseRef-*` identifier stands for. */
 export interface LicenseRef {
+  /** The license's name, for display. */
   name: string;
+  /** Where its text or terms are: an `https://` URL. */
   url?: string;
 }
 
 /** plugin.json: what a plugin's source has. */
 export interface PluginSource {
   id: string;
+  /** The plugin's display name, as the editor shows it; the `id` when absent. */
   name?: string;
+  /** Required; with `cargoPackage`, that package's version. */
   version?: string;
+  /**
+   * The Celesta versions the plugin works with, as a Cargo version
+   * requirement such as `>=0.12.0` or `>=0.12.0, <0.13.0`, copied into the
+   * manifest. Required for standalone builds unless `--celesta` overrides it;
+   * monorepo builds fall back to Celesta's range when absent.
+   */
   celesta?: string;
+  /** What the plugin does, in a sentence, which the registry shows; Celesta ignores it. */
   description?: string;
+  /** The plugin's page, an `https://` URL, which the registry links to; Celesta ignores it. */
   homepage?: string;
+  /** The Cargo package, and binary, of the plugin's process. */
   cargoPackage?: string;
+  /** The component module's entry, relative to the plugin's folder. */
   module?: string;
+  /** What the plugin is to Celesta (`content` when absent, or `media`). */
   roles?: string[];
+  /** Files, relative to the plugin's folder, copied by name into licenses/. */
   licenses?: string[];
+  /** Agent Skill folders, relative to the plugin's folder, each holding a SKILL.md; copied into skills/. */
   skills?: string[];
+  /**
+   * The license the plugin is distributed under, as an SPDX license
+   * expression such as `(MIT OR Apache-2.0) AND LGPL-2.1-or-later`;
+   * validated by {@link checkLicense}.
+   */
   license?: string;
+  /** What each `LicenseRef-*` identifier in `license` names. */
   licenseRefs?: Record<string, LicenseRef>;
   components?: Record<string, unknown>[];
+  /** What a media plugin offers: its decoders, copied as they are. */
   media?: Record<string, unknown>;
+  /**
+   * The plugins whose modules it imports (`@celesta-plugin/<id>`), by id, to
+   * Cargo version requirements; see {@link checkDependencies}.
+   */
   dependencies?: Record<string, string>;
+  /**
+   * The operating systems it builds for (`"macos"`, `"linux"`, or `"windows"`);
+   * on any other the build skips it. Absent, it builds everywhere. Not copied
+   * into the manifest.
+   */
   os?: string[];
+  /**
+   * The hooks module's entry, relative to the plugin's folder: its default
+   * export is the plugin's hooks (`@celesta.studio/plugin-kit`). Built into
+   * js/hooks.mjs with everything but Node's built-in modules bundled in.
+   */
   hooks?: string;
+  /**
+   * Ambient declarations (`declare module '*.palette'`) for what the hooks make
+   * importable: a .d.ts file in a folder of its own below the plugin's folder,
+   * whose .d.ts files are copied into types/ with their names.
+   */
   ambientTypes?: string;
 }
 
 /** What the build made. */
 export interface Built {
+  /** The manifest's `celesta` range: plugin.json's / `--celesta`, or the build's default. */
   celesta: string;
   /** The workspace range `"workspace"` dependencies resolve to (defaults to `celesta`). */
   workspaceRange?: string;
+  /** The version of `cargoPackage`, from Cargo. */
   cargoVersion?: string;
+  /** Each platform's process, as `<os>-<arch>` to a path. */
   executable?: Record<string, string>;
+  /** The names of the skills copied into skills/. */
   skills?: string[];
 }
 
@@ -56,19 +105,25 @@ export interface PluginManifest {
   id: string;
   name?: string;
   version: string;
+  /** 2 for a plugin with the `media` role, 1 for the rest. */
   protocol: 1 | 2;
+  /** The Celesta versions it works with: {@link Built.celesta}. */
   celesta: string;
   roles?: string[];
   license?: string;
   licenseRefs?: Record<string, LicenseRef>;
+  /** The skill folders, `skills/<name>`, each holding a SKILL.md. */
   skills?: string[];
   executable?: Record<string, string>;
   module?: 'js/index.js';
   types?: 'js/index.d.ts';
+  /** The hooks module, which Celesta imports while it bundles an entry. */
   hooks?: 'js/hooks.mjs';
+  /** Ambient declarations a project's TypeScript support includes for what the hooks make importable. */
   ambientTypes?: `types/${string}`;
   components?: Record<string, unknown>[];
   media?: Record<string, unknown>;
+  /** The plugins it needs, by id, to the versions it works with; left out when there are none. */
   dependencies?: Record<string, string>;
   description?: string;
   homepage?: string;
