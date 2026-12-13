@@ -158,6 +158,18 @@
       "separateMajorMinor": false
     },
     {
+      "description": "gpui-kit pins gpui-pre exactly, and the editor's gpui dev-dependency (package gpui-pre) must name that same version, so neither can move without the other. Both are released on the same day.",
+      "matchDatasources": [
+        "crate"
+      ],
+      "matchPackageNames": [
+        "gpui-kit",
+        "gpui-pre"
+      ],
+      "groupName": "gpui-kit",
+      "separateMajorMinor": false
+    },
+    {
       "description": "makit and makit-runtime are released together from mika-f/makit, and the website pins both to the same version.",
       "matchSourceUrls": [
         "https://github.com/mika-f/makit"
