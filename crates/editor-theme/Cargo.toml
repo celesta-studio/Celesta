@@ -5,7 +5,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-rust-version.workspace = true
+# gpui-pre 0.3.16 calls str::trim_prefix, stable since Rust 1.100.
+rust-version = "1.100"
 
 [dependencies]
 gpui-kit = "0.13"

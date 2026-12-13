@@ -5,7 +5,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-rust-version.workspace = true
+# gpui-pre 0.3.16 calls str::trim_prefix, stable since Rust 1.100.
+rust-version = "1.100"
 # `bundled/` holds the repository files `build.rs` embeds when the crate is
 # built outside the repository (scripts/bundle-crate-files.mjs).
 include = ["/build.rs", "/bundled", "/resources", "/src", "/tests"]

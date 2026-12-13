@@ -15,7 +15,8 @@ Per-task specifications, implementation details, and validation results live in
 
 ## Development setup
 
-- Rust edition: 2024; minimum Rust version: 1.89.
+- Rust edition: 2024; minimum Rust version: 1.89, and 1.100 for the editor
+  (`celesta-editor`, `celesta-editor-theme`), whose `gpui-pre` needs it.
 - The desktop app uses `gpui-kit` (`crates/editor/Cargo.toml`).
 - FFmpeg 8.1.x development libraries must be available for `ez-ffmpeg` /
   `ffmpeg-sys-next` to link against. They are needed only for the FFmpeg
