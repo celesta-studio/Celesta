@@ -488,10 +488,7 @@ export default function Root() {
         let pid = pid.clone();
         std::thread::spawn(move || {
             // Once the plugin answered `open`, the frame waits on it.
-            let deadline = Instant::now() + Duration::from_secs(60);
-            while !pid.exists() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            crate::common::wait_for_file(&pid, Duration::from_secs(60));
             std::thread::sleep(Duration::from_millis(300));
             cancellation.cancel();
         })
