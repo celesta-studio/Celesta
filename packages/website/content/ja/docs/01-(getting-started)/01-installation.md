@@ -57,4 +57,27 @@ Applications フォルダかスタートメニューから Celesta を起動し�
 
 新しいリリースが出るとアプリが知らせます。詳しくは[更新の通知](/ja/docs/updates/)をご覧ください。Celesta を終了し、新しいリリースのパッケージをインストールします。Windows のポータブル版は、新しいバージョンを別のフォルダに展開して起動します。プロジェクトとメディアを Documents フォルダに置けば、アプリの更新から独立して保管できます。
 
+## CLI だけをインストールする
+
+CI、サーバー、ヘッドレス環境、エージェントから使うために、各リリースにはデスクトップエディターを含まない `celesta` コマンド単体も用意しています。統合 CLI、単体のエクスポーター（`celesta-exporter`）、Node.js、React ランタイム、標準の FFmpeg プラグインが入っています。
+
+Apple Silicon の macOS 26 以降、または Linux x86_64 では [Homebrew](https://brew.sh) でインストールできます。
+
+```sh
+brew install celesta-studio/tap/celesta-cli
+celesta doctor
+```
+
+更新は `brew upgrade celesta-studio/tap/celesta-cli`、削除は `brew uninstall celesta-studio/tap/celesta-cli` です。この formula とアプリの Cask `celesta` は同時にインストールできます。Linux では、上の Linux タブにあるシステムライブラリもインストールしてください。
+
+Homebrew を使わない場合は、リリースのアセットから使っているシステム向けのアーカイブをダウンロードして展開します。展開したフォルダはまとめて置いてください。
+
+| システム | アセット | 実行ファイル |
+| --- | --- | --- |
+| macOS（Apple Silicon） | `Celesta-<version>-macos-arm64-cli.tar.gz` | `bin/celesta` |
+| Linux x86_64 | `Celesta-<version>-linux-x64.tar.gz` | `bin/celesta` |
+| Windows x64 | `Celesta-<version>-windows-x64-cli.zip` | `celesta.exe` |
+
+`celesta` を名前だけで実行するには、実行ファイルのあるフォルダを `PATH` に追加します。CLI は更新を確認しません。新しいアーカイブをダウンロードするか、`brew upgrade` で更新してください。
+
 Celesta 本体の開発については、[ソースからのビルド](/ja/docs/build-from-source/)をご覧ください。

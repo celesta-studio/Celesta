@@ -68,4 +68,37 @@ To see which version you have, choose **Celesta → About Celesta**. The window 
 
 The app tells you when a newer release is out; see [Update notifications](/en/docs/updates/). Quit Celesta and install the newer release package. For portable Windows builds, extract the new version into its own folder and launch it from there. Keep your projects and media in your Documents directory so they stay separate from app updates.
 
+## Install only the CLI
+
+For CI, servers, headless machines, and agents, each release also has the
+`celesta` command alone, without the desktop editor. It contains the
+unified CLI, the standalone exporter (`celesta-exporter`), Node.js, the
+React runtime, and the standard FFmpeg plugin.
+
+With [Homebrew](https://brew.sh) on Apple Silicon macOS 26 or later, or on
+Linux x86_64:
+
+```sh
+brew install celesta-studio/tap/celesta-cli
+celesta doctor
+```
+
+Upgrade with `brew upgrade celesta-studio/tap/celesta-cli`, and remove it
+with `brew uninstall celesta-studio/tap/celesta-cli`. The formula and the
+`celesta` app cask can be installed side by side. On Linux, install the
+system libraries listed in the Linux tab above.
+
+Without Homebrew, download the archive for your system from the release
+assets, extract it, and keep the extracted folder together:
+
+| System | Asset | Program |
+| --- | --- | --- |
+| macOS (Apple Silicon) | `Celesta-<version>-macos-arm64-cli.tar.gz` | `bin/celesta` |
+| Linux x86_64 | `Celesta-<version>-linux-x64.tar.gz` | `bin/celesta` |
+| Windows x64 | `Celesta-<version>-windows-x64-cli.zip` | `celesta.exe` |
+
+Add the folder that holds the program to `PATH` to run `celesta` by name.
+The CLI does not check for updates; download a newer archive, or run
+`brew upgrade`, to update it.
+
 Working on Celesta itself? See [Build from source](/en/docs/build-from-source/) for the developer setup.

@@ -17,7 +17,7 @@ sudo apt-get install -y --no-install-recommends \
 
 ## 2. `celesta` をビルドする
 
-`celesta` コマンドの Linux 向けパッケージはまだないので、ソースからビルドします。CI と同じく Rust 1.100.1、Node.js 26、ルートの `package.json` にある pnpm（12.24.0）を使います。
+ビルドを省くには、リリースのアーカイブか Homebrew の formula をインストールしてください（[CLI だけをインストールする](/ja/docs/installation/#cli-だけをインストールする)を参照）。その `bin/celesta` は以下のコマンドと同じように使えます。ソースからビルドする場合は、CI と同じく Rust 1.100.1、Node.js 26、ルートの `package.json` にある pnpm（12.24.0）を使います。
 
 ```sh title="celesta をビルド"
 git clone https://github.com/celesta-studio/Celesta.git ~/celesta

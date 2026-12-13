@@ -16,12 +16,15 @@
 | macOS app | `/Applications/Celesta.app/Contents/MacOS/Celesta-cli` | `…/Contents/MacOS/Celesta-export` | `…/Contents/MacOS/Celesta-mcp` | `…/Contents/Helpers/node`, `…/Contents/Resources/react/dist/cli.js` |
 | Windows installer | `%LOCALAPPDATA%\Programs\Celesta\Celesta-cli.exe` | `…\Celesta-export.exe` | `…\Celesta-mcp.exe` | `…\runtime\node.exe`, `…\runtime\react\dist/cli.js` |
 | Windows portable ZIP | `<extracted>\Celesta-cli.exe` | `…\Celesta-export.exe` | `…\Celesta-mcp.exe` | `…\runtime\node.exe`, `…\runtime\react\dist/cli.js` |
+| Homebrew `celesta-cli` (macOS Apple Silicon, Linux x86_64) | `celesta` on PATH | `celesta-exporter` on PATH | — | `$(brew --prefix celesta-cli)/libexec/bin/runtime/node`, `…/runtime/react/dist/cli.js` |
+| macOS CLI archive (`macos-arm64-cli.tar.gz`) | `<extracted>/bin/celesta` | `…/bin/celesta-exporter` | — | `…/bin/runtime/node`, `…/bin/runtime/react/dist/cli.js` |
+| Windows CLI ZIP (`windows-x64-cli.zip`) | `<extracted>\celesta.exe` | `…\celesta-exporter.exe` | — | `…\runtime\node.exe`, `…\runtime\react\dist/cli.js` |
 | Linux x86_64 archive (glibc 2.35+) | `<extracted>/bin/celesta` | `…/bin/celesta-exporter` | `…/bin/celesta-mcp` | `…/bin/runtime/node`, `…/bin/runtime/react/dist/cli.js` |
 | Linux Docker image | `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" celesta-exporter` | `… celesta-exporter export …` | `--entrypoint /opt/celesta/celesta-mcp` | inside image (`/opt/celesta`) |
 | Source checkout | `cargo run -p celesta-cli --release --` | `cargo run -p celesta-exporter --release --` | `target/release/celesta-mcp` | `node` on PATH, `packages/cli/dist/cli.js` |
 
 - **Unified CLI vs standalone exporter:** `celesta` (`Celesta-cli` in macOS/Windows bundles) provides `init`, `templates`, `plugin`, `doctor`, `info`, and `export`. `celesta export …` accepts the exact same flags as `Celesta-export` (`celesta-exporter`). Examples across this skill write `celesta` or `Celesta-export`; substitute the path on the host machine.
-- Installers do not modify `PATH`; quote full executable paths (in PowerShell: `& "C:\…\Celesta-cli.exe" …`).
+- Installers and archives do not modify `PATH` (Homebrew links `celesta` and `celesta-exporter` into its `bin`); quote full executable paths (in PowerShell: `& "C:\…\Celesta-cli.exe" …`). The CLI archives and the Homebrew formula have no editor and no MCP server.
 - **Preflight check:** Run `celesta doctor --json` to verify Node.js, the staged React runtime, and GPU drivers without rendering, or `celesta doctor --json --react film.tsx --frame 0 out.png` to also verify project plugins and media decoders (never writes `out.png`).
 - **Source checkouts** require building the React runtime once (`pnpm install && pnpm run build:runtime`) and, for video/audio decoding or encoding, building the media plugin (`node scripts/plugins/build.mts plugins/ffmpeg` and `export CELESTA_PLUGIN_PATH="$PWD/plugins/dist"`).
 - If no installation is found at the paths above, ask the user for their Celesta path.
