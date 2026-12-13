@@ -33,8 +33,12 @@ COPY --from=rust-toolchain /usr/local/rustup /usr/local/rustup
 COPY --from=rust-toolchain /usr/local/cargo /usr/local/cargo
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
 COPY --from=node-toolchain /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-toolchain /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 WORKDIR /celesta
 COPY . .
+RUN npm install -g "$(node -p "require('./package.json').packageManager")" \
+  && pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-build..."
 RUN FFMPEG_X264_PKG_CONFIG_PATH=/opt/ffmpeg8-x264/lib/pkgconfig \
     python3 scripts/package-media-plugins.py --plugins ffmpeg-x264 --out /tmp/codecs \
   && python3 -m zipfile -e /tmp/codecs/Celesta-plugin-ffmpeg-x264-*.zip /out/plugins \

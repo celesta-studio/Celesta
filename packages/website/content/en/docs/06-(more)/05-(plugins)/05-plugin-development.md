@@ -213,7 +213,7 @@ It needs Node.js 22 or later, and Rust (`cargo` and `rustc`) for a plugin with a
 {
   "id": "acme.demo",
   "version": "0.2.0",
-  "celesta": ">=0.12.0, <0.13.0",
+  "celesta": ">=0.12.0",
   "description": "Draws demos.",
   "homepage": "https://github.com/acme/celesta-plugin-demo",
   "license": "MIT OR Apache-2.0",
@@ -224,8 +224,8 @@ It needs Node.js 22 or later, and Rust (`cargo` and `rustc`) for a plugin with a
 }
 ```
 
-- `celesta` is required. The build copies it into the manifest as it is, and stops unless it includes the build's own version and each version of the `celesta-plugin` crate in the plugin's `Cargo.lock`, such as `celesta is ">=0.11.0, <0.12.0", which leaves out @celesta.studio/plugin-build 0.12.0`.
-- `cargoPackage` is the Cargo package, and binary, of the program, built with `cargo build --release --locked`; its version must be `plugin.json`'s. It is built for `--target`, for `CARGO_BUILD_TARGET`, or for the `build.target` of the plugin's Cargo configuration (`.cargo/config.toml`), and otherwise for the host. On Windows the program links the C runtime statically, so it needs no Visual C++ runtime DLLs: the build adds `-C target-feature=+crt-static` to the rustflags the environment or the Cargo configuration gives, where Cargo takes them from.
+- `celesta` is required (or pass `--celesta <range>` to override it). The build copies it into the manifest as it is (an open upper bound such as `">=0.12.0"` is allowed), and stops unless it includes the build's own version and each version of the `celesta-plugin` crate in the plugin's `Cargo.lock`, such as `celesta is ">=0.11.0, <0.12.0", which leaves out @celesta.studio/plugin-build 0.12.0`.
+- `cargoPackage` is the Cargo package, and binary, of the program, built with `cargo build --release --locked`; its version must be `plugin.json`'s. It is built for `--target` or `CARGO_BUILD_TARGET`, and otherwise for the host. On Windows (MSVC) the program links the C runtime statically (`-C target-feature=+crt-static`), so it needs no Visual C++ runtime DLLs.
 - `module` is the component module's entry, `index.ts`. The build type-checks it against the `@celesta.studio/*` packages the plugin installs and bundles it into `js/index.js`, leaving `react`, `@celesta.studio/*`, and other plugins' modules to the Celesta that loads it.
 - `licenses` are copied into `licenses/`. For a plugin with a program, the build adds the license texts of the crates the program is built from in `licenses/rust/<crate>-<version>/`, with their names, versions, licenses, and repositories in `licenses/rust-packages.json`, and names the crates whose license files it did not find.
 - `description` and `homepage` (an `https://` URL) are shown by the registry; Celesta does not read them.

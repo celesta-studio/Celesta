@@ -1,0 +1,50 @@
+# Simplifying `@celesta.studio/plugin-build` (2026-12-13)
+
+`@celesta.studio/plugin-build` (`packages/plugin-build`) is published to npm for
+standalone plugin repositories (including first-party plugins as they move out
+of this monorepo). Previously it carried a zero-dependency-at-load-time
+constraint (`loading.test.ts` / `loading.test.mts`) for repository scripts run
+before `pnpm install`, along with hand-rolled Cargo config/SemVer/manifest
+implementations.
+
+## Changes
+
+- **Dropped the zero-dependency loading constraint**:
+  - Removed `packages/plugin-build/test/loading.test.ts` and
+    `scripts/plugins/test/loading.test.mts`.
+  - `.github/workflows/ci.yml` (Plugins job),
+    `.github/workflows/package-build.yml` (Linux x264 archive), and
+    `packaging/linux/Dockerfile` (`build-x264` stage) now run
+    `pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-build..."`
+    before invoking `scripts/plugins/affected.mts` or `build.mts`.
+- **Replaced hand-rolled logic with standard npm libraries**:
+  - `src/range.ts`: thin Cargo `VersionReq` syntax adapter over npm's `semver`,
+    unifying `isSemver`, `parseVersion`, `toNpmRange`, `isCargoRequirement`,
+    `satisfies`, `checkCelestaRange`, and `celestaRange`.
+  - `src/manifest.ts`: `zod` (`z.strictObject`) for `plugin.json` validation,
+    `spdx-expression-parse` for real SPDX grammar parsing and `LicenseRef-*`
+    extraction, removed duplicate SemVer/requirement regexes and the 39-OS
+    Rust target list (replaced with supported OSes `macos`, `linux`, `windows`).
+- **Removed `src/cargo-config.ts` and `smol-toml` dependency**:
+  - Target selection uses `--target` or `CARGO_BUILD_TARGET` (or the host).
+  - Windows MSVC static CRT linking adds `-C target-feature=+crt-static` to
+    `CARGO_ENCODED_RUSTFLAGS` / `RUSTFLAGS` when set, otherwise passes
+    `--config target.<triple>.rustflags=["-C","target-feature=+crt-static"]`.
+  - Removed unused `rustCfg` from `src/platform.ts`.
+- **Flexible `celesta` range injection & build cleanup (`src/build.ts`, `src/cli.ts`, `scripts/plugins/build.mts`)**:
+  - Replaced the `workspace | plugin` union with `CelestaOptions`
+    (`override`, `default`, `versions`, `followers`) and added `--celesta <range>`
+    to both `celesta-plugin-build` and `scripts/plugins/build.mts`.
+  - Open upper bounds (e.g. `">=0.12.0"`) work in `plugin.json` and `--celesta`,
+    and monorepo plugins can also declare an explicit `celesta` range rather
+    than being forced into an auto-generated upper bound.
+  - Deduplicated `cargoMetadata`, `rustPlatform`, and `rustTriple` calls per
+    plugin, moved `tsc` scratch directories to `os.tmpdir()`, and replaced
+    dynamic `import()` calls with top-level imports.
+
+## Checks
+
+- `tsc -p packages/plugin-build/tsconfig.json` and `tsc -p packages/plugin-build/test`
+- `tsc -p scripts/plugins/test`
+- `vitest run --root packages/plugin-build` (9 files, 295 tests)
+- `vitest run --root scripts/plugins` (after `pnpm run build:runtime`)

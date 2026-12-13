@@ -11,7 +11,6 @@ import {
   pluginManifest,
   pluginVersion,
   REGISTRY_ID_PATTERN,
-  REQUIREMENT_PATTERN,
 } from '../src/manifest.ts';
 import type { PluginSource } from '../src/manifest.ts';
 
@@ -192,7 +191,7 @@ describe('checkPluginSource', () => {
     }
     for (const os of ['macOS', 'darwin', 'no-such-os']) {
       expect(() => checkPluginSource({ ...base, os: ['linux', os] }, 'p')).toThrow(
-        `p: os ${JSON.stringify(os)} is not an operating system Rust names (std::env::consts::OS), such as "macos", "linux", or "windows"`,
+        `p: os ${JSON.stringify(os)} is not a supported operating system ("macos", "linux", or "windows")`,
       );
     }
     expect(buildsOn({ id: 'a', os: ['macos'] }, 'linux')).toBe(false);
@@ -474,9 +473,12 @@ describe('license', () => {
     },
   );
 
-  it.each(['', ' MIT', 'MIT ', 'MIT  OR Apache-2.0', 'MIT/Apache-2.0', 'MIT\nOR ISC', 7, null, ['MIT']])('refuses the license %j', (license) => {
-    expect(check(license)).toThrow(`${sourcePath}: license must be an SPDX license expression`);
-  });
+  it.each(['', ' MIT', 'MIT ', 'MIT  OR Apache-2.0', 'MIT/Apache-2.0', 'MIT\nOR ISC', 'MIT OR', '((MIT', 'Not-A-License', 7, null, ['MIT']])(
+    'refuses the license %j',
+    (license) => {
+      expect(check(license)).toThrow(`${sourcePath}: license must be an SPDX license expression`);
+    },
+  );
 
   it('wants an entry for each LicenseRef the license names, and no other', () => {
     expect(check('GPL-3.0-only OR LicenseRef-Acme-Commercial', refs)).not.toThrow();
@@ -491,7 +493,7 @@ describe('license', () => {
   it('checks each licenseRefs entry', () => {
     const license = 'LicenseRef-A';
     expect(check(license, [])).toThrow(`${sourcePath}: licenseRefs must be an object`);
-    expect(check('LicenseRef-A OR Acme', { Acme: { name: 'Acme' }, 'LicenseRef-A': { name: 'A' } })).toThrow(
+    expect(check(license, { Acme: { name: 'Acme' }, 'LicenseRef-A': { name: 'A' } })).toThrow(
       `${sourcePath}: licenseRefs key "Acme" is not LicenseRef-`,
     );
     expect(check(license, { 'LicenseRef-A': 'A' })).toThrow(`${sourcePath}: licenseRefs.LicenseRef-A must be an object with a name`);
@@ -550,6 +552,5 @@ describe("the registry's patterns", () => {
   it('are those of crates/registry-format/schema/v1/index.schema.json', () => {
     const schema = JSON.parse(readFileSync(new URL('../../../crates/registry-format/schema/v1/index.schema.json', import.meta.url), 'utf8'));
     expect(REGISTRY_ID_PATTERN).toBe(schema.$defs.id.pattern);
-    expect(REQUIREMENT_PATTERN).toBe(schema.$defs.requirement.pattern);
   });
 });

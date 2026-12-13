@@ -86,6 +86,7 @@ const usage = `Usage: node scripts/plugins/build.mts <plugin directory>... [opti
 Options:
   --out <dir>         Write plugins under this directory (default: dist/ beside each plugin).
   --target <triple>   Build for this Rust target (default: CARGO_BUILD_TARGET or the host).
+  --celesta <range>   Override the manifest's celesta version requirement.
   --skip-js           Reuse a previously built JavaScript module.
   --distribution      Verify native FFmpeg builds meet distribution license requirements.
   -h, --help          Show this help.
@@ -117,6 +118,7 @@ function parseBuildArgs() {
         help: { type: 'boolean', short: 'h' },
         out: { type: 'string' },
         target: { type: 'string' },
+        celesta: { type: 'string' },
         'skip-js': { type: 'boolean', default: false },
         distribution: { type: 'boolean', default: false },
       },
@@ -166,7 +168,7 @@ try {
     out: values.out,
     target: values.target,
     skipJs: values['skip-js'],
-    celesta: { kind: 'workspace', range, followers },
+    celesta: { override: values.celesta, default: range, versions: { Celesta: celestaVersion }, followers },
     projectTypes: {
       tsconfig: join(projectTypes, 'tsconfig.json'),
       missing: `${projectTypes} is missing; run pnpm install && pnpm run build:runtime in ${root}`,

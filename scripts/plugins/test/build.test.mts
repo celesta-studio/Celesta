@@ -167,6 +167,19 @@ describe('build.mts', () => {
     expect(readdirSync(join(out, 'licenses'))).toEqual(['LICENSE-A']);
   });
 
+  it('respects an explicit celesta range in plugin.json and --celesta override', () => {
+    const source = JSON.parse(readFileSync(join(plugin, 'plugin.json'), 'utf8'));
+    delete source.module;
+    writeFileSync(join(plugin, 'plugin.json'), JSON.stringify({ ...source, celesta: '>=0.1.0' }));
+    const fromSource = build(LINUX);
+    expect(fromSource.status, fromSource.stderr).toBe(0);
+    expect(manifest().celesta).toBe('>=0.1.0');
+
+    const overridden = build(LINUX, ['--celesta', '>=0.0.1']);
+    expect(overridden.status, overridden.stderr).toBe(0);
+    expect(manifest().celesta).toBe('>=0.0.1');
+  });
+
   it('copies_skills_into_the_plugin_folder', () => {
     const writeSkill = (folder: string) => {
       mkdirSync(join(plugin, folder, 'references'), { recursive: true });

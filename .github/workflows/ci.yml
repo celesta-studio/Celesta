@@ -399,6 +399,11 @@ jobs:
           version: 2026.11.9
           cache_save: ${{ github.ref == 'refs/heads/main' }}
 
+      # Install plugin-build's dependencies so affected.mts and build.mts can
+      # run before (or without) installing the full JS workspace.
+      - name: Install plugin-build dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-build..."
+
       # Off pull requests BASE_SHA is empty, and every plugin is affected.
       - id: affected
         name: Find the affected plugins

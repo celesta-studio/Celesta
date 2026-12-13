@@ -41,7 +41,7 @@ another place. Celesta loads it from `--plugin-dir dist`, from
 {
   "id": "acme.demo",
   "version": "0.2.0",
-  "celesta": ">=0.12.0, <0.13.0",
+  "celesta": ">=0.12.0",
   "description": "Draws demos.",
   "homepage": "https://github.com/acme/celesta-plugin-demo",
   "license": "MIT OR Apache-2.0",
@@ -52,18 +52,17 @@ another place. Celesta loads it from `--plugin-dir dist`, from
 }
 ```
 
-- `celesta` is required: the Celesta versions the plugin works with, as a
-  Cargo version requirement. The build copies it into the manifest as it is,
-  and stops unless it includes this package's version and the
+- `celesta` is required (unless passed via `--celesta <range>`): the Celesta
+  versions the plugin works with, as a Cargo version requirement (such as
+  `">=0.12.0"` or `">=0.12.0, <0.13.0"`). The build copies it into the manifest
+  as it is, and stops unless it includes this package's version and the
   `celesta-plugin` crate in the plugin's `Cargo.lock`.
 - `cargoPackage` is the Cargo package, and binary, of the plugin's program,
   built with `cargo build --release --locked`. Its version must be
-  `plugin.json`'s. It is built for `--target`, `CARGO_BUILD_TARGET`, or the
-  `build.target` of the plugin's Cargo configuration, and otherwise for the
-  host. On Windows the program is linked to the C runtime statically, so it
-  needs no Visual C++ runtime DLLs: `-C target-feature=+crt-static` is added
-  to the rustflags the environment or the Cargo configuration gives, where
-  Cargo takes them from.
+  `plugin.json`'s. It is built for `--target` or `CARGO_BUILD_TARGET`, and
+  otherwise for the host. On Windows (MSVC) the program is linked to the C
+  runtime statically (`-C target-feature=+crt-static`), so it needs no Visual
+  C++ runtime DLLs.
 - `module` is the component module's entry, named `index.ts`. It is
   type-checked against the `@celesta.studio/*` packages the plugin installs
   and bundled into `js/index.js`, leaving `react`, `@celesta.studio/*`, and

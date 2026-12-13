@@ -130,7 +130,7 @@ describe('celesta-plugin-build', () => {
     const help = build(['--help']);
     expect(help.status, help.stderr).toBe(0);
     expect(help.stdout).toContain('Usage: celesta-plugin-build');
-    for (const option of ['--out', '--target', '--skip-js', '--targets', '--registry', '--download']) expect(help.stdout).toContain(option);
+    for (const option of ['--out', '--target', '--celesta', '--skip-js', '--targets', '--registry', '--download']) expect(help.stdout).toContain(option);
     expect(build(['--version']).stdout.trim()).toBe(version);
   });
 
@@ -215,34 +215,19 @@ describe('celesta-plugin-build', () => {
     }
   });
 
-  it('builds for the target the Cargo configuration names, unless --target names another', () => {
-    mkdirSync(join(plugin, '.cargo'));
-    writeFileSync(join(plugin, '.cargo', 'config.toml'), `[build]\ntarget = "${WINDOWS}"\n`);
-    const result = build([]);
-    expect(result.status, result.stderr).toBe(0);
-    expect(cargoRun().args).toEqual(expect.arrayContaining(['--target', WINDOWS]));
-    expect(manifest().executable).toEqual({ 'windows-x86_64': 'bin/windows-x86_64/acme-demo.exe' });
-    // The static C runtime and the crate licenses follow that target too.
-    expect(cargoRun().args).toEqual(expect.arrayContaining(['--config', `build.rustflags=["-C","target-feature=+crt-static"]`]));
-    expect(readFileSync(join(plugin, 'ran-metadata.txt'), 'utf8')).toContain(`--filter-platform ${WINDOWS} `);
+  it('accepts an open upper bound and --celesta override', () => {
+    writePluginJson({ celesta: `>=${major}.${minor}.0`, cargoPackage: 'acme-demo', licenses: ['LICENSE-MIT'] });
+    const open = build(['--target', LINUX]);
+    expect(open.status, open.stderr).toBe(0);
+    expect(manifest().celesta).toBe(`>=${major}.${minor}.0`);
 
-    const given = build(['--target', LINUX]);
-    expect(given.status, given.stderr).toBe(0);
-    expect(cargoRun().args).toEqual(expect.arrayContaining(['--target', LINUX]));
+    const overridden = build(['--target', LINUX, '--celesta', `>=${major}.0.0`]);
+    expect(overridden.status, overridden.stderr).toBe(0);
+    expect(manifest().celesta).toBe(`>=${major}.0.0`);
 
-    writeFileSync(join(plugin, '.cargo', 'config.toml'), `[build]\ntarget = ["${WINDOWS}", "${LINUX}"]\n`);
-    const several = build([]);
-    expect(several.status).toBe(1);
-    expect(several.stderr).toContain('build.target names');
-  });
-
-  it("builds for the host's triple when the Cargo configuration names host-tuple", () => {
-    mkdirSync(join(plugin, '.cargo'));
-    writeFileSync(join(plugin, '.cargo', 'config.toml'), '[build]\ntarget = "host-tuple"\n');
-    const host = /^host:\s*(\S+)/m.exec(spawnSync('rustc', ['-vV'], { encoding: 'utf8' }).stdout)![1]!;
-    const result = build([]);
-    expect(result.status, result.stderr).toBe(0);
-    expect(cargoRun().args).toEqual(expect.arrayContaining(['--target', host]));
+    const invalid = build(['--target', LINUX, '--celesta', other]);
+    expect(invalid.status).toBe(1);
+    expect(invalid.stderr).toContain(`which leaves out @celesta.studio/plugin-build ${version}`);
   });
 
   it('builds a plugin with no program for host-tuple without asking rustc', () => {
@@ -254,91 +239,18 @@ describe('celesta-plugin-build', () => {
     expect(manifest().executable).toBeUndefined();
   });
 
-  it('reads the files the Cargo configuration includes', () => {
-    mkdirSync(join(plugin, '.cargo'));
-    writeFileSync(join(plugin, '.cargo', 'config.toml'), 'include = ["shared.toml"]\n');
-    writeFileSync(join(plugin, '.cargo', 'shared.toml'), `[build]\ntarget = "${WINDOWS}"\nrustflags = "--cfg acme"\n`);
-    const result = build([]);
-    expect(result.status, result.stderr).toBe(0);
-    const { args } = cargoRun();
-    expect(args).toEqual(expect.arrayContaining(['--target', WINDOWS]));
-    expect(args.slice(args.indexOf('--config'), args.indexOf('--config') + 2)).toEqual([
-      '--config',
-      'build.rustflags="--cfg acme -C target-feature=+crt-static"',
-    ]);
-  });
-
   it('links a Windows program to the C runtime statically', () => {
     const result = build(['--target', WINDOWS]);
     expect(result.status, result.stderr).toBe(0);
     const { args } = cargoRun();
     expect(args.slice(args.indexOf('--config'), args.indexOf('--config') + 2)).toEqual([
       '--config',
-      'build.rustflags=["-C","target-feature=+crt-static"]',
+      `target.${WINDOWS}.rustflags=["-C","target-feature=+crt-static"]`,
     ]);
     expect(manifest().executable).toEqual({ 'windows-x86_64': 'bin/windows-x86_64/acme-demo.exe' });
   });
 
-  // Cargo takes rustflags from the target's settings, else from build.rustflags,
-  // and joins a --config list to a list but lets a --config string replace a string.
-  const CRT = '["-C","target-feature=+crt-static"]';
-  it.each([
-    ['build.rustflags as a list', '[build]\nrustflags = ["--cfg", "acme"]\n', {}, `build.rustflags=${CRT}`],
-    ['build.rustflags as a string', '[build]\nrustflags = "--cfg acme"\n', {}, 'build.rustflags="--cfg acme -C target-feature=+crt-static"'],
-    [
-      "the target's rustflags",
-      `[target.${WINDOWS}]\nrustflags = ["--cfg", "acme"]\n[build]\nrustflags = ["--cfg", "other"]\n`,
-      {},
-      `target.${WINDOWS}.rustflags=${CRT}`,
-    ],
-    [
-      "the target's rustflags as a string",
-      `[target.${WINDOWS}]\nrustflags = "--cfg acme"\n`,
-      {},
-      `target.${WINDOWS}.rustflags="--cfg acme -C target-feature=+crt-static"`,
-    ],
-    [
-      'a cfg the target meets',
-      `[target.'cfg(all(windows, target_env = "msvc"))']\nrustflags = ["--cfg", "acme"]\n[build]\nrustflags = ["--cfg", "other"]\n`,
-      {},
-      `target.${WINDOWS}.rustflags=${CRT}`,
-    ],
-    [
-      'a cfg the flag itself brings in',
-      `[target.'cfg(target_feature = "crt-static")']\nrustflags = ["--cfg", "acme"]\n[build]\nrustflags = ["--cfg", "other"]\n`,
-      {},
-      `target.${WINDOWS}.rustflags=${CRT}`,
-    ],
-    ['a cfg the target does not meet', `[target.'cfg(unix)']\nrustflags = ["--cfg", "acme"]\n`, {}, `build.rustflags=${CRT}`],
-    // Empty target flags leave build.rustflags in use, as Cargo does.
-    [
-      "the target's empty rustflags",
-      `[target.${WINDOWS}]\nrustflags = []\n[build]\nrustflags = "--cfg acme"\n`,
-      {},
-      'build.rustflags="--cfg acme -C target-feature=+crt-static"',
-    ],
-    [
-      "the target's rustflags set empty in the environment",
-      '[build]\nrustflags = ["--cfg", "acme"]\n',
-      { [`CARGO_TARGET_${WINDOWS.toUpperCase().replace(/-/g, '_')}_RUSTFLAGS`]: '' },
-      `build.rustflags=${CRT}`,
-    ],
-    [
-      "the target's rustflags from the environment",
-      '[build]\nrustflags = ["--cfg", "other"]\n',
-      { [`CARGO_TARGET_${WINDOWS.toUpperCase().replace(/-/g, '_')}_RUSTFLAGS`]: '--cfg acme' },
-      `target.${WINDOWS}.rustflags=${CRT}`,
-    ],
-  ])('adds the static C runtime where the Cargo configuration gives rustflags: %s', (_, config, env, expected) => {
-    mkdirSync(join(plugin, '.cargo'));
-    writeFileSync(join(plugin, '.cargo', 'config.toml'), config);
-    const result = build(['--target', WINDOWS], env);
-    expect(result.status, result.stderr).toBe(0);
-    const { args } = cargoRun();
-    expect(args.slice(args.indexOf('--config'), args.indexOf('--config') + 2)).toEqual(['--config', expected]);
-  });
-
-  it('adds the static C runtime to RUSTFLAGS when the environment gives them, which win over the configuration', () => {
+  it('adds the static C runtime to RUSTFLAGS when the environment gives them', () => {
     const result = build(['--target', WINDOWS], { RUSTFLAGS: '-C debuginfo=1' });
     expect(result.status, result.stderr).toBe(0);
     expect(cargoRun()).toEqual(expect.objectContaining({ rustflags: '-C debuginfo=1 -C target-feature=+crt-static' }));

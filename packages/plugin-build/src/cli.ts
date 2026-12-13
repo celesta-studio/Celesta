@@ -1,16 +1,15 @@
 #!/usr/bin/env node
-// celesta-plugin-build: builds a plugin kept outside Celesta's repository
-// (see build.ts and the README).
+// celesta-plugin-build: builds a Celesta plugin into the plugin directory
+// Celesta loads, and optionally into registry/download ZIP archives.
 //
-//   celesta-plugin-build [<plugin folder>...] [--out <dir>] [--target <triple>] [--skip-js]
-//                        [--targets <os-arch>,...] [--registry <dir>] [--download <dir>]
+//   celesta-plugin-build [<plugin folder>...] [--out <dir>] [--target <triple>]
+//                        [--celesta <range>] [--skip-js] [--targets <os-arch>,...]
+//                        [--registry <dir>] [--download <dir>]
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
 
 import { BuildError, buildPlugins } from './build.ts';
 
-const require = createRequire(import.meta.url);
 const { name, version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
   name: string;
   version: string;
@@ -23,8 +22,8 @@ default) into <out>/<id>, the plugin directory Celesta loads.
 
 Options:
   --out <dir>             Write plugins under this directory (default: dist).
-  --target <triple>       Build for this Rust target (default: CARGO_BUILD_TARGET, the plugin's
-                          Cargo configuration's build.target, or the host).
+  --target <triple>       Build for this Rust target (default: CARGO_BUILD_TARGET or the host).
+  --celesta <range>       Override the manifest's celesta version requirement (such as ">=0.11.0").
   --skip-js               Reuse the JavaScript an earlier run built.
   --targets <os-arch>,... Every target the plugin is released for, such as
                           linux-x86_64,macos-aarch64,windows-x86_64: the manifest names
@@ -34,9 +33,9 @@ Options:
   -v, --version           Show this package's version, the Celesta it belongs to.
   -h, --help              Show this help.
 
-plugin.json gives the manifest's celesta range, which must include ${version}
-(this package's version) and the celesta-plugin crate in Cargo.lock. The
-module is checked against the @celesta.studio/* packages the plugin installs.`;
+plugin.json (or --celesta) gives the manifest's celesta range, which must include
+${version} (this package's version) and the celesta-plugin crate in Cargo.lock.
+The module is checked against the @celesta.studio/* packages the plugin installs.`;
 
 function usageError(message: string): never {
   console.error(`celesta-plugin-build: ${message}\nRun celesta-plugin-build --help for usage.`);
@@ -52,6 +51,7 @@ function parse() {
         version: { type: 'boolean', short: 'v' },
         out: { type: 'string', default: 'dist' },
         target: { type: 'string' },
+        celesta: { type: 'string' },
         'skip-js': { type: 'boolean', default: false },
         targets: { type: 'string' },
         registry: { type: 'string' },
@@ -78,17 +78,11 @@ try {
   await buildPlugins({
     directories: positionals.length > 0 ? positionals : ['.'],
     out: values.out,
-    // Cargo accepts this without --target; use it for validation and output paths too.
     target: values.target ?? process.env.CARGO_BUILD_TARGET,
     skipJs: values['skip-js'],
-    celesta: { kind: 'plugin', versions: { [name]: version } },
-    tools: {
-      tsc: () => require.resolve('typescript/bin/tsc'),
-      esbuild: () => import('esbuild'),
-    },
+    celesta: { override: values.celesta, versions: { [name]: version } },
     rustLicenses: true,
     crtStatic: true,
-    cargoConfig: true,
     targets: values.targets?.split(/[\s,]+/).filter(Boolean),
     registry: values.registry,
     download: values.download,
