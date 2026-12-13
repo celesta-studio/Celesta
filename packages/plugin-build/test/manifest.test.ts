@@ -338,6 +338,15 @@ describe('dependencies', () => {
     const manifest = pluginManifest(source({ voicevox: 'workspace' }), { celesta: celestaRange('0.12.0-alpha.2') }, sourcePath, followers);
     expect(manifest.dependencies).toEqual({ voicevox: '>=0.12.0-alpha.2, <0.13.0' });
     expect(manifest.dependencies?.voicevox).toBe(manifest.celesta);
+
+    const overridden = pluginManifest(
+      source({ voicevox: 'workspace' }),
+      { celesta: '>=0.12.0-alpha.2', workspaceRange: celestaRange('0.12.0-alpha.2') },
+      sourcePath,
+      followers,
+    );
+    expect(overridden.celesta).toBe('>=0.12.0-alpha.2');
+    expect(overridden.dependencies).toEqual({ voicevox: '>=0.12.0-alpha.2, <0.13.0' });
   });
 
   it.each(['0.2', '^0.2.1', '>=0.2.1, <0.4', '=1.2.3-alpha.1', '~1', '*', '0.2.*'])('accepts the requirement %j', (requirement) => {

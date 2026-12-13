@@ -88,8 +88,6 @@ export interface BuildOptions {
   cargo?: CargoHooks;
   /** Copy the license texts of shipped Rust crates into licenses/rust/. */
   rustLicenses?: boolean;
-  /** Link Windows (MSVC) programs statically to the C runtime (`+crt-static`). */
-  crtStatic?: boolean;
   /** Every `<os>-<arch>` the plugin is released for, listed in the manifest. */
   targets?: string[];
   /** Write the registry archive as <registry>/<id>/<target>.zip. */
@@ -273,7 +271,6 @@ function buildExecutable(
   targetDirectory: string,
   target: string | undefined,
   platform: Platform,
-  triple: string | undefined,
   options: BuildOptions,
 ): Record<string, string> {
   const { os, arch } = platform;
@@ -284,16 +281,6 @@ function buildExecutable(
   const args = ['build', '--release', '--locked', '--manifest-path', manifest, '--bin', cargoPackage];
   if (target) args.push('--target', target);
   const env = { ...(options.cargo?.environment?.(cargoPackage) ?? process.env) };
-  if (options.crtStatic && triple?.endsWith('-windows-msvc')) {
-    const flag = ['-C', 'target-feature=+crt-static'];
-    if (env.CARGO_ENCODED_RUSTFLAGS !== undefined) {
-      env.CARGO_ENCODED_RUSTFLAGS = [...env.CARGO_ENCODED_RUSTFLAGS.split('\x1f').filter(Boolean), ...flag].join('\x1f');
-    } else if (env.RUSTFLAGS !== undefined) {
-      env.RUSTFLAGS = `${env.RUSTFLAGS} ${flag.join(' ')}`.trim();
-    } else {
-      args.push('--config', `target.${triple}.rustflags=${JSON.stringify(flag)}`);
-    }
-  }
   run(cargo, args, { cwd: source, env });
   const built = join(targetDirectory, ...(target ? [target] : []), 'release', binary);
   if (!existsSync(built)) fail(`${built} was not built`);
@@ -556,10 +543,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     orFail(() => pluginVersion({ version: plugin.version }, undefined, sourcePath));
 
     const cargo = plugin.cargoPackage !== undefined ? orFail(() => cargoMetadata(join(source, 'Cargo.toml'), { cwd: source })) : undefined;
-    const triple =
-      plugin.cargoPackage !== undefined && (options.crtStatic || options.rustLicenses)
-        ? orFail(() => rustTriple({ target, cwd: source }))
-        : undefined;
+    const triple = plugin.cargoPackage !== undefined && options.rustLicenses ? orFail(() => rustTriple({ target, cwd: source })) : undefined;
     const range = resolveRange(celesta, plugin, sourcePath, cargo === undefined ? undefined : join(cargo.workspaceRoot, 'Cargo.lock'));
 
     const releaseTargets =
@@ -646,7 +630,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       console.log(`${plugin.id}: dropping the executables built for Celesta ${previous.celesta ?? '(no range)'}, not ${range}`);
     }
 
-    let built: Built = { celesta: range };
+    let built: Built = { celesta: range, workspaceRange: celesta.default };
     let shipped: ReturnType<typeof shippedPackages> = [];
     if (plugin.cargoPackage !== undefined) {
       const { cargoPackage } = plugin;
@@ -655,7 +639,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       const cargoVersion = versions.get(cargoPackage);
       if (cargoVersion === undefined) fail(`${cargoToml} is in no workspace with the package ${cargoPackage}`);
       orFail(() => pluginVersion(plugin, cargoVersion, sourcePath));
-      const executable = buildExecutable(source, out, cargoPackage, targetDirectory, target, platform!, triple, options);
+      const executable = buildExecutable(source, out, cargoPackage, targetDirectory, target, platform!, options);
       const former = previous.executable?.[here];
       if (former !== undefined && /^bin\/[^/]+\/[^/]+$/.test(former) && !former.includes('..')) {
         const formerPath = join(out, ...former.split('/'));
@@ -666,7 +650,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
         releaseTargets === undefined
           ? { ...kept, ...executable }
           : Object.fromEntries([...releaseTargets].sort().map((t) => [t, programPath(t, cargoPackage)]));
-      built = { celesta: range, cargoVersion, executable: named };
+      built = { celesta: range, workspaceRange: celesta.default, cargoVersion, executable: named };
       if (options.rustLicenses) {
         shipped = orFail(() => shippedPackages(cargoGraph(cargoToml, triple!, { cwd: source }), cargoPackage));
       }

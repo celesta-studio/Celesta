@@ -25,11 +25,12 @@ implementations.
     `spdx-expression-parse` for real SPDX grammar parsing and `LicenseRef-*`
     extraction, removed duplicate SemVer/requirement regexes and the 39-OS
     Rust target list (replaced with supported OSes `macos`, `linux`, `windows`).
-- **Removed `src/cargo-config.ts` and `smol-toml` dependency**:
+- **Removed `src/cargo-config.ts`, automatic `crt-static` injection, and `smol-toml` dependency**:
   - Target selection uses `--target` or `CARGO_BUILD_TARGET` (or the host).
-  - Windows MSVC static CRT linking adds `-C target-feature=+crt-static` to
-    `CARGO_ENCODED_RUSTFLAGS` / `RUSTFLAGS` when set, otherwise passes
-    `--config target.<triple>.rustflags=["-C","target-feature=+crt-static"]`.
+  - Removed automatic `-C target-feature=+crt-static` injection on Windows MSVC
+    so `plugin-build` neither silently overrides a plugin's `build.rustflags`
+    nor conflicts with `/MD` native dependencies (such as FFmpeg); plugins that
+    want static CRT linking configure it in their own `.cargo/config.toml`.
   - Removed unused `rustCfg` from `src/platform.ts`.
 - **Flexible `celesta` range injection & build cleanup (`src/build.ts`, `src/cli.ts`, `scripts/plugins/build.mts`)**:
   - Replaced the `workspace | plugin` union with `CelestaOptions`
@@ -37,7 +38,9 @@ implementations.
     to both `celesta-plugin-build` and `scripts/plugins/build.mts`.
   - Open upper bounds (e.g. `">=0.12.0"`) work in `plugin.json` and `--celesta`,
     and monorepo plugins can also declare an explicit `celesta` range rather
-    than being forced into an auto-generated upper bound.
+    than being forced into an auto-generated upper bound. `"workspace"`
+    dependencies resolve against `workspaceRange` (`celesta.default`) rather
+    than an overridden open `celesta` range.
   - Deduplicated `cargoMetadata`, `rustPlatform`, and `rustTriple` calls per
     plugin, moved `tsc` scratch directories to `os.tmpdir()`, and replaced
     dynamic `import()` calls with top-level imports.

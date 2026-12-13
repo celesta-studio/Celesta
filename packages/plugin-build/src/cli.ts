@@ -82,7 +82,6 @@ try {
     skipJs: values['skip-js'],
     celesta: { override: values.celesta, versions: { [name]: version } },
     rustLicenses: true,
-    crtStatic: true,
     targets: values.targets?.split(/[\s,]+/).filter(Boolean),
     registry: values.registry,
     download: values.download,

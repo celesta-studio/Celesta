@@ -60,9 +60,10 @@ another place. Celesta loads it from `--plugin-dir dist`, from
 - `cargoPackage` is the Cargo package, and binary, of the plugin's program,
   built with `cargo build --release --locked`. Its version must be
   `plugin.json`'s. It is built for `--target` or `CARGO_BUILD_TARGET`, and
-  otherwise for the host. On Windows (MSVC) the program is linked to the C
-  runtime statically (`-C target-feature=+crt-static`), so it needs no Visual
-  C++ runtime DLLs.
+  otherwise for the host. To link the C runtime statically on Windows (MSVC)
+  instead of shipping Visual C++ runtime DLLs, configure
+  `[target.'cfg(all(target_os = "windows", target_env = "msvc"))'] rustflags = ["-C", "target-feature=+crt-static"]`
+  in the plugin's `.cargo/config.toml`.
 - `module` is the component module's entry, named `index.ts`. It is
   type-checked against the `@celesta.studio/*` packages the plugin installs
   and bundled into `js/index.js`, leaving `react`, `@celesta.studio/*`, and

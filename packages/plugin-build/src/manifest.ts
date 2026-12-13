@@ -44,6 +44,8 @@ export interface PluginSource {
 /** What the build made. */
 export interface Built {
   celesta: string;
+  /** The workspace range `"workspace"` dependencies resolve to (defaults to `celesta`). */
+  workspaceRange?: string;
   cargoVersion?: string;
   executable?: Record<string, string>;
   skills?: string[];
@@ -316,7 +318,7 @@ export function buildsOn(source: PluginSource, os: string): boolean {
 /** Builds `celesta-plugin.json` from `source` and `built`. */
 export function pluginManifest(
   source: PluginSource,
-  { celesta, cargoVersion, executable, skills }: Built,
+  { celesta, workspaceRange, cargoVersion, executable, skills }: Built,
   sourcePath: string,
   followers: ReadonlySet<string> = new Set(),
 ): PluginManifest {
@@ -324,7 +326,7 @@ export function pluginManifest(
   checkDependencies(source, sourcePath, followers);
   const dependencies = Object.entries(source.dependencies ?? {}).map(([id, requirement]) => [
     id,
-    requirement === WORKSPACE ? celesta : requirement,
+    requirement === WORKSPACE ? (workspaceRange ?? celesta) : requirement,
   ]);
   return {
     id: source.id,

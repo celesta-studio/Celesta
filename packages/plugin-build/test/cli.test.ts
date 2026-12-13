@@ -239,22 +239,12 @@ describe('celesta-plugin-build', () => {
     expect(manifest().executable).toBeUndefined();
   });
 
-  it('links a Windows program to the C runtime statically', () => {
-    const result = build(['--target', WINDOWS]);
-    expect(result.status, result.stderr).toBe(0);
-    const { args } = cargoRun();
-    expect(args.slice(args.indexOf('--config'), args.indexOf('--config') + 2)).toEqual([
-      '--config',
-      `target.${WINDOWS}.rustflags=["-C","target-feature=+crt-static"]`,
-    ]);
-    expect(manifest().executable).toEqual({ 'windows-x86_64': 'bin/windows-x86_64/acme-demo.exe' });
-  });
-
-  it('adds the static C runtime to RUSTFLAGS when the environment gives them', () => {
+  it('builds a Windows program without overriding Cargo rustflags', () => {
     const result = build(['--target', WINDOWS], { RUSTFLAGS: '-C debuginfo=1' });
     expect(result.status, result.stderr).toBe(0);
-    expect(cargoRun()).toEqual(expect.objectContaining({ rustflags: '-C debuginfo=1 -C target-feature=+crt-static' }));
     expect(cargoRun().args).not.toContain('--config');
+    expect(cargoRun().rustflags).toBe('-C debuginfo=1');
+    expect(manifest().executable).toEqual({ 'windows-x86_64': 'bin/windows-x86_64/acme-demo.exe' });
   });
 
   it('writes the same archives every time, naming every target in the manifest', () => {
