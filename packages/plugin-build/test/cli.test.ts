@@ -215,7 +215,7 @@ describe('celesta-plugin-build', () => {
     }
   });
 
-  it('accepts an open upper bound and --celesta override', () => {
+  it('accepts an open upper bound and --celesta override (even when plugin.json omits celesta)', () => {
     writePluginJson({ celesta: `>=${major}.${minor}.0`, cargoPackage: 'acme-demo', licenses: ['LICENSE-MIT'] });
     const open = build(['--target', LINUX]);
     expect(open.status, open.stderr).toBe(0);
@@ -225,9 +225,38 @@ describe('celesta-plugin-build', () => {
     expect(overridden.status, overridden.stderr).toBe(0);
     expect(manifest().celesta).toBe(`>=${major}.0.0`);
 
-    const invalid = build(['--target', LINUX, '--celesta', other]);
-    expect(invalid.status).toBe(1);
-    expect(invalid.stderr).toContain(`which leaves out @celesta.studio/plugin-build ${version}`);
+    const withoutField = JSON.parse(readFileSync(join(plugin, 'plugin.json'), 'utf8'));
+    delete withoutField.celesta;
+    writeFileSync(join(plugin, 'plugin.json'), JSON.stringify(withoutField));
+    const cliOnly = build(['--target', LINUX, '--celesta', `>=${major}.0.0`]);
+    expect(cliOnly.status, cliOnly.stderr).toBe(0);
+    expect(manifest().celesta).toBe(`>=${major}.0.0`);
+
+    const outOfRange = build(['--target', LINUX, '--celesta', other]);
+    expect(outOfRange.status).toBe(1);
+    expect(outOfRange.stderr).toContain(`which leaves out @celesta.studio/plugin-build ${version}`);
+
+    const badSyntax = build(['--target', LINUX, '--celesta', '0.11 || 0.12']);
+    expect(badSyntax.status).toBe(1);
+    expect(badSyntax.stderr).toContain('--celesta: "0.11 || 0.12" is not a Cargo version requirement');
+  });
+
+  it('passes --target explicitly (precedence: --target > CARGO_BUILD_TARGET > host), ignoring .cargo/config.toml build.target', () => {
+    mkdirSync(join(plugin, '.cargo'), { recursive: true });
+    writeFileSync(join(plugin, '.cargo', 'config.toml'), `[build]\ntarget = "${WINDOWS}"\n`);
+    const host = /^host:\s*(\S+)/m.exec(spawnSync('rustc', ['-vV'], { encoding: 'utf8' }).stdout)![1]!;
+
+    const fromHost = build([]);
+    expect(fromHost.status, fromHost.stderr).toBe(0);
+    expect(cargoRun().args).toEqual(expect.arrayContaining(['--target', host]));
+
+    const fromEnv = build([], { CARGO_BUILD_TARGET: LINUX });
+    expect(fromEnv.status, fromEnv.stderr).toBe(0);
+    expect(cargoRun().args).toEqual(expect.arrayContaining(['--target', LINUX]));
+
+    const fromFlag = build(['--target', WINDOWS], { CARGO_BUILD_TARGET: LINUX });
+    expect(fromFlag.status, fromFlag.stderr).toBe(0);
+    expect(cargoRun().args).toEqual(expect.arrayContaining(['--target', WINDOWS]));
   });
 
   it('builds a plugin with no program for host-tuple without asking rustc', () => {
@@ -367,5 +396,29 @@ describe('celesta-plugin-build', () => {
     const failed = build([]);
     expect(failed.status).toBe(1);
     expect(failed.stdout).toContain("Type 'number' is not assignable to type 'string'");
+  });
+
+  it('resolves bare imports in emitted sibling dependency declarations from ancestor node_modules', () => {
+    const react = join(plugin, 'node_modules', '@celesta.studio', 'react');
+    mkdirSync(react, { recursive: true });
+    writeFileSync(join(react, 'package.json'), JSON.stringify({ name: '@celesta.studio/react', version, types: 'index.d.ts' }));
+    writeFileSync(join(react, 'index.d.ts'), 'export interface Clip { duration: number; }\n');
+
+    const dep = join(plugin, 'dep');
+    mkdirSync(join(dep, 'js'), { recursive: true });
+    writeFileSync(join(dep, 'plugin.json'), JSON.stringify({ id: 'dep', version: '0.1.0', celesta: range, module: 'js/index.ts' }));
+    writeFileSync(join(dep, 'js', 'index.ts'), "import type { Clip } from '@celesta.studio/react';\nexport function takeClip(clip: Clip): number { return clip.duration; }\n");
+
+    const app = join(plugin, 'app');
+    mkdirSync(join(app, 'js'), { recursive: true });
+    writeFileSync(
+      join(app, 'plugin.json'),
+      JSON.stringify({ id: 'app', version: '0.1.0', celesta: range, module: 'js/index.ts', dependencies: { dep: '>=0.1.0' } }),
+    );
+    writeFileSync(join(app, 'js', 'index.ts'), "import { takeClip } from '@celesta-plugin/dep';\nexport const n: number = takeClip({ duration: 'wrong' });\n");
+
+    const result = build([app, '--out', join(plugin, 'dist')]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('TS2322');
   });
 });

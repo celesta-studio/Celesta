@@ -28,7 +28,7 @@ optional `FFMPEG_X264_VCPKGRS_TRIPLET`) beside the standard `VCPKG_ROOT`.
 python3 scripts/package-media-plugins.py
 ```
 
-Run natively with Python 3.9+, Node.js and Rust. macOS also needs Homebrew
+Run natively with Python 3.9+, Node.js, pnpm (after `pnpm install --filter "@celesta.studio/plugin-build..."`), and Rust. macOS also needs Homebrew
 codec libraries and dylibbundler; Windows needs MSVC redistributables and the
 vcpkg installation; Linux needs patchelf and the codec development packages.
 The script refuses to overwrite an existing archive; use `--out <directory>`

@@ -100,6 +100,10 @@ describe('satisfies', () => {
     '0.11,',
     '>= 0.11.0 <0.12.0',
     '0.11.0 - 0.12.0',
+    '>=0.11.0,\t<0.12.0',
+    '>=0.11.0,\n<0.12.0',
+    '>=0.11.0,\u00A0<0.12.0',
+    '\t>=0.11.0',
   ])('refuses %j', (requirement) => {
     expect(() => toNpmRange(requirement)).toThrow();
     expect(isCargoRequirement(requirement)).toBe(false);

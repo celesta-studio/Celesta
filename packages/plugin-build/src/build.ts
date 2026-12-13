@@ -5,9 +5,8 @@
 // and optionally deterministic registry/download ZIP archives.
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncOptions } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import esbuild from 'esbuild';
@@ -168,8 +167,9 @@ function isWithin(path: string, folder: string): boolean {
   return inside === '' || (inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside));
 }
 
-function withTempDir<T>(step: (dir: string) => T): T {
-  const dir = mkdtempSync(join(tmpdir(), 'celesta-plugin-build-'));
+function withScratchDir<T>(dir: string, step: (dir: string) => T): T {
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
   try {
     return step(dir);
   } finally {
@@ -269,7 +269,7 @@ function buildExecutable(
   out: string,
   cargoPackage: string,
   targetDirectory: string,
-  target: string | undefined,
+  triple: string,
   platform: Platform,
   options: BuildOptions,
 ): Record<string, string> {
@@ -278,11 +278,12 @@ function buildExecutable(
   const binary = os === 'windows' ? `${cargoPackage}.exe` : cargoPackage;
   const cargo = process.env.CARGO ?? 'cargo';
   const manifest = join(source, 'Cargo.toml');
-  const args = ['build', '--release', '--locked', '--manifest-path', manifest, '--bin', cargoPackage];
-  if (target) args.push('--target', target);
+  // Always pass --target so a .cargo/config.toml `build.target` cannot divert
+  // Cargo to a different directory while we copy a stale host binary.
+  const args = ['build', '--release', '--locked', '--manifest-path', manifest, '--bin', cargoPackage, '--target', triple];
   const env = { ...(options.cargo?.environment?.(cargoPackage) ?? process.env) };
   run(cargo, args, { cwd: source, env });
-  const built = join(targetDirectory, ...(target ? [target] : []), 'release', binary);
+  const built = join(targetDirectory, triple, 'release', binary);
   if (!existsSync(built)) fail(`${built} was not built`);
   orFail(() => options.cargo?.afterBuild?.(cargoPackage, built, source));
   mkdirSync(join(out, 'bin', `${os}-${arch}`), { recursive: true });
@@ -333,12 +334,13 @@ function emitDeclarations(
 function typeCheck(
   source: string,
   files: string[],
+  scratch: string,
   tools: Tools,
   projectTypes?: { tsconfig: string },
   compilerOptions: object = {},
 ): void {
-  withTempDir((scratch) => {
-    const config = join(scratch, 'tsconfig.json');
+  withScratchDir(scratch, (dir) => {
+    const config = join(dir, 'tsconfig.json');
     writeFileSync(config, JSON.stringify(makeTsconfig(source, compilerOptions, files, projectTypes)));
     run(process.execPath, [tools.tsc(), '-p', config]);
   });
@@ -354,7 +356,9 @@ async function buildModule(
   projectTypes?: { tsconfig: string },
 ): Promise<void> {
   const entry = join(source, module);
-  withTempDir((scratch) => {
+  // Keep emitted dependency declarations under <out> (not os.tmpdir()) so bare
+  // imports inside them still resolve from ancestor node_modules/.
+  withScratchDir(join(out, '.types'), (scratch) => {
     const emitted = join(scratch, 'dependencies');
     const paths: Record<string, string[]> = {};
     for (const { id, entry: dependencyEntry, types } of dependencies) {
@@ -365,7 +369,7 @@ async function buildModule(
       }
       if (declarations !== undefined) paths[`@celesta-plugin/${id}`] = [declarations];
     }
-    const typesOut = join(scratch, 'types');
+    const typesOut = join(scratch, 'out');
     emitDeclarations(source, entry, typesOut, join(scratch, 'tsconfig.json'), paths, tools, projectTypes);
     rmSync(join(out, 'js'), { recursive: true, force: true });
     cpSync(typesOut, join(out, 'js'), { recursive: true });
@@ -403,7 +407,7 @@ async function buildHooks(
   projectTypes?: { tsconfig: string },
 ): Promise<void> {
   const entry = join(source, hooks);
-  typeCheck(source, [entry], tools, projectTypes);
+  typeCheck(source, [entry], join(out, '.hooks-check'), tools, projectTypes);
   const pluginKit = tools.pluginKit?.();
   await (
     await tools.esbuild()
@@ -445,7 +449,7 @@ function copyAmbientTypes(
   tools: Tools,
   projectTypes?: { tsconfig: string },
 ): void {
-  typeCheck(source, [join(source, ambientTypes)], tools, projectTypes, { skipLibCheck: false, types: [] });
+  typeCheck(source, [join(source, ambientTypes)], join(out, '.types-check'), tools, projectTypes, { skipLibCheck: false, types: [] });
   const folder = join(source, ambientTypesFolder(ambientTypes));
   rmSync(join(out, 'types'), { recursive: true, force: true });
   mkdirSync(join(out, 'types'), { recursive: true });
@@ -494,7 +498,6 @@ interface PreparedPlugin {
   source: string;
   sourcePath: string;
   plugin: PluginSource;
-  target: string | undefined;
   platform: Platform | undefined;
   triple: string | undefined;
   cargo: CargoMetadata | undefined;
@@ -534,8 +537,9 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     orFail(() => checkDependencies(plugin, sourcePath, followers));
 
     const needsRust = plugin.cargoPackage !== undefined || plugin.os !== undefined;
-    const target = needsRust && options.target === 'host-tuple' ? orFail(() => rustTriple({ cwd: source })) : options.target;
-    const platform = needsRust ? orFail(() => rustPlatform({ target, cwd: source })) : undefined;
+    const givenTarget = options.target === 'host-tuple' ? undefined : options.target;
+    const triple = plugin.cargoPackage !== undefined ? orFail(() => rustTriple({ target: givenTarget, cwd: source })) : undefined;
+    const platform = needsRust ? orFail(() => rustPlatform({ target: triple ?? givenTarget, cwd: source })) : undefined;
     if (platform !== undefined && !buildsOn(plugin, platform.os)) {
       console.log(`${plugin.id}: skipped, it is built for ${plugin.os?.join(', ')} only`);
       return [];
@@ -543,7 +547,6 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     orFail(() => pluginVersion({ version: plugin.version }, undefined, sourcePath));
 
     const cargo = plugin.cargoPackage !== undefined ? orFail(() => cargoMetadata(join(source, 'Cargo.toml'), { cwd: source })) : undefined;
-    const triple = plugin.cargoPackage !== undefined && options.rustLicenses ? orFail(() => rustTriple({ target, cwd: source })) : undefined;
     const range = resolveRange(celesta, plugin, sourcePath, cargo === undefined ? undefined : join(cargo.workspaceRoot, 'Cargo.lock'));
 
     const releaseTargets =
@@ -610,7 +613,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
 
     const dependencies = !skipJs && plugin.module !== undefined ? orFail(() => dependencyDeclarations(source, plugin, sourcePath, followers)) : [];
     return [
-      { source, sourcePath, plugin, target, platform, triple, cargo, range, here, releaseTargets, licenses, skills, out, manifestPath, previous, dependencies },
+      { source, sourcePath, plugin, platform, triple, cargo, range, here, releaseTargets, licenses, skills, out, manifestPath, previous, dependencies },
     ];
   });
 
@@ -620,7 +623,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
   if (buildsModules && projectTypes !== undefined && !existsSync(projectTypes.tsconfig)) fail(projectTypes.missing);
   const bundled = options.bundled ?? new Set<string>();
 
-  for (const { source, sourcePath, plugin, target, platform, triple, cargo, range, here, releaseTargets, licenses, skills, out, manifestPath, previous, dependencies } of plugins) {
+  for (const { source, sourcePath, plugin, platform, triple, cargo, range, here, releaseTargets, licenses, skills, out, manifestPath, previous, dependencies } of plugins) {
     mkdirSync(out, { recursive: true });
     const sameRange = previous.celesta === range;
     const kept = Object.fromEntries(
@@ -639,7 +642,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       const cargoVersion = versions.get(cargoPackage);
       if (cargoVersion === undefined) fail(`${cargoToml} is in no workspace with the package ${cargoPackage}`);
       orFail(() => pluginVersion(plugin, cargoVersion, sourcePath));
-      const executable = buildExecutable(source, out, cargoPackage, targetDirectory, target, platform!, options);
+      const executable = buildExecutable(source, out, cargoPackage, targetDirectory, triple!, platform!, options);
       const former = previous.executable?.[here];
       if (former !== undefined && /^bin\/[^/]+\/[^/]+$/.test(former) && !former.includes('..')) {
         const formerPath = join(out, ...former.split('/'));

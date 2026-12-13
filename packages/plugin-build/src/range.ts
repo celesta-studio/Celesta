@@ -4,7 +4,8 @@
 import semver, { type SemVer } from 'semver';
 
 const WILDCARD = /^[*xX]$/;
-const COMPARATOR = /^\s*(=|<=|>=|<|>|~|\^)?\s*([^\s]+)\s*$/;
+// Match Cargo's VersionReq / registry schema ($defs.requirement): ASCII spaces only (no tabs, newlines, or NBSP).
+const COMPARATOR = /^ *(=|<=|>=|<|>|~|\^)? *([^\s]+) *$/;
 const NUMBER = /^(0|[1-9]\d{0,18})$/;
 const PRE_ID = /^(0|[1-9]\d*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)$/;
 const MAX_COMPARATORS = 32;
@@ -28,7 +29,7 @@ export function parseVersion(text: string): SemVer {
  */
 export function toNpmRange(requirement: string): string {
   const what = `version requirement ${JSON.stringify(requirement)}`;
-  const text = requirement.trim();
+  const text = requirement.replace(/^ +| +$/g, '');
   if (text === '') throw new Error(`${what} is empty`);
   if (WILDCARD.test(text)) return '*';
   const parts = text.split(',');
@@ -83,7 +84,15 @@ export function isCargoRequirement(requirement: string): boolean {
   }
 }
 
-/** Whether `version` satisfies the Cargo version requirement `requirement`. */
+/**
+ * Whether `version` satisfies the Cargo version requirement `requirement`.
+ *
+ * Evaluated via npm `semver`: matches Cargo for standard ranges (such as
+ * `>=0.12.0`, `>=0.12.0, <0.13.0`, `^0.12.0`, `>=0.12.0-alpha.1, <0.13.0`),
+ * though combinations of a pre-release bound with a partial-version comparator
+ * (such as `>=0.11.0-alpha.1, <=0.11` or `>=1.5.0-beta.1, 1.*`) follow npm
+ * `semver` rules rather than Rust's `semver` crate.
+ */
 export function satisfies(version: string, requirement: string): boolean {
   const parsed = parseVersion(version.trim());
   const range = toNpmRange(requirement);

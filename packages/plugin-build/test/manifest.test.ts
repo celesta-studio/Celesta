@@ -293,6 +293,12 @@ describe('checkPluginSource', () => {
     ).not.toThrow();
   });
 
+  it('names the field when a typed key has the wrong type', () => {
+    expect(() =>
+      checkPluginSource({ id: 'x', version: '0.1.0', cargoPackage: 5 } as unknown as PluginSource, sourcePath),
+    ).toThrow(`${sourcePath}: cargoPackage:`);
+  });
+
   it('refuses a key plugin.json may not have, listing the keys it may', () => {
     const source = { id: 'x', version: '0.1.0', module: 'js/index.ts', modules: 'js/index.ts', exe: 'x' };
     expect(() => checkPluginSource(source, sourcePath)).toThrow(
@@ -488,6 +494,11 @@ describe('license', () => {
       expect(check(license)).toThrow(`${sourcePath}: license must be an SPDX license expression`);
     },
   );
+
+  it('reports the SPDX parser reason for syntactically invalid expressions', () => {
+    expect(check('MIT OR')).toThrow(/license must be an SPDX license expression \(/);
+    expect(check('Not-A-License')).toThrow(/license must be an SPDX license expression \(/);
+  });
 
   it('wants an entry for each LicenseRef the license names, and no other', () => {
     expect(check('GPL-3.0-only OR LicenseRef-Acme-Commercial', refs)).not.toThrow();

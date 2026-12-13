@@ -193,7 +193,10 @@ export function checkPluginSource(source: PluginSource, sourcePath: string): voi
       const allowed = Object.keys(PluginSourceSchema.shape).join(', ');
       throw new Error(`${sourcePath}: unknown key${keys.length === 1 ? '' : 's'} ${keys.join(', ')}; plugin.json may have ${allowed}`);
     }
-    throw new Error(`${sourcePath}: ${issue.message}`);
+    const field = issue.path.join('.');
+    const root = issue.path[0] === undefined ? '' : String(issue.path[0]);
+    const detail = field !== '' && !issue.message.startsWith(root) ? `${field}: ${issue.message}` : issue.message;
+    throw new Error(`${sourcePath}: ${detail}`);
   }
   if (source.roles?.includes('content') && source.roles.includes('media')) {
     throw new Error(`${sourcePath}: a plugin is either content or media`);
@@ -271,10 +274,10 @@ export function checkLicense(source: Pick<PluginSource, 'license' | 'licenseRefs
   }
   let parsed: SpdxNode;
   try {
-    parsed = parseSpdx(license) as SpdxNode;
-  } catch {
+    parsed = parseSpdx(license);
+  } catch (error) {
     throw new Error(
-      `${sourcePath}: license must be an SPDX license expression, such as "MIT OR Apache-2.0", with single spaces between its parts`,
+      `${sourcePath}: license must be an SPDX license expression (${error instanceof Error ? error.message : String(error)})`,
     );
   }
   if (refs !== undefined && (typeof refs !== 'object' || refs === null || Array.isArray(refs))) {

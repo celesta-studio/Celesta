@@ -42,8 +42,26 @@ implementations.
     dependencies resolve against `workspaceRange` (`celesta.default`) rather
     than an overridden open `celesta` range.
   - Deduplicated `cargoMetadata`, `rustPlatform`, and `rustTriple` calls per
-    plugin, moved `tsc` scratch directories to `os.tmpdir()`, and replaced
-    dynamic `import()` calls with top-level imports.
+    plugin, always pass `--target <triple>` to `cargo build` (preventing a
+    `.cargo/config.toml` `build.target` from diverting Cargo while copying a
+    stale host binary), kept `tsc` scratch directories under `<out>` cleaned
+    in `finally` so bare imports in emitted dependency declarations resolve
+    from ancestor `node_modules/`, and replaced dynamic `import()` calls with
+    top-level imports.
+
+## Behavioral / breaking changes from previous `@celesta.studio/plugin-build`
+
+- `.cargo/config.toml` (`build.target`, `include`, `rustflags`) is no longer
+  parsed by `plugin-build`, and automatic `+crt-static` injection on Windows
+  MSVC was removed (configure `rustflags` in the plugin's `.cargo/config.toml`
+  if static CRT linking is desired).
+- `plugin.json`'s `os` is validated against Celesta's supported platforms
+  (`macos`, `linux`, `windows`) instead of all 39 Rust `std::env::consts::OS`
+  names.
+- `range.ts` evaluates ranges with npm `semver`: standard ranges match Cargo,
+  while combinations of a pre-release bound with a partial-version comparator
+  (such as `>=0.11.0-alpha.1, <=0.11` or `>=1.5.0-beta.1, 1.*`) follow npm
+  `semver` semantics rather than Rust's `semver` crate.
 
 ## Checks
 

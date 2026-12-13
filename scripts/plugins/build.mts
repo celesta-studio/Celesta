@@ -15,10 +15,9 @@
 // have, nothing to build, components but no module, no version, a license
 // file that is not there, two license files sharing a name, or, with
 // --skip-js, a module no earlier run built, fails the run before anything is
-// built. The manifest's `celesta` range, the Celesta versions the plugin
-// works with, comes from the Celesta this script belongs to (its root
-// Cargo.toml's version): the one whose crates the plugin's process is built
-// with and whose runtime its module is checked against.
+// built. The manifest's `celesta` range comes from `--celesta` or plugin.json's
+// `celesta`, or falls back to the Celesta this script belongs to (its root
+// Cargo.toml's version) when omitted.
 //
 // A plugin's plugin.json may name a hooks module (`hooks`), which is
 // type-checked against the runtime's project types and built into
@@ -43,14 +42,15 @@
 // manifest's `celesta` range.
 //
 //   node scripts/plugins/build.mts <plugin directory>...
-//                                  [--out <dir>] [--target <triple>] [--skip-js] [--distribution]
+//                                  [--out <dir>] [--target <triple>] [--celesta <range>]
+//                                  [--skip-js] [--distribution]
 //
 // Each plugin directory resolves against the current directory, as does
-// --out. When a plugin has a module and --skip-js is not given, run
-// `pnpm install && pnpm run build:runtime` at the repository root first: the
-// runtime supplies the declarations of `react` and `@celesta.studio/*`,
-// `tsc`, and `esbuild`. A plugin with only a process, or a run with
-// --skip-js, needs Cargo alone. A plugin directory goes to
+// --out. Run `pnpm install --filter "@celesta.studio/plugin-build..."` first so
+// the build's dependencies are installed; when a plugin has a module and
+// --skip-js is not given, run `pnpm install && pnpm run build:runtime` at the
+// repository root so the runtime supplies the declarations of `react` and
+// `@celesta.studio/*`, `tsc`, and `esbuild`. A plugin directory goes to
 // <out>/<id>, where <out> is by default the dist/ folder beside the plugin's
 // folder (plugins/vrm goes to plugins/dist/vrm, examples/plugins/flag to
 // examples/plugins/dist/flag); put <out> on CELESTA_PLUGIN_PATH or pass it as
