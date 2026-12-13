@@ -147,6 +147,37 @@ test('bash keeps hyphenated words whole and recognizes builtins only as whole wo
   ]);
 });
 
+test('bash keeps words whole on heredoc opener lines', () => {
+  const tokens = (source: string) => tokenizeCode(source, 'bash').filter(token => token.type !== 'plain').map(token => [token.text, token.type]);
+  assert.deepEqual(tokens("cat <<'EOF' | Celesta-export --bit-depth 10 file#1\nbody $X\nEOF\n"), [
+    ['cat', 'identifier'], ['<<', 'operator'], ["'EOF'", 'keyword'], ['|', 'punctuation'], ['Celesta-export', 'identifier'],
+    ['--bit-depth', 'parameter'], ['10', 'identifier'], ['file#1', 'identifier'], ['\nbody $X\n', 'string'], ['EOF', 'keyword'],
+  ]);
+  assert.deepEqual(tokens('cat <<EOF > out-file.txt\nx\nEOF\n'), [
+    ['cat', 'identifier'], ['<<', 'operator'], ['EOF', 'keyword'], ['>', 'operator'], ['out-file.txt', 'identifier'],
+    ['\nx\n', 'string'], ['EOF', 'keyword'],
+  ]);
+  assert.deepEqual(tokens('cat <<-EOF | grep -v foo-bar # note\n\tx\n\tEOF\n'), [
+    ['cat', 'identifier'], ['<<-', 'operator'], ['EOF', 'keyword'], ['|', 'punctuation'], ['grep', 'identifier'],
+    ['-v', 'parameter'], ['foo-bar', 'identifier'], ['# note', 'comment'], ['\n\tx\n\t', 'string'], ['EOF', 'keyword'],
+  ]);
+});
+
+test('every bash grammar state with a word rule is either rewritten or left on purpose', async () => {
+  // syntax.ts rewrites the word and `-` rules state by state. A new upstream
+  // state with its own copy of them would split words again unnoticed, so a
+  // state that @twinkleplop/bash adds or drops has to be sorted here.
+  const { raw_grammar } = await import('@twinkleplop/bash');
+  const { bashWordStates } = await import('../src/syntax.js');
+  const withWordRule = Object.entries(raw_grammar.states)
+    .filter(([, state]) => (state.rules ?? []).some(rule => rule.token === 'identifier' && rule.range))
+    .map(([name]) => name)
+    .sort();
+  // Arithmetic and parameter expansion, where `-` and `.` are operators.
+  const upstream = ['arith', 'arith_group', 'param_exp'];
+  assert.deepEqual(withWordRule, [...bashWordStates, ...upstream].sort());
+});
+
 test('typing, seeking and line highlights reuse full-source measurements and keep emoji intact', () => {
   const source = 'const value = "😀あ";\r\n\t// comment\n';
   const style = { fontFamily: 'IBM Plex Mono', fontSize: 24, lineHeight: 36 };

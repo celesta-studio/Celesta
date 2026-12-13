@@ -1389,19 +1389,19 @@ importers:
   plugins/code/js:
     dependencies:
       '@twinkleplop/bash':
-        specifier: ^0.1.10
+        specifier: 0.1.10
         version: 0.1.10
       '@twinkleplop/core':
         specifier: 0.4.1
         version: 0.4.1
       '@twinkleplop/json':
-        specifier: ^0.1.10
+        specifier: 0.1.10
         version: 0.1.10
       '@twinkleplop/tsx':
-        specifier: ^0.1.10
+        specifier: 0.1.10
         version: 0.1.10
       '@twinkleplop/typescript':
-        specifier: ^0.1.10
+        specifier: 0.1.10
         version: 0.1.10
     devDependencies:
       '@celesta.studio/react':
