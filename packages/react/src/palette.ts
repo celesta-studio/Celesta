@@ -223,19 +223,21 @@ export function definePalettes(
       throw new Error(`palette color "${key}" is a role; give the derived color another name`);
     }
   }
-  const names = Object.keys(palettes);
-  if (names.length === 0) throw new Error('definePalettes() needs at least one palette');
+  const entries = Object.entries(palettes);
+  const names = entries.map(([name]) => name);
+  const [firstName] = names;
+  if (firstName === undefined) throw new Error('definePalettes() needs at least one palette');
   checkNames(names, 'palette');
   const resolved: Record<string, Palette> = {};
-  for (const name of names) resolved[name] = resolvePalette(name, palettes[name]!, derived);
+  const list = entries.map(([name, roles]) => (resolved[name] = resolvePalette(name, roles, derived)));
 
-  const defaultName = options.default ?? names[0]!;
-  if (!names.includes(defaultName)) {
+  const defaultName = options.default ?? firstName;
+  const defaultPalette = list.find((palette) => palette.name === defaultName);
+  if (defaultPalette === undefined) {
     throw new Error(`definePalettes() default ${JSON.stringify(defaultName)} is not a palette (${names.join(', ')})`);
   }
 
-  const issues = names.flatMap((name): PaletteIssue[] => {
-    const { second, ground } = resolved[name]!.roles;
+  const issues = list.flatMap(({ name, roles: { second, ground } }): PaletteIssue[] => {
     const contrast = contrastRatio(second, ground);
     if (contrast >= MIN_TEXT_CONTRAST) return [];
     const ratio = Math.floor(contrast * 100) / 100;
@@ -253,8 +255,9 @@ export function definePalettes(
     defaultName,
     palettes: resolved,
     get(name) {
-      if (name === undefined) return resolved[defaultName]!;
-      if (typeof name === 'string' && Object.prototype.hasOwnProperty.call(resolved, name)) return resolved[name]!;
+      if (name === undefined) return defaultPalette;
+      const palette = typeof name === 'string' && Object.prototype.hasOwnProperty.call(resolved, name) ? resolved[name] : undefined;
+      if (palette !== undefined) return palette;
       throw new Error(`${JSON.stringify(name)} is not a palette (${names.join(', ')})`);
     },
     property({ label, defaultValue = defaultName } = {}) {
