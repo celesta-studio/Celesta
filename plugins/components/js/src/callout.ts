@@ -112,19 +112,28 @@ function route(box: Box, side: Exclude<CalloutSide, 'auto'>, target: { x: number
     points.push(side === 'left' || side === 'right' ? [target.x, start[1]] : [start[0], target.y]);
   }
   points.push(end);
-  return points.filter((point, i) => i === 0 || point[0] !== points[i - 1]![0] || point[1] !== points[i - 1]![1]);
+  return [start, ...segments(points).filter(([from, to]) => from[0] !== to[0] || from[1] !== to[1]).map(([, to]) => to)];
+}
+
+/** Each pair of neighbouring points of `points`, in order. */
+function segments(points: readonly PolylinePoint[]): [PolylinePoint, PolylinePoint][] {
+  const pairs: [PolylinePoint, PolylinePoint][] = [];
+  let previous: PolylinePoint | undefined;
+  for (const point of points) {
+    if (previous !== undefined) pairs.push([previous, point]);
+    previous = point;
+  }
+  return pairs;
 }
 
 /** The part of `points` within `amount` (0–1) of its length from the last point, still ending there. */
 function fromEnd(points: PolylinePoint[], amount: number): PolylinePoint[] {
   if (amount >= 1) return points;
-  const lengths = points.slice(1).map((point, i) => Math.hypot(point[0] - points[i]![0], point[1] - points[i]![1]));
-  let left = lengths.reduce((sum, length) => sum + length, 0) * amount;
-  const kept: PolylinePoint[] = [points[points.length - 1]!];
-  for (let i = points.length - 1; i > 0 && left > 0; i -= 1) {
-    const length = lengths[i - 1]!;
-    const [x0, y0] = points[i - 1]!;
-    const [x1, y1] = points[i]!;
+  const measured = segments(points).map(([from, to]) => ({ from, to, length: Math.hypot(to[0] - from[0], to[1] - from[1]) }));
+  let left = measured.reduce((sum, { length }) => sum + length, 0) * amount;
+  const kept: PolylinePoint[] = points.slice(-1);
+  for (const { from: [x0, y0], to: [x1, y1], length } of measured.reverse()) {
+    if (left <= 0) break;
     if (length <= left) {
       kept.unshift([x0, y0]);
     } else {
@@ -222,8 +231,9 @@ export function Callout(props: CalloutProps): React.ReactElement {
   if (edge !== undefined && lineProgress > 0) {
     const points = fromEnd(route(box, edge, target, shape), lineProgress);
     const stroked = { stroke: line, strokeWidth: lineWidth, dash };
-    if (head === 'arrow' && points.length >= 2) {
-      const [x1, y1] = points[points.length - 2]!;
+    const lastSegment = segments(points).pop();
+    if (head === 'arrow' && lastSegment !== undefined) {
+      const [[x1, y1]] = lastSegment;
       if (points.length > 2) {
         connector.push(React.createElement(Polyline, {
           key: 'line', points: points.slice(0, -1), ...stroked, cap, join: 'round',
