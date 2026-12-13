@@ -4,18 +4,26 @@
 #![allow(dead_code)]
 
 use celesta_media::{MediaProcess, ProviderFactory};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// The Cargo profile folder (`target/debug`, say) the running test was built
+/// into: above `deps/<test>` before Cargo 1.100, and above
+/// `build/<package>/<hash>/out/<test>` in Cargo 1.100's build directory.
+fn profile_dir() -> PathBuf {
+    let executable = std::env::current_exe().unwrap();
+    let folder = executable.parent().unwrap();
+    let named = |path: &Path, name: &str| path.file_name().is_some_and(|own| own == name);
+    let mut ancestors = folder.ancestors();
+    if named(folder, "out") && ancestors.nth(3).is_some_and(|build| named(build, "build")) {
+        ancestors.next().unwrap().to_path_buf()
+    } else {
+        folder.parent().unwrap().to_path_buf()
+    }
+}
 
 /// The built program `celesta-codec-<id>` in the target directory.
 pub fn executable(id: &str) -> PathBuf {
-    let directory = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf();
-    let program = directory.join(format!(
+    let program = profile_dir().join(format!(
         "celesta-codec-{id}{}",
         std::env::consts::EXE_SUFFIX
     ));
