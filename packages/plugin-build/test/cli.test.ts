@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -130,7 +130,9 @@ describe('celesta-plugin-build', () => {
     const help = build(['--help']);
     expect(help.status, help.stderr).toBe(0);
     expect(help.stdout).toContain('Usage: celesta-plugin-build');
-    for (const option of ['--out', '--target', '--celesta', '--skip-js', '--targets', '--registry', '--download']) expect(help.stdout).toContain(option);
+    for (const option of ['--out', '--target', '--celesta', '--skip-js', '--features', '--no-default-features', '--targets', '--registry', '--download']) {
+      expect(help.stdout).toContain(option);
+    }
     expect(build(['--version']).stdout.trim()).toBe(version);
   });
 
@@ -363,7 +365,237 @@ describe('celesta-plugin-build', () => {
     expect(readZip(join(plugin, 'dist', 'registry', 'acme.demo', 'any.zip')).map(([path]) => path)).toEqual([
       'celesta-plugin.json',
       'js/hooks.mjs',
+      'licenses/npm-packages.json',
     ]);
+  });
+
+  it('builds the program with the Cargo features given, and lists the crates those features reach', () => {
+    const result = build(['--target', LINUX, '--features', 'b,a', '--features', 'c a', '--no-default-features']);
+    expect(result.status, result.stderr).toBe(0);
+    const args = cargoRun().args;
+    expect(args.slice(args.indexOf('--target'))).toEqual(['--target', LINUX, '--no-default-features', '--features', 'a,b,c']);
+    const graph = readFileSync(join(plugin, 'ran-metadata.txt'), 'utf8')
+      .split('\n')
+      .find((line) => line.includes('--filter-platform'))!;
+    expect(graph).toContain('--no-default-features --features a,b,c');
+    // What the plugin directory was built with stays out of the archives.
+    expect(JSON.parse(readFileSync(join(out(), '.celesta-plugin-build.json'), 'utf8'))).toEqual({
+      targets: { 'linux-x86_64': { program: 'bin/linux-x86_64/acme-demo', features: ['a', 'b', 'c'], defaultFeatures: false } },
+    });
+  });
+
+  it("drops the other targets' programs an earlier run built with other features", () => {
+    expect(build(['--target', WINDOWS]).status).toBe(0);
+    expect(build(['--target', LINUX]).status).toBe(0);
+    expect(Object.keys(manifest().executable)).toEqual(['windows-x86_64', 'linux-x86_64']);
+    const withFeature = build(['--target', LINUX, '--features', 'local']);
+    expect(withFeature.status, withFeature.stderr).toBe(0);
+    expect(withFeature.stdout).toContain('acme.demo: dropping the windows-x86_64 executable built with the default features, not --features local');
+    expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64']);
+    expect(build(['--target', WINDOWS, '--features', 'local']).status).toBe(0);
+    expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64', 'windows-x86_64']);
+    const withDefaults = build(['--target', LINUX]);
+    expect(withDefaults.status, withDefaults.stderr).toBe(0);
+    expect(withDefaults.stdout).toContain('dropping the windows-x86_64 executable built with --features local, not the default features');
+    expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64']);
+  });
+
+  it('keeps no program that --targets named but this folder did not build with the features given', () => {
+    expect(build(['--target', WINDOWS]).status).toBe(0);
+    // The release run names Windows's program too, which is still the one built with the default features.
+    const release = build(['--target', LINUX, '--features', 'local', '--targets', 'linux-x86_64,windows-x86_64']);
+    expect(release.status, release.stderr).toBe(0);
+    expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64', 'windows-x86_64']);
+    const local = build(['--target', LINUX, '--features', 'local']);
+    expect(local.status, local.stderr).toBe(0);
+    expect(local.stdout).toContain('dropping the windows-x86_64 executable built with features this folder has no record of, not --features local');
+    expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64']);
+  });
+
+  it('builds the binary cargoBin names, checking the version of cargoPackage, and names the download after it', () => {
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'celesta-plugin-demo', licenses: ['LICENSE-MIT'] });
+    const args = ['--target', LINUX, '--targets', 'linux-x86_64,windows-x86_64', '--download', 'dist/release'];
+    const result = build(args);
+    expect(result.status, result.stderr).toBe(0);
+    const cargoArgs = cargoRun().args;
+    // The package picks the binary, so another workspace member's binary of that name is never the one built.
+    expect(cargoArgs.slice(cargoArgs.indexOf('--package'), cargoArgs.indexOf('--package') + 4)).toEqual([
+      '--package',
+      'acme-demo',
+      '--bin',
+      'celesta-plugin-demo',
+    ]);
+    expect(manifest().executable).toEqual({
+      'linux-x86_64': 'bin/linux-x86_64/celesta-plugin-demo',
+      'windows-x86_64': 'bin/windows-x86_64/celesta-plugin-demo.exe',
+    });
+    expect(readFileSync(join(out(), 'bin', 'linux-x86_64', 'celesta-plugin-demo'), 'utf8')).toBe(LINUX);
+    // The crates are still those of the package.
+    expect(readdirSync(join(out(), 'licenses', 'rust'))).toEqual(['serde-1.0.0']);
+    expect(readdirSync(join(plugin, 'dist', 'release'))).toEqual(['celesta-plugin-demo-0.2.0-linux-x86_64.zip']);
+
+    // Back to the package's own binary: the former program goes.
+    writePluginJson({ cargoPackage: 'acme-demo', licenses: ['LICENSE-MIT'] });
+    expect(build(['--target', LINUX]).status).toBe(0);
+    expect(readdirSync(join(out(), 'bin', 'linux-x86_64'))).toEqual(['acme-demo']);
+  });
+
+  it("drops the other targets' programs of the binary cargoBin named before", () => {
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v1', licenses: ['LICENSE-MIT'] });
+    expect(build(['--target', WINDOWS]).status).toBe(0);
+    expect(build(['--target', LINUX]).status).toBe(0);
+    // A run that fails after Cargo leaves the former programs the manifest still names.
+    mkdirSync(join(plugin, 'js'));
+    writeFileSync(join(plugin, 'js', 'hooks.ts'), 'export default {;\n');
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v2', hooks: 'js/hooks.ts', licenses: ['LICENSE-MIT'] });
+    expect(build(['--target', LINUX]).status).not.toBe(0);
+    expect(manifest().executable['windows-x86_64']).toBe('bin/windows-x86_64/worker-v1.exe');
+    expect(existsSync(join(out(), 'bin', 'windows-x86_64', 'worker-v1.exe'))).toBe(true);
+    expect(existsSync(join(out(), 'bin', 'linux-x86_64', 'worker-v1'))).toBe(true);
+
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v2', licenses: ['LICENSE-MIT'] });
+    const result = build(['--target', LINUX]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('acme.demo: removing bin/windows-x86_64/worker-v1.exe, which is not the program worker-v2');
+    expect(manifest().executable).toEqual({ 'linux-x86_64': 'bin/linux-x86_64/worker-v2' });
+    // The former program goes, the rest of its folder stays, and Windows's archive has the new one alone.
+    expect(readdirSync(join(out(), 'bin', 'windows-x86_64'))).toEqual([]);
+    writeFileSync(join(out(), 'bin', 'windows-x86_64', 'helper.dll'), 'dll\n');
+    expect(build(['--target', WINDOWS, '--registry', 'dist/registry']).status).toBe(0);
+    expect(
+      readZip(join(plugin, 'dist', 'registry', 'acme.demo', 'windows-x86_64.zip'))
+        .map(([path]) => path)
+        .filter((path) => path.startsWith('bin/')),
+    ).toEqual(['bin/windows-x86_64/helper.dll', 'bin/windows-x86_64/worker-v2.exe']);
+  });
+
+  // A folder without write permission stands for a program Windows will not let go of; root ignores it.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('removes a former program a run could not remove in the next run', () => {
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v1', licenses: ['LICENSE-MIT'] });
+    expect(build(['--target', WINDOWS]).status).toBe(0);
+    expect(build(['--target', LINUX]).status).toBe(0);
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v2', licenses: ['LICENSE-MIT'] });
+    const windows = join(out(), 'bin', 'windows-x86_64');
+    chmodSync(windows, 0o555);
+    try {
+      expect(build(['--target', LINUX]).status).not.toBe(0);
+    } finally {
+      chmodSync(windows, 0o755);
+    }
+    const record = () => JSON.parse(readFileSync(join(out(), '.celesta-plugin-build.json'), 'utf8'));
+    expect(record().remove).toEqual(['bin/linux-x86_64/worker-v1', 'bin/windows-x86_64/worker-v1.exe']);
+    expect(readdirSync(windows)).toEqual(['worker-v1.exe']);
+
+    const again = build(['--target', LINUX]);
+    expect(again.status, again.stderr).toBe(0);
+    expect(readdirSync(windows)).toEqual([]);
+    expect(record().remove).toBeUndefined();
+  });
+
+  it('removes no program of the current binary after a run that failed after Cargo', () => {
+    expect(build(['--target', WINDOWS]).status).toBe(0);
+    mkdirSync(join(plugin, 'js'));
+    writeFileSync(join(plugin, 'js', 'hooks.ts'), 'export default {;\n');
+    writePluginJson({ cargoPackage: 'acme-demo', hooks: 'js/hooks.ts', licenses: ['LICENSE-MIT'] });
+    expect(build(['--target', WINDOWS]).status).not.toBe(0);
+    expect(JSON.parse(readFileSync(join(out(), '.celesta-plugin-build.json'), 'utf8')).remove).toBeUndefined();
+    writeFileSync(join(plugin, 'js', 'hooks.ts'), 'export default {};\n');
+    const result = build(['--target', LINUX, '--features', 'local']);
+    expect(result.status, result.stderr).toBe(0);
+    // Dropped from the manifest for its features, Windows's program stays on disk.
+    expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64']);
+    expect(existsSync(join(out(), 'bin', 'windows-x86_64', 'acme-demo.exe'))).toBe(true);
+  });
+
+  it('leaves alone a former program outside bin/<target>/, and still writes the archives', () => {
+    mkdirSync(out(), { recursive: true });
+    writeFileSync(join(out(), 'worker'), 'old\n');
+    writeFileSync(join(out(), 'celesta-plugin.json'), JSON.stringify({ id: 'acme.demo', version: '0.2.0', celesta: range, executable: { 'linux-x86_64': 'worker' } }));
+    const result = build(['--target', LINUX, '--download', 'dist/release']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(join(out(), 'worker'))).toBe(true);
+    expect(readdirSync(join(plugin, 'dist', 'release'))).toEqual(['acme-demo-0.2.0-linux-x86_64.zip']);
+    expect(build(['--target', LINUX, '--download', 'dist/release']).status).toBe(0);
+  });
+
+  it('refuses two plugins whose downloads would have one name', () => {
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker', licenses: ['LICENSE-MIT'] });
+    const other = join(plugin, 'other');
+    mkdirSync(other);
+    for (const file of ['package.json', 'Cargo.toml', 'LICENSE-MIT', 'metadata', 'build']) {
+      writeFileSync(join(other, file), readFileSync(join(plugin, file)));
+    }
+    writeFileSync(
+      join(other, 'plugin.json'),
+      JSON.stringify({ id: 'acme.other', version: '0.2.0', celesta: range, cargoPackage: 'acme-demo', cargoBin: 'worker', licenses: ['LICENSE-MIT'] }),
+    );
+    const result = build(['--target', LINUX, '--download', 'dist/release', '.', 'other']);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('--download would write worker-0.2.0-linux-x86_64.zip, as it does for');
+    expect(existsSync(join(plugin, 'dist'))).toBe(false);
+    // Built apart, without --download, they are fine.
+    expect(build(['--target', LINUX, '.', 'other']).status).toBe(0);
+  });
+
+  it('ships the license texts of the npm packages the module and hooks bundle, and keeps them with --skip-js', () => {
+    const modules = join(plugin, 'node_modules');
+    const npmPackage = (name: string, files: Record<string, string>) => {
+      mkdirSync(join(modules, name), { recursive: true });
+      writeFileSync(join(modules, name, 'package.json'), JSON.stringify({ name, version: '1.0.0', license: 'MIT', main: 'index.js' }));
+      for (const [file, text] of Object.entries(files)) writeFileSync(join(modules, name, file), text);
+    };
+    npmPackage('left-pad', { 'index.js': 'module.exports = (s) => " " + s;\n', LICENSE: 'left-pad mit\n' });
+    npmPackage('@acme/util', { 'index.js': 'module.exports = 1;\n' });
+    npmPackage('hook-dep', { 'index.js': 'module.exports = 2;\n', 'LICENSE-MIT': 'hook-dep mit\n' });
+    for (const name of ['left-pad', '@acme/util', 'hook-dep']) {
+      writeFileSync(join(modules, name, 'index.d.ts'), `declare const value: any;\nexport = value;\n`);
+    }
+    mkdirSync(join(plugin, 'js'));
+    writeFileSync(
+      join(plugin, 'js', 'index.ts'),
+      "import pad from 'left-pad';\nimport util from '@acme/util';\n\nexport const label: string = pad(String(util));\n",
+    );
+    writeFileSync(join(plugin, 'js', 'hooks.ts'), "import value from 'hook-dep';\nimport pad from 'left-pad';\n\nexport default { value, pad };\n");
+    writePluginJson({ module: 'js/index.ts', hooks: 'js/hooks.ts', licenses: ['LICENSE-MIT'] });
+    const result = build(['--registry', 'dist/registry']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('acme.demo: no license file in 1 npm packages, listed in licenses/npm-packages.json: @acme/util 1.0.0');
+    const listed = [
+      { name: '@acme/util', version: '1.0.0', license: 'MIT', repository: null },
+      { name: 'hook-dep', version: '1.0.0', license: 'MIT', repository: null },
+      { name: 'left-pad', version: '1.0.0', license: 'MIT', repository: null },
+    ];
+    expect(JSON.parse(readFileSync(join(out(), 'licenses', 'npm-packages.json'), 'utf8'))).toEqual(listed);
+    expect(readZip(join(plugin, 'dist', 'registry', 'acme.demo', 'any.zip')).map(([path]) => path)).toEqual([
+      'celesta-plugin.json',
+      'js/hooks.mjs',
+      'js/index.d.ts',
+      'js/index.js',
+      'licenses/LICENSE-MIT',
+      'licenses/npm-packages.json',
+      'licenses/npm/hook-dep-1.0.0/LICENSE-MIT',
+      'licenses/npm/left-pad-1.0.0/LICENSE',
+    ]);
+
+    const skipped = build(['--skip-js']);
+    expect(skipped.status, skipped.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(join(out(), 'licenses', 'npm-packages.json'), 'utf8'))).toEqual(listed);
+    expect(readdirSync(join(out(), 'licenses')).sort()).toEqual(['LICENSE-MIT', 'npm', 'npm-packages.json']);
+
+    rmSync(join(out(), 'licenses'), { recursive: true });
+    const missing = build(['--skip-js']);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain(`${join(out(), 'licenses', 'npm-packages.json')} is missing; build ${plugin} once without --skip-js`);
+  });
+
+  it("refuses a license file named as the npm packages' licenses are", () => {
+    mkdirSync(join(plugin, 'js'));
+    writeFileSync(join(plugin, 'js', 'hooks.ts'), 'export default {};\n');
+    writeFileSync(join(plugin, 'npm-packages.json'), '[]\n');
+    writePluginJson({ hooks: 'js/hooks.ts', licenses: ['npm-packages.json'] });
+    const result = build([]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("the license file npm-packages.json has a name the npm packages' licenses take");
   });
 
   it('refuses --targets that leave out the target this run builds', () => {
@@ -390,6 +622,7 @@ describe('celesta-plugin-build', () => {
       'celesta-plugin.json',
       'js/index.d.ts',
       'js/index.js',
+      'licenses/npm-packages.json',
     ]);
 
     writeFileSync(join(plugin, 'js', 'index.ts'), "import { frames } from '@celesta.studio/react';\n\nexport const length: string = frames(2);\n");

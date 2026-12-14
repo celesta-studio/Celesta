@@ -299,10 +299,22 @@ describe('checkPluginSource', () => {
     ).toThrow(`${sourcePath}: cargoPackage:`);
   });
 
+  it('takes cargoBin, the binary of cargoPackage, only with cargoPackage and as a plain name', () => {
+    expect(() => checkPluginSource({ id: 'x', version: '0.1.0', cargoPackage: 'p', cargoBin: 'celesta-plugin-p' }, sourcePath)).not.toThrow();
+    expect(() => checkPluginSource({ id: 'x', version: '0.1.0', module: 'js/index.ts', cargoBin: 'p' }, sourcePath)).toThrow(
+      `${sourcePath}: cargoBin names a binary of cargoPackage, which it has not`,
+    );
+    for (const cargoBin of ['', '../p', 'bin/p', 'p.exe']) {
+      expect(() => checkPluginSource({ id: 'x', version: '0.1.0', cargoPackage: 'p', cargoBin }, sourcePath)).toThrow(
+        'cargoBin must be the name of a binary of cargoPackage',
+      );
+    }
+  });
+
   it('refuses a key plugin.json may not have, listing the keys it may', () => {
     const source = { id: 'x', version: '0.1.0', module: 'js/index.ts', modules: 'js/index.ts', exe: 'x' };
     expect(() => checkPluginSource(source, sourcePath)).toThrow(
-      `${sourcePath}: unknown keys modules, exe; plugin.json may have id, name, version, celesta, description, homepage, cargoPackage, module, roles, licenses, skills, license, licenseRefs, components, media`,
+      `${sourcePath}: unknown keys modules, exe; plugin.json may have id, name, version, celesta, description, homepage, cargoPackage, cargoBin, module, roles, licenses, skills, license, licenseRefs, components, media`,
     );
   });
 });

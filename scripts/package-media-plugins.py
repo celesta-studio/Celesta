@@ -103,7 +103,7 @@ def registry_manifest(text, source, targets):
     manifest = json.loads(text)
 
     def program(target):
-        return f"bin/{target}/{source['cargoPackage']}{'.exe' if target.startswith('windows-') else ''}"
+        return f"bin/{target}/{source.get('cargoBin', source['cargoPackage'])}{'.exe' if target.startswith('windows-') else ''}"
 
     built = manifest.get("executable", {})
     own = next(iter(built), None)

@@ -44,6 +44,7 @@
 //   node scripts/plugins/build.mts <plugin directory>...
 //                                  [--out <dir>] [--target <triple>] [--celesta <range>]
 //                                  [--skip-js] [--distribution]
+//                                  [--features <features>] [--no-default-features]
 //
 // Each plugin directory resolves against the current directory, as does
 // --out. Run `pnpm install --filter "@celesta.studio/plugin-build..."` first so
@@ -89,6 +90,10 @@ Options:
   --celesta <range>   Override the manifest's celesta version requirement.
   --skip-js           Reuse a previously built JavaScript module.
   --distribution      Verify native FFmpeg builds meet distribution license requirements.
+  --features <features>
+                      Build each program with these Cargo features (comma- or space-separated).
+  --no-default-features
+                      Build each program without its package's default features.
   -h, --help          Show this help.
 
 FFmpeg build environment:
@@ -121,6 +126,8 @@ function parseBuildArgs() {
         celesta: { type: 'string' },
         'skip-js': { type: 'boolean', default: false },
         distribution: { type: 'boolean', default: false },
+        features: { type: 'string', multiple: true },
+        'no-default-features': { type: 'boolean', default: false },
       },
     });
   } catch (error) {
@@ -180,6 +187,7 @@ try {
     },
     // The packages the first-party plugins' modules are made from, bundled into them.
     bundled: pluginModulePackages(root),
+    cargoFeatures: { features: values.features, noDefaultFeatures: values['no-default-features'] },
     cargo: {
       environment: ffmpegEnvironment,
       beforeBuild(cargoPackage, source) {
