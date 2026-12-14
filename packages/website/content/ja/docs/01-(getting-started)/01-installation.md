@@ -80,4 +80,15 @@ Homebrew を使わない場合は、リリースのアセットから使って�
 
 `celesta` を名前だけで実行するには、実行ファイルのあるフォルダを `PATH` に追加します。CLI は更新を確認しません。新しいアーカイブをダウンロードするか、`brew upgrade` で更新してください。
 
+## プレリリースを試す
+
+リリースの前に、新しい機能を早く試せるプレリリース（`0.12.0-beta.1` など）を出すことがあります。不具合が残っていることがあり、追加された内容がリリースまでに変わることもあります。[すべてのリリース](celesta:download/all)からダウンロードするか、Homebrew ではプレリリースを含む最新のリリースを追う beta チャンネルをインストールします。
+
+```sh
+brew install --cask celesta-studio/tap/celesta@beta
+brew install celesta-studio/tap/celesta-cli-beta
+```
+
+`celesta@beta` は `celesta` と同じアプリを、`celesta-cli-beta` は `celesta-cli` と同じコマンドをインストールするので、片方を削除してからもう片方をインストールしてください。`brew upgrade` で、beta チャンネルは次のプレリリースか、それより新しければ次のリリースに更新されます。
+
 Celesta 本体の開発については、[ソースからのビルド](/ja/docs/build-from-source/)をご覧ください。

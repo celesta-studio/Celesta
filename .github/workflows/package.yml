@@ -399,7 +399,10 @@ jobs:
   update-homebrew:
     name: Update Homebrew tap
     needs: [validate, release]
-    if: github.repository == 'celesta-studio/Celesta' && needs.validate.outputs.prerelease == 'false'
+    # A stable release updates the stable channel (`celesta`, `celesta-cli`)
+    # and the beta one (`celesta@beta`, `celesta-cli-beta`) when it is newer;
+    # a pre-release updates the beta channel alone.
+    if: github.repository == 'celesta-studio/Celesta'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -417,7 +420,8 @@ jobs:
           sparse-checkout-cone-mode: false
 
       # Before a write token exists: the DMG and both CLI archives must be
-      # uploaded, once each, with their digests, in a stable release.
+      # uploaded, once each, with their digests, in a release marked a
+      # pre-release exactly when its version is one.
       - name: Read the published checksums
         id: digests
         env:
@@ -444,7 +448,7 @@ jobs:
           token: ${{ steps.tap-token.outputs.token }}
           path: tap
 
-      - name: Update and push the cask and the CLI formula
+      - name: Update and push the casks and the CLI formulas
         working-directory: tap
         env:
           APP_SLUG: ${{ steps.tap-token.outputs.app-slug }}

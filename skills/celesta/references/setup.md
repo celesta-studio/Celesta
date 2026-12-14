@@ -16,7 +16,7 @@
 | macOS app | `/Applications/Celesta.app/Contents/MacOS/Celesta-cli` | `…/Contents/MacOS/Celesta-export` | `…/Contents/MacOS/Celesta-mcp` | `…/Contents/Helpers/node`, `…/Contents/Resources/react/dist/cli.js` |
 | Windows installer | `%LOCALAPPDATA%\Programs\Celesta\Celesta-cli.exe` | `…\Celesta-export.exe` | `…\Celesta-mcp.exe` | `…\runtime\node.exe`, `…\runtime\react\dist/cli.js` |
 | Windows portable ZIP | `<extracted>\Celesta-cli.exe` | `…\Celesta-export.exe` | `…\Celesta-mcp.exe` | `…\runtime\node.exe`, `…\runtime\react\dist/cli.js` |
-| Homebrew `celesta-cli` (macOS Apple Silicon, Linux x86_64) | `celesta` on PATH | `celesta-exporter` on PATH | — | `$(brew --prefix celesta-cli)/libexec/bin/runtime/node`, `…/runtime/react/dist/cli.js` |
+| Homebrew `celesta-cli` or `celesta-cli-beta` (macOS Apple Silicon, Linux x86_64) | `celesta` on PATH | `celesta-exporter` on PATH | — | `$(brew --prefix celesta-cli)/libexec/bin/runtime/node` (or `celesta-cli-beta`), `…/runtime/react/dist/cli.js` |
 | macOS CLI archive (`macos-arm64-cli.tar.gz`) | `<extracted>/bin/celesta` | `…/bin/celesta-exporter` | — | `…/bin/runtime/node`, `…/bin/runtime/react/dist/cli.js` |
 | Windows CLI ZIP (`windows-x64-cli.zip`) | `<extracted>\celesta.exe` | `…\celesta-exporter.exe` | — | `…\runtime\node.exe`, `…\runtime\react\dist/cli.js` |
 | Linux x86_64 archive (glibc 2.35+) | `<extracted>/bin/celesta` | `…/bin/celesta-exporter` | `…/bin/celesta-mcp` | `…/bin/runtime/node`, `…/bin/runtime/react/dist/cli.js` |
