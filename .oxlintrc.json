@@ -1,0 +1,45 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "react", "vitest"],
+  "categories": { "correctness": "error" },
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/src/generated/**",
+    "**/worker-configuration.d.ts",
+    // Moving to repositories of their own.
+    "externals/**",
+    // Written against other frameworks' APIs, for comparison.
+    "examples/versus/bench/**"
+  ],
+  "rules": {
+    // Components written without JSX pass `children` in createElement's props.
+    "react/no-children-prop": "off",
+    "react/react-in-jsx-scope": "off",
+    // Vitest's expect takes a message as its second argument.
+    "vitest/valid-expect": ["warn", { "maxArgs": 2 }],
+    // Tests also assert with node:assert and their own helpers.
+    "vitest/expect-expect": "off",
+    // React Compiler rules. Celesta renders a frame at a time, and
+    // components read refs and fill typed arrays during render on purpose.
+    "react/immutability": "off",
+    "react/refs": "off",
+    "react/static-components": "off",
+    "react/purity": "off",
+    "react/set-state-in-effect": "off",
+    "react/preserve-manual-memoization": "off",
+    // These resolve imports to the packages' built dist/*.d.ts, which the
+    // lint job does not build.
+    "import/default": "off",
+    "import/named": "off",
+    "import/namespace": "off",
+    // Warnings until the code they flag is fixed, one rule at a time.
+    "eslint/no-unused-vars": "warn",
+    "eslint/no-unused-expressions": "warn",
+    "typescript/triple-slash-reference": "warn",
+    "unicorn/no-new-array": "warn",
+    "unicorn/no-useless-spread": "warn",
+    "react-hooks/exhaustive-deps": "warn",
+    "vitest/no-conditional-expect": "warn",
+    "vitest/require-to-throw-message": "warn"
+  }
+}
