@@ -219,8 +219,31 @@ describe('missingReferences', () => {
   });
 });
 
-// The packages as built by `pnpm $(node scripts/plugins/npm-packages.mts --filters) run build`.
 describe('stagePackage', () => {
+  it('names the folder after the package, so packages/x and plugins/x/js are kept apart', () => {
+    const root = mkdtempSync(join(tmpdir(), 'celesta-npm-root-'));
+    const into = mkdtempSync(join(tmpdir(), 'celesta-npm-stage-'));
+    scratch.push(root, into);
+    for (const file of ['LICENSE-MIT', 'LICENSE-APACHE']) writeFileSync(join(root, file), file);
+    const write = (folder: string, name: string, file: string) => {
+      mkdirSync(join(root, folder), { recursive: true });
+      writeFileSync(join(root, folder, 'package.json'), JSON.stringify({ name, version: '1.0.0' }));
+      writeFileSync(join(root, folder, file), name);
+    };
+    write('packages/score', '@celesta.studio/score', 'a.js');
+    write('plugins/score/js', '@celesta-plugin/score', 'b.js');
+    const studio = stagePackage(root, 'packages/score', into, new Map());
+    const plugin = stagePackage(root, 'plugins/score/js', into, new Map());
+    expect(studio).toBe(join(into, '@celesta.studio', 'score'));
+    expect(plugin).toBe(join(into, '@celesta-plugin', 'score'));
+    expect(readFileSync(join(studio, 'a.js'), 'utf8')).toBe('@celesta.studio/score');
+    expect(() => readFileSync(join(studio, 'b.js'))).toThrow();
+    expect(() => stagePackage(root, 'packages/score', into, new Map())).toThrow('packages/score/package.json: @celesta.studio/score is staged already');
+  });
+});
+
+// The packages as built by `pnpm $(node scripts/plugins/npm-packages.mts --filters) run build`.
+describe('stagePackage with the repository\'s packages', () => {
   // Each package's version, as the publish has it once the packages before it are published.
   const versions = new Map(
     npmFolders.map((folder): [string, string] => {

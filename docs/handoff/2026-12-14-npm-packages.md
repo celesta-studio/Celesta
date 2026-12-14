@@ -33,9 +33,13 @@ cannot slip through either way. Published now:
 
 Private, so left out:
 
-- `@celesta.studio/cli` and `@celesta.studio/web` (made private here): they
-  depend on the plugins under `externals/`, which are not published, so
-  neither could be installed;
+- `@celesta.studio/cli`, private already, which depends on the plugins
+  under `externals/`, which are not published, so it could not be
+  installed;
+- `@celesta.studio/web` (made private here): its worker bundles the source
+  of `@celesta.studio/lottie` from `externals/` into its build (the
+  package.json names it only as a devDependency), so the published package
+  would carry that plugin's code;
 - the plugins under `externals/` (`@celesta.studio/aivis-speech`,
   `coeiroink`, `lottie`, `sharevox`, `voicevox`), on their way to
   repositories of their own;
@@ -89,8 +93,9 @@ Private, so left out:
     `--dry-run`, and uploads the built `dist` folders as the `npm-packages`
     artifact.
   - `npm` no longer installs or builds: it downloads `npm-packages` and
-    publishes it. Building `@celesta.studio/react` compiles crates, and no
-    build script should run in a job that can mint an npm token.
+    publishes it. `@celesta.studio/react`'s `codegen` compiles crates (its
+    `build` is `tsc -b`), and no build script should run in a job that can
+    mint an npm token.
     `publish-npm.mts` needs no `node_modules`.
   - `release` downloads only the `celesta-*` artifacts, so the
     `npm-packages` artifact does not become a release asset.
@@ -123,6 +128,9 @@ npm yet, and for each package that later stops being private:
    workflow `package.yml`, environment `npm`) shortly before a release: an
    unused one expires after two days.
 4. Create the repository's `npm` environment.
+
+Follow-ups from the review are in
+[`2026-12-14-npm-packages-follow-ups.md`](2026-12-14-npm-packages-follow-ups.md).
 
 ## Checks
 

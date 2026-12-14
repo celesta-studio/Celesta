@@ -32,20 +32,24 @@ export const FOLLOWS_CELESTA = [
 /**
  * The package folders pnpm-workspace.yaml under `root` names, relative to
  * `root`, with `/` between their parts, sorted. Its `packages` must be a
- * list of plain globs, one a line (`- "packages/*"`), as pnpm reads them;
- * a negated one (`!`) is refused rather than read wrongly.
+ * list of plain globs, one a line (`- "packages/*"`), indented or not, as
+ * pnpm reads them; a negated one (`!`) is refused rather than read wrongly,
+ * and so is an empty list, which would publish nothing.
  */
 export function workspaceFolders(root: string): string[] {
   const lines = readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8').split(/\r?\n/);
   const start = lines.findIndex((line) => /^packages:\s*(#.*)?$/.test(line));
   if (start === -1) throw new Error('pnpm-workspace.yaml: no packages list');
   const folders = new Set<string>();
+  let patterns = 0;
   for (const line of lines.slice(start + 1)) {
     if (/^\s*(#.*)?$/.test(line)) continue;
-    // The next key ends the list.
-    if (!/^\s/.test(line)) break;
-    const item = /^\s+-\s+(["']?)([^"'#]+?)\1\s*(#.*)?$/.exec(line);
+    // The next key ends the list. YAML lets a list under a key start in the
+    // key's column (`packages:` then `- "packages/*"`).
+    if (!/^(\s|-(\s|$))/.test(line)) break;
+    const item = /^\s*-\s+(["']?)([^"'#]+?)\1\s*(#.*)?$/.exec(line);
     if (!item) throw new Error(`pnpm-workspace.yaml: cannot read ${JSON.stringify(line.trim())} in packages`);
+    patterns += 1;
     const pattern = item[2]!;
     if (pattern.startsWith('!')) throw new Error(`pnpm-workspace.yaml: negated pattern ${pattern} is not supported`);
     for (const manifest of globSync(`${pattern}/package.json`, { cwd: root })) {
@@ -53,6 +57,7 @@ export function workspaceFolders(root: string): string[] {
       if (!folder.split('/').includes('node_modules')) folders.add(folder);
     }
   }
+  if (patterns === 0) throw new Error('pnpm-workspace.yaml: the packages list is empty');
   return [...folders].sort();
 }
 
@@ -70,9 +75,9 @@ const DEPENDENCY_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependen
  * So a new package is either published or marked private: publish-npm.mts
  * refuses one that is not ready (checkPublishable in npm.mts), and
  * scripts/plugins' tests check each in every pull request. Private now:
- * `@celesta.studio/cli` and `@celesta.studio/web`, which depend on the
- * plugins under externals/; those plugins, on their way to repositories of
- * their own; `templates`, which the CLI copies; `plugins/vrm/js`, which only
+ * `@celesta.studio/cli`, which depends on the plugins under externals/, and
+ * `@celesta.studio/web`, whose worker bundles one of them (lottie); those
+ * plugins, on their way to repositories of their own; `templates`, which the CLI copies; `plugins/vrm/js`, which only
  * the plugin's build bundles; and the website, logos, examples, and scripts.
  */
 export function npmPackages(root: string): string[] {

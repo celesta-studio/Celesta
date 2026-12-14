@@ -4,35 +4,20 @@ Optional syntax-highlighted code for Celesta React compositions. It uses
 twinkleplop to tokenize source and Celesta's `Text` and `Rect` to draw it.
 `@celesta.studio/react` does not depend on or re-export this package.
 
-## Build and try
-
-Building `@celesta.studio/cli` as described in [CONTRIBUTING.md](../../../CONTRIBUTING.md) also builds
-`@celesta-plugin/code` and stages its TypeScript support. From the repository root:
+It is part of [Celesta](https://github.com/celesta-studio/Celesta). A composition does not install it: Celesta includes the plugin `code` and resolves `@celesta-plugin/code` to it, sharing Celesta's own React and `@celesta.studio/react`.
+Install it, with `@types/react`, for the types and tests of code kept
+outside Celesta, such as a plugin's module, at the version of the Celesta
+you build for, such as Celesta 0.12 (pre-releases are under the `next` tag):
 
 ```sh
-pnpm install
-pnpm --dir plugins/code/js run test
-pnpm --dir plugins/code/js run check:examples
-cargo run -p celesta-editor --release -- plugins/code/js/examples/highlight.tsx
-cargo run -p celesta-editor --release -- plugins/code/js/examples/lines.tsx
+npm install --save-dev @celesta-plugin/code@~0.12.0 @types/react
 ```
 
-Like `@celesta.studio/react`, this package is currently private and has not been
-published to npm. It depends on the matching `@celesta.studio/react` runtime and
-React 19 as peers. Celesta's desktop app ships it as a separate package;
-the CLI resolves it from that runtime when a composition imports it, sharing
-the CLI's React and Celesta instances.
-
-Choose **File > Set Up TypeScript** with a React composition open. Its
-`.celesta/` support directory automatically includes the `@celesta-plugin/code`
-declarations and import mapping, alongside the other Celesta packages.
-You can import `Code` without adding a dependency or installing from npm,
-including in repository compositions under `examples/<name>`.
-
-Other external packages still need dependencies in the composition's project.
-General example dependency setup and a possible `celesta-editor --init`
-command are tracked in
-[#107](https://github.com/celesta-studio/Celesta/issues/107).
+In the Celesta app, choose **File > Set Up TypeScript** with a React
+composition open: its `.celesta/` support directory includes the
+`@celesta-plugin/code` declarations and import mapping, alongside the other
+Celesta packages, so a composition imports `Code` without adding a
+dependency. See [the user guide](https://celesta.natsuneko.cat/en/docs/code/).
 
 The browser playground currently only accepts `@celesta.studio/react`, `@celesta.studio/math`, and `react`
 imports, and does not support this optional package. Browser integration is
@@ -242,4 +227,4 @@ natural shaping. Extremely wide lines are rasterized at a smaller scale on the
 GPU to fit its texture limit, which can reduce sharpness.
 
 The same `TextStyle.colorRuns` and `visibleCharacters` work on ordinary `Text`
-and subtitles. See [the API and benchmark note](../../../docs/performance/text-color-runs.md).
+and subtitles. See [the API and benchmark note](https://github.com/celesta-studio/Celesta/blob/main/docs/performance/text-color-runs.md).

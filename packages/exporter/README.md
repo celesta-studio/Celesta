@@ -27,9 +27,16 @@ console.log(result.outputs.map((output) => output.path));
 await exportStills({ source: 'scene.tsx', output: 'out/thumb.jpg', frames: [90], quality: 85 });
 ```
 
-The package has no dependencies. It is not published to npm: use it from
-this workspace, or build it (`pnpm --dir packages/exporter run build`) and
-install the folder (`npm install <celesta>/packages/exporter`).
+It is part of [Celesta](https://github.com/celesta-studio/Celesta). It has
+no dependencies, and it needs Node.js and an installed Celesta (see
+[Finding the exporter](#finding-the-exporter)). Install the version of that
+Celesta, such as Celesta 0.12 (pre-releases are under the `next` tag):
+
+```sh
+npm install @celesta.studio/exporter@~0.12.0
+```
+
+TypeScript users also install `@types/node`, which its declarations use.
 
 ## Functions
 
@@ -74,7 +81,7 @@ the components, a video takes:
 
 `from` and `to` are seconds (rounded to milliseconds) or timecode
 strings such as `"01:30.5"`. The types in `dist/index.d.ts` document each
-option, and [the exporter reference](../../skills/celesta/references/export.md)
+option, and [the exporter reference](https://github.com/celesta-studio/Celesta/blob/main/skills/celesta/references/export.md)
 explains what they do.
 
 A video output reports its `muxer`, its `video` track (`component`, `codec`),
@@ -121,7 +128,7 @@ exporter sees it close and cancels too.
 
 A failed export rejects with a `CelestaExportError`. Its `code`, `message`
 and `hint` are the exporter's `--json` error, so the
-[error codes](../../skills/celesta/references/export.md#json-results) apply as
+[error codes](https://github.com/celesta-studio/Celesta/blob/main/skills/celesta/references/export.md#json-results) apply as
 they are; `issues` lists project validation or property issues, and `report`
 is the whole result (including any `outputs` written before the failure).
 This package adds:
@@ -145,7 +152,7 @@ export would run:
      `~/Applications/Celesta.app/Contents/MacOS/Celesta-export`;
    - Windows: `%LOCALAPPDATA%\Programs\Celesta\Celesta-export.exe`;
    - Linux: `/opt/celesta/celesta-exporter`, where the
-     [container image](../../packaging/linux/Dockerfile) puts it.
+     [container image](https://github.com/celesta-studio/Celesta/blob/main/packaging/linux/Dockerfile) puts it.
 4. `celesta-exporter` on `PATH`.
 
 From a source checkout, build the exporter and point at it:

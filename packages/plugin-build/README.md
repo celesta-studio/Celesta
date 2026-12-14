@@ -14,13 +14,18 @@ pnpm add --save-dev @celesta.studio/plugin-build@~0.12.0
 
 It needs Node.js 22 or later, and Rust (`cargo` and `rustc`) for a plugin
 with a program. A plugin with a module also installs what the module
-imports, which the build type-checks it against: `react`, `@types/react`,
-and the `@celesta.studio/*` packages. Those are not on npm yet: link them
-from a checkout of the same Celesta version, after
-`pnpm install && pnpm run build:runtime` there
-(`pnpm add --save-dev link:/path/to/celesta/packages/react`). A plugin with
-hooks installs `@celesta.studio/plugin-kit` of the same version, which is
-on npm: the build bundles the `definePlugin` the hooks import from it.
+imports as development dependencies, which the build type-checks it
+against: `react`, `@types/react`, and the `@celesta.studio/*` packages and
+`@celesta-plugin/*` modules it imports, at the same Celesta version:
+
+```sh
+pnpm add --save-dev react @types/react @celesta.studio/react@~0.12.0 @celesta.studio/layout@~0.12.0
+```
+
+The build bundles none of them: Celesta supplies its own when it loads the
+plugin. A plugin with hooks installs `@celesta.studio/plugin-kit` of the
+same version: the build bundles the `definePlugin` the hooks import from
+it.
 
 ## Building
 

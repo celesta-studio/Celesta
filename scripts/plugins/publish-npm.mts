@@ -6,14 +6,20 @@
 // (`pnpm $(node scripts/plugins/npm-packages.mts --filters) run build`), with
 // every entry point its package.json names in what it packs; one the
 // registry already has at this version is skipped, so a rerun publishes
-// only what an earlier run left. A pre-release goes to the `next` dist-tag, a
-// release to `latest`, or to `release-<major>.<minor>` when `latest` is
-// already newer. stagePackage adds the repository's license files to each,
-// and gives each dependency on a workspace package (`workspace:*`) as the
-// version it is published at: npmPackages puts a package after those it
+// only what an earlier run left. Every package must already be on the
+// registry, as the 0.0.0 placeholder its trusted publisher is set on: the
+// script checks them all before it publishes any, a dry run too, so the
+// release's verify-npm job stops on a missing one before the release is
+// created. A pre-release goes to the `next` dist-tag, a release to `latest`,
+// or to `release-<major>.<minor>` when `latest` is already newer.
+// stagePackage adds the repository's license files to each, and gives each
+// dependency on a workspace package as a range on the version it is
+// published at (publishedRange in npm.mts: `workspace:*` the version,
+// `workspace:^` `^<version>`): npmPackages puts a package after those it
 // depends on, which are published first, and one that depends on a private
 // package (such as one under externals/) is refused. Each declaration file
-// a packed one references must be packed too.
+// a packed one references must be packed too. No lifecycle script runs:
+// this job can mint an npm token.
 //
 // pnpm publishes, authenticating through npm's trusted publishing: the
 // registry trusts package.yml in the `npm` environment of
@@ -66,16 +72,38 @@ if (!pnpmSupportsTrustedPublishing(pnpmVersion)) {
 const staging = mkdtempSync(join(tmpdir(), 'celesta-npm-'));
 process.on('exit', () => rmSync(staging, { recursive: true, force: true }));
 
-// The packages published by now, or already published, by name, with their versions.
-const versions = new Map<string, string>();
-
-for (const folder of npmPackages(root)) {
+const packages = npmPackages(root).map((folder) => {
   const manifest = JSON.parse(readFileSync(join(root, folder, 'package.json'), 'utf8'));
   try {
     checkPublishable(manifest, folder, celestaVersion);
   } catch (error) {
     fail((error as Error).message);
   }
+  return { folder, manifest };
+});
+if (packages.length === 0) fail('npmPackages (scripts/plugins/version.mts) gives no packages to publish');
+
+// What each package's `latest` dist-tag points at. A package the registry
+// does not have cannot be published here: trusted publishing is set on its
+// placeholder.
+const latest = new Map<string, string>();
+const unregistered: string[] = [];
+for (const { manifest } of packages) {
+  const version = await latestVersion(manifest.name);
+  if (version === undefined) unregistered.push(manifest.name);
+  else latest.set(manifest.name, version);
+}
+if (unregistered.length > 0) {
+  fail(
+    `the registry does not have ${unregistered.join(', ')}. Publish a 0.0.0 placeholder of each by hand and add its trusted ` +
+      'publisher, as docs/handoff/2026-12-14-npm-packages.md says',
+  );
+}
+
+// The packages published by now, or already published, by name, with their versions.
+const versions = new Map<string, string>();
+
+for (const { folder, manifest } of packages) {
   const spec = `${manifest.name}@${manifest.version}`;
   if (await isPublished(manifest.name, manifest.version)) {
     console.log(`${spec}: already published`);
@@ -91,11 +119,21 @@ for (const folder of npmPackages(root)) {
   const files = packedFiles(stage);
   const missing = [...missingEntryPoints(manifest, files), ...missingReferences(stage, files)];
   if (missing.length > 0) fail(`${folder} would not hold ${missing.join(', ')}; build it first, or add them to its files list`);
-  const tag = distTag(manifest.version, await latestVersion(manifest.name));
+  const tag = distTag(manifest.version, latest.get(manifest.name));
   console.log(`${spec} (${tag}): ${files.join(', ')}`);
   const published = spawnSync(
     'pnpm',
-    ['publish', stage, '--tag', tag, '--access', 'public', '--no-git-checks', ...(dryRun ? ['--dry-run'] : ['--provenance'])],
+    [
+      'publish',
+      stage,
+      '--tag',
+      tag,
+      '--access',
+      'public',
+      '--no-git-checks',
+      '--ignore-scripts',
+      ...(dryRun ? ['--dry-run'] : ['--provenance']),
+    ],
     { cwd: root, stdio: 'inherit', shell },
   );
   if (published.status !== 0) {
