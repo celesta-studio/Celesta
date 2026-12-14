@@ -21,7 +21,10 @@ $downloads = Join-Path $root 'target/package-downloads'
 New-Item -ItemType Directory -Force $output, $downloads | Out-Null
 $zipPath = Join-Path $output "Celesta-$Version-windows-x64.zip"
 $setupPath = Join-Path $output "Celesta-$Version-windows-x64-setup.exe"
-if ((Test-Path -LiteralPath $zipPath) -or (-not $ZipOnly -and (Test-Path -LiteralPath $setupPath))) {
+# The CLI alone, without the editor and the MCP server, for CI, servers, and agents.
+$cliName = "Celesta-$Version-windows-x64-cli"
+$cliZipPath = Join-Path $output "$cliName.zip"
+if ((Test-Path -LiteralPath $zipPath) -or (Test-Path -LiteralPath $cliZipPath) -or (-not $ZipOnly -and (Test-Path -LiteralPath $setupPath))) {
     throw 'Output already exists. Use another -Version or move the previous artifacts.'
 }
 # Unique staging directories avoid deleting previous packages or merging stale files.
@@ -201,9 +204,21 @@ try {
     Get-ChildItem -LiteralPath $package -Recurse -File | Where-Object { $_.LastWriteTime.Year -lt 1980 } |
         ForEach-Object { $_.LastWriteTime = [datetime]'1980-01-01' }
     Compress-Archive -LiteralPath $package -DestinationPath $zipPath
+    # The same runtime, plugins, and notices beside the programs under their
+    # source build names; runtime discovery finds `runtime` beside any program.
+    $cli = Join-Path $stage $cliName
+    New-Item -ItemType Directory $cli | Out-Null
+    Copy-Item -LiteralPath "$binaries/celesta.exe", "$binaries/celesta-exporter.exe" -Destination $cli
+    Copy-Item -Path "$VcRedistDirectory/*.dll" -Destination $cli
+    Copy-Item -LiteralPath "$package/runtime", "$package/plugins", "$package/licenses" -Destination $cli -Recurse
+    Copy-Item -LiteralPath "$package/README.md" -Destination $cli
+    Get-ChildItem -LiteralPath $cli -Recurse -File | Where-Object { $_.LastWriteTime.Year -lt 1980 } |
+        ForEach-Object { $_.LastWriteTime = [datetime]'1980-01-01' }
+    Compress-Archive -LiteralPath $cli -DestinationPath $cliZipPath
     if (-not $ZipOnly) {
         Invoke-Checked $IsccPath @('/Qp', "/DPackageDir=$package", "/DOutputDir=$output", "/DAppVersion=$Version", "$root/packaging/windows/Celesta.iss")
     }
     Write-Host "Package: $package"
     Write-Host "ZIP: $zipPath"
+    Write-Host "CLI ZIP: $cliZipPath"
 } finally { Pop-Location }

@@ -5,11 +5,25 @@ use std::path::{Path, PathBuf};
 /// A moved Cargo build can still use the runtime in its moved source tree.
 /// An incomplete bundle is kept selected so spawning reports the missing file
 /// instead of silently depending on software installed on the user's machine.
+/// Links are resolved first: Homebrew links `bin/celesta` to the installed
+/// folder, and macOS reports the link's own path as the running executable.
 pub fn runtime_paths() -> (PathBuf, PathBuf) {
+    let executable = std::env::current_exe().ok();
     paths_for(
-        std::env::current_exe().ok().as_deref(),
+        executable.as_deref().map(installed_executable).as_deref(),
         Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")),
     )
+}
+
+/// `executable` with its links resolved, or as given when it cannot be.
+/// Windows keeps it as given: its canonical form is a verbatim `\\?\` path,
+/// which would reach Node.js and every message, and nothing there links the
+/// programs elsewhere.
+fn installed_executable(executable: &Path) -> PathBuf {
+    if cfg!(windows) {
+        return executable.to_path_buf();
+    }
+    std::fs::canonicalize(executable).unwrap_or_else(|_| executable.to_path_buf())
 }
 
 fn paths_for(executable: Option<&Path>, build_workspace: &Path) -> (PathBuf, PathBuf) {
@@ -148,6 +162,35 @@ mod tests {
             super::paths_for(Some(&executable), &build_workspace),
             (PathBuf::from("node"), build_runtime)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_executable_uses_the_runtime_beside_its_target() {
+        let root = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(root.path()).unwrap();
+        let bin = root.join("install/bin");
+        std::fs::create_dir_all(bin.join("runtime")).unwrap();
+        std::fs::write(bin.join("celesta"), "").unwrap();
+        std::fs::create_dir(root.join("links")).unwrap();
+        let link = root.join("links/celesta");
+        std::os::unix::fs::symlink("../install/bin/celesta", &link).unwrap();
+        assert_eq!(
+            paths_for(Some(&installed_executable(&link))),
+            (
+                bin.join("runtime/node"),
+                bin.join("runtime/react/dist/cli.js")
+            )
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_executable_path_stays_as_given() {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("celesta.exe");
+        std::fs::write(&executable, "").unwrap();
+        assert_eq!(installed_executable(&executable), executable);
     }
 
     #[test]

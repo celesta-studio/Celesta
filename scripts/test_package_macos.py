@@ -13,6 +13,9 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("package_macos", Path(__file__).with_name("package-macos.py"))
 packaging = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packaging)
+cli_spec = importlib.util.spec_from_file_location("package_macos_cli", Path(__file__).with_name("package-macos-cli.py"))
+cli_packaging = importlib.util.module_from_spec(cli_spec)
+cli_spec.loader.exec_module(cli_packaging)
 
 
 class MacPackageValidationTests(unittest.TestCase):
@@ -329,6 +332,70 @@ class MacPackageValidationTests(unittest.TestCase):
             (venv / "bin/python3").unlink()
             (venv / "bin/python3").symlink_to(root / "removed-python")
             self.assertEqual(make_venv(), [("-m", "venv"), ("-m", "pip")])
+
+
+class MacCliArchiveTests(unittest.TestCase):
+    def test_cli_archive_name(self):
+        self.assertEqual(cli_packaging.cli_archive_name("0.12.0", "arm64"), "Celesta-0.12.0-macos-arm64-cli")
+        self.assertEqual(cli_packaging.cli_archive_name("0.12.0-alpha.1", "arm64"),
+                         "Celesta-0.12.0-alpha.1-macos-arm64-cli")
+
+    def test_a_plugin_librarys_own_rpath_id_is_not_a_dependency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            install = Path(directory) / "Celesta-0.12.0-macos-arm64-cli"
+            plugin = install / "lib/celesta/plugins/ffmpeg"
+            (plugin / "Frameworks").mkdir(parents=True)
+            (plugin / "bin/macos-aarch64").mkdir(parents=True)
+            (plugin / "celesta-plugin.json").write_text(json.dumps(
+                {"executable": {"macos-aarch64": "bin/macos-aarch64/celesta-codec-ffmpeg"}}))
+            library = plugin / "Frameworks/libavcodec.62.dylib"
+            library.touch()
+            (plugin / "Frameworks/libvpx.12.dylib").touch()
+            own_id = "@rpath/libavcodec.62.dylib"
+            listing = (f"{library}:\n"
+                       f"\t{own_id} (compatibility version 62.0.0, current version 62.28.104)\n"
+                       "\t@executable_path/../../Frameworks/libvpx.12.dylib (compatibility version 1.0.0)\n"
+                       "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1351.0.0)\n")
+            packaging.validate_dependencies(library, install, cli_packaging.dependency_listing(listing, own_id))
+            # An @rpath entry after the ID is a real dependency, still refused.
+            linked = listing + "\t@rpath/libx264.dylib (compatibility version 1.0.0)\n"
+            with self.assertRaisesRegex(RuntimeError, "libx264"):
+                packaging.validate_dependencies(library, install, cli_packaging.dependency_listing(linked, own_id))
+            # Only an entry that is the library's ID is dropped.
+            with self.assertRaisesRegex(RuntimeError, "libavcodec"):
+                cli_packaging.dependency_listing(listing, "@rpath/libother.dylib")
+            program_listing = "celesta:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n"
+            self.assertEqual(cli_packaging.dependency_listing(program_listing, None), program_listing)
+
+    def test_cli_programs_link_only_system_libraries(self):
+        binary = Path("Celesta-0.12.0-macos-arm64-cli/bin/celesta")
+        cli_packaging.check_system_only(binary, (
+            f"{binary}:\n"
+            "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1351.0.0)\n"
+            "\t/System/Library/Frameworks/Metal.framework/Versions/A/Metal (compatibility version 1.0.0)\n"
+        ))
+        for dependency in ("/opt/homebrew/lib/libvpx.11.dylib", "@executable_path/../Frameworks/libvpx.11.dylib",
+                           "@rpath/libfoo.dylib"):
+            with self.subTest(dependency=dependency), self.assertRaisesRegex(RuntimeError, "celesta"):
+                cli_packaging.check_system_only(binary, f"{binary}:\n\t{dependency} (compatibility version 1.0.0)\n")
+
+    def test_homebrew_leaves_the_archive_signatures_alone(self):
+        # Homebrew rewrites, and re-signs ad hoc, any dylib ID that is not
+        # @rpath (with the formula's preserve_rpath) and any absolute rpath.
+        library = Path("lib/celesta/plugins/ffmpeg/Frameworks/libvpx.12.dylib")
+        cli_packaging.check_homebrew_keeps(library, "@rpath/libvpx.12.dylib", ["@loader_path/."])
+        cli_packaging.check_homebrew_keeps(Path("bin/celesta"), None, [])
+        with self.assertRaisesRegex(RuntimeError, "libvpx"):
+            cli_packaging.check_homebrew_keeps(library, "@executable_path/../../Frameworks/libvpx.12.dylib", [])
+        with self.assertRaisesRegex(RuntimeError, "/opt/homebrew/lib"):
+            cli_packaging.check_homebrew_keeps(Path("bin/celesta"), None, ["/opt/homebrew/lib"])
+        self.assertEqual(cli_packaging.homebrew_install_id(library), "@rpath/libvpx.12.dylib")
+
+    def test_the_formula_minimum_covers_the_programs(self):
+        cli_packaging.check_minimum_macos((15, 0))
+        cli_packaging.check_minimum_macos((26, 0))
+        with self.assertRaisesRegex(RuntimeError, "26.1"):
+            cli_packaging.check_minimum_macos((26, 1))
 
 
 if __name__ == "__main__":

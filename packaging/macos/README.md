@@ -139,6 +139,24 @@ into a virtual environment under `target/package-tools` and reinstalls it when
 that file changes. The icon centers in `dmg-settings.py` and `artwork.swift`
 must agree; `scripts/test_package_macos.py` checks them.
 
+## CLI archive
+
+`scripts/package-macos-cli.py` packages the CLI alone, without the editor, for
+the `celesta-cli` Homebrew formula and for direct download:
+
+```sh
+python3 scripts/package-macos-cli.py --version 0.1.0 --skip-build
+```
+
+It writes `target/packages/Celesta-0.1.0-macos-arm64-cli.tar.gz` with
+`bin/celesta`, `bin/celesta-exporter`, the Node.js runtime and React CLI in
+`bin/runtime`, and the media plugins in `lib/celesta/plugins`. It takes the
+same `--sign-identity` and `--notary-profile` options as `package-macos.py`;
+the folder is notarized as a ZIP, since a tarball cannot carry a stapled
+ticket. The FFmpeg plugin's libraries get `@rpath/<name>` install IDs, which
+Homebrew's `preserve_rpath` leaves alone: Homebrew rewrites any other ID and
+re-signs the library ad hoc, which the plugin program would refuse to load.
+
 ## Developer ID signing and notarization
 
 For public downloads, use an Apple Developer Program **Developer ID Application**

@@ -46,6 +46,8 @@ Outputs are placed in `target/packages`:
 
 - `Celesta-<version>-windows-x64.zip`
 - `Celesta-<version>-windows-x64-setup.exe`
+- `Celesta-<version>-windows-x64-cli.zip`: the CLI alone (`celesta.exe`,
+  `celesta-exporter.exe`, the runtime, and the plugins), without the editor
 - A unique `staging-*/Celesta` directory for inspecting the package.
 
 Existing output files are never overwritten. `-SkipBuild` reuses already-built

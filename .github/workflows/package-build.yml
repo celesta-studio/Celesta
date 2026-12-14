@@ -1,7 +1,7 @@
 name: Package
 
-# Builds the app packages and the optional ffmpeg-x264 download for each
-# system. package.yml calls it to sign and publish a release; ci.yml calls
+# Builds the app packages, the CLI-only archives, and the optional
+# ffmpeg-x264 download for each system. package.yml calls it to sign and publish a release; ci.yml calls
 # it with nothing signed on every push to main, which checks packaging and saves the release-profile Rust cache on
 # main, and on a manual run of CI, which checks a branch's packaging. A tag's
 # run can restore caches from main but cannot share its own with the next
@@ -97,6 +97,31 @@ jobs:
           & python @arguments
           if ($LASTEXITCODE -ne 0) { throw 'Optional plugin packaging failed' }
 
+      # The CLI ZIP extracted elsewhere, with nothing but System32 on PATH.
+      - name: Check the CLI ZIP from another folder
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'cli-check'
+          New-Item -ItemType Directory -Force "$work/project", "$work/home" | Out-Null
+          Expand-Archive -LiteralPath "target/packages/Celesta-$env:VERSION-windows-x64-cli.zip" -DestinationPath "$work/unpacked"
+          Move-Item -LiteralPath "$work/unpacked/Celesta-$env:VERSION-windows-x64-cli" -Destination "$work/moved"
+          Copy-Item -LiteralPath packages/cli/examples/title.tsx -Destination "$work/project/title.tsx"
+          Set-Location "$work/project"
+          $env:PATH = "$work/moved;$env:SystemRoot\System32"
+          $env:APPDATA = "$work/home"
+          $env:LOCALAPPDATA = "$work/home"
+          celesta doctor --json
+          if ($LASTEXITCODE -ne 0) { throw 'celesta doctor failed' }
+          celesta export --react title.tsx --to 0.1 title.mov --json
+          if ($LASTEXITCODE -ne 0) { throw 'celesta export failed' }
+          if ((Get-Item -LiteralPath title.mov).Length -eq 0) { throw 'The export is empty' }
+          # VP9 and Opus come from the FFmpeg plugin alone.
+          celesta export --react title.tsx --to 0.1 title.webm --json
+          if ($LASTEXITCODE -ne 0) { throw 'celesta export to WebM failed' }
+          if ((Get-Item -LiteralPath title.webm).Length -eq 0) { throw 'The WebM export is empty' }
+
       - if: inputs.release
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -104,6 +129,7 @@ jobs:
           path: |
             target/packages/Celesta-${{ inputs.version }}-windows-x64.zip
             target/packages/Celesta-${{ inputs.version }}-windows-x64-setup.exe
+            target/packages/Celesta-${{ inputs.version }}-windows-x64-cli.zip
           if-no-files-found: error
 
       - if: inputs.release
@@ -203,15 +229,59 @@ jobs:
           if [[ "$RELEASE" == "true" ]]; then optional=(--version "$VERSION"); fi
           python3 scripts/package-media-plugins.py "${optional[@]}" "${signing[@]}"
 
+      # The CLI alone, from the programs the app's build left in target/. A
+      # release signs and notarizes it as the app.
+      - name: Build CLI archive
+        env:
+          VERSION: ${{ inputs.version }}
+          RELEASE: ${{ inputs.release }}
+          SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          signing=()
+          if [[ "$RELEASE" == "true" ]]; then
+            signing=(--sign-identity "$SIGN_IDENTITY" --notary-profile celesta-notary)
+          fi
+          python3 scripts/package-macos-cli.py --skip-build --version "$VERSION" "${signing[@]}"
+
       - name: Remove signing keychain
         if: always() && env.SIGNING_KEYCHAIN != ''
         run: security delete-keychain "$SIGNING_KEYCHAIN" || true
+
+      # Close to how Homebrew installs it (the folder moved, `celesta` reached
+      # through a link elsewhere, nothing else on PATH), without Homebrew's
+      # own relocation and re-signing, which only `brew install` exercises.
+      - name: Check the CLI archive from a moved, linked folder
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          work="$(mktemp -d)"
+          mkdir "$work/unpacked" "$work/links" "$work/project" "$work/home"
+          tar -xzf target/packages/Celesta-*-macos-"$ARCH"-cli.tar.gz -C "$work/unpacked"
+          mv "$work/unpacked"/Celesta-*-cli "$work/moved"
+          ln -s "$work/moved/bin/celesta" "$work/links/celesta"
+          cp packages/cli/examples/title.tsx "$work/project/title.tsx"
+          cd "$work/project"
+          clean=(env -i HOME="$work/home" PATH="$work/links:/usr/bin:/bin")
+          "${clean[@]}" celesta doctor --json
+          "${clean[@]}" celesta export --react title.tsx --to 0.1 title.mov --json
+          test -s title.mov
+          # VP9 and Opus come from the FFmpeg plugin alone (AVFoundation
+          # writes the MOV), so this loads its libraries from the moved folder.
+          "${clean[@]}" celesta export --react title.tsx --to 0.1 title.webm --json
+          test -s title.webm
 
       - if: inputs.release
         uses: actions/upload-artifact@v7.0.2
         with:
           name: celesta-macos-${{ matrix.arch }}
           path: target/packages/Celesta-*-macos-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+
+      - if: inputs.release
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: celesta-cli-macos-${{ matrix.arch }}
+          path: target/packages/Celesta-*-macos-${{ matrix.arch }}-cli.tar.gz
           if-no-files-found: error
 
       - if: inputs.release
