@@ -3,8 +3,6 @@
 import copy
 import importlib.util
 from pathlib import Path
-import shutil
-import subprocess
 import tempfile
 import unittest
 
@@ -12,8 +10,6 @@ spec = importlib.util.spec_from_file_location("update_homebrew_tap", Path(__file
 tap = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tap)
 
-ROOT = Path(__file__).resolve().parent.parent
-TEMPLATE = (ROOT / "packaging/homebrew/celesta-cli.rb").read_text(encoding="utf-8")
 DMG, MACOS, LINUX = "a" * 64, "b" * 64, "c" * 64
 CASK = '''cask "celesta" do
   version "0.11.0"
@@ -23,6 +19,29 @@ CASK = '''cask "celesta" do
   app "Celesta.app"
 end
 '''
+
+FORMULA = '''class CelestaCli < Formula
+  desc "Command-line renderer for Celesta's code-first video compositions"
+  version "0.11.0"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/celesta-studio/Celesta/releases/download/v#{version}/Celesta-#{version}-macos-arm64-cli.tar.gz"
+      sha256 "1111111111111111111111111111111111111111111111111111111111111111"
+    end
+  end
+
+  on_linux do
+    on_intel do
+      url "https://github.com/celesta-studio/Celesta/releases/download/v#{version}/Celesta-#{version}-linux-x64.tar.gz"
+      sha256 "2222222222222222222222222222222222222222222222222222222222222222"
+    end
+  end
+
+  preserve_rpath
+end
+'''
+OLD_MACOS, OLD_LINUX = "1111111111111111111111111111111111111111111111111111111111111111", "2222222222222222222222222222222222222222222222222222222222222222"
 
 
 def release(version="0.12.0"):
@@ -77,46 +96,55 @@ class CaskTests(unittest.TestCase):
 
 
 class FormulaTests(unittest.TestCase):
-    def test_render_fills_every_placeholder(self):
-        formula = tap.render_formula(TEMPLATE, "0.12.0", MACOS, LINUX)
-        self.assertIn('version "0.12.0"', formula)
-        self.assertIn(f'sha256 "{MACOS}"', formula)
-        self.assertIn(f'sha256 "{LINUX}"', formula)
-        self.assertIn("/v#{version}/Celesta-#{version}-macos-arm64-cli.tar.gz", formula)
-        self.assertIn("/v#{version}/Celesta-#{version}-linux-x64.tar.gz", formula)
-        self.assertNotRegex(formula, r"@[A-Z0-9_]+@")
+    def test_a_newer_release_changes_the_version_and_each_systems_digest(self):
+        updated = tap.update_formula(FORMULA, "0.12.0", MACOS, LINUX)
+        self.assertEqual(updated, FORMULA.replace('"0.11.0"', '"0.12.0"')
+                         .replace(OLD_MACOS, MACOS).replace(OLD_LINUX, LINUX))
 
-    @unittest.skipUnless(shutil.which("ruby"), "ruby is not installed")
-    def test_the_rendered_formula_is_valid_ruby(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "celesta-cli.rb"
-            path.write_text(tap.render_formula(TEMPLATE, "0.12.0", MACOS, LINUX), encoding="utf-8")
-            subprocess.run(["ruby", "-c", path], check=True, capture_output=True)
+    def test_an_equal_or_older_release_leaves_it(self):
+        self.assertIsNone(tap.update_formula(FORMULA, "0.10.0", MACOS, LINUX))
+        self.assertIsNone(tap.update_formula(FORMULA, "0.11.0", OLD_MACOS, OLD_LINUX))
 
-    def test_the_tap_gets_the_formula_and_is_never_downgraded(self):
+    def test_a_formula_without_one_digest_per_archive_fails(self):
+        for broken in (FORMULA.replace('  version "0.11.0"\n', ""),
+                       FORMULA.replace("-linux-x64.tar.gz", "-linux-arm64.tar.gz"),
+                       FORMULA.replace(f'      sha256 "{OLD_MACOS}"\n', "")):
+            with self.subTest(broken=broken), self.assertRaises(SystemExit):
+                tap.update_formula(broken, "0.12.0", MACOS, LINUX)
+
+    def _tap(self, directory, formula=FORMULA):
+        root = Path(directory)
+        (root / "Casks").mkdir()
+        (root / "Casks/celesta.rb").write_text(CASK, encoding="utf-8")
+        if formula is not None:
+            (root / "Formula").mkdir()
+            (root / "Formula/celesta-cli.rb").write_text(formula, encoding="utf-8")
+        return root
+
+    def test_the_tap_is_updated_and_never_downgraded(self):
+        digests = {"dmg": DMG, "macos-cli": MACOS, "linux-cli": LINUX}
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "Casks").mkdir()
-            (root / "Casks/celesta.rb").write_text(CASK, encoding="utf-8")
-            digests = {"dmg": DMG, "macos-cli": MACOS, "linux-cli": LINUX}
-            changed = tap.update_tap(root, "0.12.0", digests, TEMPLATE)
-            self.assertEqual(changed, ["Casks/celesta.rb", "Formula/celesta-cli.rb"])
+            root = self._tap(directory)
+            self.assertEqual(tap.update_tap(root, "0.12.0", digests), ["Casks/celesta.rb", "Formula/celesta-cli.rb"])
             formula = (root / "Formula/celesta-cli.rb").read_text(encoding="utf-8")
             self.assertIn('version "0.12.0"', formula)
-
-            self.assertEqual(tap.update_tap(root, "0.12.0", digests, TEMPLATE), [])
-            self.assertEqual(tap.update_tap(root, "0.11.5", {key: "e" * 64 for key in digests}, TEMPLATE), [])
+            self.assertEqual(tap.update_tap(root, "0.12.0", digests), [])
+            self.assertEqual(tap.update_tap(root, "0.11.5", {key: "e" * 64 for key in digests}), [])
             self.assertEqual((root / "Formula/celesta-cli.rb").read_text(encoding="utf-8"), formula)
 
-    def test_a_malformed_formula_fails(self):
+    def test_a_tap_without_the_formula_still_gets_the_cask(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "Casks").mkdir()
-            (root / "Casks/celesta.rb").write_text(CASK, encoding="utf-8")
-            (root / "Formula").mkdir()
-            (root / "Formula/celesta-cli.rb").write_text("class CelestaCli < Formula\nend\n", encoding="utf-8")
+            root = self._tap(directory, formula=None)
+            changed = tap.update_tap(root, "0.12.0", {"dmg": DMG, "macos-cli": MACOS, "linux-cli": LINUX})
+            self.assertEqual(changed, ["Casks/celesta.rb"])
+            self.assertFalse((root / "Formula").exists())
+
+    def test_a_malformed_formula_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._tap(directory, formula="class CelestaCli < Formula\nend\n")
             with self.assertRaises(SystemExit):
-                tap.update_tap(root, "0.12.0", {"dmg": DMG, "macos-cli": MACOS, "linux-cli": LINUX}, TEMPLATE)
+                tap.update_tap(root, "0.12.0", {"dmg": DMG, "macos-cli": MACOS, "linux-cli": LINUX})
+            self.assertEqual((root / "Casks/celesta.rb").read_text(encoding="utf-8"), CASK)
 
 
 if __name__ == "__main__":

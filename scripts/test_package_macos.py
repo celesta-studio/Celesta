@@ -364,10 +364,6 @@ class MacCliArchiveTests(unittest.TestCase):
             cli_packaging.check_homebrew_keeps(Path("bin/celesta"), None, ["/opt/homebrew/lib"])
         self.assertEqual(cli_packaging.homebrew_install_id(library), "@rpath/libvpx.12.dylib")
 
-    def test_the_formula_keeps_rpath_ids(self):
-        formula = (Path(__file__).resolve().parent.parent / "packaging/homebrew/celesta-cli.rb").read_text()
-        self.assertRegex(formula, r"(?m)^  preserve_rpath$")
-
     def test_the_formula_minimum_covers_the_programs(self):
         cli_packaging.check_minimum_macos((15, 0))
         cli_packaging.check_minimum_macos((26, 0))

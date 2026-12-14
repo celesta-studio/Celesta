@@ -407,13 +407,13 @@ jobs:
       group: homebrew-tap
       queue: max
     steps:
-      # The script and the formula template, as the release's tag has them.
+      # The update script, as the release's commit has it. The cask and the
+      # formula themselves live in the tap.
       - uses: actions/checkout@v7.0.1
         with:
           path: celesta
           sparse-checkout: |
             scripts/update-homebrew-tap.py
-            packaging/homebrew
           sparse-checkout-cone-mode: false
 
       # Before a write token exists: the DMG and both CLI archives must be

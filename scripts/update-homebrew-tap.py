@@ -6,11 +6,12 @@ for the release's macOS DMG and the macOS and Linux CLI archives and prints
 them as `name=value` lines for $GITHUB_OUTPUT. It fails unless the release is
 published, stable, and has each asset uploaded exactly once.
 
-`update <tap> <version> <dmg> <macos-cli> <linux-cli>` sets the cask's version
-and digest and writes Formula/celesta-cli.rb from
-packaging/homebrew/celesta-cli.rb. An older version than the tap's leaves
-each file as it is, so releases finishing out of order never downgrade it.
-It prints the files it changed.
+`update <tap> <version> <dmg> <macos-cli> <linux-cli>` sets the version and
+digests of the cask and of Formula/celesta-cli.rb, both kept in the tap. A
+tap without the formula gets the cask alone. An older version than a file's
+leaves it as it is, so releases finishing out of order never downgrade it,
+and a file this script cannot read changes nothing. It prints the files it
+changed.
 """
 
 import argparse
@@ -19,8 +20,6 @@ from pathlib import Path
 import re
 import sys
 
-ROOT = Path(__file__).resolve().parent.parent
-TEMPLATE = ROOT / "packaging/homebrew/celesta-cli.rb"
 CASK = "Casks/celesta.rb"
 FORMULA = "Formula/celesta-cli.rb"
 ASSETS = {
@@ -72,35 +71,46 @@ def update_cask(source, version, sha256):
     return None if updated == source else updated
 
 
-def render_formula(template, version, macos_sha256, linux_sha256):
-    formula = (template.replace("@VERSION@", version)
-               .replace("@MACOS_SHA256@", macos_sha256)
-               .replace("@LINUX_SHA256@", linux_sha256))
-    if re.search(r"@[A-Z0-9_]+@", formula):
-        sys.exit(f"{TEMPLATE} has a placeholder this script does not fill")
-    return formula
+def formula_digest_line(archive):
+    """The url line naming `archive` and the sha256 line after it."""
+    return re.compile(r'(url "[^"\n]*/Celesta-#\{version\}-' + re.escape(archive)
+                      + r'"\n[ \t]+sha256 ")[a-f0-9]{64}(")')
 
 
-def update_tap(tap, version, digests, template):
+def update_formula(source, version, macos_sha256, linux_sha256):
+    """The formula for `version`, or None to leave it as it is. Each digest
+    follows the url line of its archive."""
+    current = current_version(source, FORMULA)
+    archives = {"macos-arm64-cli.tar.gz": macos_sha256, "linux-x64.tar.gz": linux_sha256}
+    lines = {archive: formula_digest_line(archive) for archive in archives}
+    for archive, line in lines.items():
+        if len(line.findall(source)) != 1:
+            sys.exit(f"Expected one url for Celesta-#{{version}}-{archive} followed by its sha256 in {FORMULA}")
+    if version_tuple(version) < version_tuple(current):
+        print(f"Skipping the formula: {version} is older than the tap's {current}", file=sys.stderr)
+        return None
+    updated = VERSION_LINE.sub(f'  version "{version}"', source)
+    for archive, line in lines.items():
+        updated = line.sub(lambda match, digest=archives[archive]: f"{match[1]}{digest}{match[2]}", updated)
+    return None if updated == source else updated
+
+
+def update_tap(tap, version, digests):
     """Update the cask and the formula in the checkout `tap`; return the
-    paths that changed, relative to it."""
-    changed = []
-    cask = tap / CASK
-    updated = update_cask(cask.read_text(encoding="utf-8"), version, digests["dmg"])
-    if updated is not None:
-        cask.write_text(updated, encoding="utf-8")
-        changed.append(CASK)
+    paths that changed, relative to it. Both are read and checked before
+    either is written."""
+    updates = {CASK: update_cask((tap / CASK).read_text(encoding="utf-8"), version, digests["dmg"])}
     formula = tap / FORMULA
     if formula.exists():
-        current = current_version(formula.read_text(encoding="utf-8"), FORMULA)
-        if version_tuple(version) < version_tuple(current):
-            print(f"Skipping the formula: {version} is older than the tap's {current}", file=sys.stderr)
-            return changed
-    rendered = render_formula(template, version, digests["macos-cli"], digests["linux-cli"])
-    if not formula.exists() or formula.read_text(encoding="utf-8") != rendered:
-        formula.parent.mkdir(exist_ok=True)
-        formula.write_text(rendered, encoding="utf-8")
-        changed.append(FORMULA)
+        updates[FORMULA] = update_formula(formula.read_text(encoding="utf-8"), version,
+                                          digests["macos-cli"], digests["linux-cli"])
+    else:
+        print(f"::warning::{FORMULA} is not in the tap; only the cask is updated", file=sys.stderr)
+    changed = []
+    for path, updated in updates.items():
+        if updated is not None:
+            (tap / path).write_text(updated, encoding="utf-8")
+            changed.append(path)
     return changed
 
 
@@ -127,8 +137,7 @@ def main():
         for key, value in values.items():
             if not re.fullmatch(r"[a-f0-9]{64}", value):
                 parser.error(f"{key} must be a SHA-256 digest")
-        template = TEMPLATE.read_text(encoding="utf-8")
-        for path in update_tap(args.tap, args.version, values, template):
+        for path in update_tap(args.tap, args.version, values):
             print(path)
 
 

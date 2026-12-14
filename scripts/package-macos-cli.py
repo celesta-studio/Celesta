@@ -28,8 +28,8 @@ spec.loader.exec_module(packaging)
 ROOT = packaging.ROOT
 run = packaging.run
 # The oldest macOS the Homebrew formula accepts (`depends_on macos: :tahoe`
-# in packaging/homebrew/celesta-cli.rb). A program needing a later one would
-# install where it cannot run.
+# in Formula/celesta-cli.rb of celesta-studio/homebrew-tap). A program
+# needing a later one would install where it cannot run.
 FORMULA_MINIMUM_MACOS = (26, 0)
 PROGRAMS = ("celesta", "celesta-exporter")
 
@@ -48,11 +48,12 @@ def check_system_only(binary, listing):
 
 
 def homebrew_install_id(library):
-    """The install ID a plugin library gets: Homebrew's formula
-    (`preserve_rpath`) keeps an @rpath ID, while it rewrites any other to
-    its opt/ path and re-signs the library ad hoc, which a program signed
-    with the Developer ID and the hardened runtime refuses to load. Programs
-    load the libraries by their @executable_path load commands, never by ID."""
+    """The install ID a plugin library gets. Homebrew's formula
+    (`preserve_rpath`, in celesta-studio/homebrew-tap) keeps an @rpath ID;
+    it rewrites any other to its opt/ path and re-signs the library ad hoc,
+    which a program signed with the Developer ID and the hardened runtime
+    refuses to load. Programs load the libraries by their @executable_path
+    load commands, never by ID."""
     return f"@rpath/{library.name}"
 
 
