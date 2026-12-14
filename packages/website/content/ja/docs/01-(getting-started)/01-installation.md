@@ -86,9 +86,9 @@ Homebrew を使わない場合は、リリースのアセットから使って�
 
 ```sh
 brew install --cask celesta-studio/tap/celesta@beta
-brew install celesta-studio/tap/celesta-cli@beta
+brew install celesta-studio/tap/celesta-cli-beta
 ```
 
-`celesta@beta` は `celesta` と同じアプリを、`celesta-cli@beta` は `celesta-cli` と同じコマンドをインストールするので、片方を削除してからもう片方をインストールしてください。`brew upgrade` で、beta チャンネルは次のプレリリースか、それより新しければ次のリリースに更新されます。
+`celesta@beta` は `celesta` と同じアプリを、`celesta-cli-beta` は `celesta-cli` と同じコマンドをインストールするので、片方を削除してからもう片方をインストールしてください。`brew upgrade` で、beta チャンネルは次のプレリリースか、それより新しければ次のリリースに更新されます。
 
 Celesta 本体の開発については、[ソースからのビルド](/ja/docs/build-from-source/)をご覧ください。

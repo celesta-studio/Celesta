@@ -3,7 +3,7 @@
 
 The tap has two channels. The stable one, the `celesta` cask and
 Formula/celesta-cli.rb, follows stable releases only. The beta one, the
-`celesta@beta` cask and Formula/celesta-cli@beta.rb, follows the newest
+`celesta@beta` cask and Formula/celesta-cli-beta.rb, follows the newest
 release, pre-releases included, so a stable release moves it too when it is
 newer than the beta the channel has.
 
@@ -29,7 +29,7 @@ import sys
 CASK = "Casks/celesta.rb"
 FORMULA = "Formula/celesta-cli.rb"
 BETA_CASK = "Casks/celesta@beta.rb"
-BETA_FORMULA = "Formula/celesta-cli@beta.rb"
+BETA_FORMULA = "Formula/celesta-cli-beta.rb"
 ASSETS = {
     "dmg": "Celesta-{version}-macos-arm64.dmg",
     "macos-cli": "Celesta-{version}-macos-arm64-cli.tar.gz",

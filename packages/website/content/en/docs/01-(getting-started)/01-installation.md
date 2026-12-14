@@ -111,10 +111,10 @@ pre-releases included:
 
 ```sh
 brew install --cask celesta-studio/tap/celesta@beta
-brew install celesta-studio/tap/celesta-cli@beta
+brew install celesta-studio/tap/celesta-cli-beta
 ```
 
-`celesta@beta` installs the same app as `celesta`, and `celesta-cli@beta` the
+`celesta@beta` installs the same app as `celesta`, and `celesta-cli-beta` the
 same commands as `celesta-cli`, so uninstall one before installing the other.
 `brew upgrade` moves the beta channel to the next pre-release, or to the next
 release when that is newer.

@@ -157,8 +157,8 @@ class FormulaTests(unittest.TestCase):
             (root / "Formula/celesta-cli.rb").write_text(formula, encoding="utf-8")
         if beta:
             (root / "Casks/celesta@beta.rb").write_text(CASK.replace('"celesta"', '"celesta@beta"'), encoding="utf-8")
-            (root / "Formula/celesta-cli@beta.rb").write_text(
-                FORMULA.replace("CelestaCli ", "CelestaCliATBeta "), encoding="utf-8")
+            (root / "Formula/celesta-cli-beta.rb").write_text(
+                FORMULA.replace("CelestaCli ", "CelestaCliBeta "), encoding="utf-8")
         return root
 
     def _versions(self, root):
@@ -170,7 +170,7 @@ class FormulaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = self._tap(directory)
             self.assertEqual(tap.update_tap(root, "0.12.0", digests), [
-                "Casks/celesta.rb", "Casks/celesta@beta.rb", "Formula/celesta-cli.rb", "Formula/celesta-cli@beta.rb"])
+                "Casks/celesta.rb", "Casks/celesta@beta.rb", "Formula/celesta-cli.rb", "Formula/celesta-cli-beta.rb"])
             self.assertEqual((root / "Casks/celesta.rb").read_text(encoding="utf-8"), updated_cask())
             formula = (root / "Formula/celesta-cli.rb").read_text(encoding="utf-8")
             self.assertEqual(formula, updated_formula())
@@ -190,7 +190,7 @@ class FormulaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = self._tap(directory)
             self.assertEqual(tap.update_tap(root, "0.12.0-beta.1", digests),
-                             ["Casks/celesta@beta.rb", "Formula/celesta-cli@beta.rb"])
+                             ["Casks/celesta@beta.rb", "Formula/celesta-cli-beta.rb"])
             self.assertEqual(self._versions(root), {
                 tap.CASK: "0.11.0", tap.FORMULA: "0.11.0",
                 tap.BETA_CASK: "0.12.0-beta.1", tap.BETA_FORMULA: "0.12.0-beta.1"})
@@ -206,7 +206,7 @@ class FormulaTests(unittest.TestCase):
             self.assertEqual(tap.update_tap(root, "0.11.1", digests), ["Casks/celesta.rb", "Formula/celesta-cli.rb"])
             self.assertEqual(self._versions(root)[tap.BETA_CASK], "0.12.0-beta.1")
             self.assertEqual(tap.update_tap(root, "0.12.0", digests), [
-                "Casks/celesta.rb", "Casks/celesta@beta.rb", "Formula/celesta-cli.rb", "Formula/celesta-cli@beta.rb"])
+                "Casks/celesta.rb", "Casks/celesta@beta.rb", "Formula/celesta-cli.rb", "Formula/celesta-cli-beta.rb"])
             self.assertEqual(set(self._versions(root).values()), {"0.12.0"})
 
     def test_a_tap_without_a_beta_file_fails_and_changes_nothing(self):
@@ -224,7 +224,7 @@ class FormulaTests(unittest.TestCase):
     def test_a_malformed_beta_file_changes_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = self._tap(directory)
-            (root / tap.BETA_FORMULA).write_text("class CelestaCliATBeta < Formula\nend\n", encoding="utf-8")
+            (root / tap.BETA_FORMULA).write_text("class CelestaCliBeta < Formula\nend\n", encoding="utf-8")
             with self.assertRaises(SystemExit):
                 tap.update_tap(root, "0.12.0", {"dmg": DMG, "macos-cli": MACOS, "linux-cli": LINUX})
             self.assertEqual((root / "Casks/celesta.rb").read_text(encoding="utf-8"), CASK)
@@ -250,7 +250,7 @@ class CommandTests(unittest.TestCase):
             result = self.run_update(root)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.splitlines(), [
-                "Casks/celesta.rb", "Casks/celesta@beta.rb", "Formula/celesta-cli.rb", "Formula/celesta-cli@beta.rb"])
+                "Casks/celesta.rb", "Casks/celesta@beta.rb", "Formula/celesta-cli.rb", "Formula/celesta-cli-beta.rb"])
             # The positional digests land in their own files and blocks.
             self.assertEqual((root / "Casks/celesta.rb").read_text(encoding="utf-8"), updated_cask())
             self.assertEqual((root / "Formula/celesta-cli.rb").read_text(encoding="utf-8"), updated_formula())
@@ -271,7 +271,7 @@ class CommandTests(unittest.TestCase):
             root = FormulaTests._tap(None, directory)
             result = self.run_update(root, "0.12.0-beta.1")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.splitlines(), ["Casks/celesta@beta.rb", "Formula/celesta-cli@beta.rb"])
+            self.assertEqual(result.stdout.splitlines(), ["Casks/celesta@beta.rb", "Formula/celesta-cli-beta.rb"])
 
     def test_digests_prints_output_lines(self):
         with tempfile.TemporaryDirectory() as directory:

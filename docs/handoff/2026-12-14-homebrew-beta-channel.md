@@ -12,7 +12,7 @@ builds on the CLI archives and the `celesta-cli` formula
 | Channel | Cask | Formula | Follows |
 | --- | --- | --- | --- |
 | stable | `celesta` | `celesta-cli` | stable releases |
-| beta | `celesta@beta` | `celesta-cli@beta` | the newest release, pre-releases included |
+| beta | `celesta@beta` | `celesta-cli-beta` | the newest release, pre-releases included |
 
 - A pre-release updates the beta files alone. A stable release updates the
   stable files and the beta files, each only when the release is newer than
@@ -36,14 +36,17 @@ builds on the CLI archives and the `celesta-cli` formula
   digest, so it installs before the first pre-release. It
   `conflicts_with cask: "celesta"`, and the stable cask declares the
   conflict back: both install `Celesta.app`.
-- `Formula/celesta-cli@beta.rb` (class `CelestaCliATBeta`) is
-  `celesta-cli.rb` with its own class name, at the `0.0.0` placeholder.
-  It is not keg-only, unlike homebrew/core's versioned formulae, so
-  `celesta` is on PATH as with `celesta-cli`. `brew style` refuses
-  `conflicts_with` in a versioned formula (and refuses a RuboCop disable
-  comment), so `celesta-cli` declares the conflict and the beta formula's
-  caveats say it. Installing the beta formula while `celesta-cli` is
-  installed fails at Homebrew's link step.
+- `Formula/celesta-cli-beta.rb` (class `CelestaCliBeta`) is
+  `celesta-cli.rb` with its own class name, at the `0.0.0` placeholder. Each
+  formula `conflicts_with` the other: both link `celesta` and
+  `celesta-exporter`.
+- The formula is not named `celesta-cli-beta`, after the cask. Homebrew
+  derives a formula's class from its name (`Formulary.class_s`) and turns
+  `@` into `AT` only before a digit (`python@3.12` → `PythonAT312`), so
+  `celesta-cli-beta` would need the class `CelestaCli@beta`, which Ruby
+  cannot define, and no `brew install` could load it. A cask's token is not a
+  class name, so `celesta@beta` works. (`celesta-cli-beta` is also not a
+  versioned formula, so `brew style` accepts its `conflicts_with`.)
 - The tap README has a Pre-releases section.
 
 ## Order
@@ -52,7 +55,7 @@ builds on the CLI archives and the `celesta-cli` formula
    every file the job requires.
 2. Merge celesta-studio/Celesta#1064, then this pull request.
 3. Tag `v0.12.0-beta.1`. The job moves `celesta@beta` and
-   `celesta-cli@beta` to it and leaves `celesta` and `celesta-cli` alone.
+   `celesta-cli-beta` to it and leaves `celesta` and `celesta-cli` alone.
 
 ## Checks
 
@@ -64,6 +67,10 @@ builds on the CLI archives and the `celesta-cli` formula
   (`0.12.0-beta.1` changes the two beta files; then `0.11.1` the two stable
   ones; then `0.12.0` all four), and against the tap's `main` (a pre-release
   changes nothing, `0.12.0` the cask alone).
+- `Formulary.load_formula_from_path`, as `brew install` loads a tap's
+  formula, loads `celesta-cli-beta.rb` as `CelestaCliBeta` (and
+  `celesta-cli.rb`), each conflicting with the other; the earlier
+  `celesta-cli@beta.rb` fails there with `FormulaClassUnavailableError`.
 - `brew style` and `ruby -c` on the four tap files, before and after the
   script updated them to `0.12.0-beta.1` and `0.12.0`.
 - `node scripts/check-actions-lock.mts`; actionlint reports the same
