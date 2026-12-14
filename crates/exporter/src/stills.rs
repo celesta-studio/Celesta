@@ -536,7 +536,10 @@ fn outputs(
 /// failed tile in its place, and once the sheet is written fails with
 /// [`ExportError::FramesFailed`] listing each one; separate files stop at the
 /// first failure, keeping the files written before it.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the frames, destination, renderer, cancellation, progress, and scene source are independent inputs of one render loop"
+)]
 fn render_stills(
     frames: &[u64],
     frame_rate: Rational,
@@ -663,7 +666,10 @@ impl Exporter {
     /// Validates the selection and opens the components ([`Destination::prepare`]),
     /// reporting the resolution's warnings, then the components
     /// ([`ExportProgress::Output`]), before anything renders.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the selection, frame count, request, size, frame rate, and output are independent inputs Destination::prepare checks together"
+    )]
     fn still_destination(
         &self,
         frames: &[u64],
@@ -818,7 +824,10 @@ impl Exporter {
     /// [`Self::export_react_stills`] for frames chosen by `request`, as separate
     /// images or one contact sheet. `cancellation` is checked before each
     /// frame, as in [`Self::export_project_stills_with`].
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the public React stills entry point takes the entry, runtime, companion project, request, output, cancellation, and progress separately"
+    )]
     pub fn export_react_stills_with(
         &self,
         entry: &Path,

@@ -22,7 +22,10 @@ impl Exporter {
     /// each through `session`, calling `after_frame` once each frame is
     /// submitted (the project's mix is polled there). If the mix fails, stop
     /// without draining the renderer; the caller reports the audio error.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the render loop takes the window, renderer, session, cancellation, progress, and audio callbacks as independent inputs"
+    )]
     pub(crate) fn render_video(
         &self,
         project: &Project,
