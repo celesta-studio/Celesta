@@ -278,13 +278,23 @@ fn rasterizes_a_frames_new_text_in_parallel_like_one_at_a_time() {
         let frame = renderer
             .render(&scene(std::slice::from_ref(label)))
             .unwrap();
+        assert_eq!(frame.pixels().len(), one_at_a_time.len());
+        // The black background already has an opaque alpha channel.
+        assert!(
+            frame
+                .pixels()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[0] > 0),
+            "missing text for {label:?}"
+        );
         for (merged, &value) in one_at_a_time.iter_mut().zip(frame.pixels()) {
             *merged = (*merged).max(value);
         }
     }
 
-    assert!(together.pixels().contains(&255));
-    assert!(together.pixels() == one_at_a_time.as_slice());
+    assert_eq!(max_byte_difference(together.pixels(), &one_at_a_time), 0);
 }
 
 #[test]
@@ -439,13 +449,7 @@ fn blends_a_magnified_layer_against_its_whole_backdrop() {
     ];
     let expected = fresh.render(&scene).unwrap();
     let frame = reused.render(&scene).unwrap();
-    let difference = frame
-        .pixels()
-        .iter()
-        .zip(expected.pixels())
-        .map(|(a, b)| a.abs_diff(*b))
-        .max()
-        .unwrap();
+    let difference = max_frame_difference(&frame, &expected);
     assert_eq!(difference, 0, "the earlier frame's backdrop shows through");
 }
 
@@ -572,6 +576,7 @@ fn blends_layers_and_isolated_groups_like_the_cpu_renderer() {
     // Twice: the second frame reuses the canvases the first created.
     for _ in 0..2 {
         let frame = renderer.render(&scene).unwrap();
+        assert_eq!(frame.pixels().len(), expected.pixels().len());
         for (index, (gpu, cpu)) in frame
             .pixels()
             .as_chunks::<4>()
@@ -698,6 +703,7 @@ fn fades_translucent_groups_as_one_layer_like_the_cpu_renderer() {
     .render(&scene)
     .unwrap();
     let frame = renderer.render(&scene).unwrap();
+    assert_eq!(frame.pixels().len(), expected.pixels().len());
     for (index, (gpu, cpu)) in frame
         .pixels()
         .as_chunks::<4>()
@@ -1067,13 +1073,7 @@ fn assert_rect_matches_cpu(
     // At an edge pixel the color and the coverage can each be one code
     // off, and blending onto the background compounds them into two
     // (seen on lavapipe). A misplaced edge differs by far more.
-    let max_difference = shaded
-        .pixels()
-        .iter()
-        .zip(&expected)
-        .map(|(shaded, expected)| shaded.abs_diff(*expected))
-        .max()
-        .unwrap();
+    let max_difference = max_byte_difference(shaded.pixels(), &expected);
     assert!(
         max_difference <= 2,
         "case {case}: channels differ by up to {max_difference}"
@@ -1207,14 +1207,31 @@ fn pixel_at(frame: &GpuFrame, x: u32, y: u32) -> [u8; 4] {
     frame.pixels()[offset..offset + 4].try_into().unwrap()
 }
 
-fn max_channel_difference(gpu: &GpuFrame, cpu: &celesta_renderer::RgbaFrame) -> u8 {
-    assert_eq!(gpu.pixels().len(), cpu.pixels().len());
-    gpu.pixels()
+#[track_caller]
+fn max_byte_difference(first: &[u8], second: &[u8]) -> u8 {
+    assert_eq!(first.len(), second.len(), "pixel buffer lengths differ");
+    first
         .iter()
-        .zip(cpu.pixels())
-        .map(|(gpu, cpu)| gpu.abs_diff(*cpu))
+        .zip(second)
+        .map(|(a, b)| a.abs_diff(*b))
         .max()
-        .unwrap()
+        .expect("frames should contain pixels")
+}
+
+#[track_caller]
+fn max_channel_difference(gpu: &GpuFrame, cpu: &celesta_renderer::RgbaFrame) -> u8 {
+    assert_eq!((gpu.width(), gpu.height()), (cpu.width(), cpu.height()));
+    max_byte_difference(gpu.pixels(), cpu.pixels())
+}
+
+#[track_caller]
+fn max_frame_difference(first: &GpuFrame, second: &GpuFrame) -> u8 {
+    assert_eq!(
+        (first.width(), first.height()),
+        (second.width(), second.height())
+    );
+    assert_eq!(first.format(), second.format());
+    max_byte_difference(first.pixels(), second.pixels())
 }
 
 #[test]
@@ -3252,10 +3269,10 @@ fn gentle_gradient_scene() -> Scene {
 }
 
 /// The longest run of equal values in `values`.
-fn longest_run(values: &[u8]) -> usize {
+fn longest_run<T: Eq>(values: &[T]) -> usize {
     values
         .chunk_by(|first, second| first == second)
-        .map(<[u8]>::len)
+        .map(<[T]>::len)
         .max()
         .unwrap_or(0)
 }
@@ -3500,6 +3517,7 @@ fn pipelines_yuv420p_frames_with_padded_plane_rows() {
 
     assert_eq!(frames.len(), colors.len());
     for (frame, (_, [y, u, v], neutral)) in frames.iter().zip(colors) {
+        assert_eq!(frame.pixels().len(), 18, "6x2 YUV420p frame");
         let (luma, chroma) = frame.pixels().split_at(12);
         let (u_plane, v_plane) = chroma.split_at(3);
         assert_dithered_plane(luma, &[y; 6], &[neutral; 6]);
@@ -3566,6 +3584,7 @@ fn converts_frames_to_ten_bit_yuv420p() {
         frames.extend(renderer.submit(&empty_scene(6, 2)).unwrap());
     }
     frames.extend(renderer.drain().unwrap());
+    assert_eq!(frames.len(), colors.len(), "one frame per submitted color");
     for (frame, (_, expected, exact)) in frames.iter().zip(colors) {
         assert_eq!(frame.format(), ReadbackFormat::Yuv420p10);
         // 12 luma and 3 + 3 chroma samples of 2 bytes each.
@@ -3596,17 +3615,8 @@ fn converts_frames_to_ten_bit_yuv420p() {
         // 64.05 and 91.4 before rounding.
         assert!(row[0].abs_diff(64) <= 1, "{}", row[0]);
         assert!(row[255].abs_diff(91) <= 1, "{}", row[255]);
-        assert!(longest_run16(row) <= 8, "{row:?}");
+        assert!(longest_run(row) <= 8, "{row:?}");
     }
-}
-
-/// The longest run of equal values in `values`.
-fn longest_run16(values: &[u16]) -> usize {
-    values
-        .chunk_by(|first, second| first == second)
-        .map(<[u16]>::len)
-        .max()
-        .unwrap_or(0)
 }
 
 #[test]
@@ -5809,16 +5819,6 @@ fn image_layer(
             animation: None,
         },
     }
-}
-
-fn max_frame_difference(first: &GpuFrame, second: &GpuFrame) -> u8 {
-    first
-        .pixels()
-        .iter()
-        .zip(second.pixels())
-        .map(|(first, second)| first.abs_diff(*second))
-        .max()
-        .unwrap()
 }
 
 #[test]

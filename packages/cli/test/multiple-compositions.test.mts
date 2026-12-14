@@ -42,8 +42,7 @@ test('selects a root by ID with its own clock, dimensions, audio and persistent 
     const frame = selected.renderAt({ value: 1, timescale: 24 }, null);
     assert.deepEqual([frame.scene.width, frame.scene.height, frame.scene.frameRate.numerator], [200, 400, 24]);
     assert.equal(contentOf(frame.scene.layers[0], 'text').text, '200x400/24/2/1');
-    assert.equal(selected.collectAudio().length, 2);
-    assert.ok(selected.collectAudio().every(({ src }) => src === 'portrait.wav'));
+    assert.deepEqual(selected.collectAudio().map(({ src }) => src), ['portrait.wav', 'portrait.wav']);
     assert.equal(inactiveRenders, 0);
     assert.equal(selectedMounts, 1);
   } finally { selected.dispose(); }
@@ -85,15 +84,20 @@ test('inspect.mjs exposes the list and selects frames with shared entry properti
     </>;
   `);
   try {
-    for (const [id, width] of [['wide', 400], ['tall', 200]] satisfies [string, number][]) {
+    for (const [id, width, fps, last] of [['wide', 400, 30, 2], ['tall', 200, 24, 1]] as const) {
       const result = spawnSync(process.execPath, [inspector, entry, '--no-native', '--runtime', runtime,
         '--json', '--frames', '0,-1', '--composition', id, '--props', '{"title":"changed"}'], { encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr);
       const { ready, frames }: { ready: ReadyMessage; frames: FrameMessage[] } = JSON.parse(result.stdout);
       assert.equal(ready.compositionId, id);
       assert.deepEqual(ready.compositions.map(({ id }) => id), ['wide', 'tall']);
-      assert.ok(frames.every(({ scene }) => scene.width === width
-        && scene.layers[0].content.type === 'text' && scene.layers[0].content.text === 'changed'));
+      assert.deepEqual(frames.map(({ scene }) => scene.time), [
+        { value: 0, timescale: fps }, { value: last, timescale: fps },
+      ], id);
+      for (const { scene } of frames) {
+        assert.equal(scene.width, width, id);
+        assert.equal(contentOf(scene.layers[0], 'text').text, 'changed', id);
+      }
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

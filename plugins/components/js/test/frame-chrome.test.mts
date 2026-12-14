@@ -3,10 +3,11 @@ import { test } from 'vitest';
 import * as React from 'react';
 
 import { Composition, Theme, defineScenes } from '@celesta.studio/react';
-import type { Layer, LayerContent, Paint, Point, SceneEntry, ThemeValues } from '@celesta.studio/react';
+import type { Layer, LayerContent, Point, SceneEntry, ThemeValues } from '@celesta.studio/react';
 import { mount } from '@celesta.studio/react/internal';
 import { FrameChrome } from '../src/index.js';
 import type { FrameChromeProps } from '../src/index.js';
+import { colorOf } from './scene.mjs';
 
 const h = React.createElement;
 
@@ -16,12 +17,6 @@ type Leaf = Placed<Exclude<LayerContent, { type: 'group' }>>;
 type LeafOf<T extends Leaf['type']> = Extract<Leaf, { type: T }>;
 
 const is = <T extends Leaf['type']>(type: T) => (leaf: Leaf): leaf is LeafOf<T> => leaf.type === type;
-
-/** The color of a solid paint. */
-function colorOf(paint: Paint | null | undefined): string {
-  assert.ok(paint && paint.type === 'solid', 'a solid paint');
-  return paint.color;
-}
 
 // Every leaf layer with its position summed through its groups.
 function leaves(layers: Layer[], x = 0, y = 0, out: Leaf[] = []): Leaf[] {

@@ -133,7 +133,9 @@ test('stereo channels with opposite polarity are measured, not cancelled', async
     close(analysis.rmsDbfs, sineRmsDbfs(0.2));
     close(analysis.peakDbfs, db(0.2));
     // The lip-sync down-mix is unchanged: it still cancels to silence.
-    assert.ok(decodeWav(readFileSync(join(dir, 'stereo.wav'))).samples.every((sample) => sample === 0));
+    const { samples } = decodeWav(readFileSync(join(dir, 'stereo.wav')));
+    assert.equal(samples.length, left.length);
+    assert.ok(samples.every((sample) => sample === 0));
   });
 });
 

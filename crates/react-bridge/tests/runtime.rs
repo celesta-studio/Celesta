@@ -163,6 +163,11 @@ fn render_text_metrics_match_loaded_fonts_and_component_preview() {
             .filter(|layer| layer.id == "pill-label")
             .collect();
         assert_eq!(backgrounds.len(), 4);
+        assert_eq!(
+            labels.len(),
+            backgrounds.len(),
+            "pill labels at frame {frame}"
+        );
         for (background, label) in backgrounds.iter().zip(&labels) {
             let LayerContent::Text { text, style, .. } = &label.content else {
                 panic!("expected a text label");
@@ -188,6 +193,7 @@ fn render_text_metrics_match_loaded_fonts_and_component_preview() {
         let LayerContent::Group { layers: runs, .. } = &heading.content else {
             panic!("expected a heading group");
         };
+        assert_eq!(runs.len(), 3, "heading runs at frame {frame}");
         let mut advance = 0.0;
         for run in runs {
             assert_eq!(run.transform.position.x, advance);
@@ -208,6 +214,7 @@ fn render_text_metrics_match_loaded_fonts_and_component_preview() {
         let LayerContent::Group { layers: chips, .. } = &row.content else {
             panic!("expected a chip row");
         };
+        assert_eq!(chips.len(), 3, "chips at frame {frame}");
         let widths: Vec<_> = backgrounds[1..]
             .iter()
             .map(|layer| {

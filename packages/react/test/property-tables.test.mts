@@ -10,8 +10,12 @@ import { listPrimitiveProperties, num, propertyTable, required } from '../src/in
 // loads them.
 import '../src/index.js';
 
+const fieldsOf = (table: string, group: string) =>
+  listPrimitiveProperties()[table]?.groups.find((entry) => entry.name === group)?.fields;
+const field = (table: string, group: string, key: string) =>
+  fieldsOf(table, group)?.find((row) => row.key === key)?.field;
 const keysOf = (table: string, group: string) =>
-  listPrimitiveProperties()[table]?.groups.find((entry) => entry.name === group)?.fields.map((row) => row.key);
+  fieldsOf(table, group)?.map((row) => row.key);
 
 test('every Celesta primitive registers a table', () => {
   const names = Object.keys(listPrimitiveProperties());
@@ -37,15 +41,13 @@ test('size names the props that hold the box', () => {
 });
 
 test('Image Source exposes animated image timing with looping on by default', () => {
-  const tables = listPrimitiveProperties();
-  const source = (name: string) => tables[name]?.groups.find(({ name }) => name === 'Source')?.fields;
-  assert.deepEqual(source('Image'), [
+  assert.deepEqual(fieldsOf('Image', 'Source'), [
     { key: 'src', field: { type: 'path', required: true } },
     { key: 'startFrom', field: { type: 'number', defaultValue: 0, min: 0, unit: 's' } },
     { key: 'playbackRate', field: { type: 'number', defaultValue: 1, min: 0, step: 0.01 } },
     { key: 'loop', field: { type: 'boolean', defaultValue: true } },
   ]);
-  assert.deepEqual(source('Video')?.find(({ key }) => key === 'loop')?.field, { type: 'boolean', defaultValue: false });
+  assert.deepEqual(field('Video', 'Source', 'loop'), { type: 'boolean', defaultValue: false });
 });
 
 test('the Video table sizes by width and height', () => {
@@ -54,31 +56,24 @@ test('the Video table sizes by width and height', () => {
   assert.deepEqual(tables.Video?.groups.map((group) => group.name), [
     'Transform', 'Source', 'Size', 'Audio', 'Effects', 'Advanced Transform',
   ]);
-  const field = (key: string) => tables.Video?.groups.find((entry) => entry.name === 'Size')?.fields
-    .find((row) => row.key === key)?.field;
   // A size must be positive (`Video width must be finite and positive`); no `fit`.
   assert.deepEqual(keysOf('Video', 'Size'), ['width', 'height']);
-  assert.deepEqual(field('width'), { type: 'number', min: 1, unit: 'px' });
-  assert.deepEqual(field('height'), { type: 'number', min: 1, unit: 'px' });
+  assert.deepEqual(field('Video', 'Size', 'width'), { type: 'number', min: 1, unit: 'px' });
+  assert.deepEqual(field('Video', 'Size', 'height'), { type: 'number', min: 1, unit: 'px' });
 });
 
 test('fields carry their defaults and bounds', () => {
-  const field = (table: string, group: string, key: string) =>
-    listPrimitiveProperties()[table]?.groups.find((entry) => entry.name === group)?.fields
-      .find((row) => row.key === key)?.field;
   assert.deepEqual(field('Rect', 'Transform', 'opacity'), { type: 'number', defaultValue: 1, min: 0, max: 1 });
   assert.deepEqual(field('Rect', 'Transform', 'x'), { type: 'number', defaultValue: 0, unit: 'px' });
   assert.deepEqual(field('Image', 'Size', 'fit'), { type: 'select', options: ['contain', 'cover'] });
 });
 
 test('visual primitives expose the effects and advanced transform controls', () => {
-  const tables = listPrimitiveProperties();
   const length = { type: 'number', defaultValue: 0, unit: 'px' };
   const angle = { type: 'number', defaultValue: 0, unit: '°' };
   for (const name of ['Group', 'Image', 'Text', 'Rect', 'Video']) {
     const fields = (group: string) => Object.fromEntries(
-      tables[name]?.groups.find((entry) => entry.name === group)?.fields
-        .map(({ key, field }) => [key, field]) ?? [],
+      fieldsOf(name, group)?.map(({ key, field }) => [key, field]) ?? [],
     );
     assert.deepEqual(fields('Effects'), {
       blur: { ...length, min: 0, max: 64 },
@@ -110,25 +105,7 @@ test('num keeps a unit and omits it when unset', () => {
   assert.equal('unit' in num(0), false);
 });
 
-test('built-in tables carry their units', () => {
-  const field = (table: string, group: string, key: string) =>
-    listPrimitiveProperties()[table]?.groups.find((entry) => entry.name === group)?.fields
-      .find((row) => row.key === key)?.field;
-  const unit = (table: string, group: string, key: string) => {
-    const found = field(table, group, key);
-    return found?.type === 'number' ? found.unit : undefined;
-  };
-  assert.equal(unit('Rect', 'Transform', 'x'), 'px');
-  assert.equal(unit('Rect', 'Transform', 'rotation'), '°');
-  assert.equal(unit('Rect', 'Size', 'cornerRadius'), 'px');
-  assert.equal(unit('Rect', 'Transform', 'scale'), undefined);
-  assert.equal(unit('Rect', 'Transform', 'opacity'), undefined);
-});
-
 test('ratios and fractions declare a fine scrub step', () => {
-  const field = (table: string, group: string, key: string) =>
-    listPrimitiveProperties()[table]?.groups.find((entry) => entry.name === group)?.fields
-      .find((row) => row.key === key)?.field;
   for (const table of ['Group', 'Image', 'Text', 'Rect', 'Video']) {
     assert.deepEqual(field(table, 'Transform', 'scale'), { type: 'number', defaultValue: 1, step: 0.01 }, table);
     assert.deepEqual(field(table, 'Transform', 'anchorX'), { type: 'number', defaultValue: 0, step: 0.01 }, table);
@@ -144,12 +121,8 @@ test('ratios and fractions declare a fine scrub step', () => {
 });
 
 test('props the props type requires are declared required', () => {
-  const field = (table: string, group: string, key: string) =>
-    listPrimitiveProperties()[table]?.groups.find((entry) => entry.name === group)?.fields
-      .find((row) => row.key === key)?.field;
   assert.deepEqual(field('Rect', 'Size', 'width'), { type: 'number', required: true, min: 0, unit: 'px' });
   assert.deepEqual(field('Rect', 'Size', 'height'), { type: 'number', required: true, min: 0, unit: 'px' });
-  assert.deepEqual(field('Image', 'Source', 'src'), { type: 'path', required: true });
   assert.deepEqual(field('Video', 'Source', 'src'), { type: 'path', required: true });
   assert.deepEqual(field('Text', 'Text', 'children'), { type: 'text', required: true });
   // An optional prop says nothing.
@@ -159,9 +132,6 @@ test('props the props type requires are declared required', () => {
 });
 
 test('numbers stop where the components stop drawing or accept them', () => {
-  const field = (table: string, group: string, key: string) =>
-    listPrimitiveProperties()[table]?.groups.find((entry) => entry.name === group)?.fields
-      .find((row) => row.key === key)?.field;
   // Font weights select static faces by weight class, 100 apart.
   assert.deepEqual(field('Text', 'Text', 'fontWeight'), { type: 'number', min: 1, max: 1000, step: 100 });
   assert.deepEqual(field('Text', 'Text', 'fontSize'), { type: 'number', min: 0, unit: 'px' });
@@ -170,8 +140,7 @@ test('numbers stop where the components stop drawing or accept them', () => {
   assert.deepEqual(field('Image', 'Size', 'width'), { type: 'number', min: 1, unit: 'px' });
   assert.deepEqual(field('Image', 'Size', 'height'), { type: 'number', min: 1, unit: 'px' });
   assert.deepEqual(field('Video', 'Source', 'startFrom'), { type: 'number', defaultValue: 0, min: 0, unit: 's' });
-  // Positions, angles, and scales take any number.
-  assert.deepEqual(field('Rect', 'Transform', 'x'), { type: 'number', defaultValue: 0, unit: 'px' });
+  assert.deepEqual(field('Rect', 'Transform', 'rotation'), { type: 'number', defaultValue: 0, unit: '°' });
 });
 
 // Type test: compiled by `tsc -b test`, never run. A key or size prop the

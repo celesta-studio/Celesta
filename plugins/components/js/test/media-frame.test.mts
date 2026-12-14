@@ -4,12 +4,14 @@ import * as React from 'react';
 import type { ReactElement } from 'react';
 
 import { Composition, Sequence, Video } from '@celesta.studio/react';
-import type { Layer, LayerContent } from '@celesta.studio/react';
+import type { Layer } from '@celesta.studio/react';
 import { mount } from '@celesta.studio/react/internal';
 import type { MountedComposition } from '@celesta.studio/react/internal';
 import { MediaFrame } from '../src/index.js';
 import type { MediaFrameProps, MediaFrameVideoProps } from '../src/index.js';
 import { installStubMeasurer } from './text-metrics-stub.mjs';
+import { isLayer, layerOf, render } from './scene.mjs';
+import type { LayerOf } from './scene.mjs';
 
 const h = React.createElement;
 
@@ -21,28 +23,11 @@ function composition(element: ReactElement, durationInFrames = 300) {
   return mount(() => h(Composition, { width: 1920, height: 1080, fps: 30, durationInFrames }, element));
 }
 
-function render(element: ReactElement) {
-  const mounted = composition(element);
-  return (frame = 0): Layer[] => mounted.renderAt({ value: frame, timescale: 30 }, null).scene.layers;
-}
-
-/** A layer whose content is of type `T`. */
-type LayerOf<T extends LayerContent['type']> = Layer & { content: Extract<LayerContent, { type: T }> };
-
-/** `layer`, checked to have content of `type`. */
-function layerOf<T extends LayerContent['type']>(layer: Layer | undefined, type: T): LayerOf<T> {
-  assert.ok(layer, `a ${type} layer`);
-  assert.equal(layer.content.type, type);
-  return layer as LayerOf<T>;
-}
-
-const is = <T extends LayerContent['type']>(type: T) => (layer: Layer): layer is LayerOf<T> => layer.content.type === type;
-
 /** The background, media clip group, media layer, caption, and border of a rendered frame. */
 function parts(frame: Layer | undefined) {
   const layers = layerOf(frame, 'group').content.layers;
-  const rects = layers.filter(is('rect'));
-  const content = layerOf(layers.find(is('group')), 'group');
+  const rects = layers.filter(isLayer('rect'));
+  const content = layerOf(layers.find(isLayer('group')), 'group');
   const [clip, caption] = content.content.layers;
   const clipGroup = layerOf(clip, 'group');
   return {
@@ -125,7 +110,7 @@ test('a video plays and sounds exactly as a bare Video does, inside a Sequence',
   const bare = composition(h(Sequence, { from: 10, durationInFrames: 60 }, h(Video, playback)), 90);
   const videoOf = (mounted: MountedComposition, frame: number): LayerOf<'video'> | undefined => {
     const find = (layers: Layer[]): LayerOf<'video'>[] => layers.flatMap((layer) =>
-      is('video')(layer) ? [layer] : find(layer.content.type === 'group' ? layer.content.layers : []));
+      isLayer('video')(layer) ? [layer] : find(layer.content.type === 'group' ? layer.content.layers : []));
     return find(mounted.renderAt({ value: frame, timescale: 30 }, null).scene.layers)[0];
   };
   for (const frame of [5, 10, 25, 69, 75]) {
@@ -135,13 +120,14 @@ test('a video plays and sounds exactly as a bare Video does, inside a Sequence',
   assert.equal(videoOf(framed, 5), undefined);
   const inside = videoOf(framed, 25)!.content;
   assert.ok(Math.abs(inside.timing.sourceTimeSeconds - (1.5 + (15 / 30) * 2)) < 1e-9);
-  assert.deepEqual(framed.collectAudio(), bare.collectAudio());
-  assert.ok(framed.collectAudio().length > 0);
+  const audio = framed.collectAudio();
+  assert.ok(audio.length > 0);
+  assert.deepEqual(audio, bare.collectAudio());
 });
 
 test('a muted video stays muted', () => {
   const mounted = composition(h(MediaFrame, { ...video, muted: true, width: 400, height: 300 }), 3);
-  assert.ok(mounted.collectAudio().every((clip) => clip.muted));
+  assert.deepEqual(mounted.collectAudio().map((clip) => clip.muted), [true, true, true]);
 });
 
 test('a caption sits under the frame, wrapped to its width, and moves with the anchor and transforms', () => {

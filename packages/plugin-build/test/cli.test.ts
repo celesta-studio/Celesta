@@ -5,14 +5,17 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 
+import { SemVer } from 'semver';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const packageFolder = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const cli = join(packageFolder, 'src', 'cli.ts');
 const { version } = JSON.parse(readFileSync(join(packageFolder, 'package.json'), 'utf8')) as { version: string };
-const [major, minor] = version.split('.').map(Number) as [number, number];
-// A range with this package's version in it, and one without.
-const range = `>=${major}.${minor}.0, <${major}.${minor + 1}.0`;
+// Keep the pre-release in the comparator and omit any build metadata.
+const { major, minor, patch, version: minimum } = new SemVer(version);
+const openRange = `>=${minimum}`;
+const range = `${openRange}, <${major}.${minor + 1}.0`;
+const compatibleCrate = `${major}.${minor}.${patch + 1}`;
 const other = `>=${major}.${minor + 1}.0, <${major}.${minor + 2}.0`;
 
 const LINUX = 'x86_64-unknown-linux-gnu';
@@ -180,14 +183,14 @@ describe('celesta-plugin-build', () => {
         join(plugin, 'Cargo.lock'),
         `version = 4\r\n\r\n[[package]]\r\nname = "celesta-plugin"\r\nversion = "${crateVersion}"\r\n\r\n[[package]]\r\nname = "acme-demo"\r\nversion = "0.2.0"\r\n`,
       );
-    lock(`${major}.${minor - 1 < 0 ? 0 : minor - 1}.9`);
-    if (minor > 0) {
-      const refused = build(['--target', LINUX]);
-      expect(refused.status).toBe(1);
-      expect(refused.stderr).toContain(`which leaves out the celesta-plugin crate in ${join(plugin, 'Cargo.lock')}`);
-      expect(existsSync(join(plugin, 'ran-build.json'))).toBe(false);
-    }
-    lock(`${major}.${minor}.3`);
+    const incompatible = minor > 0 ? `${major}.${minor - 1}.9` : `${major}.1.0`;
+    lock(incompatible);
+    const refused = build(['--target', LINUX]);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain(`which leaves out the celesta-plugin crate in ${join(plugin, 'Cargo.lock')} ${incompatible}`);
+    expect(existsSync(join(plugin, 'ran-build.json'))).toBe(false);
+
+    lock(compatibleCrate);
     const result = build(['--target', LINUX]);
     expect(result.status, result.stderr).toBe(0);
   });
@@ -197,7 +200,7 @@ describe('celesta-plugin-build', () => {
       join(plugin, 'Cargo.lock'),
       'version = 4\n\n' +
         `[[package]]\nname = "celesta-plugin"\nversion = "${major + 1}.0.0"\n\n` +
-        `[[package]]\nname = "celesta-plugin"\nversion = "${major}.${minor}.3"\n`,
+        `[[package]]\nname = "celesta-plugin"\nversion = "${compatibleCrate}"\n`,
     );
     const refused = build(['--target', LINUX]);
     expect(refused.status).toBe(1);
@@ -218,21 +221,21 @@ describe('celesta-plugin-build', () => {
   });
 
   it('accepts an open upper bound and --celesta override (even when plugin.json omits celesta)', () => {
-    writePluginJson({ celesta: `>=${major}.${minor}.0`, cargoPackage: 'acme-demo', licenses: ['LICENSE-MIT'] });
+    writePluginJson({ celesta: openRange, cargoPackage: 'acme-demo', licenses: ['LICENSE-MIT'] });
     const open = build(['--target', LINUX]);
     expect(open.status, open.stderr).toBe(0);
-    expect(manifest().celesta).toBe(`>=${major}.${minor}.0`);
+    expect(manifest().celesta).toBe(openRange);
 
-    const overridden = build(['--target', LINUX, '--celesta', `>=${major}.0.0`]);
+    const overridden = build(['--target', LINUX, '--celesta', range]);
     expect(overridden.status, overridden.stderr).toBe(0);
-    expect(manifest().celesta).toBe(`>=${major}.0.0`);
+    expect(manifest().celesta).toBe(range);
 
     const withoutField = JSON.parse(readFileSync(join(plugin, 'plugin.json'), 'utf8'));
     delete withoutField.celesta;
     writeFileSync(join(plugin, 'plugin.json'), JSON.stringify(withoutField));
-    const cliOnly = build(['--target', LINUX, '--celesta', `>=${major}.0.0`]);
+    const cliOnly = build(['--target', LINUX, '--celesta', range]);
     expect(cliOnly.status, cliOnly.stderr).toBe(0);
-    expect(manifest().celesta).toBe(`>=${major}.0.0`);
+    expect(manifest().celesta).toBe(range);
 
     const outOfRange = build(['--target', LINUX, '--celesta', other]);
     expect(outOfRange.status).toBe(1);

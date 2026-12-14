@@ -105,7 +105,7 @@ describe('satisfies', () => {
     '>=0.11.0,\u00A0<0.12.0',
     '\t>=0.11.0',
   ])('refuses %j', (requirement) => {
-    expect(() => toNpmRange(requirement)).toThrow();
+    expect(() => toNpmRange(requirement)).toThrow(`version requirement ${JSON.stringify(requirement)}`);
     expect(isCargoRequirement(requirement)).toBe(false);
   });
 });
@@ -145,5 +145,9 @@ describe('celestaRange', () => {
     ['0.10.0-rc.0', '>=0.10.0-rc.0, <0.11.0'],
   ])('ranges %s as %s', (version, range) => {
     expect(celestaRange(version)).toBe(range);
+  });
+
+  it.each(['0.9', 'v0.9.0', '0.09.0', '', '0.9.0-01', '0.9.0-alpha..1', '0.9.0-', '0.9.0+', '0.9.0+a..b'])('refuses %j, which is not a semver version', (version) => {
+    expect(() => celestaRange(version)).toThrow(`Celesta's version ${JSON.stringify(version)} is not a semver version`);
   });
 });

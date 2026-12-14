@@ -429,6 +429,8 @@ fn listing_a_required_component_does_not_count_as_launching_it() {
         checks["checks"]["output"]["code"], "component_unavailable",
         "{checks}"
     );
-    assert_eq!(fs::read_to_string(log).unwrap(), "launched\n");
+    let launch = fs::read_to_string(&log)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}\n{checks}", log.display()));
+    assert_eq!(launch, "launched\n", "{checks}");
     assert!(!requested.exists());
 }

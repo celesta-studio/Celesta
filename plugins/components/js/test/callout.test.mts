@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'vitest';
 import * as React from 'react';
-import type { ReactElement } from 'react';
 
-import { Composition, Group, Rect, Sequence, Theme } from '@celesta.studio/react';
-import type { Layer, LayerContent, Paint, TextMetrics, ThemeValues } from '@celesta.studio/react';
+import { Composition, Group, Rect, Sequence } from '@celesta.studio/react';
+import type { Layer, TextMetrics } from '@celesta.studio/react';
 import { mount, setTextMeasurer } from '@celesta.studio/react/internal';
 import type { MeasureTextRequest } from '@celesta.studio/react/internal';
 import { Callout } from '../src/index.js';
 import type { CalloutProps } from '../src/index.js';
+import { colorOf, contentOf, render } from './scene.mjs';
 
 const h = React.createElement;
 
@@ -41,27 +41,7 @@ function measure({ text, style, maxWidth }: MeasureTextRequest): TextMetrics {
 
 beforeEach(() => setTextMeasurer(async (request) => measure(request), measure));
 
-type Content<T extends LayerContent['type']> = Extract<LayerContent, { type: T }>;
 type Point = [number, number];
-
-/** `layer`'s content, checked to be of `type`. */
-function contentOf<T extends LayerContent['type']>(layer: Layer | undefined, type: T): Content<T> {
-  assert.ok(layer, `a ${type} layer`);
-  assert.equal(layer.content.type, type);
-  return layer.content as Content<T>;
-}
-
-/** The color of a solid paint. */
-function colorOf(paint: Paint | null | undefined): string {
-  assert.ok(paint && paint.type === 'solid', 'a solid paint');
-  return paint.color;
-}
-
-function render(element: ReactElement, { theme }: { theme?: ThemeValues } = {}) {
-  const composition = mount(() => h(Composition, { width: 1920, height: 1080, fps: 30, durationInFrames: 300 },
-    theme ? h(Theme, theme, element) : element));
-  return (frame = 0): Layer[] => composition.renderAt({ value: frame, timescale: 30 }, null).scene.layers;
-}
 
 const callout = (props: CalloutProps) => h(Callout, props);
 

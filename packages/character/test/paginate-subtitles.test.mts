@@ -146,7 +146,7 @@ test('with speech timing and segments, pages break between segments and start on
   assert.deepEqual(snapped.subtitlePages?.map((page) => [page.from, page.text]), [[0, 'HPが1です。'], [27, '回復しましょう。']]);
   // Without segments the same line is approximate.
   const [rough] = await paginateSubtitles([{ ...line, subtitleSegments: undefined }], { ...base, maxWidth: 80, speechTiming: () => timing(17) });
-  assert.ok(rough.subtitlePages?.every((page) => page.timing === 'approximate'));
+  assert.deepEqual(rough.subtitlePages?.map((page) => page.timing), ['approximate', 'approximate']);
 });
 
 test('an inconsistent segment mapping is refused with the line and segment named', async () => {

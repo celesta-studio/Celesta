@@ -3,13 +3,14 @@ import { beforeEach, test } from 'vitest';
 import * as React from 'react';
 import type { ReactElement, ReactNode } from 'react';
 
-import { Composition, Rect, Sequence, Span, Theme, useCurrentFrame } from '@celesta.studio/react';
-import type { Layer, LayerContent, Paint, TextMetrics, TextStyle, ThemeValues } from '@celesta.studio/react';
+import { Composition, Rect, Sequence, Span, useCurrentFrame } from '@celesta.studio/react';
+import type { Layer, TextMetrics, TextStyle } from '@celesta.studio/react';
 import { mount, setTextMeasurer } from '@celesta.studio/react/internal';
 import type { MeasureTextRequest } from '@celesta.studio/react/internal';
 import { Center, useLayoutBounds } from '@celesta.studio/layout';
 import { Badge } from '../src/index.js';
 import type { BadgeProps } from '../src/index.js';
+import { colorOf, contentOf, render } from './scene.mjs';
 
 const h = React.createElement;
 
@@ -46,27 +47,6 @@ beforeEach(() => {
     return metrics(request);
   });
 });
-
-type Content<T extends LayerContent['type']> = Extract<LayerContent, { type: T }>;
-
-/** `layer`'s content, checked to be of `type`. */
-function contentOf<T extends LayerContent['type']>(layer: Layer | undefined, type: T): Content<T> {
-  assert.ok(layer, `a ${type} layer`);
-  assert.equal(layer.content.type, type);
-  return layer.content as Content<T>;
-}
-
-/** The color of a solid paint. */
-function colorOf(paint: Paint | null | undefined): string {
-  assert.ok(paint && paint.type === 'solid', 'a solid paint');
-  return paint.color;
-}
-
-function render(element: ReactElement, { theme }: { theme?: ThemeValues } = {}) {
-  const composition = mount(() => h(Composition, { width: 1920, height: 1080, fps: 30, durationInFrames: 300 },
-    theme ? h(Theme, theme, element) : element));
-  return (frame = 0): Layer[] => composition.renderAt({ value: frame, timescale: 30 }, null).scene.layers;
-}
 
 // The label goes in as createElement's children, as JSX would pass it; they
 // replace the `children: undefined` that BadgeProps requires.
