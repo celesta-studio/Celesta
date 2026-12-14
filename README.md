@@ -20,8 +20,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/celesta-studio/Celesta/releases/latest"><img src="https://img.shields.io/github/v/release/celesta-studio/Celesta" alt="Latest release"></a>
-  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="License: MIT OR Apache-2.0"></a>
+  <a href="https://github.com/celesta-studio/Celesta/releases/latest"><img src="https://img.shields.io/github/v/release/celesta-studio/Celesta?style=flat-square" alt="Latest release"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License: MIT OR Apache-2.0"></a>
 </p>
 
 https://github.com/user-attachments/assets/df585cd3-26a1-4d35-aaff-e36eea4e7d14
