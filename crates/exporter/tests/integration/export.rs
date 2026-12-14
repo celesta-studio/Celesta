@@ -1315,10 +1315,7 @@ fn cancel_ends_a_frame_waiting_on_a_media_plugin_that_hangs(project: &Project, a
         let pid = pid.clone();
         std::thread::spawn(move || {
             // Once the plugin has read the frame, the export waits on it.
-            let deadline = Instant::now() + Duration::from_secs(60);
-            while !pid.exists() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            crate::common::wait_for_file(&pid, Duration::from_secs(60));
             std::thread::sleep(Duration::from_millis(300));
             cancellation.cancel();
         })

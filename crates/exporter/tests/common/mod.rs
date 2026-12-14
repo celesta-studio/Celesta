@@ -48,6 +48,18 @@ pub fn stderr(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// Waits until `path` exists, checking every 10 ms, or until `timeout`
+/// passes: a test's other thread uses it to see that a plugin has started.
+#[cfg(unix)]
+pub fn wait_for_file(path: &Path, timeout: std::time::Duration) {
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + timeout;
+    while !path.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// The names in `dir` that start with `.celesta-`: staged files and folders.
 pub fn staging_in(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir)
