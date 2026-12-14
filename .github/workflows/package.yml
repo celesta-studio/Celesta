@@ -236,6 +236,11 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    # One release publishes at a time, so each reads the `latest` dist-tags
+    # the one before it left.
+    concurrency:
+      group: npm-publish
+      queue: max
     steps:
       - uses: actions/checkout@v7.0.1
 

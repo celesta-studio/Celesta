@@ -83,15 +83,11 @@ const packages = npmPackages(root).map((folder) => {
 });
 if (packages.length === 0) fail('npmPackages (scripts/plugins/version.mts) gives no packages to publish');
 
-// What each package's `latest` dist-tag points at. A package the registry
-// does not have cannot be published here: trusted publishing is set on its
-// placeholder.
-const latest = new Map<string, string>();
+// A package the registry does not have cannot be published here: trusted
+// publishing is set on its placeholder.
 const unregistered: string[] = [];
 for (const { manifest } of packages) {
-  const version = await latestVersion(manifest.name);
-  if (version === undefined) unregistered.push(manifest.name);
-  else latest.set(manifest.name, version);
+  if ((await latestVersion(manifest.name)) === undefined) unregistered.push(manifest.name);
 }
 if (unregistered.length > 0) {
   fail(
@@ -119,7 +115,9 @@ for (const { folder, manifest } of packages) {
   const files = packedFiles(stage);
   const missing = [...missingEntryPoints(manifest, files), ...missingReferences(stage, files)];
   if (missing.length > 0) fail(`${folder} would not hold ${missing.join(', ')}; build it first, or add them to its files list`);
-  const tag = distTag(manifest.version, latest.get(manifest.name));
+  // Read `latest` again here, not in the check above: another release may
+  // have moved it since, and a fix to an older series must not take it back.
+  const tag = distTag(manifest.version, await latestVersion(manifest.name));
   console.log(`${spec} (${tag}): ${files.join(', ')}`);
   const published = spawnSync(
     'pnpm',

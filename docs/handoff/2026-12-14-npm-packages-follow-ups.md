@@ -47,6 +47,13 @@ A package's README is its npm page until the next publish.
   instead of the `npm` job failing partway through. The first release needs
   17 placeholders, and trusted publishers expire two days after they are
   added unused.
+- **The dist-tag is chosen from `latest` as it is at publish time.** The
+  check above does not keep what it read: each package reads `latest` again
+  just before it is published, so a fix to an older series released while a
+  newer release publishes still goes to `release-<major>.<minor>`, not
+  `latest`. The `npm` job also runs in one `npm-publish` concurrency group
+  (`queue: max`, as `update-homebrew` does), so two releases never publish
+  at the same time.
 - **An empty list fails.** `publish-npm.mts` and `npm-packages.mts` fail
   when `npmPackages` gives no packages. `workspaceFolders` refuses an empty
   `packages` list, and reads one whose items start in the key's column
