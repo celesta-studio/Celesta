@@ -74,7 +74,10 @@ drop their own build scripts. All three are in.
   are removed (the program file alone, not the rest of `bin/<target>/`)
   once the new manifest is written, so a later archive of that target does
   not carry both, and a run that fails after Cargo (a module or hooks that
-  do not build) leaves the programs the old manifest names.
+  do not build) leaves the programs the old manifest names. Until they are
+  gone, the record lists them (`"remove"`), so one a run could not remove
+  (a program still running, on Windows) is removed by the next run, unless
+  the manifest names it again.
 - The version check, the crates' licenses (`shippedPackages`), and the
   `CargoHooks` (FFmpeg's) still use the package.
 - `--download` names its archive after the binary
@@ -89,7 +92,7 @@ drop their own build scripts. All three are in.
 
 ## Checks
 
-- `packages/plugin-build`: `tsc -p test && vitest run` (321 tests), with
+- `packages/plugin-build`: `tsc -p test && vitest run` (322 tests), with
   `test/npm-licenses.test.ts` new, and in `test/cli.test.ts`: features
   passed to both Cargo commands and recorded; other targets' programs
   dropped and kept as features change; `cargoBin` built, named in the

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -467,6 +467,29 @@ describe('celesta-plugin-build', () => {
         .map(([path]) => path)
         .filter((path) => path.startsWith('bin/')),
     ).toEqual(['bin/windows-x86_64/helper.dll', 'bin/windows-x86_64/worker-v2.exe']);
+  });
+
+  // A folder without write permission stands for a program Windows will not let go of; root ignores it.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('removes a former program a run could not remove in the next run', () => {
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v1', licenses: ['LICENSE-MIT'] });
+    expect(build(['--target', WINDOWS]).status).toBe(0);
+    expect(build(['--target', LINUX]).status).toBe(0);
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v2', licenses: ['LICENSE-MIT'] });
+    const windows = join(out(), 'bin', 'windows-x86_64');
+    chmodSync(windows, 0o555);
+    try {
+      expect(build(['--target', LINUX]).status).not.toBe(0);
+    } finally {
+      chmodSync(windows, 0o755);
+    }
+    const record = () => JSON.parse(readFileSync(join(out(), '.celesta-plugin-build.json'), 'utf8'));
+    expect(record().remove).toEqual(['bin/linux-x86_64/worker-v1', 'bin/windows-x86_64/worker-v1.exe']);
+    expect(readdirSync(windows)).toEqual(['worker-v1.exe']);
+
+    const again = build(['--target', LINUX]);
+    expect(again.status, again.stderr).toBe(0);
+    expect(readdirSync(windows)).toEqual([]);
+    expect(record().remove).toBeUndefined();
   });
 
   it('refuses two plugins whose downloads would have one name', () => {

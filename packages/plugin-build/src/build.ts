@@ -601,6 +601,13 @@ function readBuildRecord(out: string, previous: Record<string, string>): Record<
   return record;
 }
 
+/** The programs of a former binary name an earlier run was to remove and had not. */
+function readPendingRemovals(out: string): string[] {
+  const path = join(out, BUILD_RECORD);
+  const remove: unknown = existsSync(path) ? readJson(path)?.remove : undefined;
+  return Array.isArray(remove) ? remove.filter((each): each is string => typeof each === 'string') : [];
+}
+
 function describeFeatures({ features, defaultFeatures }: { features: string[]; defaultFeatures: boolean }): string {
   const parts = [...(defaultFeatures ? [] : ['--no-default-features']), ...(features.length > 0 ? [`--features ${features.join(',')}`] : [])];
   return parts.length > 0 ? parts.join(' ') : 'the default features';
@@ -745,8 +752,10 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     // binary cargoBin names, with these features, for this range.
     const kept: Record<string, string> = {};
     // Programs of a former binary name (this target's and others'), removed
-    // once the new manifest is written, so a failed run leaves the old one working.
-    const stale: string[] = [];
+    // once the new manifest is written, so a failed run leaves the old one
+    // working. The record keeps them until they are gone, so one a run could
+    // not remove (a program still running, on Windows) goes in the next.
+    const stale: string[] = readPendingRemovals(out);
     let current: string | undefined;
     if (!sameRange && Object.keys(previous.executable ?? {}).length > 0) {
       console.log(`${plugin.id}: dropping the executables built for Celesta ${previous.celesta ?? '(no range)'}, not ${range}`);
@@ -785,9 +794,10 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
           .sort()
           .map((target) => [target, target === here ? { program: programs[target]!, ...features } : record[target]!]),
       );
-      writeFileSync(join(out, BUILD_RECORD), `${JSON.stringify({ targets: targetsBuilt }, null, 2)}\n`);
       current = executable[here] === undefined ? undefined : realPath(join(out, ...executable[here].split('/')));
       if (previous.executable?.[here] !== undefined) stale.push(previous.executable[here]);
+      const remove = [...new Set(stale)].sort();
+      writeFileSync(join(out, BUILD_RECORD), `${JSON.stringify({ targets: targetsBuilt, ...(remove.length > 0 ? { remove } : {}) }, null, 2)}\n`);
       const named =
         releaseTargets === undefined
           ? { ...kept, ...executable }
@@ -848,10 +858,18 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     const manifest = orFail(() => pluginManifest(plugin, built, sourcePath, followers));
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     // The program alone goes: the rest of its folder (DLLs and such) stays.
-    for (const former of stale) {
-      if (!/^bin\/[^/]+\/[^/]+$/.test(former) || former.includes('..')) continue;
+    const named = new Set(Object.values(manifest.executable ?? {}));
+    for (const former of new Set(stale)) {
+      if (named.has(former) || !/^bin\/[^/]+\/[^/]+$/.test(former) || former.includes('..')) continue;
       const formerPath = join(out, ...former.split('/'));
-      if (existsSync(formerPath) && realPath(formerPath) !== current) rmSync(formerPath, { force: true });
+      if (existsSync(formerPath) && realPath(formerPath) !== current) {
+        orFail(() => rmSync(formerPath, { force: true }));
+      }
+    }
+    if (stale.length > 0) {
+      const recordPath = join(out, BUILD_RECORD);
+      const { remove: _, ...rest } = existsSync(recordPath) ? readJson(recordPath) : {};
+      writeFileSync(recordPath, `${JSON.stringify(rest, null, 2)}\n`);
     }
     const executables = manifest.executable ? ` (executables: ${Object.keys(manifest.executable).join(', ')})` : '';
     console.log(`${plugin.id}: ${out}${executables}`);
