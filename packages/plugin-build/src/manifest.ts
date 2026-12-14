@@ -40,8 +40,13 @@ export interface PluginSource {
   description?: string;
   /** The plugin's page, an `https://` URL, which the registry links to; Celesta ignores it. */
   homepage?: string;
-  /** The Cargo package, and binary, of the plugin's process. */
+  /** The Cargo package of the plugin's process, and its binary unless `cargoBin` names another. */
   cargoPackage?: string;
+  /**
+   * The binary of `cargoPackage` the plugin's process is (a `[[bin]]` whose
+   * `name` differs from the package's); `cargoPackage` when absent.
+   */
+  cargoBin?: string;
   /** The component module's entry, relative to the plugin's folder. */
   module?: string;
   /** What the plugin is to Celesta (`content` when absent, or `media`). */
@@ -140,6 +145,7 @@ const LICENSE_REF = /^LicenseRef-[A-Za-z0-9.-]+$/;
 const SPDX_SPACING = /^[A-Za-z0-9.+:()-]+( [A-Za-z0-9.+:()-]+)*$/;
 const SUPPORTED_OS = new Set(['macos', 'linux', 'windows']);
 const WORKSPACE = 'workspace';
+const CARGO_BIN_RULE = "cargoBin must be the name of a binary of cargoPackage: ASCII letters, digits, -, and _";
 const AMBIENT_TYPES_RULE = "ambientTypes must be a .d.ts file in a folder of its own below the plugin's folder, such as types/ambient.d.ts";
 
 const nonBlankString = (field: string) =>
@@ -191,6 +197,10 @@ const PluginSourceSchema = z.strictObject({
   description: nonBlankString('description').optional(),
   homepage: httpsUrl('homepage').optional(),
   cargoPackage: z.string().min(1).optional(),
+  cargoBin: z
+    .string({ error: CARGO_BIN_RULE })
+    .regex(/^[A-Za-z0-9_-]+$/, CARGO_BIN_RULE)
+    .optional(),
   module: z.string().min(1).optional(),
   roles: z.array(z.string()).optional(),
   licenses: z.array(z.string()).optional(),
@@ -259,6 +269,9 @@ export function checkPluginSource(source: PluginSource, sourcePath: string): voi
   checkLicense(source, sourcePath);
   if (source.module === undefined && source.components !== undefined && source.components.length > 0) {
     throw new Error(`${sourcePath}: components need a module to import them from`);
+  }
+  if (source.cargoBin !== undefined && source.cargoPackage === undefined) {
+    throw new Error(`${sourcePath}: cargoBin names a binary of cargoPackage, which it has not`);
   }
   if (source.module === undefined && source.hooks === undefined && source.cargoPackage === undefined) {
     throw new Error(`${sourcePath}: it has neither a module, hooks, nor a cargoPackage to build`);
@@ -457,4 +470,9 @@ export function pluginVersion(
     }
   }
   return version;
+}
+
+/** The name of the binary of `cargoPackage` the plugin's process is built from: `cargoBin`, or else `cargoPackage`. */
+export function cargoBinary({ cargoPackage, cargoBin }: Pick<PluginSource, 'cargoPackage' | 'cargoBin'>): string | undefined {
+  return cargoBin ?? cargoPackage;
 }

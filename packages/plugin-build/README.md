@@ -62,9 +62,14 @@ another place. Celesta loads it from `--plugin-dir dist`, from
   `">=0.12.0"` or `">=0.12.0, <0.13.0"`). The build copies it into the manifest
   as it is, and stops unless it includes this package's version and the
   `celesta-plugin` crate in the plugin's `Cargo.lock`.
-- `cargoPackage` is the Cargo package, and binary, of the plugin's program,
-  built with `cargo build --release --locked`. Its version must be
-  `plugin.json`'s. It is built for `--target` or `CARGO_BUILD_TARGET`, and
+- `cargoPackage` is the Cargo package of the plugin's program, built with
+  `cargo build --release --locked`. Its version must be `plugin.json`'s.
+  The program is the package's binary of the same name; `cargoBin` names
+  another binary of the package (a `[[bin]]` with its own `name`, such as
+  `celesta-plugin-demo` in the package `demo`). `--features <features>`
+  (comma- or space-separated, and given more than once if you like) and
+  `--no-default-features` are passed to Cargo, for a feature you turn on
+  only in your own builds. It is built for `--target` or `CARGO_BUILD_TARGET`, and
   otherwise for the host. On Windows (MSVC), Rust links the Visual C++ runtime
   dynamically by default, and the build does not bundle its DLLs: either place
   the runtime DLLs beside the executable in `bin/windows-x86_64/` (or require
@@ -76,9 +81,15 @@ another place. Celesta loads it from `--plugin-dir dist`, from
   type-checked against the `@celesta.studio/*` packages the plugin installs
   and bundled into `js/index.js`, leaving `react`, `@celesta.studio/*`, and
   other plugins' modules (`@celesta-plugin/<id>`) to the Celesta that loads it.
-- `licenses` are copied into `licenses/`, and, for a plugin with a program,
-  the license texts of the crates it is built from into `licenses/rust/`,
-  with their list in `licenses/rust-packages.json`.
+  The npm packages it imports otherwise are bundled in.
+- `licenses` are copied into `licenses/`. For a plugin with a program, the
+  license texts of the crates it is built from (with the features it is
+  built with) go into `licenses/rust/<crate>-<version>/`, with their list in
+  `licenses/rust-packages.json`. For a plugin with a module or hooks, the
+  license texts of the npm packages they bundle go into
+  `licenses/npm/<package>-<version>/` (`@scope/name` as `@scope__name`),
+  with their list in `licenses/npm-packages.json`. The build names the
+  packages whose license files it did not find.
 - `hooks`, `ambientTypes`, `skills`, `dependencies`, `roles`, `media`, `os`,
   `name`, and `licenseRefs` work as in Celesta's own plugins; see the
   [plugin development guide](https://celesta.natsuneko.cat/en/docs/plugin-development/).
@@ -99,7 +110,7 @@ pnpm exec celesta-plugin-build --targets linux-x86_64,macos-aarch64,windows-x86_
 - `--registry <folder>` writes `<folder>/<id>/<target>.zip`, the archive the
   registry takes: the plugin directory's contents at its root. A plugin
   without a program has one archive, `any.zip`.
-- `--download <folder>` writes `<folder>/<cargoPackage or id>-<version>-<target>.zip`,
+- `--download <folder>` writes `<folder>/<cargoBin, cargoPackage, or id>-<version>-<target>.zip`,
   with the plugin directory at its root, for a GitHub release.
 
 The archives are the same bytes whenever the same files go in: their entries
@@ -110,8 +121,11 @@ the native libraries the program loads go, such as DLLs, and which goes in
 whole), `js/` (`js/hooks.mjs` alone without a module), `types/`, and the
 skills. Anything else in the plugin directory stays out: another target's
 program an earlier run left there, files of a former configuration, and
-`.DS_Store`. A program built under a former `cargoPackage` is removed, and
+`.DS_Store`. A program built under a former name is removed, and
 `--registry` and `--download` may not write into the plugin directory.
+A run keeps other targets' programs an earlier run built only when that run
+had the same `celesta` range and the same Cargo features.
 
 `--target <triple>` builds for another Rust target, `--skip-js` reuses the
-JavaScript an earlier run built, and `--help` lists every option.
+JavaScript an earlier run built (and the npm packages' licenses it wrote),
+and `--help` lists every option.

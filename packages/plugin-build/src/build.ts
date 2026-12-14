@@ -20,11 +20,13 @@ import {
   builtAmbientTypes,
   buildsOn,
   checkDependencies,
+  cargoBinary,
   checkPluginSource,
   pluginManifest,
   pluginVersion,
 } from './manifest.ts';
 import type { Built, PluginManifest, PluginSource } from './manifest.ts';
+import { bundledPackages, writeNpmLicenses } from './npm-licenses.ts';
 import { rustPlatform, rustTriple } from './platform.ts';
 import type { Platform } from './platform.ts';
 import { checkCelestaRange, isCargoRequirement } from './range.ts';
@@ -62,6 +64,35 @@ export interface CelestaOptions {
   followers?: ReadonlySet<string>;
 }
 
+/** The Cargo feature flags a plugin's program is built with. */
+export interface CargoFeatures {
+  /** Features to turn on, as Cargo's `--features` takes them (`a`, `a,b`, or `dependency/a`). */
+  features?: string[];
+  /** Turn off the package's default features (`--no-default-features`). */
+  noDefaultFeatures?: boolean;
+}
+
+/** `features`, normalized: each feature once, sorted, and whether the default features are on. */
+export function normalizeFeatures({ features = [], noDefaultFeatures = false }: CargoFeatures = {}): {
+  features: string[];
+  defaultFeatures: boolean;
+} {
+  const list = [...new Set(features.flatMap((entry) => entry.split(/[\s,]+/)).filter(Boolean))].sort();
+  return { features: list, defaultFeatures: !noDefaultFeatures };
+}
+
+/** The arguments Cargo takes for `features`. */
+export function cargoFeatureArgs(features: CargoFeatures = {}): string[] {
+  const { features: list, defaultFeatures } = normalizeFeatures(features);
+  return [...(defaultFeatures ? [] : ['--no-default-features']), ...(list.length > 0 ? ['--features', list.join(',')] : [])];
+}
+
+/**
+ * What the build records in the plugin directory, outside what it ships, so
+ * a later run knows what the programs there were built with.
+ */
+const BUILD_RECORD = '.celesta-plugin-build.json';
+
 /** Hooks around Cargo (used by first-party FFmpeg builds). */
 export interface CargoHooks {
   environment?: (cargoPackage: string) => NodeJS.ProcessEnv;
@@ -85,13 +116,17 @@ export interface BuildOptions {
   /** Packages a module imports that are bundled into it rather than left external. */
   bundled?: ReadonlySet<string>;
   cargo?: CargoHooks;
+  /** The Cargo features every plugin's program in the run is built with. */
+  cargoFeatures?: CargoFeatures;
   /** Copy the license texts of shipped Rust crates into licenses/rust/. */
   rustLicenses?: boolean;
+  /** Copy the license texts of the npm packages the module and hooks bundle into licenses/npm/. */
+  npmLicenses?: boolean;
   /** Every `<os>-<arch>` the plugin is released for, listed in the manifest. */
   targets?: string[];
   /** Write the registry archive as <registry>/<id>/<target>.zip. */
   registry?: string;
-  /** Write a download archive as <download>/<cargoPackage or id>-<version>-<target>.zip. */
+  /** Write a download archive as <download>/<cargoBin, cargoPackage, or id>-<version>-<target>.zip. */
   download?: string;
 }
 
@@ -184,9 +219,9 @@ export function lockedVersions(cargoLock: string, name: string): string[] {
   return [...cargoLock.replace(/\r\n/g, '\n').matchAll(pattern)].map((match) => match[1]!);
 }
 
-/** Where a target's program sits in the plugin directory. */
-export function programPath(target: string, cargoPackage: string): string {
-  return `bin/${target}/${cargoPackage}${target.startsWith('windows-') ? '.exe' : ''}`;
+/** Where a target's program, the Cargo binary `binary`, sits in the plugin directory. */
+export function programPath(target: string, binary: string): string {
+  return `bin/${target}/${binary}${target.startsWith('windows-') ? '.exe' : ''}`;
 }
 
 interface Dependency {
@@ -268,6 +303,7 @@ function buildExecutable(
   source: string,
   out: string,
   cargoPackage: string,
+  bin: string,
   targetDirectory: string,
   triple: string,
   platform: Platform,
@@ -275,12 +311,23 @@ function buildExecutable(
 ): Record<string, string> {
   const { os, arch } = platform;
   orFail(() => options.cargo?.beforeBuild?.(cargoPackage, source));
-  const binary = os === 'windows' ? `${cargoPackage}.exe` : cargoPackage;
+  const binary = os === 'windows' ? `${bin}.exe` : bin;
   const cargo = process.env.CARGO ?? 'cargo';
   const manifest = join(source, 'Cargo.toml');
   // Always pass --target so a .cargo/config.toml `build.target` cannot divert
   // Cargo to a different directory while we copy a stale host binary.
-  const args = ['build', '--release', '--locked', '--manifest-path', manifest, '--bin', cargoPackage, '--target', triple];
+  const args = [
+    'build',
+    '--release',
+    '--locked',
+    '--manifest-path',
+    manifest,
+    '--bin',
+    bin,
+    '--target',
+    triple,
+    ...cargoFeatureArgs(options.cargoFeatures),
+  ];
   const env = { ...(options.cargo?.environment?.(cargoPackage) ?? process.env) };
   run(cargo, args, { cwd: source, env });
   const built = join(targetDirectory, triple, 'release', binary);
@@ -354,7 +401,7 @@ async function buildModule(
   tools: Tools,
   bundled: ReadonlySet<string>,
   projectTypes?: { tsconfig: string },
-): Promise<void> {
+): Promise<string[]> {
   const entry = join(source, module);
   // Keep emitted dependency declarations under <out> (not os.tmpdir()) so bare
   // imports inside them still resolve from ancestor node_modules/.
@@ -375,7 +422,7 @@ async function buildModule(
     cpSync(typesOut, join(out, 'js'), { recursive: true });
   });
 
-  await (
+  const result = await (
     await tools.esbuild()
   ).build({
     entryPoints: [entry],
@@ -395,8 +442,16 @@ async function buildModule(
         },
       },
     ],
+    metafile: true,
     logLevel: 'warning',
   });
+  return bundleInputs(result);
+}
+
+/** The paths esbuild read for a bundle (its metafile's inputs), relative to the working directory. */
+function bundleInputs(result: unknown): string[] {
+  const inputs = (result as { metafile?: { inputs?: Record<string, unknown> } } | undefined)?.metafile?.inputs;
+  return inputs === undefined ? [] : Object.keys(inputs);
 }
 
 async function buildHooks(
@@ -405,11 +460,11 @@ async function buildHooks(
   hooks: string,
   tools: Tools,
   projectTypes?: { tsconfig: string },
-): Promise<void> {
+): Promise<string[]> {
   const entry = join(source, hooks);
   typeCheck(source, [entry], join(out, '.hooks-check'), tools, projectTypes);
   const pluginKit = tools.pluginKit?.();
-  await (
+  const result = await (
     await tools.esbuild()
   ).build({
     entryPoints: [entry],
@@ -438,8 +493,10 @@ async function buildHooks(
               },
             },
           ],
+    metafile: true,
     logLevel: 'warning',
   });
+  return bundleInputs(result);
 }
 
 function copyAmbientTypes(
@@ -483,7 +540,7 @@ function writeArchives(
   const archives: [string, string | undefined][] = [];
   if (registry !== undefined) archives.push([join(resolve(registry), plugin.id, `${archiveTarget}.zip`), undefined]);
   if (download !== undefined) {
-    archives.push([join(resolve(download), `${plugin.cargoPackage ?? plugin.id}-${manifest.version}-${archiveTarget}.zip`), plugin.id]);
+    archives.push([join(resolve(download), `${cargoBinary(plugin) ?? plugin.id}-${manifest.version}-${archiveTarget}.zip`), plugin.id]);
   }
   for (const [path, folder] of archives) {
     const bytes = orFail(() => zipPlugin(out, { programs, folder, include: shipped }));
@@ -512,11 +569,25 @@ interface PreparedPlugin {
   dependencies: Dependency[];
 }
 
+function readBuildRecord(out: string): { features: string[]; defaultFeatures: boolean } {
+  const path = join(out, BUILD_RECORD);
+  const record = existsSync(path) ? readJson(path) : {};
+  const recorded = record?.cargoFeatures;
+  const features = Array.isArray(recorded?.features) ? recorded.features.filter((each: unknown) => typeof each === 'string') : [];
+  return { features: [...features].sort(), defaultFeatures: recorded?.defaultFeatures !== false };
+}
+
+function describeFeatures({ features, defaultFeatures }: { features: string[]; defaultFeatures: boolean }): string {
+  const parts = [...(defaultFeatures ? [] : ['--no-default-features']), ...(features.length > 0 ? [`--features ${features.join(',')}`] : [])];
+  return parts.length > 0 ? parts.join(' ') : 'the default features';
+}
+
 /** Builds the plugins `options` names; throws a {@link BuildError} on a failure. */
 export async function buildPlugins(options: BuildOptions): Promise<void> {
   const celesta = options.celesta ?? {};
   const tools: Tools = { ...DEFAULT_TOOLS, ...options.tools };
   const skipJs = options.skipJs ?? false;
+  const features = normalizeFeatures(options.cargoFeatures);
   const followers = celesta.followers ?? new Set<string>();
   const targets = options.targets;
   if (celesta.override !== undefined && !isCargoRequirement(celesta.override)) {
@@ -563,6 +634,11 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       const taken = licenses.find(({ name }) => ['rust', 'rust-packages.json'].includes(name.toLowerCase()));
       if (taken !== undefined) fail(`${sourcePath}: the license file ${taken.name} has a name the crates' licenses take`);
     }
+    const bundles = plugin.module !== undefined || plugin.hooks !== undefined;
+    if (options.npmLicenses && bundles) {
+      const taken = licenses.find(({ name }) => ['npm', 'npm-packages.json'].includes(name.toLowerCase()));
+      if (taken !== undefined) fail(`${sourcePath}: the license file ${taken.name} has a name the npm packages' licenses take`);
+    }
     const skills = orFail(() => skillFolders(source, plugin, sourcePath));
 
     const out = join(options.out === undefined ? join(dirname(source), 'dist') : resolve(options.out), plugin.id);
@@ -598,6 +674,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       ...(plugin.module !== undefined ? ['js/index.js', 'js/index.d.ts'] : []),
       ...(plugin.hooks !== undefined ? ['js/hooks.mjs'] : []),
       ...(plugin.ambientTypes !== undefined ? [builtAmbientTypes(plugin.ambientTypes)] : []),
+      ...(options.npmLicenses && bundles ? ['licenses/npm-packages.json'] : []),
     ];
     if (skipJs && reused.length > 0) {
       for (const file of reused) {
@@ -626,23 +703,31 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
   for (const { source, sourcePath, plugin, platform, triple, cargo, range, here, releaseTargets, licenses, skills, out, manifestPath, previous, dependencies } of plugins) {
     mkdirSync(out, { recursive: true });
     const sameRange = previous.celesta === range;
+    const builtWith = readBuildRecord(out);
+    const sameFeatures = describeFeatures(builtWith) === describeFeatures(features);
     const kept = Object.fromEntries(
-      Object.entries(previous.executable ?? {}).filter(([, path]) => sameRange && existsSync(join(out, path))),
+      Object.entries(previous.executable ?? {}).filter(([, path]) => sameRange && sameFeatures && existsSync(join(out, path))),
     );
-    if (!sameRange && Object.keys(previous.executable ?? {}).length > 0) {
-      console.log(`${plugin.id}: dropping the executables built for Celesta ${previous.celesta ?? '(no range)'}, not ${range}`);
+    if (Object.keys(previous.executable ?? {}).length > 0) {
+      if (!sameRange) {
+        console.log(`${plugin.id}: dropping the executables built for Celesta ${previous.celesta ?? '(no range)'}, not ${range}`);
+      } else if (!sameFeatures && plugin.cargoPackage !== undefined) {
+        console.log(`${plugin.id}: dropping the executables built with ${describeFeatures(builtWith)}, not ${describeFeatures(features)}`);
+      }
     }
 
     let built: Built = { celesta: range, workspaceRange: celesta.default };
     let shipped: ReturnType<typeof shippedPackages> = [];
     if (plugin.cargoPackage !== undefined) {
       const { cargoPackage } = plugin;
+      const bin = cargoBinary(plugin)!;
       const cargoToml = join(source, 'Cargo.toml');
       const { targetDirectory, versions } = cargo!;
       const cargoVersion = versions.get(cargoPackage);
       if (cargoVersion === undefined) fail(`${cargoToml} is in no workspace with the package ${cargoPackage}`);
       orFail(() => pluginVersion(plugin, cargoVersion, sourcePath));
-      const executable = buildExecutable(source, out, cargoPackage, targetDirectory, triple!, platform!, options);
+      const executable = buildExecutable(source, out, cargoPackage, bin, targetDirectory, triple!, platform!, options);
+      writeFileSync(join(out, BUILD_RECORD), `${JSON.stringify({ cargoFeatures: features }, null, 2)}\n`);
       const former = previous.executable?.[here];
       if (former !== undefined && /^bin\/[^/]+\/[^/]+$/.test(former) && !former.includes('..')) {
         const formerPath = join(out, ...former.split('/'));
@@ -652,21 +737,43 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       const named =
         releaseTargets === undefined
           ? { ...kept, ...executable }
-          : Object.fromEntries([...releaseTargets].sort().map((t) => [t, programPath(t, cargoPackage)]));
+          : Object.fromEntries([...releaseTargets].sort().map((t) => [t, programPath(t, bin)]));
       built = { celesta: range, workspaceRange: celesta.default, cargoVersion, executable: named };
       if (options.rustLicenses) {
-        shipped = orFail(() => shippedPackages(cargoGraph(cargoToml, triple!, { cwd: source }), cargoPackage));
+        const featureArgs = cargoFeatureArgs(options.cargoFeatures);
+        shipped = orFail(() => shippedPackages(cargoGraph(cargoToml, triple!, { cwd: source, features: featureArgs }), cargoPackage));
       }
     }
 
-    if (!skipJs && plugin.module !== undefined) await buildModule(source, out, plugin.module, dependencies, tools, bundled, projectTypes);
-    if (!skipJs && plugin.hooks !== undefined) await buildHooks(source, out, plugin.hooks, tools, projectTypes);
+    const inputs: string[] = [];
+    if (!skipJs && plugin.module !== undefined) {
+      inputs.push(...(await buildModule(source, out, plugin.module, dependencies, tools, bundled, projectTypes)));
+    }
+    if (!skipJs && plugin.hooks !== undefined) inputs.push(...(await buildHooks(source, out, plugin.hooks, tools, projectTypes)));
     if (!skipJs && plugin.ambientTypes !== undefined) copyAmbientTypes(source, out, plugin.ambientTypes, tools, projectTypes);
 
-    rmSync(join(out, 'licenses'), { recursive: true, force: true });
+    // --skip-js keeps the npm packages' licenses of the run that built the JavaScript.
+    const bundles = plugin.module !== undefined || plugin.hooks !== undefined;
+    const keepNpm = skipJs && options.npmLicenses && bundles;
+    const licensesOut = join(out, 'licenses');
+    if (keepNpm && existsSync(licensesOut)) {
+      for (const entry of readdirSync(licensesOut)) {
+        if (entry !== 'npm' && entry !== 'npm-packages.json') rmSync(join(licensesOut, entry), { recursive: true, force: true });
+      }
+    } else {
+      rmSync(licensesOut, { recursive: true, force: true });
+    }
     if (licenses.length > 0) {
-      mkdirSync(join(out, 'licenses'));
-      for (const { from, name } of licenses) copyFileSync(from, join(out, 'licenses', name));
+      mkdirSync(licensesOut, { recursive: true });
+      for (const { from, name } of licenses) copyFileSync(from, join(licensesOut, name));
+    }
+    if (options.npmLicenses && bundles && !skipJs) {
+      // esbuild's metafile paths are relative to its working directory, the current one.
+      const packages = orFail(() => bundledPackages(inputs, process.cwd()));
+      const missing = orFail(() => writeNpmLicenses(packages, licensesOut));
+      if (missing.length > 0) {
+        console.log(`${plugin.id}: no license file in ${missing.length} npm packages, listed in licenses/npm-packages.json: ${missing.join(', ')}`);
+      }
     }
     if (options.rustLicenses && plugin.cargoPackage !== undefined) {
       const missing = writeRustLicenses(shipped, join(out, 'licenses'));

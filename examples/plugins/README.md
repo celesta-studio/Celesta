@@ -134,7 +134,8 @@ plugin:
   and the `celesta-plugin` version in `Cargo.lock`.
 - `plugin.json`'s `cargoPackage` is also the name of the binary: the build
   runs `cargo build --bin <cargoPackage>`, so a package whose `[[bin]]` has
-  another name fails with `no bin target named …`.
+  another name gives that name as `cargoBin`, or fails with
+  `no bin target named …`.
 - `Cargo.lock` is there and up to date, as the build passes `--locked`: a
   folder just moved out has none, so run `cargo generate-lockfile` in it
   first.

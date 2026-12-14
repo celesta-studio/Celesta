@@ -4,6 +4,7 @@
 //
 //   celesta-plugin-build [<plugin folder>...] [--out <dir>] [--target <triple>]
 //                        [--celesta <range>] [--skip-js] [--targets <os-arch>,...]
+//                        [--features <features>] [--no-default-features]
 //                        [--registry <dir>] [--download <dir>]
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -25,6 +26,9 @@ Options:
   --target <triple>       Build for this Rust target (default: CARGO_BUILD_TARGET or the host).
   --celesta <range>       Override the manifest's celesta version requirement (such as ">=0.11.0").
   --skip-js               Reuse the JavaScript an earlier run built.
+  --features <features>   Build the program with these Cargo features (comma- or
+                          space-separated), as cargo build --features does.
+  --no-default-features   Build the program without its package's default features.
   --targets <os-arch>,... Every target the plugin is released for, such as
                           linux-x86_64,macos-aarch64,windows-x86_64: the manifest names
                           each one's program, so every target's archive carries the same one.
@@ -53,6 +57,8 @@ function parse() {
         target: { type: 'string' },
         celesta: { type: 'string' },
         'skip-js': { type: 'boolean', default: false },
+        features: { type: 'string', multiple: true },
+        'no-default-features': { type: 'boolean', default: false },
         targets: { type: 'string' },
         registry: { type: 'string' },
         download: { type: 'string' },
@@ -81,7 +87,9 @@ try {
     target: values.target ?? process.env.CARGO_BUILD_TARGET,
     skipJs: values['skip-js'],
     celesta: { override: values.celesta, versions: { [name]: version } },
+    cargoFeatures: { features: values.features, noDefaultFeatures: values['no-default-features'] },
     rustLicenses: true,
+    npmLicenses: true,
     targets: values.targets?.split(/[\s,]+/).filter(Boolean),
     registry: values.registry,
     download: values.download,

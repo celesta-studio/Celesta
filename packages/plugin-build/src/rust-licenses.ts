@@ -23,12 +23,13 @@ export interface CargoGraph {
 
 /**
  * `cargo metadata` with dependencies for `manifest`, resolved for the Rust
- * target `triple`, run with `$CARGO` (or `cargo`) in `cwd`. Cargo reads
+ * target `triple` with the Cargo feature flags `features` (those the program
+ * was built with), run with `$CARGO` (or `cargo`) in `cwd`. Cargo reads
  * every dependency's manifest, so run it after the build has fetched them.
  */
-export function cargoGraph(manifest: string, triple: string, { cwd }: { cwd?: string } = {}): CargoGraph {
+export function cargoGraph(manifest: string, triple: string, { cwd, features = [] }: { cwd?: string; features?: readonly string[] } = {}): CargoGraph {
   const cargo = process.env.CARGO ?? 'cargo';
-  const args = ['metadata', '--format-version', '1', '--locked', '--filter-platform', triple, '--manifest-path', manifest];
+  const args = ['metadata', '--format-version', '1', '--locked', '--filter-platform', triple, '--manifest-path', manifest, ...features];
   const result = spawnSync(cargo, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 256 * 1024 * 1024 });
   if (result.error) throw new Error(`${cargo} metadata failed: ${result.error.message}`);
   if (result.status !== 0) throw new Error(`${cargo} metadata failed for ${manifest}`);

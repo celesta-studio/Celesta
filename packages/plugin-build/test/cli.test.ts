@@ -130,7 +130,9 @@ describe('celesta-plugin-build', () => {
     const help = build(['--help']);
     expect(help.status, help.stderr).toBe(0);
     expect(help.stdout).toContain('Usage: celesta-plugin-build');
-    for (const option of ['--out', '--target', '--celesta', '--skip-js', '--targets', '--registry', '--download']) expect(help.stdout).toContain(option);
+    for (const option of ['--out', '--target', '--celesta', '--skip-js', '--features', '--no-default-features', '--targets', '--registry', '--download']) {
+      expect(help.stdout).toContain(option);
+    }
     expect(build(['--version']).stdout.trim()).toBe(version);
   });
 
@@ -363,7 +365,121 @@ describe('celesta-plugin-build', () => {
     expect(readZip(join(plugin, 'dist', 'registry', 'acme.demo', 'any.zip')).map(([path]) => path)).toEqual([
       'celesta-plugin.json',
       'js/hooks.mjs',
+      'licenses/npm-packages.json',
     ]);
+  });
+
+  it('builds the program with the Cargo features given, and lists the crates those features reach', () => {
+    const result = build(['--target', LINUX, '--features', 'b,a', '--features', 'c a', '--no-default-features']);
+    expect(result.status, result.stderr).toBe(0);
+    const args = cargoRun().args;
+    expect(args.slice(args.indexOf('--target'))).toEqual(['--target', LINUX, '--no-default-features', '--features', 'a,b,c']);
+    const graph = readFileSync(join(plugin, 'ran-metadata.txt'), 'utf8')
+      .split('\n')
+      .find((line) => line.includes('--filter-platform'))!;
+    expect(graph).toContain('--no-default-features --features a,b,c');
+    // What the plugin directory was built with stays out of the archives.
+    expect(JSON.parse(readFileSync(join(out(), '.celesta-plugin-build.json'), 'utf8'))).toEqual({
+      cargoFeatures: { features: ['a', 'b', 'c'], defaultFeatures: false },
+    });
+  });
+
+  it("drops the other targets' programs an earlier run built with other features", () => {
+    expect(build(['--target', WINDOWS]).status).toBe(0);
+    expect(build(['--target', LINUX]).status).toBe(0);
+    expect(Object.keys(manifest().executable)).toEqual(['windows-x86_64', 'linux-x86_64']);
+    const withFeature = build(['--target', LINUX, '--features', 'local']);
+    expect(withFeature.status, withFeature.stderr).toBe(0);
+    expect(withFeature.stdout).toContain('acme.demo: dropping the executables built with the default features, not --features local');
+    expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64']);
+    expect(build(['--target', WINDOWS, '--features', 'local']).status).toBe(0);
+    expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64', 'windows-x86_64']);
+    const withDefaults = build(['--target', LINUX]);
+    expect(withDefaults.status, withDefaults.stderr).toBe(0);
+    expect(withDefaults.stdout).toContain('dropping the executables built with --features local, not the default features');
+    expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64']);
+  });
+
+  it('builds the binary cargoBin names, checking the version of cargoPackage, and names the download after it', () => {
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'celesta-plugin-demo', licenses: ['LICENSE-MIT'] });
+    const args = ['--target', LINUX, '--targets', 'linux-x86_64,windows-x86_64', '--download', 'dist/release'];
+    const result = build(args);
+    expect(result.status, result.stderr).toBe(0);
+    expect(cargoRun().args[cargoRun().args.indexOf('--bin') + 1]).toBe('celesta-plugin-demo');
+    expect(manifest().executable).toEqual({
+      'linux-x86_64': 'bin/linux-x86_64/celesta-plugin-demo',
+      'windows-x86_64': 'bin/windows-x86_64/celesta-plugin-demo.exe',
+    });
+    expect(readFileSync(join(out(), 'bin', 'linux-x86_64', 'celesta-plugin-demo'), 'utf8')).toBe(LINUX);
+    // The crates are still those of the package.
+    expect(readdirSync(join(out(), 'licenses', 'rust'))).toEqual(['serde-1.0.0']);
+    expect(readdirSync(join(plugin, 'dist', 'release'))).toEqual(['celesta-plugin-demo-0.2.0-linux-x86_64.zip']);
+
+    // Back to the package's own binary: the former program goes.
+    writePluginJson({ cargoPackage: 'acme-demo', licenses: ['LICENSE-MIT'] });
+    expect(build(['--target', LINUX]).status).toBe(0);
+    expect(readdirSync(join(out(), 'bin', 'linux-x86_64'))).toEqual(['acme-demo']);
+  });
+
+  it('ships the license texts of the npm packages the module and hooks bundle, and keeps them with --skip-js', () => {
+    const modules = join(plugin, 'node_modules');
+    const npmPackage = (name: string, files: Record<string, string>) => {
+      mkdirSync(join(modules, name), { recursive: true });
+      writeFileSync(join(modules, name, 'package.json'), JSON.stringify({ name, version: '1.0.0', license: 'MIT', main: 'index.js' }));
+      for (const [file, text] of Object.entries(files)) writeFileSync(join(modules, name, file), text);
+    };
+    npmPackage('left-pad', { 'index.js': 'module.exports = (s) => " " + s;\n', LICENSE: 'left-pad mit\n' });
+    npmPackage('@acme/util', { 'index.js': 'module.exports = 1;\n' });
+    npmPackage('hook-dep', { 'index.js': 'module.exports = 2;\n', 'LICENSE-MIT': 'hook-dep mit\n' });
+    for (const name of ['left-pad', '@acme/util', 'hook-dep']) {
+      writeFileSync(join(modules, name, 'index.d.ts'), `declare const value: any;\nexport = value;\n`);
+    }
+    mkdirSync(join(plugin, 'js'));
+    writeFileSync(
+      join(plugin, 'js', 'index.ts'),
+      "import pad from 'left-pad';\nimport util from '@acme/util';\n\nexport const label: string = pad(String(util));\n",
+    );
+    writeFileSync(join(plugin, 'js', 'hooks.ts'), "import value from 'hook-dep';\nimport pad from 'left-pad';\n\nexport default { value, pad };\n");
+    writePluginJson({ module: 'js/index.ts', hooks: 'js/hooks.ts', licenses: ['LICENSE-MIT'] });
+    const result = build(['--registry', 'dist/registry']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('acme.demo: no license file in 1 npm packages, listed in licenses/npm-packages.json: @acme/util 1.0.0');
+    const listed = [
+      { name: '@acme/util', version: '1.0.0', license: 'MIT', repository: null },
+      { name: 'hook-dep', version: '1.0.0', license: 'MIT', repository: null },
+      { name: 'left-pad', version: '1.0.0', license: 'MIT', repository: null },
+    ];
+    expect(JSON.parse(readFileSync(join(out(), 'licenses', 'npm-packages.json'), 'utf8'))).toEqual(listed);
+    expect(readZip(join(plugin, 'dist', 'registry', 'acme.demo', 'any.zip')).map(([path]) => path)).toEqual([
+      'celesta-plugin.json',
+      'js/hooks.mjs',
+      'js/index.d.ts',
+      'js/index.js',
+      'licenses/LICENSE-MIT',
+      'licenses/npm-packages.json',
+      'licenses/npm/hook-dep-1.0.0/LICENSE-MIT',
+      'licenses/npm/left-pad-1.0.0/LICENSE',
+    ]);
+
+    const skipped = build(['--skip-js']);
+    expect(skipped.status, skipped.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(join(out(), 'licenses', 'npm-packages.json'), 'utf8'))).toEqual(listed);
+    expect(readdirSync(join(out(), 'licenses')).sort()).toEqual(['LICENSE-MIT', 'npm', 'npm-packages.json']);
+
+    rmSync(join(out(), 'licenses'), { recursive: true });
+    const missing = build(['--skip-js']);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain(`${join(out(), 'licenses', 'npm-packages.json')} is missing; build ${plugin} once without --skip-js`);
+  });
+
+  it("refuses a license file named as the npm packages' licenses are", () => {
+    mkdirSync(join(plugin, 'js'));
+    writeFileSync(join(plugin, 'js', 'hooks.ts'), 'export default {};\n');
+    writeFileSync(join(plugin, 'npm-packages.json'), '[]\n');
+    writePluginJson({ hooks: 'js/hooks.ts', licenses: ['npm-packages.json'] });
+    const result = build([]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("the license file npm-packages.json has a name the npm packages' licenses take");
   });
 
   it('refuses --targets that leave out the target this run builds', () => {
@@ -390,6 +506,7 @@ describe('celesta-plugin-build', () => {
       'celesta-plugin.json',
       'js/index.d.ts',
       'js/index.js',
+      'licenses/npm-packages.json',
     ]);
 
     writeFileSync(join(plugin, 'js', 'index.ts'), "import { frames } from '@celesta.studio/react';\n\nexport const length: string = frames(2);\n");
