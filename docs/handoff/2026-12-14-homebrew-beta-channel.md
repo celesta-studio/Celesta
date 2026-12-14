@@ -61,12 +61,14 @@ builds on the CLI archives and the `celesta-cli` formula
 
 - `python3 -B -m unittest scripts/test_package_macos.py
   scripts/test_update_homebrew_tap.py`, with `CommandTests` running the
-  script for a pre-release, `digests`, and malformed arguments.
+  script for a pre-release, `digests`, and malformed arguments, and
+  `update_tap` fails without either beta file, for a stable release and a
+  pre-release alike.
 - The job's `run` script, copied from `package.yml` with the bot lookup and
   the push stubbed, against clones of the tap: with the beta files
   (`0.12.0-beta.1` changes the two beta files; then `0.11.1` the two stable
-  ones; then `0.12.0` all four), and against the tap's `main` (a pre-release
-  changes nothing, `0.12.0` the cask alone).
+  ones; then `0.12.0` all four), and against the tap's `main`, which has
+  no beta files yet (both versions fail, and the tap is left unchanged).
 - `Formulary.load_formula_from_path`, as `brew install` loads a tap's
   formula, loads `celesta-cli-beta.rb` as `CelestaCliBeta` (and
   `celesta-cli.rb`), each conflicting with the other; the earlier
