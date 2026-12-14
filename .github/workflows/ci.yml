@@ -75,6 +75,28 @@ jobs:
       - name: Check actions.lock
         run: node scripts/check-actions-lock.mts
 
+  # Oxlint over the repository's JavaScript and TypeScript, as .oxlintrc.json
+  # configures it (docs/handoff/2026-12-14-oxlint.md). It reads no build
+  # output, so it needs no build and reports within a minute. Errors fail
+  # it, warnings do not.
+  lint-js:
+    name: Lint (JS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: jdx/mise-action@v5.4.0
+        with:
+          version: 2026.11.9
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install JS packages
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm run lint
+
   # A Trusted Publishing token cannot create a crate, so the release's
   # crates.io jobs fail on a publishable crate whose name crates.io does not
   # have yet, as celesta-registry-format did on v0.10.0-alpha.2. This fails

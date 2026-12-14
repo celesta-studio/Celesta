@@ -4,11 +4,13 @@
   "packageManager": "pnpm@12.24.0",
   "scripts": {
     "build": "turbo run build",
+    "lint": "oxlint --report-unused-disable-directives-severity=error",
     "build:runtime": "turbo run build --filter \"@celesta.studio/cli...\"",
     "test:runtime": "pnpm --filter \"@celesta.studio/cli...\" run test",
     "typecheck:examples": "node scripts/typecheck-examples.mjs"
   },
   "devDependencies": {
+    "oxlint": "^1.97.0",
     "turbo": "^2.11.7"
   }
 }

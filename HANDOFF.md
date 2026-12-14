@@ -553,6 +553,7 @@ cargo test --workspace --features runtime-tests --test runtime    # runtime grou
 cargo test --workspace --features runtime-tests                   # both, as CI
 cargo clippy --workspace --all-targets --features runtime-tests -- -D warnings
 cargo fmt --all -- --check
+pnpm run lint                                                     # Oxlint, as CI's Lint (JS)
 git diff --check
 ```
 
