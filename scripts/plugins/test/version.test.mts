@@ -206,6 +206,21 @@ describe('npmPackages', () => {
     expect(() => npmPackages(root)).toThrow('workspace packages depend on one another: @x/a -> @x/b -> @x/a');
   });
 
+  it('reads a packages list in the column of its key', () => {
+    const root = tree('packages:\n- "packages/*"\n- plugins/*/js # modules\nallowBuilds:\n  esbuild: false\n', {
+      'packages/math': { name: '@x/math' },
+      'plugins/code/js': { name: '@y/code' },
+      'externals/lottie/js': { name: '@x/lottie' },
+    });
+    expect(workspaceFolders(root)).toEqual(['packages/math', 'plugins/code/js']);
+  });
+
+  it('refuses an empty packages list, which would publish nothing', () => {
+    expect(() => workspaceFolders(tree('packages:\nallowBuilds:\n  esbuild: false\n', { 'packages/math': { name: '@x/math' } }))).toThrow(
+      'the packages list is empty',
+    );
+  });
+
   it('refuses a packages list it cannot read', () => {
     expect(() => workspaceFolders(tree('packages:\n  - "!packages/cli"\n', {}))).toThrow('negated pattern !packages/cli');
     expect(() => workspaceFolders(tree('packages: ["packages/*"]\n', {}))).toThrow('no packages list');

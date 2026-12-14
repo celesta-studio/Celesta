@@ -163,11 +163,13 @@ jobs:
 
   # Builds the npm packages and runs their publish with --dry-run: each is
   # checked (not private, at the release's version, with its repository
-  # folder, depending only on packages published before it), packed with the
-  # repository's license files, and sent nowhere. The npm job publishes what
-  # this job built, uploaded as the npm-packages artifact, without building:
-  # @celesta.studio/react's build generates its bindings with Cargo, and no
-  # crate's build script should run where an npm token can be minted.
+  # folder, depending only on packages published before it, and on the
+  # registry already as its placeholder), packed with the repository's
+  # license files, and sent nowhere. The npm job publishes what this job
+  # built, every file each package packs, uploaded as the npm-packages
+  # artifact, without building: @celesta.studio/react's codegen compiles
+  # crates, and no crate's build script should run where an npm token can be
+  # minted.
   verify-npm:
     name: Verify npm packages
     needs: validate
@@ -185,26 +187,39 @@ jobs:
           version: 2026.11.9
           cache_save: false
 
-      # The packages and what they depend on, without install scripts.
-      - run: pnpm install --frozen-lockfile --ignore-scripts $(node scripts/plugins/npm-packages.mts --filters)
+      # The packages and what they depend on, without install scripts. An
+      # assignment stops the step when the script fails, where pnpm would
+      # otherwise run with no filter.
+      - run: |
+          filters="$(node scripts/plugins/npm-packages.mts --filters)"
+          pnpm install --frozen-lockfile --ignore-scripts $filters
 
       # @celesta.studio/react's src/generated/, from the Rust types.
       - name: Generate bindings
         run: pnpm --dir packages/react run codegen --locked
 
       - name: Build
-        run: pnpm $(node scripts/plugins/npm-packages.mts --filters) run build
+        run: |
+          filters="$(node scripts/plugins/npm-packages.mts --filters)"
+          pnpm $filters run build
 
       - name: Publish (dry run)
         run: node scripts/plugins/publish-npm.mts --dry-run
+
+      # Every file each package packs, as the dry run packed it, so the npm
+      # job publishes nothing less: a built file outside dist/ that is
+      # neither an entry point nor a declaration's reference would be left
+      # out without an error.
+      - name: Collect the packed files
+        run: |
+          node scripts/plugins/npm-packages.mts --packed > "$RUNNER_TEMP/npm-packages.txt"
+          tar -cf npm-packages.tar -T "$RUNNER_TEMP/npm-packages.txt"
 
       # Not celesta-*: the release takes those as its assets.
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: npm-packages
-          path: |
-            packages/*/dist
-            plugins/*/js/dist
+          path: npm-packages.tar
           if-no-files-found: error
 
   # npm trusts this workflow (package.yml) in the npm environment for each
@@ -221,6 +236,11 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    # One release publishes at a time, so each reads the `latest` dist-tags
+    # the one before it left.
+    concurrency:
+      group: npm-publish
+      queue: max
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -234,10 +254,12 @@ jobs:
       - uses: actions/download-artifact@v8.0.2
         with:
           name: npm-packages
-          path: .
+          path: ${{ runner.temp }}
 
       - name: Publish
-        run: node scripts/plugins/publish-npm.mts
+        run: |
+          tar -xf "$RUNNER_TEMP/npm-packages.tar"
+          node scripts/plugins/publish-npm.mts
 
   # crates.io trusts this workflow (package.yml) in the crates-io environment
   # for each crate (Trusted Publishing), so no API token is stored: the auth

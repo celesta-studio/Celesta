@@ -5,8 +5,8 @@
 // added and its workspace dependencies given as versions, with what it packs
 // (npm pack).
 import { execFile, spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join, posix } from 'node:path';
+import { copyFileSync, cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { promisify } from 'node:util';
 
 const REPOSITORY = 'celesta-studio/Celesta';
@@ -141,8 +141,9 @@ export function missingEntryPoints(
 const DEPENDENCY_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'] as const;
 
 /**
- * `spec`, a dependency on `name` given with pnpm's workspace protocol, as
- * the range the published package gives: `workspace:*` is `version` itself,
+ * `spec`, a dependency given with pnpm's workspace protocol on a package
+ * published at `version`, as the range the published package gives:
+ * `workspace:*` is `version` itself,
  * `workspace:^` and `workspace:~` are `^version` and `~version`, and
  * `workspace:<range>` is the range. Any other spec is returned as it is.
  */
@@ -192,22 +193,29 @@ export function publishedManifest(
 
 /**
  * Copies the package in `folder` (relative to `root`), without its
- * node_modules, into a folder of its own under `into`, with the repository's
- * license files beside its package.json, and returns that folder, which pnpm
+ * node_modules, into a folder of its own under `into`, named after the
+ * package (`<into>/@celesta.studio/math`), with the repository's license
+ * files beside its package.json, and returns that folder, which pnpm
  * publishes. The package's own files list then decides what goes in. Its
  * package.json is {@link publishedManifest}'s, with `published`.
  */
 export function stagePackage(root: string, folder: string, into: string, published: ReadonlyMap<string, string>): string {
   const source = join(root, folder);
-  // A plugin's package is in its js/ folder: the folder is named after the plugin.
-  const stage = join(into, basename(folder.replace(/\/js$/, '')));
+  const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
+  const path = `${folder}/package.json`;
+  // Named after the package, not its folder: packages/x and plugins/x/js
+  // would share a folder, and cpSync would merge them.
+  const name: unknown = manifest.name;
+  if (typeof name !== 'string' || !SCOPES.some((scope) => name.startsWith(scope)) || name.split('/').length !== 2) {
+    throw new Error(`${path}: name must be in the @celesta.studio or @celesta-plugin scope`);
+  }
+  const stage = join(into, ...name.split('/'));
+  if (existsSync(stage)) throw new Error(`${path}: ${name} is staged already`);
   cpSync(source, stage, {
     recursive: true,
     filter: (path) => !path.slice(source.length).split(/[\\/]/).some((part) => part === 'node_modules' || part === '.turbo'),
   });
   for (const file of LICENSE_FILES) copyFileSync(join(root, file), join(stage, file));
-  const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
-  const path = `${folder}/package.json`;
   writeFileSync(join(stage, 'package.json'), `${JSON.stringify(publishedManifest(manifest, published, path), null, 2)}\n`);
   return stage;
 }
@@ -229,9 +237,12 @@ export function missingReferences(stage: string, files: string[]): string[] {
   return [...missing].sort();
 }
 
-/** The files `npm pack` would put in the package staged at `stage`, sorted. */
+/**
+ * The files `npm pack` would put in the package staged at `stage`, sorted.
+ * No lifecycle script (`prepack`, `prepare`) runs.
+ */
 export function packedFiles(stage: string): string[] {
-  const packed = spawnSync('npm', ['pack', '--dry-run', '--json'], { cwd: stage, encoding: 'utf8', shell: process.platform === 'win32' });
+  const packed = spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: stage, encoding: 'utf8', shell: process.platform === 'win32' });
   if (packed.status !== 0) throw new Error(`npm pack failed in ${stage}: ${packed.stderr}`);
   const [result] = JSON.parse(packed.stdout) as { files: { path: string }[] }[];
   return (result?.files ?? []).map((file) => file.path).sort();

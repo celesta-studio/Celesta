@@ -212,7 +212,10 @@ jobs:
           pnpm run build:runtime
           # The npm packages, some not in the runtime (the plugin build,
           # the exporter, score), whose packing scripts/plugins' tests check.
-          pnpm $(node scripts/plugins/npm-packages.mts --filters) run build
+          # An assignment stops the step when the script fails, where pnpm
+          # would otherwise build everything.
+          filters="$(node scripts/plugins/npm-packages.mts --filters)"
+          pnpm $filters run build
 
       # Not beside the Rust build: many of these tests keep vitest's 5 second
       # timeout and spawn processes, which time out on a runner whose cores

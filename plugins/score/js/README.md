@@ -1,18 +1,18 @@
 # @celesta-plugin/score
 
-The source of the first-party plugin `score` ([`plugins/score`](../)),
-imported by compositions as `@celesta-plugin/score`. `defineScore()` records
-sound effects, drums, and notes against a composition's frames, seconds,
-and beats; `score.prepare()` renders them in the entry's `prepare()` to a
-48 kHz, 16-bit stereo WAV named by its content's hash; `<ScoreAudio>` plays
-it through `<Audio>`.
+Sound effects, drums, and simple music for Celesta compositions, written as
+data and synthesized deterministically. `defineScore()` records them against
+a composition's frames, seconds, and beats; `score.prepare()` renders them in
+the entry's `prepare()` to a WAV file; `<ScoreAudio>` plays it. The file is
+the same, byte for byte, on every run and every system.
 
-The synthesizer (`src/dmath.ts`, `src/dsp.ts`, `src/voices.ts`,
-`src/render.ts`) uses only arithmetic IEEE 754 rounds exactly, never
-`Math.sin`, `Math.exp`, `Math.pow`, or `**`, so the bytes are the same on
-every engine and system. `test/score.test.ts` pins them by SHA-256: a change
-to any voice, the mixer, or the file must bump `SYNTH_VERSION` in
-`src/score.ts`, which renames every cached file.
+It is part of [Celesta](https://github.com/celesta-studio/Celesta). A composition does not install it: Celesta resolves `@celesta-plugin/score` to the plugin `score` once the project adds it (`celesta plugin add score`).
+Install it, with `@types/react`, for the types and tests of code kept
+outside Celesta, such as a plugin's module, at the version of the Celesta
+you build for, such as Celesta 0.12 (pre-releases are under the `next` tag):
 
-See the user guide's `@celesta-plugin/score` page and
-[`docs/handoff/2026-11-22-score-synth.md`](../../../docs/handoff/2026-11-22-score-synth.md).
+```sh
+npm install --save-dev @celesta-plugin/score@~0.12.0 @types/react
+```
+
+See [the user guide](https://celesta.natsuneko.cat/en/docs/score/).

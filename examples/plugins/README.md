@@ -113,13 +113,11 @@ celesta-plugin = { path = "/path/to/celesta/crates/plugin" }
 Build it with `celesta-plugin-build`, from the npm package
 `@celesta.studio/plugin-build`, for the Celesta you build for. A module
 also needs what it imports: `react`, `@types/react`, and the
-`@celesta.studio/*` packages, which are not on npm yet, so link them from
-a checkout of the same version after `pnpm install && pnpm run build:runtime`
-there:
+`@celesta.studio/*` packages, from npm at the same version:
 
 ```sh
 pnpm add --save-dev @celesta.studio/plugin-build@~0.12.0 react @types/react
-pnpm add --save-dev link:/path/to/celesta/packages/react
+pnpm add --save-dev @celesta.studio/react@~0.12.0
 pnpm exec celesta-plugin-build
 ```
 

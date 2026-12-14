@@ -15,7 +15,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { npmPackages } from '../version.mts';
 
 const script = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'publish-npm.mts');
-const npmFolders = npmPackages(resolve(dirname(script), '..', '..'));
+const repository = resolve(dirname(script), '..', '..');
+const npmFolders = npmPackages(repository);
+const manifests: { name: string; version: string }[] = npmFolders.map((folder) =>
+  JSON.parse(readFileSync(join(repository, folder, 'package.json'), 'utf8')),
+);
+const specs = manifests.map(({ name, version }) => `${name}@${version}`);
 
 let bin: string;
 let calls: string;
@@ -26,20 +31,51 @@ function stand(name: string, lines: string[]) {
 }
 
 /**
- * Stand-ins: npm's `view` answers `view` (404 when undefined) and `pack`
- * runs the real npm, so the file list is what it would publish; pnpm's
- * `--version` prints `pnpmVersion` and `publish` exits with `publish`.
+ * Stand-ins: npm's `view` has each package's `0.0.0` placeholder as its
+ * `latest`, but not those in `unregistered`, and has the versions in
+ * `published` (`<name>@<version>`); any other is a 404. Each package in
+ * `moved` reads `0.0.0` as its `latest` the first time and `99.0.0` after,
+ * as if another release published it in between. npm's `pack` runs
+ * the real npm, so the file list is what it would publish. pnpm's
+ * `--version` prints `pnpmVersion`, and `publish` keeps the staged
+ * package.json in `manifests/<folder name>.json` and exits with `publish`.
  */
-function tools({ pnpmVersion = '12.24.0', view, publish = 0 }: { pnpmVersion?: string; view?: string; publish?: number } = {}) {
+function tools({
+  pnpmVersion = '12.24.0',
+  published = [],
+  unregistered = [],
+  moved = [],
+  publish = 0,
+}: { pnpmVersion?: string; published?: string[]; unregistered?: string[]; moved?: string[]; publish?: number } = {}) {
   const realNpm = spawnSync('sh', ['-c', 'command -v npm'], { encoding: 'utf8' }).stdout.trim();
+  const notFound = "echo 'npm error code E404' >&2; exit 1 ;;";
   stand('npm', [
     'case "$1" in',
-    view === undefined ? "  view) echo 'npm error code E404' >&2; exit 1 ;;" : `  view) echo ${view} ;;`,
+    '  view)',
+    '    case "$2 $3" in',
+    ...published.map((spec) => `      ${JSON.stringify(`${spec} version`)}) echo ${spec.slice(spec.lastIndexOf('@') + 1)} ;;`),
+    ...unregistered.map((name) => `      ${JSON.stringify(`${name} dist-tags.latest`)}) ${notFound}`),
+    ...moved.map((name, index) => {
+      const seen = JSON.stringify(join(bin, `moved-${index}`));
+      return `      ${JSON.stringify(`${name} dist-tags.latest`)}) if [ -e ${seen} ]; then echo 99.0.0; else : > ${seen}; echo 0.0.0; fi ;;`;
+    }),
+    "      *' dist-tags.latest') echo 0.0.0 ;;",
+    `      *) ${notFound}`,
+    '    esac ;;',
     `  pack) exec ${JSON.stringify(realNpm)} "$@" ;;`,
     'esac',
   ]);
-  stand('pnpm', ['case "$1" in', `  --version) echo ${pnpmVersion} ;;`, `  publish) exit ${publish} ;;`, 'esac']);
+  const kept = JSON.stringify(join(bin, 'manifests'));
+  stand('pnpm', [
+    'case "$1" in',
+    `  --version) echo ${pnpmVersion} ;;`,
+    `  publish) mkdir -p ${kept}; cp "$2/package.json" ${kept}/"$(basename "$2")".json; exit ${publish} ;;`,
+    'esac',
+  ]);
 }
+
+/** The package.json pnpm was given for the package staged in the folder named `name`. */
+const stagedManifest = (name: string) => JSON.parse(readFileSync(join(bin, 'manifests', `${name}.json`), 'utf8'));
 
 function run(args: string[] = []) {
   return spawnSync(process.execPath, [script, ...args], {
@@ -70,10 +106,10 @@ describe.skipIf(process.platform === 'win32')('publish-npm.mts', () => {
     expect(result.status, result.stderr).toBe(0);
     const calls = published();
     expect(calls).toHaveLength(npmFolders.length);
-    // stagePackage names a staged package after its folder, or its plugin's.
-    const staged = npmFolders.map((folder) => folder.replace(/\/js$/, '').split('/').pop());
+    // stagePackage names a staged package's folder after the package.
     calls.forEach((call, index) => {
-      expect(call).toMatch(new RegExp(`^pnpm publish \\S+/${staged[index]} --tag latest --access public --no-git-checks --dry-run$`));
+      const name = manifests[index]!.name.replaceAll('.', '\\.');
+      expect(call).toMatch(new RegExp(`^pnpm publish \\S+/${name} --tag latest --access public --no-git-checks --ignore-scripts --dry-run$`));
     });
   }, 120_000);
 
@@ -81,15 +117,48 @@ describe.skipIf(process.platform === 'win32')('publish-npm.mts', () => {
     tools();
     const result = run();
     expect(result.status, result.stderr).toBe(0);
-    expect(published()[0]).toMatch(/ --tag latest --access public --no-git-checks --provenance$/);
+    expect(published()[0]).toMatch(/ --tag latest --access public --no-git-checks --ignore-scripts --provenance$/);
   }, 120_000);
 
   it('skips a version the registry already has', () => {
-    const { version } = JSON.parse(readFileSync(resolve(dirname(script), '..', '..', 'packages', 'plugin-kit', 'package.json'), 'utf8'));
-    tools({ view: version });
+    tools({ published: specs });
     const result = run();
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain(`@celesta.studio/plugin-kit@${version}: already published`);
+    expect(result.stdout).toContain(`${specs.find((spec) => spec.startsWith('@celesta.studio/plugin-kit@'))}: already published`);
+    expect(published()).toEqual([]);
+  }, 60_000);
+
+  it('on a rerun after a partial publish, gives the packages left the version the registry has', () => {
+    const math = specs.find((spec) => spec.startsWith('@celesta.studio/math@'))!;
+    const version = math.slice(math.lastIndexOf('@') + 1);
+    tools({ published: [math] });
+    const result = run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(`${math}: already published`);
+    const calls = published();
+    expect(calls).toHaveLength(npmFolders.length - 1);
+    expect(calls.some((call) => / \S+\/@celesta\.studio\/math /.test(call))).toBe(false);
+    expect(stagedManifest('layout').dependencies['@celesta.studio/math']).toBe(version);
+  }, 120_000);
+
+  it('chooses the dist-tag from latest as it is when the package is published, not when it was checked', () => {
+    const name = '@celesta.studio/layout';
+    const version = manifests.find((manifest) => manifest.name === name)!.version;
+    const [major, minor] = version.split('.');
+    tools({ moved: [name] });
+    const result = run(['--dry-run']);
+    expect(result.status, result.stderr).toBe(0);
+    const calls = published();
+    expect(calls.find((call) => call.includes(`/${name} `))).toContain(` --tag release-${major}.${minor} `);
+    expect(calls.find((call) => call.includes('/@celesta.studio/math '))).toContain(' --tag latest ');
+  }, 120_000);
+
+  it('refuses, before publishing any, a package the registry has no placeholder of, even for a dry run', () => {
+    tools({ unregistered: ['@celesta.studio/shapes', '@celesta-plugin/score'] });
+    const result = run(['--dry-run']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('the registry does not have @celesta.studio/shapes, @celesta-plugin/score');
+    expect(result.stderr).toContain('0.0.0 placeholder');
     expect(published()).toEqual([]);
   }, 60_000);
 
