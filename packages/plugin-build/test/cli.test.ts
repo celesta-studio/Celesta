@@ -447,8 +447,17 @@ describe('celesta-plugin-build', () => {
     writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v2', licenses: ['LICENSE-MIT'] });
     const result = build(['--target', LINUX]);
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain('acme.demo: dropping bin/windows-x86_64/worker-v1.exe, which is not the program worker-v2');
+    expect(result.stdout).toContain('acme.demo: removing bin/windows-x86_64/worker-v1.exe, which is not the program worker-v2');
     expect(manifest().executable).toEqual({ 'linux-x86_64': 'bin/linux-x86_64/worker-v2' });
+    // The former program goes, the rest of its folder stays, and Windows's archive has the new one alone.
+    expect(readdirSync(join(out(), 'bin', 'windows-x86_64'))).toEqual([]);
+    writeFileSync(join(out(), 'bin', 'windows-x86_64', 'helper.dll'), 'dll\n');
+    expect(build(['--target', WINDOWS, '--registry', 'dist/registry']).status).toBe(0);
+    expect(
+      readZip(join(plugin, 'dist', 'registry', 'acme.demo', 'windows-x86_64.zip'))
+        .map(([path]) => path)
+        .filter((path) => path.startsWith('bin/')),
+    ).toEqual(['bin/windows-x86_64/helper.dll', 'bin/windows-x86_64/worker-v2.exe']);
   });
 
   it('refuses two plugins whose downloads would have one name', () => {

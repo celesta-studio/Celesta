@@ -70,8 +70,17 @@ describe('bundledPackages', () => {
     expect(() => bundledPackages(['node_modules/evil/index.js'], root)).toThrow('"../../../../outside" is not an npm package name');
     pkg('node_modules/evil', { name: 'evil', version: '1.0.0/../../../outside' });
     expect(() => bundledPackages(['node_modules/evil/index.js'], root)).toThrow('"1.0.0/../../../outside" is not a package version');
-    pkg('node_modules/evil', { name: '@scope/../x', version: '1.0.0' });
-    expect(() => bundledPackages(['node_modules/evil/index.js'], root)).toThrow('is not an npm package name');
+    for (const name of ['@scope/../x', '@scope/..', '@scope/.', '.hidden', '_private', '@scope/a/b']) {
+      pkg('node_modules/evil', { name, version: '1.0.0' });
+      expect(() => bundledPackages(['node_modules/evil/index.js'], root), name).toThrow('is not an npm package name');
+    }
+  });
+
+  it('takes a scoped name that starts with . or _, as npm does', () => {
+    pkg('node_modules/@acme/_shared', { name: '@acme/_shared', version: '1.0.0' });
+    pkg('node_modules/@acme/.shared', { name: '@acme/.shared', version: '1.0.0' });
+    const packages = bundledPackages(['node_modules/@acme/_shared/index.js', 'node_modules/@acme/.shared/index.js'], root);
+    expect(packages.map((each) => npmLicenseFolder(each))).toEqual(['@acme__.shared-1.0.0', '@acme___shared-1.0.0']);
   });
 
   it('names the package.json it cannot read', () => {

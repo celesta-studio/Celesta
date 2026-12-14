@@ -20,8 +20,11 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** An npm package name, `name` or `@scope/name` (with the capitals older packages have). */
-const NPM_NAME = /^(?:@[A-Za-z0-9~-][A-Za-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$/;
+/**
+ * An npm package name, `name` or `@scope/name` (with the capitals older
+ * packages have; after a scope, the name may start with `.` or `_`).
+ */
+const NPM_NAME = /^(?:@[A-Za-z0-9~-][A-Za-z0-9._~-]*\/(?!\.\.?$)[A-Za-z0-9._~-]+|[A-Za-z0-9~-][A-Za-z0-9._~-]*)$/;
 /** A version: semver's characters, no path separators. */
 const NPM_VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]*$/;
 

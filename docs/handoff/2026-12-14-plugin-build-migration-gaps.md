@@ -31,7 +31,8 @@ drop their own build scripts. All three are in.
   `licenses/npm-packages.json` from the run that built the JavaScript and
   replaces only the rest of `licenses/`; it fails like a missing
   `js/index.js` when the list is not there.
-- A package whose `name` is not an npm name (`name` or `@scope/name`) or
+- A package whose `name` is not an npm name (`name` or `@scope/name`, whose
+  name part may start with `.` or `_` but is not `.` or `..`) or
   whose `version` has a path separator fails the build: they make the
   folder under `licenses/npm/`, which must stay inside it.
 - A `plugin.json` license file named `npm` or `npm-packages.json` fails the
@@ -69,6 +70,10 @@ drop their own build scripts. All three are in.
   (`--bin <cargoBin>`) and ship (`bin/<target>/<cargoBin>[.exe]`). Without
   it, `cargoPackage` as before. It needs `cargoPackage`, and is ASCII
   letters, digits, `-`, and `_` (it becomes a path).
+- When `cargoBin` changes, the other targets' programs of the former name
+  are removed (the program file alone, not the rest of `bin/<target>/`)
+  once this target's program is built, so a later archive of that target
+  does not carry both.
 - The version check, the crates' licenses (`shippedPackages`), and the
   `CargoHooks` (FFmpeg's) still use the package.
 - `--download` names its archive after the binary
@@ -83,7 +88,7 @@ drop their own build scripts. All three are in.
 
 ## Checks
 
-- `packages/plugin-build`: `tsc -p test && vitest run` (320 tests), with
+- `packages/plugin-build`: `tsc -p test && vitest run` (321 tests), with
   `test/npm-licenses.test.ts` new, and in `test/cli.test.ts`: features
   passed to both Cargo commands and recorded; other targets' programs
   dropped and kept as features change; `cargoBin` built, named in the

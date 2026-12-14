@@ -744,15 +744,21 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     // Another target's program stays only if this folder built it, as the
     // binary cargoBin names, with these features, for this range.
     const kept: Record<string, string> = {};
+    // Other targets' programs of a former binary name, removed once this target's program is built.
+    const stale: string[] = [];
     if (!sameRange && Object.keys(previous.executable ?? {}).length > 0) {
       console.log(`${plugin.id}: dropping the executables built for Celesta ${previous.celesta ?? '(no range)'}, not ${range}`);
     }
     for (const [target, path] of Object.entries(previous.executable ?? {})) {
-      if (!sameRange || bin === undefined || target === here) continue;
-      const recorded = record[target];
+      if (bin === undefined || target === here) continue;
       if (path !== programPath(target, bin)) {
-        console.log(`${plugin.id}: dropping ${path}, which is not the program ${bin}`);
-      } else if (recorded === undefined || recorded.program !== path || describeFeatures(recorded) !== describeFeatures(features)) {
+        console.log(`${plugin.id}: removing ${path}, which is not the program ${bin}`);
+        stale.push(path);
+        continue;
+      }
+      if (!sameRange) continue;
+      const recorded = record[target];
+      if (recorded === undefined || recorded.program !== path || describeFeatures(recorded) !== describeFeatures(features)) {
         const builtWith = recorded === undefined || recorded.program !== path ? 'features this folder has no record of' : describeFeatures(recorded);
         console.log(`${plugin.id}: dropping the ${target} executable built with ${builtWith}, not ${describeFeatures(features)}`);
       } else if (existsSync(join(out, path))) {
@@ -778,10 +784,11 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
           .map((target) => [target, target === here ? { program: programs[target]!, ...features } : record[target]!]),
       );
       writeFileSync(join(out, BUILD_RECORD), `${JSON.stringify({ targets: targetsBuilt }, null, 2)}\n`);
-      const former = previous.executable?.[here];
-      if (former !== undefined && /^bin\/[^/]+\/[^/]+$/.test(former) && !former.includes('..')) {
+      // The program alone goes: the rest of its folder (DLLs and such) stays.
+      const current = executable[here] === undefined ? undefined : realPath(join(out, ...executable[here].split('/')));
+      for (const former of [previous.executable?.[here], ...stale]) {
+        if (former === undefined || !/^bin\/[^/]+\/[^/]+$/.test(former) || former.includes('..')) continue;
         const formerPath = join(out, ...former.split('/'));
-        const current = executable[here] === undefined ? undefined : realPath(join(out, ...executable[here].split('/')));
         if (existsSync(formerPath) && realPath(formerPath) !== current) rmSync(formerPath, { force: true });
       }
       const named =
