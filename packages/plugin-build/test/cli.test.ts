@@ -507,6 +507,17 @@ describe('celesta-plugin-build', () => {
     expect(existsSync(join(out(), 'bin', 'windows-x86_64', 'acme-demo.exe'))).toBe(true);
   });
 
+  it('leaves alone a former program outside bin/<target>/, and still writes the archives', () => {
+    mkdirSync(out(), { recursive: true });
+    writeFileSync(join(out(), 'worker'), 'old\n');
+    writeFileSync(join(out(), 'celesta-plugin.json'), JSON.stringify({ id: 'acme.demo', version: '0.2.0', celesta: range, executable: { 'linux-x86_64': 'worker' } }));
+    const result = build(['--target', LINUX, '--download', 'dist/release']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(join(out(), 'worker'))).toBe(true);
+    expect(readdirSync(join(plugin, 'dist', 'release'))).toEqual(['acme-demo-0.2.0-linux-x86_64.zip']);
+    expect(build(['--target', LINUX, '--download', 'dist/release']).status).toBe(0);
+  });
+
   it('refuses two plugins whose downloads would have one name', () => {
     writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker', licenses: ['LICENSE-MIT'] });
     const other = join(plugin, 'other');

@@ -863,7 +863,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     const named = new Set(Object.values(manifest.executable ?? {}));
     const isProgram = (path: string) => bin !== undefined && path === programPath(path.split('/')[1]!, bin);
     for (const former of new Set(stale)) {
-      if (named.has(former) || isProgram(former) || !/^bin\/[^/]+\/[^/]+$/.test(former) || former.includes('..')) continue;
+      if (named.has(former) || !/^bin\/[^/]+\/[^/]+$/.test(former) || former.includes('..') || isProgram(former)) continue;
       const formerPath = join(out, ...former.split('/'));
       if (existsSync(formerPath) && realPath(formerPath) !== current) {
         orFail(() => rmSync(formerPath, { force: true }));

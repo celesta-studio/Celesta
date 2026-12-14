@@ -94,7 +94,7 @@ drop their own build scripts. All three are in.
 
 ## Checks
 
-- `packages/plugin-build`: `tsc -p test && vitest run` (323 tests), with
+- `packages/plugin-build`: `tsc -p test && vitest run` (324 tests), with
   `test/npm-licenses.test.ts` new, and in `test/cli.test.ts`: features
   passed to both Cargo commands and recorded; other targets' programs
   dropped and kept as features change; `cargoBin` built, named in the
