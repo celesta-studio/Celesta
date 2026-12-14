@@ -101,4 +101,22 @@ Add the folder that holds the program to `PATH` to run `celesta` by name.
 The CLI does not check for updates; download a newer archive, or run
 `brew upgrade`, to update it.
 
+## Try a pre-release
+
+Before some releases come pre-releases, such as `0.12.0-beta.1`, to try new
+features early. They can have bugs, and what they add can change before the
+release. Download one from [all releases](celesta:download/all), or with
+Homebrew, install the beta channel, which follows the newest release,
+pre-releases included:
+
+```sh
+brew install --cask celesta-studio/tap/celesta@beta
+brew install celesta-studio/tap/celesta-cli@beta
+```
+
+`celesta@beta` installs the same app as `celesta`, and `celesta-cli@beta` the
+same commands as `celesta-cli`, so uninstall one before installing the other.
+`brew upgrade` moves the beta channel to the next pre-release, or to the next
+release when that is newer.
+
 Working on Celesta itself? See [Build from source](/en/docs/build-from-source/) for the developer setup.
