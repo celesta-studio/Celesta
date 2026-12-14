@@ -13,6 +13,9 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("package_macos", Path(__file__).with_name("package-macos.py"))
 packaging = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packaging)
+cli_spec = importlib.util.spec_from_file_location("package_macos_cli", Path(__file__).with_name("package-macos-cli.py"))
+cli_packaging = importlib.util.module_from_spec(cli_spec)
+cli_spec.loader.exec_module(cli_packaging)
 
 
 class MacPackageValidationTests(unittest.TestCase):
@@ -329,6 +332,31 @@ class MacPackageValidationTests(unittest.TestCase):
             (venv / "bin/python3").unlink()
             (venv / "bin/python3").symlink_to(root / "removed-python")
             self.assertEqual(make_venv(), [("-m", "venv"), ("-m", "pip")])
+
+
+class MacCliArchiveTests(unittest.TestCase):
+    def test_cli_archive_name(self):
+        self.assertEqual(cli_packaging.cli_archive_name("0.12.0", "arm64"), "Celesta-0.12.0-macos-arm64-cli")
+        self.assertEqual(cli_packaging.cli_archive_name("0.12.0-alpha.1", "arm64"),
+                         "Celesta-0.12.0-alpha.1-macos-arm64-cli")
+
+    def test_cli_programs_link_only_system_libraries(self):
+        binary = Path("Celesta-0.12.0-macos-arm64-cli/bin/celesta")
+        cli_packaging.check_system_only(binary, (
+            f"{binary}:\n"
+            "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1351.0.0)\n"
+            "\t/System/Library/Frameworks/Metal.framework/Versions/A/Metal (compatibility version 1.0.0)\n"
+        ))
+        for dependency in ("/opt/homebrew/lib/libvpx.11.dylib", "@executable_path/../Frameworks/libvpx.11.dylib",
+                           "@rpath/libfoo.dylib"):
+            with self.subTest(dependency=dependency), self.assertRaisesRegex(RuntimeError, "celesta"):
+                cli_packaging.check_system_only(binary, f"{binary}:\n\t{dependency} (compatibility version 1.0.0)\n")
+
+    def test_the_formula_minimum_covers_the_programs(self):
+        cli_packaging.check_minimum_macos((15, 0))
+        cli_packaging.check_minimum_macos((26, 0))
+        with self.assertRaisesRegex(RuntimeError, "26.1"):
+            cli_packaging.check_minimum_macos((26, 1))
 
 
 if __name__ == "__main__":

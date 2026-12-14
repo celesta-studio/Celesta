@@ -106,6 +106,35 @@ def download(url, destination):
         partial.replace(destination)
 
 
+def stage_node(version, arch, node, license):
+    """Download the official Node.js `version` for macOS `arch`, check it
+    against nodejs.org's SHASUMS256.txt, and write its `node` and LICENSE."""
+    downloads = ROOT / "target/package-downloads"
+    downloads.mkdir(parents=True, exist_ok=True)
+    name = f"node-v{version}-darwin-{arch}"
+    archive = downloads / f"{name}.tar.gz"
+    checksums = downloads / f"node-v{version}-SHASUMS256.txt"
+    base = f"https://nodejs.org/dist/v{version}"
+    download(f"{base}/{archive.name}", archive)
+    download(f"{base}/SHASUMS256.txt", checksums)
+    expected = dict(line.split()[::-1] for line in checksums.read_text().splitlines())
+    with archive.open("rb") as file:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != expected.get(archive.name):
+        raise RuntimeError(f"Node.js SHA256 verification failed: {archive}")
+    with tarfile.open(archive) as tar:
+        for member, destination in (("bin/node", node), ("LICENSE", license)):
+            # Extract only named regular files, never archive paths or symlinks.
+            info = tar.getmember(f"{name}/{member}")
+            if not info.isfile():
+                raise RuntimeError(f"Unexpected Node.js archive entry: {member}")
+            with tar.extractfile(info) as source, destination.open("wb") as file:
+                shutil.copyfileobj(source, file)
+    node.chmod(0o755)
+
+
 def macho_files(app):
     result = []
     for path in app.rglob("*"):
@@ -447,30 +476,7 @@ def main():
                          ("celesta-mcp", "Celesta-mcp"), ("celesta", "Celesta-cli")):
         shutil.copy2(binaries / source, executables / name)
 
-    downloads = ROOT / "target/package-downloads"
-    downloads.mkdir(exist_ok=True)
-    name = f"node-v{args.node_version}-darwin-{arch}"
-    archive = downloads / f"{name}.tar.gz"
-    checksums = downloads / f"node-v{args.node_version}-SHASUMS256.txt"
-    base = f"https://nodejs.org/dist/v{args.node_version}"
-    download(f"{base}/{archive.name}", archive)
-    download(f"{base}/SHASUMS256.txt", checksums)
-    expected = dict(line.split()[::-1] for line in checksums.read_text().splitlines())
-    with archive.open("rb") as file:
-        digest = hashlib.sha256()
-        for chunk in iter(lambda: file.read(1024 * 1024), b""):
-            digest.update(chunk)
-    if digest.hexdigest() != expected.get(archive.name):
-        raise RuntimeError(f"Node.js SHA256 verification failed: {archive}")
-    with tarfile.open(archive) as tar:
-        for member, destination in (("bin/node", helpers / "node"), ("LICENSE", resources / "NODE-LICENSE")):
-            # Extract only named regular files, never archive paths or symlinks.
-            info = tar.getmember(f"{name}/{member}")
-            if not info.isfile():
-                raise RuntimeError(f"Unexpected Node.js archive entry: {member}")
-            with tar.extractfile(info) as source, destination.open("wb") as file:
-                shutil.copyfileobj(source, file)
-    (helpers / "node").chmod(0o755)
+    stage_node(args.node_version, arch, helpers / "node", resources / "NODE-LICENSE")
     run(helpers / "node", ROOT / "scripts/stage-react-runtime.mjs", resources / "react")
     native_esbuild = resources / "react/node_modules/@esbuild" / f"darwin-{arch}" / "bin/esbuild"
     shutil.move(native_esbuild, helpers / "esbuild")
