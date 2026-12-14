@@ -492,6 +492,21 @@ describe('celesta-plugin-build', () => {
     expect(record().remove).toBeUndefined();
   });
 
+  it('removes no program of the current binary after a run that failed after Cargo', () => {
+    expect(build(['--target', WINDOWS]).status).toBe(0);
+    mkdirSync(join(plugin, 'js'));
+    writeFileSync(join(plugin, 'js', 'hooks.ts'), 'export default {;\n');
+    writePluginJson({ cargoPackage: 'acme-demo', hooks: 'js/hooks.ts', licenses: ['LICENSE-MIT'] });
+    expect(build(['--target', WINDOWS]).status).not.toBe(0);
+    expect(JSON.parse(readFileSync(join(out(), '.celesta-plugin-build.json'), 'utf8')).remove).toBeUndefined();
+    writeFileSync(join(plugin, 'js', 'hooks.ts'), 'export default {};\n');
+    const result = build(['--target', LINUX, '--features', 'local']);
+    expect(result.status, result.stderr).toBe(0);
+    // Dropped from the manifest for its features, Windows's program stays on disk.
+    expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64']);
+    expect(existsSync(join(out(), 'bin', 'windows-x86_64', 'acme-demo.exe'))).toBe(true);
+  });
+
   it('refuses two plugins whose downloads would have one name', () => {
     writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker', licenses: ['LICENSE-MIT'] });
     const other = join(plugin, 'other');

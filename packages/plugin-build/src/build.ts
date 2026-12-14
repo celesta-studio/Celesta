@@ -795,7 +795,8 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
           .map((target) => [target, target === here ? { program: programs[target]!, ...features } : record[target]!]),
       );
       current = executable[here] === undefined ? undefined : realPath(join(out, ...executable[here].split('/')));
-      if (previous.executable?.[here] !== undefined) stale.push(previous.executable[here]);
+      const former = previous.executable?.[here];
+      if (former !== undefined && former !== executable[here]) stale.push(former);
       const remove = [...new Set(stale)].sort();
       writeFileSync(join(out, BUILD_RECORD), `${JSON.stringify({ targets: targetsBuilt, ...(remove.length > 0 ? { remove } : {}) }, null, 2)}\n`);
       const named =
@@ -858,9 +859,11 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     const manifest = orFail(() => pluginManifest(plugin, built, sourcePath, followers));
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     // The program alone goes: the rest of its folder (DLLs and such) stays.
+    // Never one the manifest names, nor one at the path of the program cargoBin names now.
     const named = new Set(Object.values(manifest.executable ?? {}));
+    const isProgram = (path: string) => bin !== undefined && path === programPath(path.split('/')[1]!, bin);
     for (const former of new Set(stale)) {
-      if (named.has(former) || !/^bin\/[^/]+\/[^/]+$/.test(former) || former.includes('..')) continue;
+      if (named.has(former) || isProgram(former) || !/^bin\/[^/]+\/[^/]+$/.test(former) || former.includes('..')) continue;
       const formerPath = join(out, ...former.split('/'));
       if (existsSync(formerPath) && realPath(formerPath) !== current) {
         orFail(() => rmSync(formerPath, { force: true }));
