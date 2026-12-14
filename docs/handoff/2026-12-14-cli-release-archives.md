@@ -79,11 +79,77 @@ plugin discovery already does.
   and the Celesta Agent Skill's install notes. `skills/celesta/scripts/inspect.mjs`
   finds `celesta-exporter` on `PATH` on every system, not only Linux.
 
-## Left to the builder
+## Implementation
 
-- Smoke tests for the macOS and Windows archives in `package-build.yml`
-  (moved folder, `celesta doctor --json`, a short export), as the Linux one.
+- `crates/react-bridge/src/runtime.rs`: `runtime_paths` resolves links
+  (`installed_executable`) before looking for `runtime/`.
+- `scripts/package-macos-cli.py` builds the macOS archive from the
+  programs `package-macos.py` built (`--skip-build` in CI). It shares
+  `package-macos.py`'s helpers; Node.js staging moved into
+  `stage_node`. It fails when `celesta`, `celesta-exporter`, Node.js, or
+  esbuild link a non-system library (the archive has no `Frameworks/` for
+  them), when any Mach-O needs a macOS later than the formula's
+  (`FORMULA_MINIMUM_MACOS`, 26.0), and on any dependency outside the folder.
+  The tarball is written with `--no-mac-metadata` and `COPYFILE_DISABLE`.
+- `scripts/package-windows.ps1` copies the app staging folder's runtime,
+  plugins, and licenses beside `celesta.exe`, `celesta-exporter.exe`, and
+  the CRT DLLs into `Celesta-<v>-windows-x64-cli`, and zips it.
+- `package-build.yml`: the macOS job builds the CLI archive, then extracts,
+  moves, and links it, and runs `doctor --json` and a 0.1 s export with
+  only the link and `/usr/bin:/bin` on PATH; the Windows job extracts the
+  CLI ZIP elsewhere and runs the same with only System32 on PATH. Both run
+  on every packaging run; only a release uploads the archives
+  (`celesta-cli-macos-arm64`, and the CLI ZIP in `celesta-windows-x64`).
+- `packaging/homebrew/celesta-cli.rb` is the formula template. `brew style`
+  rejects `url` directly under `on_macos`/`on_linux`, so each sits in
+  `on_arm`/`on_intel`.
+- `scripts/update-homebrew-tap.py` (`digests`, `update`) replaces the inline
+  workflow Python. `update-homebrew` sparse-checks out the script and the
+  template at the release's commit, reads the three digests before creating
+  the tap token, and commits `Casks/celesta.rb` and `Formula/celesta-cli.rb`
+  as `chore: update Celesta to vX.Y.Z`. Neither file is downgraded.
+- `skills/celesta/scripts/inspect.mjs` looks for `celesta` and
+  `celesta-exporter` on PATH on every system, links resolved, for the
+  runtime and the native exporter.
+
+## Checks
+
+- `cargo test -p celesta-react-bridge --lib` passes, with
+  `a_linked_executable_uses_the_runtime_beside_its_target` (failed before the
+  change); clippy and rustfmt are clean.
+- `python3 -B -m unittest scripts/test_package_macos.py
+  scripts/test_package_media_plugins.py scripts/test_publish_plugins.py
+  scripts/test_update_homebrew_tap.py`: 71 tests pass. The tap tests cover
+  draft, prerelease, missing, duplicate, incomplete, and invalid assets,
+  older and equal releases (no change, no downgrade), malformed files, and
+  `ruby -c` of the rendered formula.
+- `brew style` finds no offenses in a rendered formula.
+- actionlint 1.7.12 reports nothing new in the three workflows (the existing
+  diagnostics remain); `node scripts/check-actions-lock.mts` passes.
+- macOS, by hand: with the standard LGPL FFmpeg from
+  `FFMPEG_VARIANT=standard scripts/build-ffmpeg-linux.sh`,
+  `package-macos-cli.py --version 0.0.0` built an 86 MiB archive (minimum
+  macOS 26.0) with `bin/{celesta,celesta-exporter,runtime}`,
+  `lib/celesta/plugins/{ffmpeg,avfoundation}`, `licenses/`, and README.
+  Against Homebrew's GPL `ffmpeg@8` the `--distribution` check refuses, as
+  it does for the app. Extracted, moved, and linked elsewhere, `celesta
+  --version` ran through the link. `doctor` and an export from the archive
+  were not run here: every newly written executable (the official Node.js
+  included) hangs at `_dyld_start` when launched from the agent's shell on
+  this Mac, so the packaging jobs' smoke steps are the first run of them.
+- `inspect.mjs`'s PATH search, run against the linked archive, returns the
+  archive's `bin` folder.
+- `pnpm --dir packages/website run check`: no new issues. Like every other
+  Japanese anchor link, the one to `#cli-だけをインストールする` is
+  reported because the checker does not decode non-ASCII anchors.
+- `scripts/package-windows.ps1` parses with no errors; the Windows archive
+  and its smoke step run only in CI.
+- Pending: a manual `CI` run of this branch (macOS and Windows smoke steps),
+  and the first stable release's tap update and `brew install`.
 
 ## Manual steps after merge
 
 - Edit the tap README to document `celesta-cli`.
+- After the first stable release with these archives, run
+  `brew install celesta-studio/tap/celesta-cli && brew test celesta-cli`
+  on macOS and Linux.
