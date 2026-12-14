@@ -117,6 +117,10 @@ jobs:
           celesta export --react title.tsx --to 0.1 title.mov --json
           if ($LASTEXITCODE -ne 0) { throw 'celesta export failed' }
           if ((Get-Item -LiteralPath title.mov).Length -eq 0) { throw 'The export is empty' }
+          # VP9 and Opus come from the FFmpeg plugin alone.
+          celesta export --react title.tsx --to 0.1 title.webm --json
+          if ($LASTEXITCODE -ne 0) { throw 'celesta export to WebM failed' }
+          if ((Get-Item -LiteralPath title.webm).Length -eq 0) { throw 'The WebM export is empty' }
 
       - if: inputs.release
         uses: actions/upload-artifact@v7.0.2
@@ -260,6 +264,10 @@ jobs:
           "${clean[@]}" celesta doctor --json
           "${clean[@]}" celesta export --react title.tsx --to 0.1 title.mov --json
           test -s title.mov
+          # VP9 and Opus come from the FFmpeg plugin alone (AVFoundation
+          # writes the MOV), so this loads its libraries from the moved folder.
+          "${clean[@]}" celesta export --react title.tsx --to 0.1 title.webm --json
+          test -s title.webm
 
       - if: inputs.release
         uses: actions/upload-artifact@v7.0.2

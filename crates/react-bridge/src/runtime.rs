@@ -16,7 +16,13 @@ pub fn runtime_paths() -> (PathBuf, PathBuf) {
 }
 
 /// `executable` with its links resolved, or as given when it cannot be.
+/// Windows keeps it as given: its canonical form is a verbatim `\\?\` path,
+/// which would reach Node.js and every message, and nothing there links the
+/// programs elsewhere.
 fn installed_executable(executable: &Path) -> PathBuf {
+    if cfg!(windows) {
+        return executable.to_path_buf();
+    }
     std::fs::canonicalize(executable).unwrap_or_else(|_| executable.to_path_buf())
 }
 
@@ -176,6 +182,15 @@ mod tests {
                 bin.join("runtime/react/dist/cli.js")
             )
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_executable_path_stays_as_given() {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("celesta.exe");
+        std::fs::write(&executable, "").unwrap();
+        assert_eq!(installed_executable(&executable), executable);
     }
 
     #[test]

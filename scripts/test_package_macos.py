@@ -352,6 +352,22 @@ class MacCliArchiveTests(unittest.TestCase):
             with self.subTest(dependency=dependency), self.assertRaisesRegex(RuntimeError, "celesta"):
                 cli_packaging.check_system_only(binary, f"{binary}:\n\t{dependency} (compatibility version 1.0.0)\n")
 
+    def test_homebrew_leaves_the_archive_signatures_alone(self):
+        # Homebrew rewrites, and re-signs ad hoc, any dylib ID that is not
+        # @rpath (with the formula's preserve_rpath) and any absolute rpath.
+        library = Path("lib/celesta/plugins/ffmpeg/Frameworks/libvpx.12.dylib")
+        cli_packaging.check_homebrew_keeps(library, "@rpath/libvpx.12.dylib", ["@loader_path/."])
+        cli_packaging.check_homebrew_keeps(Path("bin/celesta"), None, [])
+        with self.assertRaisesRegex(RuntimeError, "libvpx"):
+            cli_packaging.check_homebrew_keeps(library, "@executable_path/../../Frameworks/libvpx.12.dylib", [])
+        with self.assertRaisesRegex(RuntimeError, "/opt/homebrew/lib"):
+            cli_packaging.check_homebrew_keeps(Path("bin/celesta"), None, ["/opt/homebrew/lib"])
+        self.assertEqual(cli_packaging.homebrew_install_id(library), "@rpath/libvpx.12.dylib")
+
+    def test_the_formula_keeps_rpath_ids(self):
+        formula = (Path(__file__).resolve().parent.parent / "packaging/homebrew/celesta-cli.rb").read_text()
+        self.assertRegex(formula, r"(?m)^  preserve_rpath$")
+
     def test_the_formula_minimum_covers_the_programs(self):
         cli_packaging.check_minimum_macos((15, 0))
         cli_packaging.check_minimum_macos((26, 0))

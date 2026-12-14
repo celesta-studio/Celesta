@@ -91,11 +91,23 @@ plugin discovery already does.
   them), when any Mach-O needs a macOS later than the formula's
   (`FORMULA_MINIMUM_MACOS`, 26.0), and on any dependency outside the folder.
   The tarball is written with `--no-mac-metadata` and `COPYFILE_DISABLE`.
+- Homebrew installs a formula from its URL with `fix_dynamic_linkage`:
+  on macOS it rewrites every dylib ID in the keg to its `opt/` path and
+  re-signs each changed file ad hoc, and the FFmpeg plugin program (Developer
+  ID, hardened runtime, library validation) would refuse such libraries. So
+  the script gives the plugin's libraries `@rpath/<name>` IDs (programs load
+  them by their `@executable_path` load commands, never by ID), the formula
+  declares `preserve_rpath`, and packaging fails on any other ID or on an
+  absolute rpath (`check_homebrew_keeps`). On Linux Homebrew only
+  relativizes symlinks, and the archive has none.
+- `runtime_paths` keeps Windows paths as given: there, `canonicalize`
+  returns a verbatim `\\?\` path that would reach Node.js and messages.
 - `scripts/package-windows.ps1` copies the app staging folder's runtime,
   plugins, and licenses beside `celesta.exe`, `celesta-exporter.exe`, and
   the CRT DLLs into `Celesta-<v>-windows-x64-cli`, and zips it.
 - `package-build.yml`: the macOS job builds the CLI archive, then extracts,
-  moves, and links it, and runs `doctor --json` and a 0.1 s export with
+  moves, and links it, and runs `doctor --json` and 0.1 s MOV and WebM
+  exports (WebM needs the FFmpeg plugin) with
   only the link and `/usr/bin:/bin` on PATH; the Windows job extracts the
   CLI ZIP elsewhere and runs the same with only System32 on PATH. Both run
   on every packaging run; only a release uploads the archives
@@ -144,8 +156,15 @@ plugin discovery already does.
   reported because the checker does not decode non-ASCII anchors.
 - `scripts/package-windows.ps1` parses with no errors; the Windows archive
   and its smoke step run only in CI.
-- Pending: a manual `CI` run of this branch (macOS and Windows smoke steps),
-  and the first stable release's tap update and `brew install`.
+- The `@rpath` IDs and the check were run on a copy of the archive's
+  libvpx: the old ID was refused, `install_name_tool -id` gave
+  `@rpath/libvpx.12.dylib`, and the check accepted it. `brew style` accepts
+  the formula with `preserve_rpath`.
+- Pending: a manual `CI` run of this branch (macOS and Windows smoke steps,
+  and `a_windows_executable_path_stays_as_given`, which only Windows runs),
+  and, before the first stable release with these archives, `brew install`
+  of a Developer ID-signed macOS archive from a local tap followed by a WebM
+  export: no job installs through Homebrew.
 
 ## Manual steps after merge
 

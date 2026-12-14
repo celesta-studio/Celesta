@@ -47,6 +47,37 @@ def check_system_only(binary, listing):
             raise RuntimeError(f"{binary} links {dependency}, which the CLI archive does not bundle")
 
 
+def homebrew_install_id(library):
+    """The install ID a plugin library gets: Homebrew's formula
+    (`preserve_rpath`) keeps an @rpath ID, while it rewrites any other to
+    its opt/ path and re-signs the library ad hoc, which a program signed
+    with the Developer ID and the hardened runtime refuses to load. Programs
+    load the libraries by their @executable_path load commands, never by ID."""
+    return f"@rpath/{library.name}"
+
+
+def check_homebrew_keeps(binary, dylib_id, rpaths):
+    """Fail on what Homebrew would rewrite, and so re-sign, in `binary`: a
+    dylib ID other than @rpath, or an rpath that is not relative."""
+    if dylib_id is not None and not dylib_id.startswith("@rpath/"):
+        raise RuntimeError(f"Homebrew would rewrite and re-sign {binary}: its ID is {dylib_id}")
+    for rpath in rpaths:
+        if not rpath.startswith(("@loader_path", "@executable_path", "@rpath")):
+            raise RuntimeError(f"Homebrew would rewrite and re-sign {binary}: it has the rpath {rpath}")
+
+
+def load_commands(binary):
+    """`binary`'s dylib ID (None for a program) and rpaths, from otool -l."""
+    dylib_id, rpaths = None, []
+    for command in run("otool", "-arch", platform.machine(), "-l", binary, capture=True).split("Load command "):
+        field = re.search(r"\bname (\S+)|\bpath (\S+)", command)
+        if "cmd LC_ID_DYLIB\n" in command and field:
+            dylib_id = field[1]
+        elif "cmd LC_RPATH\n" in command and field:
+            rpaths.append(field[2])
+    return dylib_id, rpaths
+
+
 def check_minimum_macos(minimum):
     if minimum > FORMULA_MINIMUM_MACOS:
         raise RuntimeError(f"The programs need macOS {'.'.join(map(str, minimum))}, but the Homebrew formula "
@@ -73,7 +104,8 @@ def main():
     if platform.machine() not in architectures:
         parser.error("Only Apple Silicon and Intel Macs are supported")
     arch, target = architectures[platform.machine()]
-    for tool in ("cargo", "node", "pnpm", "brew", "dylibbundler", "otool", "lipo", "codesign", "ditto", "tar", "xcrun"):
+    for tool in ("cargo", "node", "pnpm", "brew", "dylibbundler", "install_name_tool", "otool", "lipo", "codesign",
+                 "ditto", "tar", "xcrun"):
         if not shutil.which(tool):
             parser.error(f"Missing required tool: {tool}")
 
@@ -114,6 +146,8 @@ def main():
         program = packaging.plugin_program(codec)
         frameworks = os.path.relpath(codec / "Frameworks", program.parent)
         codec_libraries = packaging.bundle_libraries([program], codec / "Frameworks", f"@executable_path/{frameworks}/")
+        for library in sorted((codec / "Frameworks").iterdir()):
+            run("install_name_tool", "-id", homebrew_install_id(library), library)
         run(node, ROOT / "scripts/plugins/build.mts", ROOT / "plugins/avfoundation",
             "--distribution", "--out", plugins, "--target", target, env=codec_env)
         avfoundation = packaging.plugin_program(plugins / "avfoundation")
@@ -135,6 +169,7 @@ def main():
             if binary in own:
                 check_system_only(binary, listing)
             packaging.validate_dependencies(binary, install, listing)
+            check_homebrew_keeps(binary, *load_commands(binary))
             minimum = max(minimum, packaging.minimum_version(
                 run("otool", "-arch", platform.machine(), "-l", binary, capture=True)))
         check_minimum_macos(minimum)

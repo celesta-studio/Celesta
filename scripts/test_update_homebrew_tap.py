@@ -84,7 +84,7 @@ class FormulaTests(unittest.TestCase):
         self.assertIn(f'sha256 "{LINUX}"', formula)
         self.assertIn("/v#{version}/Celesta-#{version}-macos-arm64-cli.tar.gz", formula)
         self.assertIn("/v#{version}/Celesta-#{version}-linux-x64.tar.gz", formula)
-        self.assertNotIn("@", formula.replace("@celesta", ""))
+        self.assertNotRegex(formula, r"@[A-Z0-9_]+@")
 
     @unittest.skipUnless(shutil.which("ruby"), "ruby is not installed")
     def test_the_rendered_formula_is_valid_ruby(self):
