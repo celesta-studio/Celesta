@@ -380,7 +380,7 @@ describe('celesta-plugin-build', () => {
     expect(graph).toContain('--no-default-features --features a,b,c');
     // What the plugin directory was built with stays out of the archives.
     expect(JSON.parse(readFileSync(join(out(), '.celesta-plugin-build.json'), 'utf8'))).toEqual({
-      cargoFeatures: { features: ['a', 'b', 'c'], defaultFeatures: false },
+      targets: { 'linux-x86_64': { program: 'bin/linux-x86_64/acme-demo', features: ['a', 'b', 'c'], defaultFeatures: false } },
     });
   });
 
@@ -390,13 +390,25 @@ describe('celesta-plugin-build', () => {
     expect(Object.keys(manifest().executable)).toEqual(['windows-x86_64', 'linux-x86_64']);
     const withFeature = build(['--target', LINUX, '--features', 'local']);
     expect(withFeature.status, withFeature.stderr).toBe(0);
-    expect(withFeature.stdout).toContain('acme.demo: dropping the executables built with the default features, not --features local');
+    expect(withFeature.stdout).toContain('acme.demo: dropping the windows-x86_64 executable built with the default features, not --features local');
     expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64']);
     expect(build(['--target', WINDOWS, '--features', 'local']).status).toBe(0);
     expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64', 'windows-x86_64']);
     const withDefaults = build(['--target', LINUX]);
     expect(withDefaults.status, withDefaults.stderr).toBe(0);
-    expect(withDefaults.stdout).toContain('dropping the executables built with --features local, not the default features');
+    expect(withDefaults.stdout).toContain('dropping the windows-x86_64 executable built with --features local, not the default features');
+    expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64']);
+  });
+
+  it('keeps no program that --targets named but this folder did not build with the features given', () => {
+    expect(build(['--target', WINDOWS]).status).toBe(0);
+    // The release run names Windows's program too, which is still the one built with the default features.
+    const release = build(['--target', LINUX, '--features', 'local', '--targets', 'linux-x86_64,windows-x86_64']);
+    expect(release.status, release.stderr).toBe(0);
+    expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64', 'windows-x86_64']);
+    const local = build(['--target', LINUX, '--features', 'local']);
+    expect(local.status, local.stderr).toBe(0);
+    expect(local.stdout).toContain('dropping the windows-x86_64 executable built with features this folder has no record of, not --features local');
     expect(Object.keys(manifest().executable)).toEqual(['linux-x86_64']);
   });
 
@@ -405,7 +417,14 @@ describe('celesta-plugin-build', () => {
     const args = ['--target', LINUX, '--targets', 'linux-x86_64,windows-x86_64', '--download', 'dist/release'];
     const result = build(args);
     expect(result.status, result.stderr).toBe(0);
-    expect(cargoRun().args[cargoRun().args.indexOf('--bin') + 1]).toBe('celesta-plugin-demo');
+    const cargoArgs = cargoRun().args;
+    // The package picks the binary, so another workspace member's binary of that name is never the one built.
+    expect(cargoArgs.slice(cargoArgs.indexOf('--package'), cargoArgs.indexOf('--package') + 4)).toEqual([
+      '--package',
+      'acme-demo',
+      '--bin',
+      'celesta-plugin-demo',
+    ]);
     expect(manifest().executable).toEqual({
       'linux-x86_64': 'bin/linux-x86_64/celesta-plugin-demo',
       'windows-x86_64': 'bin/windows-x86_64/celesta-plugin-demo.exe',
@@ -419,6 +438,36 @@ describe('celesta-plugin-build', () => {
     writePluginJson({ cargoPackage: 'acme-demo', licenses: ['LICENSE-MIT'] });
     expect(build(['--target', LINUX]).status).toBe(0);
     expect(readdirSync(join(out(), 'bin', 'linux-x86_64'))).toEqual(['acme-demo']);
+  });
+
+  it("drops the other targets' programs of the binary cargoBin named before", () => {
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v1', licenses: ['LICENSE-MIT'] });
+    expect(build(['--target', WINDOWS]).status).toBe(0);
+    expect(build(['--target', LINUX]).status).toBe(0);
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v2', licenses: ['LICENSE-MIT'] });
+    const result = build(['--target', LINUX]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('acme.demo: dropping bin/windows-x86_64/worker-v1.exe, which is not the program worker-v2');
+    expect(manifest().executable).toEqual({ 'linux-x86_64': 'bin/linux-x86_64/worker-v2' });
+  });
+
+  it('refuses two plugins whose downloads would have one name', () => {
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker', licenses: ['LICENSE-MIT'] });
+    const other = join(plugin, 'other');
+    mkdirSync(other);
+    for (const file of ['package.json', 'Cargo.toml', 'LICENSE-MIT', 'metadata', 'build']) {
+      writeFileSync(join(other, file), readFileSync(join(plugin, file)));
+    }
+    writeFileSync(
+      join(other, 'plugin.json'),
+      JSON.stringify({ id: 'acme.other', version: '0.2.0', celesta: range, cargoPackage: 'acme-demo', cargoBin: 'worker', licenses: ['LICENSE-MIT'] }),
+    );
+    const result = build(['--target', LINUX, '--download', 'dist/release', '.', 'other']);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('--download would write worker-0.2.0-linux-x86_64.zip, as it does for');
+    expect(existsSync(join(plugin, 'dist'))).toBe(false);
+    // Built apart, without --download, they are fine.
+    expect(build(['--target', LINUX, '.', 'other']).status).toBe(0);
   });
 
   it('ships the license texts of the npm packages the module and hooks bundle, and keeps them with --skip-js', () => {

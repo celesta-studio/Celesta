@@ -89,9 +89,16 @@ export function cargoFeatureArgs(features: CargoFeatures = {}): string[] {
 
 /**
  * What the build records in the plugin directory, outside what it ships, so
- * a later run knows what the programs there were built with.
+ * a later run knows what the programs there were built with: for each target
+ * whose program this folder holds as built, its path and Cargo features.
  */
 const BUILD_RECORD = '.celesta-plugin-build.json';
+
+interface BuiltProgram {
+  program: string;
+  features: string[];
+  defaultFeatures: boolean;
+}
 
 /** Hooks around Cargo (used by first-party FFmpeg builds). */
 export interface CargoHooks {
@@ -322,6 +329,8 @@ function buildExecutable(
     '--locked',
     '--manifest-path',
     manifest,
+    '--package',
+    cargoPackage,
     '--bin',
     bin,
     '--target',
@@ -540,7 +549,7 @@ function writeArchives(
   const archives: [string, string | undefined][] = [];
   if (registry !== undefined) archives.push([join(resolve(registry), plugin.id, `${archiveTarget}.zip`), undefined]);
   if (download !== undefined) {
-    archives.push([join(resolve(download), `${cargoBinary(plugin) ?? plugin.id}-${manifest.version}-${archiveTarget}.zip`), plugin.id]);
+    archives.push([join(resolve(download), downloadName(plugin, manifest.version, here)), plugin.id]);
   }
   for (const [path, folder] of archives) {
     const bytes = orFail(() => zipPlugin(out, { programs, folder, include: shipped }));
@@ -549,6 +558,12 @@ function writeArchives(
     writeFileSync(path, bytes);
     console.log(`${plugin.id}: ${path}`);
   }
+}
+
+/** The name of the archive --download writes: after the binary (or the id), the version, and the target. */
+function downloadName(plugin: PluginSource, version: string, here: string): string {
+  const archiveTarget = plugin.cargoPackage === undefined ? 'any' : here;
+  return `${cargoBinary(plugin) ?? plugin.id}-${version}-${archiveTarget}.zip`;
 }
 
 interface PreparedPlugin {
@@ -569,12 +584,21 @@ interface PreparedPlugin {
   dependencies: Dependency[];
 }
 
-function readBuildRecord(out: string): { features: string[]; defaultFeatures: boolean } {
+function readBuildRecord(out: string, previous: Record<string, string>): Record<string, BuiltProgram> {
   const path = join(out, BUILD_RECORD);
-  const record = existsSync(path) ? readJson(path) : {};
-  const recorded = record?.cargoFeatures;
-  const features = Array.isArray(recorded?.features) ? recorded.features.filter((each: unknown) => typeof each === 'string') : [];
-  return { features: [...features].sort(), defaultFeatures: recorded?.defaultFeatures !== false };
+  // A folder built before the record holds programs built with the default features.
+  if (!existsSync(path)) {
+    return Object.fromEntries(Object.entries(previous).map(([target, program]) => [target, { program, features: [], defaultFeatures: true }]));
+  }
+  const targets: unknown = readJson(path)?.targets;
+  const record: Record<string, BuiltProgram> = {};
+  if (typeof targets !== 'object' || targets === null) return record;
+  for (const [target, entry] of Object.entries(targets as Record<string, any>)) {
+    if (typeof entry?.program !== 'string') continue;
+    const features = Array.isArray(entry.features) ? entry.features.filter((each: unknown) => typeof each === 'string') : [];
+    record[target] = { program: entry.program, features: [...features].sort(), defaultFeatures: entry.defaultFeatures !== false };
+  }
+  return record;
 }
 
 function describeFeatures({ features, defaultFeatures }: { features: string[]; defaultFeatures: boolean }): string {
@@ -694,6 +718,18 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     ];
   });
 
+  if (options.download !== undefined) {
+    const names = new Map<string, string>();
+    for (const { sourcePath, plugin, here } of plugins) {
+      const name = downloadName(plugin, plugin.version!, here);
+      const other = names.get(name);
+      if (other !== undefined && other !== sourcePath) {
+        fail(`${sourcePath}: --download would write ${name}, as it does for ${other}; give one of them another cargoBin or version`);
+      }
+      names.set(name, sourcePath);
+    }
+  }
+
   const projectTypes = options.projectTypes;
   const buildsModules =
     !skipJs && plugins.some(({ plugin }) => plugin.module !== undefined || plugin.hooks !== undefined || plugin.ambientTypes !== undefined);
@@ -703,16 +739,24 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
   for (const { source, sourcePath, plugin, platform, triple, cargo, range, here, releaseTargets, licenses, skills, out, manifestPath, previous, dependencies } of plugins) {
     mkdirSync(out, { recursive: true });
     const sameRange = previous.celesta === range;
-    const builtWith = readBuildRecord(out);
-    const sameFeatures = describeFeatures(builtWith) === describeFeatures(features);
-    const kept = Object.fromEntries(
-      Object.entries(previous.executable ?? {}).filter(([, path]) => sameRange && sameFeatures && existsSync(join(out, path))),
-    );
-    if (Object.keys(previous.executable ?? {}).length > 0) {
-      if (!sameRange) {
-        console.log(`${plugin.id}: dropping the executables built for Celesta ${previous.celesta ?? '(no range)'}, not ${range}`);
-      } else if (!sameFeatures && plugin.cargoPackage !== undefined) {
-        console.log(`${plugin.id}: dropping the executables built with ${describeFeatures(builtWith)}, not ${describeFeatures(features)}`);
+    const record = readBuildRecord(out, previous.executable ?? {});
+    const bin = cargoBinary(plugin);
+    // Another target's program stays only if this folder built it, as the
+    // binary cargoBin names, with these features, for this range.
+    const kept: Record<string, string> = {};
+    if (!sameRange && Object.keys(previous.executable ?? {}).length > 0) {
+      console.log(`${plugin.id}: dropping the executables built for Celesta ${previous.celesta ?? '(no range)'}, not ${range}`);
+    }
+    for (const [target, path] of Object.entries(previous.executable ?? {})) {
+      if (!sameRange || bin === undefined || target === here) continue;
+      const recorded = record[target];
+      if (path !== programPath(target, bin)) {
+        console.log(`${plugin.id}: dropping ${path}, which is not the program ${bin}`);
+      } else if (recorded === undefined || recorded.program !== path || describeFeatures(recorded) !== describeFeatures(features)) {
+        const builtWith = recorded === undefined || recorded.program !== path ? 'features this folder has no record of' : describeFeatures(recorded);
+        console.log(`${plugin.id}: dropping the ${target} executable built with ${builtWith}, not ${describeFeatures(features)}`);
+      } else if (existsSync(join(out, path))) {
+        kept[target] = path;
       }
     }
 
@@ -720,14 +764,20 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     let shipped: ReturnType<typeof shippedPackages> = [];
     if (plugin.cargoPackage !== undefined) {
       const { cargoPackage } = plugin;
-      const bin = cargoBinary(plugin)!;
       const cargoToml = join(source, 'Cargo.toml');
       const { targetDirectory, versions } = cargo!;
       const cargoVersion = versions.get(cargoPackage);
       if (cargoVersion === undefined) fail(`${cargoToml} is in no workspace with the package ${cargoPackage}`);
       orFail(() => pluginVersion(plugin, cargoVersion, sourcePath));
-      const executable = buildExecutable(source, out, cargoPackage, bin, targetDirectory, triple!, platform!, options);
-      writeFileSync(join(out, BUILD_RECORD), `${JSON.stringify({ cargoFeatures: features }, null, 2)}\n`);
+      const executable = buildExecutable(source, out, cargoPackage, bin!, targetDirectory, triple!, platform!, options);
+      // Only the programs this folder holds as built: --targets names others it did not build.
+      const programs = { ...kept, ...executable };
+      const targetsBuilt = Object.fromEntries(
+        Object.keys(programs)
+          .sort()
+          .map((target) => [target, target === here ? { program: programs[target]!, ...features } : record[target]!]),
+      );
+      writeFileSync(join(out, BUILD_RECORD), `${JSON.stringify({ targets: targetsBuilt }, null, 2)}\n`);
       const former = previous.executable?.[here];
       if (former !== undefined && /^bin\/[^/]+\/[^/]+$/.test(former) && !former.includes('..')) {
         const formerPath = join(out, ...former.split('/'));
@@ -737,7 +787,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
       const named =
         releaseTargets === undefined
           ? { ...kept, ...executable }
-          : Object.fromEntries([...releaseTargets].sort().map((t) => [t, programPath(t, bin)]));
+          : Object.fromEntries([...releaseTargets].sort().map((t) => [t, programPath(t, bin!)]));
       built = { celesta: range, workspaceRange: celesta.default, cargoVersion, executable: named };
       if (options.rustLicenses) {
         const featureArgs = cargoFeatureArgs(options.cargoFeatures);

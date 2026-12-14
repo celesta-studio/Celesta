@@ -20,6 +20,11 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** An npm package name, `name` or `@scope/name` (with the capitals older packages have). */
+const NPM_NAME = /^(?:@[A-Za-z0-9~-][A-Za-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$/;
+/** A version: semver's characters, no path separators. */
+const NPM_VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]*$/;
+
 function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -55,6 +60,9 @@ export function bundledPackages(inputs: Iterable<string>, workingDirectory: stri
     if (typeof manifest.name !== 'string' || typeof manifest.version !== 'string') {
       throw new Error(`${manifestPath} has no name and version`);
     }
+    // They name the package's folder under licenses/npm/, so they must stay one path segment.
+    if (!NPM_NAME.test(manifest.name)) throw new Error(`${manifestPath}: ${JSON.stringify(manifest.name)} is not an npm package name`);
+    if (!NPM_VERSION.test(manifest.version)) throw new Error(`${manifestPath}: ${JSON.stringify(manifest.version)} is not a package version`);
     const repository =
       typeof manifest.repository === 'string'
         ? manifest.repository

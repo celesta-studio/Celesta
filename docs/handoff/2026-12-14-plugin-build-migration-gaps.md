@@ -31,6 +31,9 @@ drop their own build scripts. All three are in.
   `licenses/npm-packages.json` from the run that built the JavaScript and
   replaces only the rest of `licenses/`; it fails like a missing
   `js/index.js` when the list is not there.
+- A package whose `name` is not an npm name (`name` or `@scope/name`) or
+  whose `version` has a path separator fails the build: they make the
+  folder under `licenses/npm/`, which must stay inside it.
 - A `plugin.json` license file named `npm` or `npm-packages.json` fails the
   run, as `rust` and `rust-packages.json` do.
 
@@ -43,13 +46,20 @@ drop their own build scripts. All three are in.
   licenses come from, so an optional dependency a feature turns on is
   listed.
 - What a plugin directory's programs were built with is recorded in
-  `<out>/<id>/.celesta-plugin-build.json` (`{ "cargoFeatures": { "features",
-  "defaultFeatures" } }`), which no archive takes (they take only what the
-  manifest names and `licenses/`). A run keeps other targets' programs only
-  when the record matches its features as well as the `celesta` range;
-  otherwise it drops them from the manifest and says so, as for a range
-  (owner's answer: drop the earlier build's programs). A directory without a
-  record was built with the default features.
+  `<out>/<id>/.celesta-plugin-build.json` (`{ "targets": { "<os-arch>":
+  { "program", "features", "defaultFeatures" } } }`), which no archive takes
+  (they take only what the manifest names and `licenses/`). It lists only
+  the targets whose programs the folder holds as built: the one just built
+  and those kept, never a target a `--targets` run named without building
+  it. A run keeps another target's program only when the record has it at
+  that path with the same features, the path is the program `cargoBin`
+  names now, and the `celesta` range is the same; otherwise it drops it from
+  the manifest and says so, as for a range (owner's answer: drop the earlier
+  build's programs). A directory without a record was built with the
+  default features.
+- `cargo build` gets `--package <cargoPackage> --bin <binary>`, so a binary
+  of the same name in another workspace member (the default members of a
+  virtual workspace) is never the one built.
 - Not done: `--profile`. The build is always `--release`; nobody asked for
   another profile, and the program path under `target/` would follow it.
 
@@ -65,17 +75,23 @@ drop their own build scripts. All three are in.
   (`<cargoBin, cargoPackage, or id>-<version>-<target>.zip`): before this,
   the name was the binary's and the package's both, and the binary is the
   name a user sees (`celesta-plugin-foo` rather than the package `foo`).
+- Two plugins of one run whose `--download` archives would have one name
+  (the same binary and version, for the same target) fail the run before it
+  builds anything; the later would otherwise overwrite the earlier.
 - `scripts/package-media-plugins.py`'s `registry_manifest` uses `cargoBin`
   when a first-party plugin gives it.
 
 ## Checks
 
-- `packages/plugin-build`: `tsc -p test && vitest run` (316 tests), with
+- `packages/plugin-build`: `tsc -p test && vitest run` (320 tests), with
   `test/npm-licenses.test.ts` new, and in `test/cli.test.ts`: features
   passed to both Cargo commands and recorded; other targets' programs
   dropped and kept as features change; `cargoBin` built, named in the
   manifest and the download, and its program removed when it goes; the
   module's and hooks' packages listed, copied, archived, and kept by
-  `--skip-js`.
+  `--skip-js`; a program `--targets` named but did not build dropped; the
+  other targets' programs of a former `cargoBin` dropped; colliding
+  downloads refused; npm names and versions that are not one path segment
+  refused.
 - `scripts/plugins`: `build`, `repository`, `inputs`, `ffmpeg`, and `npm`
   tests.

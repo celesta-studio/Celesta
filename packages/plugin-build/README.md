@@ -111,7 +111,8 @@ pnpm exec celesta-plugin-build --targets linux-x86_64,macos-aarch64,windows-x86_
   registry takes: the plugin directory's contents at its root. A plugin
   without a program has one archive, `any.zip`.
 - `--download <folder>` writes `<folder>/<cargoBin, cargoPackage, or id>-<version>-<target>.zip`,
-  with the plugin directory at its root, for a GitHub release.
+  with the plugin directory at its root, for a GitHub release. A run whose
+  plugins would write the same name fails before it builds anything.
 
 The archives are the same bytes whenever the same files go in: their entries
 are sorted, dated 1980-01-01, and marked 0755 for the program and 0644 for
@@ -123,8 +124,10 @@ skills. Anything else in the plugin directory stays out: another target's
 program an earlier run left there, files of a former configuration, and
 `.DS_Store`. A program built under a former name is removed, and
 `--registry` and `--download` may not write into the plugin directory.
-A run keeps other targets' programs an earlier run built only when that run
-had the same `celesta` range and the same Cargo features.
+A run keeps other targets' programs only when an earlier run built them in
+this directory (a `--targets` run names programs it did not build) as the
+binary `cargoBin` names now, with the same `celesta` range and the same
+Cargo features.
 
 `--target <triple>` builds for another Rust target, `--skip-js` reuses the
 JavaScript an earlier run built (and the npm packages' licenses it wrote),

@@ -65,6 +65,15 @@ describe('bundledPackages', () => {
     expect(bundledPackages(['js/index.ts', '../packages/kit/src/index.ts', '(disabled):node_modules/undici/index.js', 'my_node_modules/x.js'], root)).toEqual([]);
   });
 
+  it('refuses a name or version that would put its licenses outside licenses/npm/', () => {
+    pkg('node_modules/evil', { name: '../../../../outside', version: '1.0.0' });
+    expect(() => bundledPackages(['node_modules/evil/index.js'], root)).toThrow('"../../../../outside" is not an npm package name');
+    pkg('node_modules/evil', { name: 'evil', version: '1.0.0/../../../outside' });
+    expect(() => bundledPackages(['node_modules/evil/index.js'], root)).toThrow('"1.0.0/../../../outside" is not a package version');
+    pkg('node_modules/evil', { name: '@scope/../x', version: '1.0.0' });
+    expect(() => bundledPackages(['node_modules/evil/index.js'], root)).toThrow('is not an npm package name');
+  });
+
   it('names the package.json it cannot read', () => {
     expect(() => bundledPackages(['node_modules/gone/index.js'], root)).toThrow(join(root, 'node_modules', 'gone', 'package.json'));
   });
