@@ -444,6 +444,15 @@ describe('celesta-plugin-build', () => {
     writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v1', licenses: ['LICENSE-MIT'] });
     expect(build(['--target', WINDOWS]).status).toBe(0);
     expect(build(['--target', LINUX]).status).toBe(0);
+    // A run that fails after Cargo leaves the former programs the manifest still names.
+    mkdirSync(join(plugin, 'js'));
+    writeFileSync(join(plugin, 'js', 'hooks.ts'), 'export default {;\n');
+    writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v2', hooks: 'js/hooks.ts', licenses: ['LICENSE-MIT'] });
+    expect(build(['--target', LINUX]).status).not.toBe(0);
+    expect(manifest().executable['windows-x86_64']).toBe('bin/windows-x86_64/worker-v1.exe');
+    expect(existsSync(join(out(), 'bin', 'windows-x86_64', 'worker-v1.exe'))).toBe(true);
+    expect(existsSync(join(out(), 'bin', 'linux-x86_64', 'worker-v1'))).toBe(true);
+
     writePluginJson({ cargoPackage: 'acme-demo', cargoBin: 'worker-v2', licenses: ['LICENSE-MIT'] });
     const result = build(['--target', LINUX]);
     expect(result.status, result.stderr).toBe(0);

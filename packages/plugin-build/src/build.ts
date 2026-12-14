@@ -744,8 +744,10 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     // Another target's program stays only if this folder built it, as the
     // binary cargoBin names, with these features, for this range.
     const kept: Record<string, string> = {};
-    // Other targets' programs of a former binary name, removed once this target's program is built.
+    // Programs of a former binary name (this target's and others'), removed
+    // once the new manifest is written, so a failed run leaves the old one working.
     const stale: string[] = [];
+    let current: string | undefined;
     if (!sameRange && Object.keys(previous.executable ?? {}).length > 0) {
       console.log(`${plugin.id}: dropping the executables built for Celesta ${previous.celesta ?? '(no range)'}, not ${range}`);
     }
@@ -784,13 +786,8 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
           .map((target) => [target, target === here ? { program: programs[target]!, ...features } : record[target]!]),
       );
       writeFileSync(join(out, BUILD_RECORD), `${JSON.stringify({ targets: targetsBuilt }, null, 2)}\n`);
-      // The program alone goes: the rest of its folder (DLLs and such) stays.
-      const current = executable[here] === undefined ? undefined : realPath(join(out, ...executable[here].split('/')));
-      for (const former of [previous.executable?.[here], ...stale]) {
-        if (former === undefined || !/^bin\/[^/]+\/[^/]+$/.test(former) || former.includes('..')) continue;
-        const formerPath = join(out, ...former.split('/'));
-        if (existsSync(formerPath) && realPath(formerPath) !== current) rmSync(formerPath, { force: true });
-      }
+      current = executable[here] === undefined ? undefined : realPath(join(out, ...executable[here].split('/')));
+      if (previous.executable?.[here] !== undefined) stale.push(previous.executable[here]);
       const named =
         releaseTargets === undefined
           ? { ...kept, ...executable }
@@ -850,6 +847,12 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
 
     const manifest = orFail(() => pluginManifest(plugin, built, sourcePath, followers));
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    // The program alone goes: the rest of its folder (DLLs and such) stays.
+    for (const former of stale) {
+      if (!/^bin\/[^/]+\/[^/]+$/.test(former) || former.includes('..')) continue;
+      const formerPath = join(out, ...former.split('/'));
+      if (existsSync(formerPath) && realPath(formerPath) !== current) rmSync(formerPath, { force: true });
+    }
     const executables = manifest.executable ? ` (executables: ${Object.keys(manifest.executable).join(', ')})` : '';
     console.log(`${plugin.id}: ${out}${executables}`);
 

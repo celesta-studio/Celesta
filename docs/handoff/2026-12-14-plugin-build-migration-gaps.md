@@ -72,8 +72,9 @@ drop their own build scripts. All three are in.
   letters, digits, `-`, and `_` (it becomes a path).
 - When `cargoBin` changes, the other targets' programs of the former name
   are removed (the program file alone, not the rest of `bin/<target>/`)
-  once this target's program is built, so a later archive of that target
-  does not carry both.
+  once the new manifest is written, so a later archive of that target does
+  not carry both, and a run that fails after Cargo (a module or hooks that
+  do not build) leaves the programs the old manifest names.
 - The version check, the crates' licenses (`shippedPackages`), and the
   `CargoHooks` (FFmpeg's) still use the package.
 - `--download` names its archive after the binary
