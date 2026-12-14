@@ -133,7 +133,7 @@ def main():
         for key, value in release_digests(release, args.version).items():
             print(f"{key}={value}")
     else:
-        values = {key: getattr(args, key.replace("-", "_")) for key in ASSETS}
+        values = {key: vars(args)[key] for key in ASSETS}
         for key, value in values.items():
             if not re.fullmatch(r"[a-f0-9]{64}", value):
                 parser.error(f"{key} must be a SHA-256 digest")

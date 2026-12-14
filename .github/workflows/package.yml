@@ -454,12 +454,16 @@ jobs:
           MACOS_CLI_SHA256: ${{ steps.digests.outputs.macos-cli }}
           LINUX_CLI_SHA256: ${{ steps.digests.outputs.linux-cli }}
         run: |
-          python3 -B ../celesta/scripts/update-homebrew-tap.py update . "$VERSION" \
-            "$DMG_SHA256" "$MACOS_CLI_SHA256" "$LINUX_CLI_SHA256"
-          git add -- Casks/celesta.rb Formula/celesta-cli.rb
-          if git diff --cached --quiet; then
+          # The script prints each file it changed; a tap without the formula
+          # gets only the cask.
+          changed="$(python3 -B ../celesta/scripts/update-homebrew-tap.py update . "$VERSION" \
+            "$DMG_SHA256" "$MACOS_CLI_SHA256" "$LINUX_CLI_SHA256")"
+          if [ -z "$changed" ]; then
             exit 0
           fi
+          while IFS= read -r path; do
+            git add -- "$path"
+          done <<< "$changed"
           bot="${APP_SLUG}[bot]"
           bot_id="$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)"
           git -c user.name="$bot" \

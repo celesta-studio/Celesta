@@ -119,8 +119,9 @@ plugin discovery already does.
 - `scripts/update-homebrew-tap.py` (`digests`, `update`) replaces the inline
   workflow Python. `update-homebrew` sparse-checks out the script at the
   release's commit, reads the three digests before creating
-  the tap token, and commits `Casks/celesta.rb` and `Formula/celesta-cli.rb`
-  as `chore: update Celesta to vX.Y.Z`. Neither file is downgraded, and a
+  the tap token, and commits the files the script prints (`Casks/celesta.rb`,
+  and `Formula/celesta-cli.rb` once the tap has it) as
+  `chore: update Celesta to vX.Y.Z`. Neither file is downgraded, and a
   formula without exactly one `sha256` after each archive's `url` fails the
   job before either file is written.
 - `skills/celesta/scripts/inspect.mjs` looks for `celesta` and
@@ -137,7 +138,8 @@ plugin discovery already does.
   scripts/test_update_homebrew_tap.py`: 71 tests pass. The tap tests cover
   draft, prerelease, missing, duplicate, incomplete, and invalid assets,
   older and equal releases (no change, no downgrade), malformed files, a
-  tap without the formula, and a formula missing a digest or an archive.
+  tap without the formula, and a formula missing a digest or an archive. `CommandTests` run
+  `update` as the job does, in a subprocess.
 - `brew style` and `ruby -c` accept the formula to commit to the tap, and
   `update_formula` on it changes only `version` and the two `sha256` lines.
 - actionlint 1.7.12 reports nothing new in the three workflows (the existing

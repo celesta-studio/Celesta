@@ -3,10 +3,13 @@
 import copy
 import importlib.util
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
-spec = importlib.util.spec_from_file_location("update_homebrew_tap", Path(__file__).with_name("update-homebrew-tap.py"))
+SCRIPT = Path(__file__).with_name("update-homebrew-tap.py")
+spec = importlib.util.spec_from_file_location("update_homebrew_tap", SCRIPT)
 tap = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tap)
 
@@ -145,6 +148,28 @@ class FormulaTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 tap.update_tap(root, "0.12.0", {"dmg": DMG, "macos-cli": MACOS, "linux-cli": LINUX})
             self.assertEqual((root / "Casks/celesta.rb").read_text(encoding="utf-8"), CASK)
+
+
+class CommandTests(unittest.TestCase):
+    """The commands as the release workflow runs them."""
+
+    def run_update(self, root, version="0.12.0"):
+        return subprocess.run([sys.executable, "-B", SCRIPT, "update", root, version, DMG, MACOS, LINUX],
+                              capture_output=True, text=True)
+
+    def test_update_prints_each_changed_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = FormulaTests._tap(None, directory)
+            result = self.run_update(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), ["Casks/celesta.rb", "Formula/celesta-cli.rb"])
+            self.assertIn(f'sha256 "{LINUX}"', (root / "Formula/celesta-cli.rb").read_text(encoding="utf-8"))
+
+    def test_update_prints_only_the_cask_without_a_formula(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.run_update(FormulaTests._tap(None, directory, formula=None))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), ["Casks/celesta.rb"])
 
 
 if __name__ == "__main__":
