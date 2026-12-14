@@ -99,7 +99,9 @@ plugin discovery already does.
   the script gives the plugin's libraries `@rpath/<name>` IDs (programs load
   them by their `@executable_path` load commands, never by ID), the formula
   declares `preserve_rpath`, and packaging fails on any other ID or on an
-  absolute rpath (`check_homebrew_keeps`). On Linux Homebrew only
+  absolute rpath (`check_homebrew_keeps`). `otool -L` lists a library's own ID
+  first, so the dependency check drops that entry (`dependency_listing`),
+  which otherwise took the `@rpath` ID for an unbundled dependency. On Linux Homebrew only
   relativizes symlinks, and the archive has none.
 - `runtime_paths` keeps Windows paths as given: there, `canonicalize`
   returns a verbatim `\\?\` path that would reach Node.js and messages.

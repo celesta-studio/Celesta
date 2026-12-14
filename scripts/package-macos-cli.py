@@ -67,6 +67,19 @@ def check_homebrew_keeps(binary, dylib_id, rpaths):
             raise RuntimeError(f"Homebrew would rewrite and re-sign {binary}: it has the rpath {rpath}")
 
 
+def dependency_listing(listing, dylib_id):
+    """`otool -L`'s `listing` without a library's own install name, which it
+    prints before the dependencies: validate_dependencies would take an
+    @rpath ID for an unbundled dependency. check_homebrew_keeps checks the
+    ID. A program (no `dylib_id`) keeps its listing."""
+    if dylib_id is None:
+        return listing
+    header, *entries = listing.splitlines(keepends=True)
+    if not entries or entries[0].strip().split(" (compatibility version", 1)[0] != dylib_id:
+        raise RuntimeError(f"Expected {listing.splitlines()[0]} to start with its install name {dylib_id}")
+    return header + "".join(entries[1:])
+
+
 def load_commands(binary):
     """`binary`'s dylib ID (None for a program) and rpaths, from otool -l."""
     dylib_id, rpaths = None, []
@@ -169,8 +182,9 @@ def main():
             listing = run("otool", "-arch", platform.machine(), "-L", binary, capture=True)
             if binary in own:
                 check_system_only(binary, listing)
-            packaging.validate_dependencies(binary, install, listing)
-            check_homebrew_keeps(binary, *load_commands(binary))
+            dylib_id, rpaths = load_commands(binary)
+            packaging.validate_dependencies(binary, install, dependency_listing(listing, dylib_id))
+            check_homebrew_keeps(binary, dylib_id, rpaths)
             minimum = max(minimum, packaging.minimum_version(
                 run("otool", "-arch", platform.machine(), "-l", binary, capture=True)))
         check_minimum_macos(minimum)

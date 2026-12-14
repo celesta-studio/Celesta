@@ -340,6 +340,33 @@ class MacCliArchiveTests(unittest.TestCase):
         self.assertEqual(cli_packaging.cli_archive_name("0.12.0-alpha.1", "arm64"),
                          "Celesta-0.12.0-alpha.1-macos-arm64-cli")
 
+    def test_a_plugin_librarys_own_rpath_id_is_not_a_dependency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            install = Path(directory) / "Celesta-0.12.0-macos-arm64-cli"
+            plugin = install / "lib/celesta/plugins/ffmpeg"
+            (plugin / "Frameworks").mkdir(parents=True)
+            (plugin / "bin/macos-aarch64").mkdir(parents=True)
+            (plugin / "celesta-plugin.json").write_text(json.dumps(
+                {"executable": {"macos-aarch64": "bin/macos-aarch64/celesta-codec-ffmpeg"}}))
+            library = plugin / "Frameworks/libavcodec.62.dylib"
+            library.touch()
+            (plugin / "Frameworks/libvpx.12.dylib").touch()
+            own_id = "@rpath/libavcodec.62.dylib"
+            listing = (f"{library}:\n"
+                       f"\t{own_id} (compatibility version 62.0.0, current version 62.28.104)\n"
+                       "\t@executable_path/../../Frameworks/libvpx.12.dylib (compatibility version 1.0.0)\n"
+                       "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1351.0.0)\n")
+            packaging.validate_dependencies(library, install, cli_packaging.dependency_listing(listing, own_id))
+            # An @rpath entry after the ID is a real dependency, still refused.
+            linked = listing + "\t@rpath/libx264.dylib (compatibility version 1.0.0)\n"
+            with self.assertRaisesRegex(RuntimeError, "libx264"):
+                packaging.validate_dependencies(library, install, cli_packaging.dependency_listing(linked, own_id))
+            # Only an entry that is the library's ID is dropped.
+            with self.assertRaisesRegex(RuntimeError, "libavcodec"):
+                cli_packaging.dependency_listing(listing, "@rpath/libother.dylib")
+            program_listing = "celesta:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n"
+            self.assertEqual(cli_packaging.dependency_listing(program_listing, None), program_listing)
+
     def test_cli_programs_link_only_system_libraries(self):
         binary = Path("Celesta-0.12.0-macos-arm64-cli/bin/celesta")
         cli_packaging.check_system_only(binary, (
