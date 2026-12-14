@@ -163,18 +163,7 @@ fn nv12_interleaves_the_yuv420p_planes() {
     };
     let nv12 = read_back(&mut renderer, ReadbackFormat::Nv12, &scene).unwrap();
     assert_eq!(nv12.len(), 16 * 4 * 3 / 2);
-    assert_eq!(nv12[..64], planar[..64]);
-    let pairs = nv12[64..]
-        .chunks(2)
-        .map(|pair| (pair[0], pair[1]))
-        .collect::<Vec<_>>();
-    // The 8x2 U plane, then the 8x2 V plane.
-    let expected = planar[64..80]
-        .iter()
-        .zip(&planar[80..])
-        .map(|(&u, &v)| (u, v))
-        .collect::<Vec<_>>();
-    assert_eq!(pairs, expected);
+    assert_eq!(planar_samples(&nv12), planar);
 }
 
 /// The samples of a 16x4 semi-planar frame with its UV plane

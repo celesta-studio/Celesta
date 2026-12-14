@@ -1,73 +1,21 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'vitest';
 import * as React from 'react';
-import type { ReactElement } from 'react';
 
-import { Composition, Sequence, Theme } from '@celesta.studio/react';
-import type { Layer, LayerContent, Paint, TextMetrics } from '@celesta.studio/react';
+import { Sequence, Theme } from '@celesta.studio/react';
+import type { Layer } from '@celesta.studio/react';
 import { SafeArea } from '@celesta.studio/layout';
 import { mount, setTextMeasurer } from '@celesta.studio/react/internal';
-import type { MeasureTextRequest, MountedComposition } from '@celesta.studio/react/internal';
+import type { MountedComposition } from '@celesta.studio/react/internal';
 import { TitleCard } from '../src/index.js';
 import type { TitleCardProps } from '../src/index.js';
+import { at, is, leaves, measure, root } from './title-layout.mjs';
+import type { LeafOf } from './title-layout.mjs';
+import { colorOf } from './scene.mjs';
 
 const h = React.createElement;
 
-// Every character is `fontSize` wide; lines break at `\n` and wrap at maxWidth.
-function measure({ text, style, maxWidth }: Pick<MeasureTextRequest, 'text' | 'style' | 'maxWidth'>): TextMetrics {
-  const size = style.fontSize ?? 10;
-  const per = maxWidth === undefined ? Infinity : Math.max(1, Math.floor(maxWidth / size));
-  const lines = text === '' ? [] : text.split('\n').flatMap((line) => {
-    const chars = Array.from(line);
-    const out: string[] = [];
-    for (let i = 0; i < Math.max(1, chars.length); i += per) out.push(chars.slice(i, i + per).join(''));
-    return out;
-  });
-  const lineHeight = style.lineHeight ?? size * 1.25;
-  return {
-    width: Math.max(0, ...lines.map((line) => Array.from(line).length * size)),
-    height: lines.length * lineHeight,
-    ascent: size,
-    descent: size * 0.25,
-    lineHeight,
-    capHeight: size * 0.7,
-    xHeight: size * 0.5,
-    lines: lines.length,
-    glyphs: [],
-    lineStarts: [0],
-  };
-}
-
 beforeEach(() => setTextMeasurer(async (request) => measure(request), measure));
-
-const at = (composition: MountedComposition, frame: number) => composition.renderAt({ value: frame, timescale: 30 }, null);
-const root = (child: ReactElement, { width = 1920, height = 1080, durationInFrames = 90 } = {}) => () =>
-  h(Composition, { width, height, fps: 30, durationInFrames }, child);
-
-/** A leaf layer's content, with where it ends up and its opacity (over any `x` of its own). */
-type Placed<C> = C extends unknown ? Omit<C, 'x' | 'y' | 'opacity'> & { x: number; y: number; opacity: number } : never;
-type Leaf = Placed<Exclude<LayerContent, { type: 'group' }>>;
-type LeafOf<T extends Leaf['type']> = Extract<Leaf, { type: T }>;
-
-const is = <T extends Leaf['type']>(type: T) => (leaf: Leaf): leaf is LeafOf<T> => leaf.type === type;
-
-/** The color of a solid paint. */
-function colorOf(paint: Paint | null | undefined): string {
-  assert.ok(paint && paint.type === 'solid', 'a solid paint');
-  return paint.color;
-}
-
-// Every text and rect layer with its position summed through its groups.
-function leaves(layers: Layer[], x = 0, y = 0, opacity = 1, out: Leaf[] = []): Leaf[] {
-  for (const layer of layers) {
-    const lx = x + layer.transform.position.x;
-    const ly = y + layer.transform.position.y;
-    const lo = opacity * layer.opacity;
-    if (layer.content.type === 'group') leaves(layer.content.layers, lx, ly, lo, out);
-    else out.push({ ...layer.content, x: lx, y: ly, opacity: lo });
-  }
-  return out;
-}
 
 const texts = (composition: MountedComposition, frame: number): Record<string, LeafOf<'text'>> => Object.fromEntries(
   leaves(at(composition, frame).scene.layers).filter(is('text')).map((l) => [l.text, l]));

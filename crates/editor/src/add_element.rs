@@ -3256,7 +3256,7 @@ mod tests {
         // layer picked again while its lookup was stale).
         state.take_space(8, None);
         assert!(state.asked.is_none());
-        assert!(space_request_due(Some("g"), false, None));
+        assert!(state.space.is_none());
 
         // Another group's space: the asked one is still missing.
         let mut state = asked(7);

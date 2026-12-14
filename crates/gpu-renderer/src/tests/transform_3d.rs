@@ -56,13 +56,7 @@ fn orthographic_rotation_y_matches_scale_x() {
     let rotated = renderer.render(&scene_of(vec![rotated])).unwrap();
     let scaled = renderer.render(&scene_of(vec![scaled])).unwrap();
     assert_eq!(pixel_at(&scaled, 20, 20), [255, 0, 0, 255]);
-    let difference = rotated
-        .pixels()
-        .iter()
-        .zip(scaled.pixels())
-        .map(|(a, b)| a.abs_diff(*b))
-        .max()
-        .unwrap();
+    let difference = max_frame_difference(&rotated, &scaled);
     assert_eq!(difference, 0);
 }
 

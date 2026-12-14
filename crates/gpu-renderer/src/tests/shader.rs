@@ -77,13 +77,7 @@ fn an_identity_shader_leaves_the_layer_as_it_was() {
             vec![shaded(rect(), "identity", Vec::new(), 0.0)],
         ))
         .unwrap();
-    let difference = plain
-        .pixels()
-        .iter()
-        .zip(identity.pixels())
-        .map(|(plain, identity)| plain.abs_diff(*identity))
-        .max()
-        .unwrap();
+    let difference = max_frame_difference(&plain, &identity);
     assert!(difference <= 1, "channels differ by up to {difference}");
 }
 
@@ -578,13 +572,7 @@ fn a_chain_draws_as_groups_nested_around_each_shader_do() {
     assert_eq!(pixel_at(&chained, 44, 20), [0, 0, 0, 255]);
     // Every shader sees the rect's own box as the content box.
     assert_near(pixel_at(&chained, 23, 9), [223, 10, 0, 255], 2, "uv");
-    let difference = chained
-        .pixels()
-        .iter()
-        .zip(nested.pixels())
-        .map(|(chained, nested)| chained.abs_diff(*nested))
-        .max()
-        .unwrap();
+    let difference = max_frame_difference(&chained, &nested);
     assert!(difference <= 1, "channels differ by up to {difference}");
 }
 

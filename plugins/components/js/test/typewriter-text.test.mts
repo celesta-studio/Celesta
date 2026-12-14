@@ -4,13 +4,14 @@ import * as React from 'react';
 import type { ReactElement, ReactNode } from 'react';
 
 import { Composition, Sequence, Span, Theme } from '@celesta.studio/react';
-import type { GlyphMetrics, Layer, LayerContent, Paint, TextMetrics } from '@celesta.studio/react';
+import type { GlyphMetrics, Layer, LayerContent, TextMetrics } from '@celesta.studio/react';
 import { mount, setTextMeasurer } from '@celesta.studio/react/internal';
 import type { MeasureTextRequest } from '@celesta.studio/react/internal';
 import { useTypewriter } from '@celesta.studio/text';
 import type { Typewriter } from '@celesta.studio/text';
 import { TypewriterText } from '../src/index.js';
 import type { TypewriterCaretShape, TypewriterTextProps } from '../src/index.js';
+import { colorOf } from './scene.mjs';
 
 const h = React.createElement;
 
@@ -77,12 +78,6 @@ type Leaf = Placed<Exclude<LayerContent, { type: 'group' }>>;
 type LeafOf<T extends Leaf['type']> = Extract<Leaf, { type: T }>;
 
 const is = <T extends Leaf['type']>(type: T) => (leaf: Leaf): leaf is LeafOf<T> => leaf.type === type;
-
-/** The color of a solid paint. */
-function colorOf(paint: Paint | null | undefined): string {
-  assert.ok(paint && paint.type === 'solid', 'a solid paint');
-  return paint.color;
-}
 
 // Every leaf layer with its position summed through its groups.
 function leaves(layers: Layer[], x = 0, y = 0, out: Leaf[] = []): Leaf[] {

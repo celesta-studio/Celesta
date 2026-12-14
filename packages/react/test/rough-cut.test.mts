@@ -6,6 +6,7 @@ import { Composition, ScenePlaceholder, Scenes, Sequence, Text, defineScenes, li
 import type { Layer } from '../src/index.js';
 import { mount } from '../src/render.js';
 import type { MountedComposition } from '../src/render.js';
+import { contentOf } from './helpers.mjs';
 
 const h = React.createElement;
 const at = (composition: MountedComposition, frame: number) => composition.renderAt({ value: frame, timescale: 30 }, null);
@@ -61,21 +62,25 @@ test('Scenes draws a placeholder card for rough scenes and scenes without a Scen
 test('the placeholder is a pure function of the frame', () => {
   const composition = mountRough();
   try {
-    const bar = (frame: number) => {
-      const drawn = rects(at(composition, frame).scene.layers);
-      // The ground, the track, then the filled bar once it has started (the
-      // dashed frame is drawn as a path).
-      return drawn.length === 3 ? (drawn[2].content as { width: number }).width : 0;
+    // The ground and track, then the filled bar once it has started.
+    const start = rects(at(composition, 0).scene.layers);
+    assert.equal(start.length, 2);
+    const track = contentOf(start[1], 'rect').width;
+    const barWidth = (layers: Layer[]) => {
+      const drawn = rects(layers);
+      assert.equal(drawn.length, 3);
+      return contentOf(drawn[2], 'rect').width;
     };
-    const track = (rects(at(composition, 0).scene.layers)[1].content as { width: number }).width;
-    assert.equal(bar(0), 0);
-    assert.equal(bar(59), track);
-    const middle = bar(30);
-    assert.ok(middle > 0 && middle < track);
-    // Out of order and again: the same picture.
-    assert.equal(bar(59), track);
-    assert.equal(bar(30), middle);
-    assert.deepEqual(at(composition, 30).scene, at(composition, 30).scene);
+    const end = at(composition, 59).scene;
+    assert.equal(barWidth(end.layers), track);
+    const middle = at(composition, 30).scene;
+    const width = barWidth(middle.layers);
+    assert.ok(width > 0 && width < track);
+    // Seeking away and back must reproduce the entire picture.
+    assert.deepEqual(at(composition, 59).scene, end);
+    const revisited = at(composition, 30).scene;
+    assert.deepEqual(revisited, middle, 'after seeking');
+    assert.deepEqual(at(composition, 30).scene, revisited, 'on consecutive renders');
   } finally {
     composition.dispose();
   }

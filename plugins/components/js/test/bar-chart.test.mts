@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'vitest';
 import * as React from 'react';
-import type { ReactElement } from 'react';
 
-import { Composition, Easings, Sequence, Theme } from '@celesta.studio/react';
-import type { Layer, LayerContent, Paint, ThemeValues } from '@celesta.studio/react';
-import { mount } from '@celesta.studio/react/internal';
+import { Easings, Sequence } from '@celesta.studio/react';
+import type { Layer, Paint } from '@celesta.studio/react';
 import { BarChart, Ranking, formatNumber } from '../src/index.js';
 import type { BarChartItem, BarChartOrder, BarChartProps, RankingProps } from '../src/index.js';
 import { installStubMeasurer } from './text-metrics-stub.mjs';
+import { colorOf, isLayer, layerOf, render } from './scene.mjs';
 
 const h = React.createElement;
 
@@ -16,38 +15,14 @@ beforeEach(() => {
   installStubMeasurer();
 });
 
-function render(element: ReactElement, { theme }: { theme?: ThemeValues } = {}) {
-  const composition = mount(() => h(Composition, { width: 1920, height: 1080, fps: 30, durationInFrames: 300 },
-    theme ? h(Theme, theme, element) : element));
-  return (frame = 0): Layer[] => composition.renderAt({ value: frame, timescale: 30 }, null).scene.layers;
-}
-
-/** A layer whose content is of type `T`. */
-type LayerOf<T extends LayerContent['type']> = Layer & { content: Extract<LayerContent, { type: T }> };
-
-/** `layer`, checked to have content of `type`. */
-function layerOf<T extends LayerContent['type']>(layer: Layer | undefined, type: T): LayerOf<T> {
-  assert.ok(layer, `a ${type} layer`);
-  assert.equal(layer.content.type, type);
-  return layer as LayerOf<T>;
-}
-
-/** The color of a solid paint. */
-function colorOf(paint: Paint | null | undefined): string {
-  assert.ok(paint && paint.type === 'solid', 'a solid paint');
-  return paint.color;
-}
-
-const is = <T extends LayerContent['type']>(type: T) => (layer: Layer): layer is LayerOf<T> => layer.content.type === type;
-
 /** Each row's group, label, note, bar, track, rank, and value. */
 function rows(chart: Layer | undefined) {
   return layerOf(chart, 'group').content.layers.map((child) => {
     const row = layerOf(child, 'group');
     const layers = row.content.layers;
-    const label = layers.find(is('group'));
-    const texts = layers.filter(is('text'));
-    const rects = layers.filter(is('rect'));
+    const label = layers.find(isLayer('group'));
+    const texts = layers.filter(isLayer('text'));
+    const rects = layers.filter(isLayer('rect'));
     const value = texts[texts.length - 1];
     assert.ok(label && value);
     return {

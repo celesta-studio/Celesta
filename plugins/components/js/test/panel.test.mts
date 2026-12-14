@@ -1,41 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import * as React from 'react';
-import type { ReactElement } from 'react';
 
-import { Composition, Rect, Sequence, Text, Theme } from '@celesta.studio/react';
-import type { Layer, LayerContent, Paint, ThemeValues } from '@celesta.studio/react';
-import { mount } from '@celesta.studio/react/internal';
+import { Rect, Sequence, Text } from '@celesta.studio/react';
+import type { Layer, Paint } from '@celesta.studio/react';
 import { Center, Fit, useLayoutBounds } from '@celesta.studio/layout';
 import { Panel } from '../src/index.js';
 import type { PanelProps } from '../src/index.js';
+import { colorOf, layerOf, render } from './scene.mjs';
 
 const h = React.createElement;
 
-function render(element: ReactElement, { width = 1920, height = 1080, theme }: { width?: number; height?: number; theme?: ThemeValues } = {}) {
-  const composition = mount(() => h(Composition, { width, height, fps: 30, durationInFrames: 300 },
-    theme ? h(Theme, theme, element) : element));
-  return (frame = 0): Layer[] => composition.renderAt({ value: frame, timescale: 30 }, null).scene.layers;
-}
-
-/** A layer whose content is of type `T`. */
-type LayerOf<T extends LayerContent['type']> = Layer & { content: Extract<LayerContent, { type: T }> };
-
-/** `layer`, checked to have content of `type`. */
-function layerOf<T extends LayerContent['type']>(layer: Layer | undefined, type: T): LayerOf<T> {
-  assert.ok(layer, `a ${type} layer`);
-  assert.equal(layer.content.type, type);
-  return layer as LayerOf<T>;
-}
-
 /** The layers of a group layer. */
 const childrenOf = (layer: Layer | undefined): Layer[] => layerOf(layer, 'group').content.layers;
-
-/** The color of a solid paint. */
-function colorOf(paint: Paint | null | undefined): string {
-  assert.ok(paint && paint.type === 'solid', 'a solid paint');
-  return paint.color;
-}
 
 /** A rect the size of the layout bounds it sees, to read them back. */
 function Probe() {

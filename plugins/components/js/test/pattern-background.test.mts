@@ -1,37 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import * as React from 'react';
-import type { ReactElement } from 'react';
 
-import { Composition, Sequence, Theme } from '@celesta.studio/react';
-import type { Layer, LayerContent, Paint, ThemeValues } from '@celesta.studio/react';
-import { mount } from '@celesta.studio/react/internal';
+import { Sequence } from '@celesta.studio/react';
+import type { Layer } from '@celesta.studio/react';
 import { PatternBackground } from '../src/index.js';
 import type { PatternBackgroundProps, PatternName, PatternTile } from '../src/index.js';
+import { colorOf, layerOf, render } from './scene.mjs';
 
 const h = React.createElement;
-
-function render(element: ReactElement, { width = 1920, height = 1080, theme }: { width?: number; height?: number; theme?: ThemeValues } = {}) {
-  const composition = mount(() => h(Composition, { width, height, fps: 30, durationInFrames: 300 },
-    theme ? h(Theme, theme, element) : element));
-  return (frame = 0): Layer[] => composition.renderAt({ value: frame, timescale: 30 }, null).scene.layers;
-}
-
-/** A layer whose content is of type `T`. */
-type LayerOf<T extends LayerContent['type']> = Layer & { content: Extract<LayerContent, { type: T }> };
-
-/** `layer`, checked to have content of `type`. */
-function layerOf<T extends LayerContent['type']>(layer: Layer | undefined, type: T): LayerOf<T> {
-  assert.ok(layer, `a ${type} layer`);
-  assert.equal(layer.content.type, type);
-  return layer as LayerOf<T>;
-}
-
-/** The color of a solid paint. */
-function colorOf(paint: Paint | null | undefined): string {
-  assert.ok(paint && paint.type === 'solid', 'a solid paint');
-  return paint.color;
-}
 
 /** One decoded mark: its centre, size, rotation, and RGBA bytes. */
 interface Mark {
@@ -105,9 +82,10 @@ test('patterns fill portrait, square, and arbitrary areas with no gap at the edg
       const xs = lines.filter((l) => l.height > l.width).map((l) => l.x).sort((a, b) => a - b);
       const ys = lines.filter((l) => l.width > l.height).map((l) => l.y).sort((a, b) => a - b);
       // A line at or before each edge, and none more than a cell apart.
-      assert.ok(xs[0] <= 0 && xs.at(-1)! >= width, `${width}x${height} ${offset}`);
-      assert.ok(ys[0] <= 0 && ys.at(-1)! >= height, `${width}x${height} ${offset}`);
-      assert.ok(xs.every((x, i) => i === 0 || Math.abs(x - xs[i - 1] - 50) < 1e-3));
+      for (const [positions, extent] of [[xs, width], [ys, height]] as const) {
+        assert.ok(positions[0] <= 0 && positions.at(-1)! >= extent, `${width}x${height} ${offset}`);
+        assert.ok(positions.every((p, i) => i === 0 || Math.abs(p - positions[i - 1] - 50) < 1e-3));
+      }
       assert.deepEqual(layers[0].transform.position, { x: 10, y: 20 });
     }
   }
@@ -162,6 +140,7 @@ test('custom marks draw in every cell, a function varying them by cell', () => {
   assert.equal(circles.length, 8);
   assert.deepEqual(circles[0].color, [255, 0, 0, 64]);
   assert.deepEqual([circles[0].x, circles[0].y], [50, 25]);
+  assert.equal(byShape.rect.length, byShape.circle.length);
   assert.ok(byShape.rect.every((r) => r.rotation === 45 && r.color.join() === '0,255,0,255'));
   assert.equal(walk(layers).find((l) => l.content.type === 'group' && l.opacity !== 1)?.opacity, 0.8);
 });
@@ -170,7 +149,8 @@ test('grid lines cross without darkening: opacity and color alpha fade the group
   const layers = render(h(PatternBackground, { pattern: 'grid', color: '#ffffff80', opacity: 0.5 }))();
   const group = layerOf(layers[0], 'group').content.layers[0];
   assert.ok(Math.abs(group.opacity - 0.5 * 128 / 255) < 1e-6);
-  assert.ok(marks(layers)[0].marks.every((l) => l.color[3] === 255));
+  const lines = marks(layers)[0].marks;
+  assert.ok(lines.length > 0 && lines.every((line) => line.color[3] === 255));
 });
 
 test('a pattern needing too many marks, or bad sizes, throws', () => {

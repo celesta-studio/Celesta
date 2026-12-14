@@ -19,8 +19,15 @@ test('negotiate browser preferences, quality values, regional tags and fallback'
 
 test('only the root negotiates: explicit languages and assets keep their URLs', async () => {
   const calls: string[] = [];
-  // The Worker only fetches from ASSETS; connect() completes the Fetcher type.
-  const env: Env = { ASSETS: { async fetch(request: Request) { calls.push(request.url); return new Response('asset'); }, connect() { throw new Error('unused'); } } };
+  // Wrangler also adds local .env keys to Env. Only ASSETS is used for routing.
+  const assets: Env['ASSETS'] = {
+    async fetch(request: Request) {
+      calls.push(request.url);
+      return new Response('asset');
+    },
+    connect() { throw new Error('unused'); },
+  };
+  const env = { ASSETS: assets } as Env;
   const response = await worker.fetch(new Request('https://celesta.natsuneko.cat/?ref=launch', { headers: { 'Accept-Language': 'ja' } }), env);
   assert.equal(response.status, 302);
   assert.equal(response.headers.get('Location'), 'https://celesta.natsuneko.cat/ja/?ref=launch');

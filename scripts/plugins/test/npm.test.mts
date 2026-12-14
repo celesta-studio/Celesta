@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -237,7 +237,9 @@ describe('stagePackage', () => {
     expect(studio).toBe(join(into, '@celesta.studio', 'score'));
     expect(plugin).toBe(join(into, '@celesta-plugin', 'score'));
     expect(readFileSync(join(studio, 'a.js'), 'utf8')).toBe('@celesta.studio/score');
-    expect(() => readFileSync(join(studio, 'b.js'))).toThrow();
+    expect(readFileSync(join(plugin, 'b.js'), 'utf8')).toBe('@celesta-plugin/score');
+    expect(existsSync(join(studio, 'b.js'))).toBe(false);
+    expect(existsSync(join(plugin, 'a.js'))).toBe(false);
     expect(() => stagePackage(root, 'packages/score', into, new Map())).toThrow('packages/score/package.json: @celesta.studio/score is staged already');
   });
 });

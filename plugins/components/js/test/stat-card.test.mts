@@ -1,41 +1,19 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'vitest';
 import * as React from 'react';
-import type { ReactElement } from 'react';
 
-import { Composition, Sequence } from '@celesta.studio/react';
-import type { Layer, LayerContent, Paint } from '@celesta.studio/react';
-import { mount } from '@celesta.studio/react/internal';
+import { Sequence } from '@celesta.studio/react';
+import type { Layer } from '@celesta.studio/react';
 import { StatCard } from '../src/index.js';
 import type { StatCardProps } from '../src/index.js';
 import { installStubMeasurer } from './text-metrics-stub.mjs';
+import { colorOf, layerOf, render } from './scene.mjs';
 
 const h = React.createElement;
 
 beforeEach(() => {
   installStubMeasurer();
 });
-
-function render(element: ReactElement) {
-  const composition = mount(() => h(Composition, { width: 1920, height: 1080, fps: 30, durationInFrames: 300 }, element));
-  return (frame = 0): Layer[] => composition.renderAt({ value: frame, timescale: 30 }, null).scene.layers;
-}
-
-/** A layer whose content is of type `T`. */
-type LayerOf<T extends LayerContent['type']> = Layer & { content: Extract<LayerContent, { type: T }> };
-
-/** `layer`, checked to have content of `type`. */
-function layerOf<T extends LayerContent['type']>(layer: Layer | undefined, type: T): LayerOf<T> {
-  assert.ok(layer, `a ${type} layer`);
-  assert.equal(layer.content.type, type);
-  return layer as LayerOf<T>;
-}
-
-/** The color of a solid paint. */
-function colorOf(paint: Paint | null | undefined): string {
-  assert.ok(paint && paint.type === 'solid', 'a solid paint');
-  return paint.color;
-}
 
 function parts(card: Layer | undefined) {
   const layers = layerOf(card, 'group').content.layers;
@@ -67,12 +45,12 @@ test('the card is sized for the wider end of the count, so it does not grow whil
   assert.equal(parts(render(down)(30)[0]).background.content.width, 60);
 });
 
-test('align right keeps the number\'s last digit at the right edge', () => {
-  const [card] = render(h(StatCard, { ...styles, value: 1000, align: 'right', padding: 10, label: 'abc' }))(3);
-  const { texts } = parts(card);
-  assert.ok(texts.every((text) => text.transform.position.x === 50 && text.transform.anchor.x === 1));
-  const [centered] = render(h(StatCard, { ...styles, value: 1000, align: 'center', padding: 10, label: 'abc' }))(3);
-  assert.ok(parts(centered).texts.every((text) => text.transform.position.x === 25 && text.transform.anchor.x === 0.5));
+test('right and center align both the label and the number', () => {
+  for (const [align, x, anchor] of [['right', 50, 1], ['center', 25, 0.5]] as const) {
+    const [card] = render(h(StatCard, { ...styles, value: 1000, align, padding: 10, label: 'abc' }))(3);
+    const { texts } = parts(card);
+    assert.deepEqual(texts.map(({ transform }) => [transform.position.x, transform.anchor.x]), [[x, anchor], [x, anchor]], align);
+  }
 });
 
 test('a card without a label or a note holds only the number', () => {

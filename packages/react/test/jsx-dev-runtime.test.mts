@@ -15,12 +15,7 @@ const group = 'group' as ElementType;
 
 const source: SourcePosition = { fileName: 'a.tsx', lineNumber: 3, columnNumber: 7 };
 
-test('records the source for the element props', () => {
-  const el = jsxDEV('rect', { width: 1 }, undefined, false, source);
-  assert.deepEqual(sourceOfProps(el.props), source);
-});
-
-test('records no position for a file the test rejects', () => {
+test('skips only rejected files until the source filter is cleared', () => {
   setUnusableSourceFile((fileName) => fileName === 'a.tsx');
   try {
     const el = jsxDEV('rect', { width: 1 }, undefined, false, source);
@@ -30,21 +25,18 @@ test('records no position for a file the test rejects', () => {
   } finally {
     setUnusableSourceFile(undefined);
   }
-});
-
-test('clearing the test records positions again', () => {
-  setUnusableSourceFile(() => true);
-  setUnusableSourceFile(undefined);
   const el = jsxDEV('rect', { width: 1 }, undefined, false, source);
   assert.deepEqual(sourceOfProps(el.props), source);
 });
 
-test('creates the same element as jsx', () => {
+test('records the source without changing the element or adding props to jsx', () => {
   const el = jsxDEV('rect', { width: 1 }, undefined, false, source);
   const expected = jsx('rect', { width: 1 });
   assert.equal(el.type, expected.type);
   assert.equal(el.key, expected.key);
   assert.deepEqual(el.props, expected.props);
+  assert.deepEqual(Reflect.ownKeys(el.props as object), ['width']);
+  assert.deepEqual(sourceOfProps(el.props), source);
 });
 
 test('creates the same element as jsxs for static children', () => {
@@ -54,14 +46,6 @@ test('creates the same element as jsxs for static children', () => {
   assert.equal(el.type, expected.type);
   assert.equal(el.key, expected.key);
   assert.deepEqual(el.props, expected.props);
-});
-
-test('adds no keys to props', () => {
-  const el = jsxDEV('rect', { width: 1 }, undefined, false, source);
-  // jsxDEV's elements carry the props object they were given.
-  const props = el.props as object;
-  assert.deepEqual(Object.keys(props), ['width']);
-  assert.equal(Object.getOwnPropertySymbols(props).length, 0);
 });
 
 test('records nothing without a source', () => {

@@ -3,33 +3,11 @@ import { test } from 'vitest';
 import * as React from 'react';
 import type { ReactElement } from 'react';
 
-import { Composition, Easings, Sequence } from '@celesta.studio/react';
-import type { Layer, LayerContent, Paint } from '@celesta.studio/react';
-import { mount } from '@celesta.studio/react/internal';
+import { Easings, Sequence } from '@celesta.studio/react';
 import { Counter, formatNumber } from '../src/index.js';
+import { colorOf, layerOf, render } from './scene.mjs';
 
 const h = React.createElement;
-
-function render(element: ReactElement) {
-  const composition = mount(() => h(Composition, { width: 1920, height: 1080, fps: 30, durationInFrames: 300 }, element));
-  return (frame = 0): Layer[] => composition.renderAt({ value: frame, timescale: 30 }, null).scene.layers;
-}
-
-/** A layer whose content is of type `T`. */
-type LayerOf<T extends LayerContent['type']> = Layer & { content: Extract<LayerContent, { type: T }> };
-
-/** `layer`, checked to have content of `type`. */
-function layerOf<T extends LayerContent['type']>(layer: Layer | undefined, type: T): LayerOf<T> {
-  assert.ok(layer, `a ${type} layer`);
-  assert.equal(layer.content.type, type);
-  return layer as LayerOf<T>;
-}
-
-/** The color of a solid paint. */
-function colorOf(paint: Paint | null | undefined): string {
-  assert.ok(paint && paint.type === 'solid', 'a solid paint');
-  return paint.color;
-}
 
 const textAt = (element: ReactElement, frame: number) => layerOf(render(element)(frame)[0], 'text').content.text;
 

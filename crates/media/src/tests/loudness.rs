@@ -101,6 +101,11 @@ fn a_quiet_mix_is_turned_up_to_the_target() {
     assert!(loudness.true_peak_dbtp.unwrap() <= -1.0);
     // Its peaks stay under the ceiling, so it is only made louder.
     let factor = db(gain) as f32;
+    assert_eq!(
+        buffer.samples.len(),
+        before.samples.len(),
+        "normalization changed the sample count"
+    );
     for (after, before) in buffer.samples.iter().zip(&before.samples) {
         assert!(
             (after - before * factor).abs() <= 1e-6,

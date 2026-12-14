@@ -580,24 +580,13 @@ mod tests {
         cx.run_until_parked();
     }
 
-    #[gpui_kit::test]
-    fn tab_opens_a_resting_number_for_typing(cx: &mut TestAppContext) {
-        let handle = tabbed_window(cx);
-        let cx = &mut VisualTestContext::from_window(handle.into(), cx);
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("t-input").is_none(), "it rests");
-
-        cx.update(|window, cx| window.focus_next(cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("t-input").is_some(), "Tab opens it");
-    }
-
     /// Tab, `key` to close the row, then the window to the back and to the
     /// front again.
     fn comes_back_resting(cx: &mut TestAppContext, key: &'static str) {
         let handle = tabbed_window(cx);
         let cx = &mut VisualTestContext::from_window(handle.into(), cx);
         cx.run_until_parked();
+        assert!(cx.debug_bounds("t-input").is_none(), "it rests");
         cx.update(|window, cx| window.focus_next(cx));
         cx.run_until_parked();
         assert!(cx.debug_bounds("t-input").is_some(), "Tab opens it");
