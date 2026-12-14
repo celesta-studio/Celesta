@@ -66,8 +66,8 @@ plugin discovery already does.
   no copy. The `Update Homebrew tap` job reads the digests of the DMG and
   the two CLI archives from the published release, updates the cask as
   before, and sets the formula's `version` and the `sha256` after each
-  archive's `url`. A tap without the formula still gets the cask, with a
-  warning. The logic moves from inline workflow Python to
+  archive's `url`. A tap missing either file fails the job. The logic moves
+  from inline workflow Python to
   `scripts/update-homebrew-tap.py` with unit tests.
 - The formula installs the archive into `libexec` and links
   `celesta` and `celesta-exporter` into `bin`; `test` runs
@@ -115,17 +115,18 @@ plugin discovery already does.
   CLI ZIP elsewhere and runs the same with only System32 on PATH. Both run
   on every packaging run; only a release uploads the archives
   (`celesta-cli-macos-arm64`, and the CLI ZIP in `celesta-windows-x64`).
-- The formula itself is a manual commit to the tap (below). `brew style`
-  rejects `url` directly under `on_macos`/`on_linux`, so each sits in
-  `on_arm`/`on_intel`; `preserve_rpath` goes after the `on_*` blocks.
+- The formula was added to the tap by celesta-studio/homebrew-tap#1, with
+  placeholder version and digests, and the tap README section by
+  celesta-studio/homebrew-tap#4. `brew style` rejects `url` directly under
+  `on_macos`/`on_linux`, so each sits in `on_arm`/`on_intel`;
+  `preserve_rpath` goes after the `on_*` blocks.
 - `scripts/update-homebrew-tap.py` (`digests`, `update`) replaces the inline
   workflow Python. `update-homebrew` sparse-checks out the script at the
   release's commit, reads the three digests before creating
-  the tap token, and commits the files the script prints (`Casks/celesta.rb`,
-  and `Formula/celesta-cli.rb` once the tap has it) as
-  `chore: update Celesta to vX.Y.Z`. Neither file is downgraded, and a
-  formula without exactly one `sha256` after each archive's `url` fails the
-  job before either file is written.
+  the tap token, and commits the files the script prints as
+  `chore: update Celesta to vX.Y.Z`. Neither file is downgraded. A missing
+  file, or a formula whose `sha256` lines are not exactly one after each
+  archive's `url`, fails the job before either file is written.
 - `skills/celesta/scripts/inspect.mjs` looks for `celesta` and
   `celesta-exporter` on PATH on every system, links resolved, for the
   runtime and the native exporter.
@@ -137,11 +138,14 @@ plugin discovery already does.
   change); clippy and rustfmt are clean.
 - `python3 -B -m unittest scripts/test_package_macos.py
   scripts/test_package_media_plugins.py scripts/test_publish_plugins.py
-  scripts/test_update_homebrew_tap.py`: 71 tests pass. The tap tests cover
+  scripts/test_update_homebrew_tap.py`: 77 tests pass. The tap tests cover
   draft, prerelease, missing, duplicate, incomplete, and invalid assets,
   older and equal releases (no change, no downgrade), malformed files, a
-  tap without the formula, and a formula missing a digest or an archive. `CommandTests` run
-  `update` as the job does, in a subprocess.
+  tap without the formula, and a formula missing a digest or an archive or
+  with an extra digest. `CommandTests` run `update` as the job does, in a
+  subprocess, and compare the whole cask and formula, so each positional
+  digest is pinned to its file and block: swapping the CLI digests, giving
+  the cask a CLI digest, or reordering `ASSETS` each fails the suite.
 - `brew style` and `ruby -c` accept the formula to commit to the tap, and
   `update_formula` on it changes only `version` and the two `sha256` lines.
 - actionlint 1.7.12 reports nothing new in the three workflows (the existing
@@ -176,12 +180,10 @@ plugin discovery already does.
 
 ## Manual steps after merge
 
-- Commit `Formula/celesta-cli.rb` to celesta-studio/homebrew-tap (the
-  formula in this PR's description), with the version and digests of the
-  latest release that has the CLI archives, or before that release: the
-  release job then sets them. Until it exists, releases update the cask
-  alone.
-- Edit the tap README to document `celesta-cli`.
+- The formula (celesta-studio/homebrew-tap#1) and the tap README section
+  (celesta-studio/homebrew-tap#4) are merged. The formula keeps its
+  placeholder version and digests, so `brew install celesta-cli` fails to
+  download, until the first stable release after this change.
 - After the first stable release with these archives, run
   `brew install celesta-studio/tap/celesta-cli && brew test celesta-cli`
   on macOS and Linux.

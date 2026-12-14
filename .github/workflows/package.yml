@@ -454,8 +454,8 @@ jobs:
           MACOS_CLI_SHA256: ${{ steps.digests.outputs.macos-cli }}
           LINUX_CLI_SHA256: ${{ steps.digests.outputs.linux-cli }}
         run: |
-          # The script prints each file it changed; a tap without the formula
-          # gets only the cask.
+          # The script prints each file it changed: none when the tap is
+          # already at this version or newer.
           changed="$(python3 -B ../celesta/scripts/update-homebrew-tap.py update . "$VERSION" \
             "$DMG_SHA256" "$MACOS_CLI_SHA256" "$LINUX_CLI_SHA256")"
           if [ -z "$changed" ]; then

@@ -47,6 +47,14 @@ end
 OLD_MACOS, OLD_LINUX = "1111111111111111111111111111111111111111111111111111111111111111", "2222222222222222222222222222222222222222222222222222222222222222"
 
 
+def updated_cask():
+    return CASK.replace('"0.11.0"', '"0.12.0"').replace(
+        "81ef16573ba407adb70c5af6b2ce9a0be402747283a77c97d222a8986e1f0cf6", DMG)
+
+
+def updated_formula():
+    return FORMULA.replace('"0.11.0"', '"0.12.0"').replace(OLD_MACOS, MACOS).replace(OLD_LINUX, LINUX)
+
 def release(version="0.12.0"):
     def asset(name, digest):
         return {"name": name, "state": "uploaded", "digest": f"sha256:{digest}"}
@@ -100,9 +108,7 @@ class CaskTests(unittest.TestCase):
 
 class FormulaTests(unittest.TestCase):
     def test_a_newer_release_changes_the_version_and_each_systems_digest(self):
-        updated = tap.update_formula(FORMULA, "0.12.0", MACOS, LINUX)
-        self.assertEqual(updated, FORMULA.replace('"0.11.0"', '"0.12.0"')
-                         .replace(OLD_MACOS, MACOS).replace(OLD_LINUX, LINUX))
+        self.assertEqual(tap.update_formula(FORMULA, "0.12.0", MACOS, LINUX), updated_formula())
 
     def test_an_equal_or_older_release_leaves_it(self):
         self.assertIsNone(tap.update_formula(FORMULA, "0.10.0", MACOS, LINUX))
@@ -111,7 +117,11 @@ class FormulaTests(unittest.TestCase):
     def test_a_formula_without_one_digest_per_archive_fails(self):
         for broken in (FORMULA.replace('  version "0.11.0"\n', ""),
                        FORMULA.replace("-linux-x64.tar.gz", "-linux-arm64.tar.gz"),
-                       FORMULA.replace(f'      sha256 "{OLD_MACOS}"\n', "")):
+                       FORMULA.replace(f'      sha256 "{OLD_MACOS}"\n', ""),
+                       # A third archive would keep its old digest under the new version.
+                       FORMULA.replace("  on_linux do\n", "  on_linux do\n    on_arm do\n"
+                                       '      url "https://example.com/v#{version}/Celesta-#{version}-linux-arm64.tar.gz"\n'
+                                       f'      sha256 "{"3" * 64}"\n    end\n\n')):
             with self.subTest(broken=broken), self.assertRaises(SystemExit):
                 tap.update_formula(broken, "0.12.0", MACOS, LINUX)
 
@@ -129,18 +139,19 @@ class FormulaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = self._tap(directory)
             self.assertEqual(tap.update_tap(root, "0.12.0", digests), ["Casks/celesta.rb", "Formula/celesta-cli.rb"])
+            self.assertEqual((root / "Casks/celesta.rb").read_text(encoding="utf-8"), updated_cask())
             formula = (root / "Formula/celesta-cli.rb").read_text(encoding="utf-8")
-            self.assertIn('version "0.12.0"', formula)
+            self.assertEqual(formula, updated_formula())
             self.assertEqual(tap.update_tap(root, "0.12.0", digests), [])
             self.assertEqual(tap.update_tap(root, "0.11.5", {key: "e" * 64 for key in digests}), [])
             self.assertEqual((root / "Formula/celesta-cli.rb").read_text(encoding="utf-8"), formula)
 
-    def test_a_tap_without_the_formula_still_gets_the_cask(self):
+    def test_a_tap_without_the_formula_fails_and_changes_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = self._tap(directory, formula=None)
-            changed = tap.update_tap(root, "0.12.0", {"dmg": DMG, "macos-cli": MACOS, "linux-cli": LINUX})
-            self.assertEqual(changed, ["Casks/celesta.rb"])
-            self.assertFalse((root / "Formula").exists())
+            with self.assertRaises(SystemExit):
+                tap.update_tap(root, "0.12.0", {"dmg": DMG, "macos-cli": MACOS, "linux-cli": LINUX})
+            self.assertEqual((root / "Casks/celesta.rb").read_text(encoding="utf-8"), CASK)
 
     def test_a_malformed_formula_changes_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -163,13 +174,17 @@ class CommandTests(unittest.TestCase):
             result = self.run_update(root)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.splitlines(), ["Casks/celesta.rb", "Formula/celesta-cli.rb"])
-            self.assertIn(f'sha256 "{LINUX}"', (root / "Formula/celesta-cli.rb").read_text(encoding="utf-8"))
+            # The positional digests land in their own files and blocks.
+            self.assertEqual((root / "Casks/celesta.rb").read_text(encoding="utf-8"), updated_cask())
+            self.assertEqual((root / "Formula/celesta-cli.rb").read_text(encoding="utf-8"), updated_formula())
 
-    def test_update_prints_only_the_cask_without_a_formula(self):
+    def test_update_fails_without_a_formula(self):
         with tempfile.TemporaryDirectory() as directory:
-            result = self.run_update(FormulaTests._tap(None, directory, formula=None))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.splitlines(), ["Casks/celesta.rb"])
+            root = FormulaTests._tap(None, directory, formula=None)
+            result = self.run_update(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual((root / "Casks/celesta.rb").read_text(encoding="utf-8"), CASK)
 
 
 if __name__ == "__main__":

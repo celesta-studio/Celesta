@@ -7,11 +7,10 @@ them as `name=value` lines for $GITHUB_OUTPUT. It fails unless the release is
 published, stable, and has each asset uploaded exactly once.
 
 `update <tap> <version> <dmg> <macos-cli> <linux-cli>` sets the version and
-digests of the cask and of Formula/celesta-cli.rb, both kept in the tap. A
-tap without the formula gets the cask alone. An older version than a file's
-leaves it as it is, so releases finishing out of order never downgrade it,
-and a file this script cannot read changes nothing. It prints the files it
-changed.
+digests of the cask and of Formula/celesta-cli.rb, both kept in the tap. An
+older version than a file's leaves it as it is, so releases finishing out of
+order never downgrade it, and a file that is missing or this script cannot
+read fails the update and changes nothing. It prints the files it changed.
 """
 
 import argparse
@@ -29,6 +28,7 @@ ASSETS = {
 }
 VERSION_LINE = re.compile(r'^  version "([0-9]+\.[0-9]+\.[0-9]+)"$', re.MULTILINE)
 SHA256_LINE = re.compile(r'^  sha256 "[a-f0-9]{64}"$', re.MULTILINE)
+ANY_SHA256_LINE = re.compile(r'^[ \t]+sha256 "[a-f0-9]{64}"$', re.MULTILINE)
 DIGEST = re.compile(r"sha256:([a-f0-9]{64})")
 
 
@@ -79,13 +79,16 @@ def formula_digest_line(archive):
 
 def update_formula(source, version, macos_sha256, linux_sha256):
     """The formula for `version`, or None to leave it as it is. Each digest
-    follows the url line of its archive."""
+    follows the url line of its archive, and the formula has no other: a
+    digest left out would stay as it was under the new version."""
     current = current_version(source, FORMULA)
     archives = {"macos-arm64-cli.tar.gz": macos_sha256, "linux-x64.tar.gz": linux_sha256}
     lines = {archive: formula_digest_line(archive) for archive in archives}
     for archive, line in lines.items():
         if len(line.findall(source)) != 1:
             sys.exit(f"Expected one url for Celesta-#{{version}}-{archive} followed by its sha256 in {FORMULA}")
+    if len(ANY_SHA256_LINE.findall(source)) != len(archives):
+        sys.exit(f"Expected {len(archives)} SHA-256 stanzas in {FORMULA}, one per archive")
     if version_tuple(version) < version_tuple(current):
         print(f"Skipping the formula: {version} is older than the tap's {current}", file=sys.stderr)
         return None
@@ -98,14 +101,16 @@ def update_formula(source, version, macos_sha256, linux_sha256):
 def update_tap(tap, version, digests):
     """Update the cask and the formula in the checkout `tap`; return the
     paths that changed, relative to it. Both are read and checked before
-    either is written."""
-    updates = {CASK: update_cask((tap / CASK).read_text(encoding="utf-8"), version, digests["dmg"])}
-    formula = tap / FORMULA
-    if formula.exists():
-        updates[FORMULA] = update_formula(formula.read_text(encoding="utf-8"), version,
-                                          digests["macos-cli"], digests["linux-cli"])
-    else:
-        print(f"::warning::{FORMULA} is not in the tap; only the cask is updated", file=sys.stderr)
+    either is written, and a missing one fails the update."""
+    sources = {}
+    for path in (CASK, FORMULA):
+        if not (tap / path).is_file():
+            sys.exit(f"{path} is not in the tap")
+        sources[path] = (tap / path).read_text(encoding="utf-8")
+    updates = {
+        CASK: update_cask(sources[CASK], version, digests["dmg"]),
+        FORMULA: update_formula(sources[FORMULA], version, digests["macos-cli"], digests["linux-cli"]),
+    }
     changed = []
     for path, updated in updates.items():
         if updated is not None:

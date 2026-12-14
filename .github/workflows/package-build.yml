@@ -247,8 +247,9 @@ jobs:
         if: always() && env.SIGNING_KEYCHAIN != ''
         run: security delete-keychain "$SIGNING_KEYCHAIN" || true
 
-      # As Homebrew installs it: the folder moved, `celesta` reached through a
-      # link elsewhere, and nothing else on PATH.
+      # Close to how Homebrew installs it (the folder moved, `celesta` reached
+      # through a link elsewhere, nothing else on PATH), without Homebrew's
+      # own relocation and re-signing, which only `brew install` exercises.
       - name: Check the CLI archive from a moved, linked folder
         env:
           ARCH: ${{ matrix.arch }}

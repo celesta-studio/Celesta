@@ -6,6 +6,8 @@
 
 **Architecture:** The CLI archives are assembled from the same builds the app packages use (`package-macos.py`, `package-windows.ps1`), uploaded by `package-build.yml`, and attached by `package.yml`'s release job. The `Update Homebrew tap` job renders the formula from a template in this repository. Runtime discovery resolves links so a Homebrew-linked `celesta` finds its bundled runtime.
 
+**What was built differs from the tasks below in places:** the formula lives in celesta-studio/homebrew-tap rather than as a template here, and the release job sets its version and digests. See `docs/handoff/2026-12-14-cli-release-archives.md`.
+
 **Tech Stack:** Python 3 (packaging scripts, `unittest`), PowerShell 7, Rust (`cargo test`), GitHub Actions, Homebrew Ruby DSL.
 
 **Spec:** `docs/handoff/2026-12-14-cli-release-archives.md`
