@@ -748,11 +748,9 @@ fn wide_primaries_and_linear_transfer_keep_rgba() {
     }
 }
 
-// TEMPORARY (#1104): how often an in-process HEVC decode hangs on each path
-// (RGB32 at the display size, RGB32 at the coded size, NV12), one decode at
-// a time, with the decoder's steps traced to stderr.
-#[test]
-fn hevc_nv12_seek_probe() {
+// TEMPORARY (#1104): how often an in-process HEVC RGBA decode hangs with the
+// RGB32 type at the display size and at the coded size.
+fn rgb_probe(coded: bool) {
     use std::time::{Duration, Instant};
     if !available("hevc_nv12") {
         return;
@@ -763,52 +761,47 @@ fn hevc_nv12_seek_probe() {
         println!("PROBE skipped: {error}");
         return;
     }
+    if coded {
+        // SAFETY: test-only toggle, set before any decode.
+        unsafe { std::env::set_var("CELESTA_MF_RGB32_CODED", "1") };
+    }
     let times = [1.75, 1.5, 0.0, 1.25, 1.75, 2.0, 0.25, 0.5];
-    let mut summary = Vec::new();
-    for mode in ["rgb-display", "rgb-coded", "nv12"] {
-        // SAFETY: test-only toggles, set while no decode runs.
-        unsafe {
-            std::env::set_var("CELESTA_MF_TRACE", "1");
-            if mode == "rgb-coded" {
-                std::env::set_var("CELESTA_MF_RGB32_CODED", "1");
-            } else {
-                std::env::remove_var("CELESTA_MF_RGB32_CODED");
-            }
-        }
-        let accepted: &'static [F] = if mode == "nv12" { &[F::Nv12] } else { &[] };
-        let started = Instant::now();
-        let (mut count, mut hung) = (0, Vec::new());
-        'outer: for round in 0..20 {
-            for &time in &times {
-                let path = output.clone();
-                let (send, receive) = std::sync::mpsc::channel();
-                eprintln!("PROBE start {mode} r{round} t={time}");
-                std::thread::spawn(move || {
-                    let ok = MfCodec::new()
-                        .decode_video(DECODER_ID, &request(&path, time, accepted))
-                        .is_ok();
-                    let _ = send.send(ok);
-                });
-                match receive.recv_timeout(Duration::from_secs(8)) {
-                    Ok(_) => count += 1,
-                    Err(_) => {
-                        eprintln!("PROBE HUNG {mode} r{round} t={time}");
-                        hung.push(format!("r{round} t={time}"));
-                        if hung.len() >= 3 {
-                            break 'outer;
-                        }
+    let started = Instant::now();
+    let (mut count, mut hung) = (0, Vec::new());
+    'outer: for round in 0..100 {
+        for &time in &times {
+            let path = output.clone();
+            let (send, receive) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let ok = MfCodec::new()
+                    .decode_video(DECODER_ID, &request(&path, time, &[]))
+                    .is_ok();
+                let _ = send.send(ok);
+            });
+            match receive.recv_timeout(Duration::from_secs(6)) {
+                Ok(_) => count += 1,
+                Err(_) => {
+                    hung.push(format!("r{round} t={time}"));
+                    if hung.len() >= 10 {
+                        break 'outer;
                     }
                 }
             }
         }
-        summary.push(format!(
-            "PROBE {mode}: {count} decoded, hung {hung:?}, {:.1}s",
-            started.elapsed().as_secs_f64()
-        ));
     }
-    // SAFETY: as above.
-    unsafe { std::env::remove_var("CELESTA_MF_TRACE") };
-    for line in summary {
-        eprintln!("{line}");
-    }
+    println!(
+        "PROBE coded={coded}: {count} decoded, {} hung {hung:?}, {:.1}s",
+        hung.len(),
+        started.elapsed().as_secs_f64()
+    );
+}
+
+#[test]
+fn seek_probe_rgb_display() {
+    rgb_probe(false);
+}
+
+#[test]
+fn seek_probe_rgb_coded() {
+    rgb_probe(true);
 }
