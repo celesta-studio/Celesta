@@ -7,34 +7,57 @@ first `ReadSample` (`MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED`). The new NV12
 type has no `MF_MT_YUV_MATRIX` or `MF_MT_VIDEO_CHROMA_SITING`, and the Source
 Reader does not carry over the attributes `select_nv12` set, so
 `NativeLayout::of` refused the type and the decode failed. The pixels are the
-BT.709 limited 4:2:0 that `native_color` chose (equal to FFmpeg's). The owner
-chose the investigation's candidate 1: after such a change, set the colour
-again and read the type back.
+BT.709 limited 4:2:0 that `native_color` derives (equal to FFmpeg's).
+
+The same file's RGBA path returned a 64x48 frame: the video processor fitted
+the 64x36 display aperture into the coded-size RGB32 frame, centred, with 6
+black rows above and below.
+
+Owner decisions (2026-12-15):
+
+- After a stream change, do not touch the decoder or the reader's type.
+  Re-derive the expected color from the native type, and when the new type
+  only lacks color attributes, treat the missing ones as that color. Keep
+  the guard against stated values that disagree.
+- Fix the RGBA letterbox in the same change by asking for the display size
+  in the RGB32 output type, not by cropping.
 
 ## Implementation
 
-- `plugins/mediafoundation/src/mf/decoder.rs`: `set_nv12_color` holds what
-  `select_nv12` did after `select_output` (set `color_attributes`,
-  `SetCurrentMediaType`, `GetCurrentMediaType`). On a type change in the NV12
-  path, `Run::read` calls it when `lacks_only_color` holds, before
-  `Layout::of` and `NativeLayout::of`.
+`plugins/mediafoundation/src/mf/decoder.rs`:
+
+- `Run::read`, on a type change in the NV12 path: re-reads the native type
+  (`GetNativeMediaType`) and derives the expected color with `native_color`,
+  as `Run::open` does. When `lacks_only_color` holds, `with_color` writes the
+  expected matrix, range and chroma siting into a copy of the type
+  (`CopyAllItems`). `NativeLayout::of` reads that copy. The reader's type is
+  not changed. When the color cannot be derived again, the color from `open`
+  is expected and nothing is filled in, as before.
 - `lacks_only_color` holds when the new type lacks one of the matrix, range,
-  and chroma siting and states nothing that disagrees with them or with the
+  and chroma siting, and states nothing that disagrees with them or with the
   native type's primaries. 0 (unknown) counts as missing. The transfer is not
   compared: this decoder states gamma 2.2 for a BT.709 stream, and
-  `NativeLayout::of` does not read it. A type with nothing missing (H.264's
-  decoder keeps the colour) is used as given; a type with a disagreeing value
-  is not overwritten and is refused as before.
+  `NativeLayout::of` does not read it.
+- Why not set the type again: a first version set the completed type back
+  with `SetCurrentMediaType` after the change. That flushes the frames the
+  decoder holds. On Windows x64 an untagged H.264 file (no matrix in the
+  changed type) then gave a different frame at t=0.25 (CI run 49626894090).
+- `select_rgb32`: after `select_output` picks RGB32, when the type's frame
+  size is not the probe's display size, it sets `MF_MT_FRAME_SIZE` to the
+  display size and `MF_MT_DEFAULT_STRIDE` to match, keeping its sign. It also
+  drops the sample size and apertures, then sets the type again. This happens
+  before the first read, so no decoded frame is lost. The reader's own type
+  is kept if it refuses.
 - `tests/support/yuv_decode.rs`: the Windows aarch64 `ignore` from #1101 on
   `hevc_nv12_and_ten_bit_fallback_when_available` is gone.
-
-Not changed: the RGBA path of the same file returns 64x48 with letterbox
-bars (the aperture is not cropped); that is a separate issue.
 
 ## Checks
 
 - `cargo fmt --check -p celesta-codec-mediafoundation`.
-- The Media Foundation code builds only for Windows, so clippy and tests run
-  in CI: `Plugins (Windows arm64)` runs the HEVC test (Windows x64 runners
-  have no HEVC codec and skip it), and every Windows job runs the unit test
-  `a_stream_change_type_takes_back_only_missing_color`.
+- The Media Foundation code builds only for Windows, so clippy and the tests
+  run in CI. `exercise` decodes at 0 to 5 s, with seeks back and prefetch,
+  over both transports. At each time it compares NV12 with FFmpeg and our
+  RGBA with NV12 converted to RGBA. H.264 runs on every Windows job. HEVC
+  runs on `Plugins (Windows arm64)` only, because x64 runners have no HEVC
+  codec. The unit test `a_stream_change_type_takes_back_only_missing_color`
+  covers `lacks_only_color`.
