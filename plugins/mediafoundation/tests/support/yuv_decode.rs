@@ -388,22 +388,14 @@ fn exercise(path: &Path, expected: DecodedColor, rgba_limit: u8) {
                 7 => &[][..],
                 _ => &[F::Nv12][..],
             };
-            eprintln!("TRACE test start {transport:?} t={time} {accepted:?}");
-            let clock = std::time::Instant::now();
             let answer = process
                 .decode_video(DECODER_ID, &request(path, time, accepted))
                 .unwrap_or_else(|error| {
                     panic!("{} {transport:?} t={time}: {error}", path.display())
                 });
-            let child = clock.elapsed();
             let rgba = MfCodec::new()
                 .decode_video(DECODER_ID, &request(path, time, &[F::Rgba8]))
                 .unwrap();
-            eprintln!(
-                "TRACE test {transport:?} t={time} {accepted:?}: child {:.3}s, in-process {:.3}s",
-                child.as_secs_f64(),
-                (clock.elapsed() - child).as_secs_f64()
-            );
             assert_eq!(rgba.pixel_format, F::Rgba8);
             if !accepted.contains(&F::Nv12) {
                 assert_eq!(answer, rgba);
@@ -746,62 +738,4 @@ fn wide_primaries_and_linear_transfer_keep_rgba() {
         assert_eq!(tags.transfer.as_deref(), Some(transfer_name));
         fallback(&output);
     }
-}
-
-// TEMPORARY (#1104): how often an in-process HEVC RGBA decode hangs with the
-// RGB32 type at the display size and at the coded size.
-fn rgb_probe(coded: bool) {
-    use std::time::{Duration, Instant};
-    if !available("hevc_nv12") {
-        return;
-    }
-    let directory = tempfile::tempdir().unwrap();
-    let output = directory.path().join("hevc-probe.mp4");
-    if let Err(error) = generated(&output, "hevc", false) {
-        println!("PROBE skipped: {error}");
-        return;
-    }
-    if coded {
-        // SAFETY: test-only toggle, set before any decode.
-        unsafe { std::env::set_var("CELESTA_MF_RGB32_CODED", "1") };
-    }
-    let times = [1.75, 1.5, 0.0, 1.25, 1.75, 2.0, 0.25, 0.5];
-    let started = Instant::now();
-    let (mut count, mut hung) = (0, Vec::new());
-    'outer: for round in 0..100 {
-        for &time in &times {
-            let path = output.clone();
-            let (send, receive) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let ok = MfCodec::new()
-                    .decode_video(DECODER_ID, &request(&path, time, &[]))
-                    .is_ok();
-                let _ = send.send(ok);
-            });
-            match receive.recv_timeout(Duration::from_secs(6)) {
-                Ok(_) => count += 1,
-                Err(_) => {
-                    hung.push(format!("r{round} t={time}"));
-                    if hung.len() >= 10 {
-                        break 'outer;
-                    }
-                }
-            }
-        }
-    }
-    println!(
-        "PROBE coded={coded}: {count} decoded, {} hung {hung:?}, {:.1}s",
-        hung.len(),
-        started.elapsed().as_secs_f64()
-    );
-}
-
-#[test]
-fn seek_probe_rgb_display() {
-    rgb_probe(false);
-}
-
-#[test]
-fn seek_probe_rgb_coded() {
-    rgb_probe(true);
 }
