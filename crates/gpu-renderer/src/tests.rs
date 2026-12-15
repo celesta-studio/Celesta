@@ -4499,6 +4499,54 @@ fn shrinks_images_and_video_frames_larger_than_the_texture_limit() {
     assert_split(&renderer.render(&scene).unwrap());
 }
 
+/// A bad colour in a rect or a path is reported as that shape's failure,
+/// not as a text one.
+#[test]
+fn reports_a_bad_shape_colour_as_a_paint_or_path_error() {
+    use celesta_composition::{LineCap, LineJoin};
+    use celesta_renderer::RenderError;
+
+    let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
+        return;
+    };
+    let shape = |content| {
+        let mut scene = empty_scene(16, 16);
+        scene.layers.push(Layer {
+            id: "shape".to_owned(),
+            transform: EvaluatedTransform::default(),
+            opacity: 1.0,
+            blend_mode: BlendMode::Normal,
+            effects: Default::default(),
+            content,
+        });
+        scene
+    };
+    let rect = shape(LayerContent::Rect {
+        width: 8.0,
+        height: 8.0,
+        fill: Some(solid("ink")),
+        stroke: None,
+        corner_radius: 0.0,
+    });
+    assert!(matches!(
+        renderer.render(&rect),
+        Err(GpuRenderError::Paint(RenderError::InvalidColor(_)))
+    ));
+    let path = shape(LayerContent::Path {
+        commands: polyline(&[(0.0, 0.0), (8.0, 0.0), (8.0, 8.0)], true),
+        fill: Some(solid("ink")),
+        stroke: None,
+        line_cap: LineCap::Butt,
+        line_join: LineJoin::Miter,
+        miter_limit: 4.0,
+        line_dash: None,
+    });
+    assert!(matches!(
+        renderer.render(&path),
+        Err(GpuRenderError::Path(RenderError::InvalidColor(_)))
+    ));
+}
+
 #[test]
 fn rejects_a_malformed_video_frame_larger_than_the_texture_limit() {
     struct Decoder;
