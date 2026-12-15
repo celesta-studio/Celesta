@@ -12,7 +12,7 @@ use crate::path::PendingPath;
 use crate::pipeline::{DrawContent, PipelineKind, create_pipeline, layer_shader_source};
 use crate::plane::PlaneEntry;
 use crate::quantize::{QuantizeOutput, Quantizer};
-use crate::readback::{ReadbackLayout, ReadbackSlot, ReadbackWorker, SlotReadback, rgba_texture};
+use crate::readback::{ReadbackSlot, ReadbackWorker, RenderReadback, SlotReadback};
 use crate::scene::{SceneTarget, scene_target};
 use crate::shader::ShaderProcessor;
 use crate::text::{PendingText, TextLayout, TextSize, find_layer};
@@ -64,6 +64,9 @@ pub struct GpuRenderer {
     /// What `render` and `render_to_target` draw a frame onto before
     /// quantizing it onto their target, kept while targets keep its size.
     pub(crate) target_canvas: Option<CanvasTexture>,
+    /// The RGBA texture and `MAP_READ` buffer `render` reuses while scenes
+    /// keep its size.
+    pub(crate) render_readback: Option<RenderReadback>,
     /// The scene-sized texture a frame that uses blend modes, isolated
     /// groups, effects or masks composites in. Isolated groups, effects and
     /// masks draw onto smaller canvases from `effects`' pool. Reused across
@@ -396,6 +399,7 @@ impl GpuRenderer {
             scene_target,
             quantizer,
             target_canvas: None,
+            render_readback: None,
             canvas: None,
             backdrop: None,
             effects,
@@ -731,30 +735,33 @@ impl GpuRenderer {
 
         let draws = self.prepare_draws(scene)?;
 
-        let layout = ReadbackLayout::new(scene.width, scene.height)?;
         let size = wgpu::Extent3d {
             width: scene.width,
             height: scene.height,
             depth_or_array_layers: 1,
         };
-        let texture = rgba_texture(&self.device, scene.width, scene.height);
-        let output = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Celesta RGBA readback"),
-            size: layout.buffer_size,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        if self
+            .render_readback
+            .as_ref()
+            .is_none_or(|readback| readback.texture.size() != size)
+        {
+            self.render_readback = Some(RenderReadback::new(
+                &self.device,
+                scene.width,
+                scene.height,
+            )?);
+        }
+        let readback = self.render_readback.clone().expect("created above");
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Celesta offscreen commands"),
             });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.encode_frame(
             &mut encoder,
             scene,
             GpuRenderTarget {
-                view: &view,
+                view: &readback.view,
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 width: scene.width,
                 height: scene.height,
@@ -762,17 +769,12 @@ impl GpuRenderer {
             &draws,
         )?;
         encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
+            readback.texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
-                buffer: &output,
+                buffer: &readback.buffer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(layout.padded_bytes_per_row),
+                    bytes_per_row: Some(readback.layout.padded_bytes_per_row),
                     rows_per_image: Some(scene.height),
                 },
             },
@@ -780,38 +782,41 @@ impl GpuRenderer {
         );
         self.queue.submit([encoder.finish()]);
 
-        let slice = output.slice(..);
+        let slice = readback.buffer.slice(..);
         let (sender, receiver) = mpsc::sync_channel(1);
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
         });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(GpuRenderError::Poll)?;
+        if let Err(error) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
+            // Cancels the mapping still pending so the cached buffer can be reused.
+            readback.buffer.unmap();
+            return Err(GpuRenderError::Poll(error));
+        }
+        // A mapping that failed leaves the buffer unmapped.
         receiver
             .recv()
             .map_err(|_| GpuRenderError::MapCallbackDropped)?
             .map_err(GpuRenderError::Map)?;
 
-        let mapped = slice.get_mapped_range().map_err(GpuRenderError::MapRange)?;
-        let pixels = layout.unpad(&mapped, scene.width, scene.height)?;
-        drop(mapped);
-        output.unmap();
+        let pixels = slice
+            .get_mapped_range()
+            .map_err(GpuRenderError::MapRange)
+            .and_then(|mapped| readback.layout.unpad(&mapped, scene.width, scene.height));
+        readback.buffer.unmap();
 
         Ok(GpuFrame {
             width: scene.width,
             height: scene.height,
             format: ReadbackFormat::Rgba8,
-            pixels,
+            pixels: pixels?,
         })
     }
 
     /// Encodes and submits `scene` for GPU rendering without blocking for its
     /// pixels, for batch callers (frame-exact export) that render many
     /// scenes back to back. Up to [`PIPELINE_DEPTH`] frames are kept
-    /// in flight at once, reusing their texture/readback-buffer pair rather
-    /// than allocating fresh ones every call like `render` does; once that
-    /// many are outstanding, this blocks to reclaim the oldest one (in
+    /// in flight at once, reusing each slot's texture/readback-buffer pair;
+    /// once that many are outstanding, this blocks to reclaim the oldest one (in
     /// submission order) and returns its now-ready pixels — by then, the GPU
     /// has usually already finished rendering it while the caller was busy
     /// evaluating/encoding other frames, so the wait is short or free.
@@ -987,8 +992,10 @@ impl GpuRenderer {
         {
             let frame = bridge.render(self, scene);
             self.native_preview = Some(bridge);
-            if let Ok(frame) = frame {
-                return Ok(PreviewFrame::Native(NativePreviewFrame(frame)));
+            match frame {
+                Ok(frame) => return Ok(PreviewFrame::Native(NativePreviewFrame(frame))),
+                Err(error) if error.is_scene_error() => return Err(error),
+                Err(_) => {}
             }
         }
 

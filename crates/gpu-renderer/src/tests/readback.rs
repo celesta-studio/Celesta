@@ -264,3 +264,61 @@ fn nv12_and_p010_need_even_dimensions() {
         ));
     }
 }
+
+#[test]
+fn render_caches_readback_texture_and_buffer_by_size() {
+    let Some(mut renderer) = black_renderer() else {
+        return;
+    };
+    assert!(renderer.render_readback.is_none());
+
+    let mut first = empty_scene(16, 8);
+    first
+        .layers
+        .push(solid_rect("red", 8.0, 4.0, 16.0, "#ff0000"));
+    let frame1 = renderer.render(&first).unwrap();
+    assert_eq!(pixel_at(&frame1, 8, 4), [255, 0, 0, 255]);
+    let cached_small = renderer
+        .render_readback
+        .clone()
+        .expect("render should cache its readback texture and buffer");
+
+    // Same size: reuses both the texture and the MAP_READ buffer.
+    let mut second = empty_scene(16, 8);
+    second
+        .layers
+        .push(solid_rect("green", 8.0, 4.0, 16.0, "#00ff00"));
+    let frame2 = renderer.render(&second).unwrap();
+    assert_eq!(pixel_at(&frame2, 8, 4), [0, 255, 0, 255]);
+    let reused_small = renderer
+        .render_readback
+        .as_ref()
+        .expect("readback cache should remain populated");
+    assert_eq!(reused_small.texture, cached_small.texture);
+    assert_eq!(reused_small.buffer, cached_small.buffer);
+
+    // Different size: reallocates both for the new dimensions.
+    let mut resized = empty_scene(24, 12);
+    resized
+        .layers
+        .push(solid_rect("blue", 12.0, 6.0, 24.0, "#0000ff"));
+    let frame3 = renderer.render(&resized).unwrap();
+    assert_eq!((frame3.width(), frame3.height()), (24, 12));
+    assert_eq!(pixel_at(&frame3, 12, 6), [0, 0, 255, 255]);
+    let cached_large = renderer
+        .render_readback
+        .clone()
+        .expect("resized render should cache new readback resources");
+    assert_ne!(cached_large.texture, cached_small.texture);
+    assert_ne!(cached_large.buffer, cached_small.buffer);
+
+    // Another frame at the new size reuses the resized pair.
+    let frame4 = renderer.render(&empty_scene(24, 12)).unwrap();
+    assert_eq!(pixel_at(&frame4, 12, 6), [0, 0, 0, 255]);
+    let reused_large = renderer
+        .render_readback
+        .as_ref()
+        .expect("readback cache should remain populated after resize");
+    assert_eq!(reused_large.texture, cached_large.texture);
+    assert_eq!(reused_large.buffer, cached_large.buffer);
+}

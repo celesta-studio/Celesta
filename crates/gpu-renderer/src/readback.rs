@@ -234,9 +234,38 @@ impl ReadbackSlot {
     }
 }
 
-/// A `width`x`height` texture a frame is quantized into for RGBA readback.
-pub(crate) fn rgba_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
-    readback_texture(device, wgpu::TextureFormat::Rgba8Unorm, width, height)
+/// The RGBA texture and `MAP_READ` buffer [`crate::GpuRenderer::render`] reuses
+/// across frames of the same size.
+#[derive(Clone)]
+pub(crate) struct RenderReadback {
+    pub(crate) texture: wgpu::Texture,
+    pub(crate) view: wgpu::TextureView,
+    pub(crate) buffer: wgpu::Buffer,
+    pub(crate) layout: ReadbackLayout,
+}
+
+impl RenderReadback {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, GpuRenderError> {
+        let layout = ReadbackLayout::new(width, height)?;
+        let texture = readback_texture(device, wgpu::TextureFormat::Rgba8Unorm, width, height);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Celesta RGBA readback"),
+            size: layout.buffer_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Ok(Self {
+            texture,
+            view,
+            buffer,
+            layout,
+        })
+    }
 }
 
 /// A `width`x`height` texture of `format` a frame is quantized into for

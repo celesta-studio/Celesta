@@ -4074,6 +4074,104 @@ fn falls_back_to_cpu_preview_for_odd_dimensions() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn render_preview_does_not_prepare_a_scene_error_twice() {
+    let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
+        return;
+    };
+    assert!(
+        renderer.native_preview.is_some(),
+        "macOS Metal renderer should create a native preview bridge"
+    );
+
+    let mut scene = empty_scene(16, 16);
+    scene.layers.push(Layer {
+        id: "missing-image".to_owned(),
+        transform: EvaluatedTransform::default(),
+        opacity: 1.0,
+        blend_mode: BlendMode::Normal,
+        effects: Default::default(),
+        content: LayerContent::Image {
+            asset: ResolvedAsset {
+                id: "missing".to_owned(),
+                location: AssetLocation::File {
+                    path: "does-not-exist.png".to_owned(),
+                },
+            },
+            width: Some(16.0),
+            height: Some(16.0),
+            fit: None,
+            animation: None,
+        },
+    });
+
+    let before = renderer.texture_generation;
+    let Err(error) = renderer.render_preview(&scene) else {
+        panic!("missing image asset should fail preview rendering");
+    };
+    assert!(
+        matches!(error, GpuRenderError::ImageDecode { .. }) && error.is_scene_error(),
+        "expected ImageDecode scene error, got {error:?}"
+    );
+    assert_eq!(
+        renderer.texture_generation - before,
+        1,
+        "render_preview should not prepare a failing scene a second time"
+    );
+    assert!(
+        renderer.render_readback.is_none(),
+        "render_preview should not fall back to render() on a scene error"
+    );
+    assert!(
+        renderer.native_preview.is_some(),
+        "native preview bridge should remain available after a scene error"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn render_preview_falls_back_after_a_bridge_error() {
+    let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
+        return;
+    };
+    let mut bridge = renderer
+        .native_preview
+        .take()
+        .expect("macOS Metal renderer should create a native preview bridge");
+
+    // 0x0 has even dimensions so `render_preview` enters the native bridge,
+    // which fails with a non-scene `NativePreview` error and must still fall
+    // back to `render` (returning `InvalidSurfaceSize`).
+    let zero = empty_scene(0, 0);
+    let bridge_error = bridge
+        .render(&mut renderer, &zero)
+        .expect_err("0x0 pixel buffer should fail in the native preview bridge");
+    assert!(
+        matches!(bridge_error, GpuRenderError::NativePreview(_)) && !bridge_error.is_scene_error(),
+        "expected non-scene NativePreview error from bridge, got {bridge_error:?}"
+    );
+    renderer.native_preview = Some(bridge);
+
+    let Err(fallback_error) = renderer.render_preview(&zero) else {
+        panic!("0x0 scene should fail in CPU readback fallback");
+    };
+    assert!(
+        matches!(
+            fallback_error,
+            GpuRenderError::InvalidSurfaceSize {
+                width: 0,
+                height: 0
+            }
+        ),
+        "expected fallback to render() with InvalidSurfaceSize, got {fallback_error:?}"
+    );
+    assert!(
+        renderer.native_preview.is_some(),
+        "native preview bridge should remain available after a bridge error"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn keeps_native_preview_backings_alive_across_dialogue_frame_churn() {
     use core_video::pixel_buffer::kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
 
