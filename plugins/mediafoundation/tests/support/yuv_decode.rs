@@ -388,6 +388,7 @@ fn exercise(path: &Path, expected: DecodedColor, rgba_limit: u8) {
                 7 => &[][..],
                 _ => &[F::Nv12][..],
             };
+            eprintln!("TRACE test {transport:?} t={time} {accepted:?}");
             let answer = process
                 .decode_video(DECODER_ID, &request(path, time, accepted))
                 .unwrap_or_else(|error| {

@@ -14,3 +14,6 @@ store-success-output = true
 [[profile.ci.overrides]]
 filter = "package(celesta-codec-mediafoundation) & (test(yuv_decode::h264_nv12) | test(yuv_decode::hevc_nv12) | test(yuv_decode::aligned_1080p))"
 success-output = "immediate"
+# These decode a few frames in seconds; a hang (as #1104's HEVC test once
+# did) ends at 3 minutes with its output instead of at the job's timeout.
+slow-timeout = { period = "60s", terminate-after = 3 }
