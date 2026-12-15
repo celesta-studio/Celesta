@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { distTag } from '../npm.mts';
 import { npmPackages } from '../version.mts';
 
 const script = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'publish-npm.mts');
@@ -21,6 +22,9 @@ const manifests: { name: string; version: string }[] = npmFolders.map((folder) =
   JSON.parse(readFileSync(join(repository, folder, 'package.json'), 'utf8')),
 );
 const specs = manifests.map(({ name, version }) => `${name}@${version}`);
+// The dist-tag a package goes to when the registry's `latest` is the stub's
+// 0.0.0: `latest`, or `next` while Celesta is at a pre-release.
+const tag = distTag(manifests[0]!.version, '0.0.0');
 
 let bin: string;
 let calls: string;
@@ -109,7 +113,7 @@ describe.skipIf(process.platform === 'win32')('publish-npm.mts', () => {
     // stagePackage names a staged package's folder after the package.
     calls.forEach((call, index) => {
       const name = manifests[index]!.name.replaceAll('.', '\\.');
-      expect(call).toMatch(new RegExp(`^pnpm publish \\S+/${name} --tag latest --access public --no-git-checks --ignore-scripts --dry-run$`));
+      expect(call).toMatch(new RegExp(`^pnpm publish \\S+/${name} --tag ${tag} --access public --no-git-checks --ignore-scripts --dry-run$`));
     });
   }, 120_000);
 
@@ -117,7 +121,7 @@ describe.skipIf(process.platform === 'win32')('publish-npm.mts', () => {
     tools();
     const result = run();
     expect(result.status, result.stderr).toBe(0);
-    expect(published()[0]).toMatch(/ --tag latest --access public --no-git-checks --ignore-scripts --provenance$/);
+    expect(published()[0]).toMatch(new RegExp(` --tag ${tag} --access public --no-git-checks --ignore-scripts --provenance$`));
   }, 120_000);
 
   it('skips a version the registry already has', () => {
@@ -144,13 +148,14 @@ describe.skipIf(process.platform === 'win32')('publish-npm.mts', () => {
   it('chooses the dist-tag from latest as it is when the package is published, not when it was checked', () => {
     const name = '@celesta.studio/layout';
     const version = manifests.find((manifest) => manifest.name === name)!.version;
-    const [major, minor] = version.split('.');
     tools({ moved: [name] });
     const result = run(['--dry-run']);
     expect(result.status, result.stderr).toBe(0);
     const calls = published();
-    expect(calls.find((call) => call.includes(`/${name} `))).toContain(` --tag release-${major}.${minor} `);
-    expect(calls.find((call) => call.includes('/@celesta.studio/math '))).toContain(' --tag latest ');
+    // `latest` is 99.0.0 by the time `name` is published: a release goes to
+    // `release-<major>.<minor>`, a pre-release to `next` as ever.
+    expect(calls.find((call) => call.includes(`/${name} `))).toContain(` --tag ${distTag(version, '99.0.0')} `);
+    expect(calls.find((call) => call.includes('/@celesta.studio/math '))).toContain(` --tag ${tag} `);
   }, 120_000);
 
   it('refuses, before publishing any, a package the registry has no placeholder of, even for a dry run', () => {
