@@ -42,7 +42,9 @@ It changes decode negotiation, not the plugin's RGBA conversion or encoding.
 - **Unconfirmed:** FFmpeg's aarch64 NEON NV12→RGBA path appears to skip vertical
   chroma reconstruction: the native NV12 fixture differed from the required
   bicubic conversion by max 76 in macOS CI job `137199105972`. Per owner option 1,
-  only this fixture's swscale comparison is omitted on macOS aarch64. Both
+  only this fixture's swscale comparison is omitted on macOS aarch64; on
+  2026-12-15 the owner widened that to every aarch64 system after Linux arm64
+  showed the same failure (max 199, issue #1098). Both
   transport decodes and native-format assertions still run. The exact independent
   reference gate remains enabled for NV12 there and everywhere else; no RGBA
   production path, conversion behavior or other compatibility gate changes.

@@ -140,6 +140,11 @@ jobs:
             os: macos-latest
           - name: Linux x64
             os: ubuntu-latest
+          # Not required checks, unlike the three above.
+          - name: Windows arm64
+            os: windows-11-arm
+          - name: Linux arm64
+            os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -372,7 +377,8 @@ jobs:
   # of the plugins workspace (plugins/Cargo.toml), which the root workspace
   # excludes, so the test job never builds them. Each job first finds the
   # plugins a change affects, from the Cargo and pnpm dependency graphs, and
-  # tests those on every system the test job runs on. Every later step is
+  # tests those on every system the test job runs on but Windows arm64 (see
+  # the matrix). Every later step is
   # gated on that list rather than the job: a job-level if on a matrix job
   # reports one unexpanded check name, so with nothing affected the three
   # checks still report and pass. A push to main and a manual run test every
@@ -390,6 +396,11 @@ jobs:
             os: macos-latest
           - name: Linux x64
             os: ubuntu-latest
+          # Not a required check, unlike the three above. No Windows arm64:
+          # setup-ffmpeg has only x64 FFmpeg packages to link, and
+          # plugin-release.yml releases no Windows arm64 plugins (#1099).
+          - name: Linux arm64
+            os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     defaults:
       run:
