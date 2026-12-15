@@ -440,6 +440,12 @@ fn h264_nv12_matches_ffmpeg_and_our_rgba_over_both_transports_and_prefetch() {
 }
 
 #[test]
+// Windows arm64's HEVC NV12 type leaves the matrix and chroma siting unset,
+// which NativeLayout::of refuses (#1102).
+#[cfg_attr(
+    all(windows, target_arch = "aarch64"),
+    ignore = "HEVC NV12 lacks color attributes on Windows arm64 (#1102)"
+)]
 fn hevc_nv12_and_ten_bit_fallback_when_available() {
     if !available("hevc_nv12") {
         return;

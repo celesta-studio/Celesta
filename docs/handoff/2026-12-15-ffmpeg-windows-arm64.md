@@ -26,6 +26,12 @@ matrix gets `Windows arm64` back as a check that is not required.
 - `setup-ffmpeg`: `RUNNER_ARCH` `X64` or `ARM64` selects the package ids, the
   pins (`ARM64_` prefix for arm64), and the triplets; other architectures fail.
 - `ci.yml`: `Windows arm64` (`windows-11-arm`) in `plugins`.
+- `plugins/mediafoundation/tests/support/yuv_decode.rs`:
+  `hevc_nv12_and_ten_bit_fallback_when_available` is ignored on Windows
+  aarch64. There Media Foundation's HEVC NV12 type leaves the matrix and
+  chroma siting unset, `NativeLayout::of` refuses it, and decoding fails
+  with no RGBA fallback (CI job `152696960175`). The owner chose the skip on
+  2026-12-15; issue #1102 tracks the fix, needed before Windows arm64 ships.
 
 ## Checks
 
