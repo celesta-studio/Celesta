@@ -822,6 +822,29 @@ fn diag_1102() {
                 None => println!("DIFF {label}: no frame"),
             }
         }
+        if let Some((rw, rh, rows)) =
+            celesta_codec_mediafoundation::diag1102::run_rgb(&output, component)
+        {
+            let rgb = diag_rgb(&expected, w as usize, h as usize, 0.2126, 0.0722);
+            let want: Vec<String> = (0..h as usize)
+                .map(|row| {
+                    let sum: f64 = rgb[row * w as usize..(row + 1) * w as usize]
+                        .iter()
+                        .map(|p| p[1])
+                        .sum();
+                    format!("{:.1}", sum / f64::from(w))
+                })
+                .collect();
+            let got: Vec<String> = rows.iter().map(|v| format!("{v:.1}")).collect();
+            println!(
+                "ROWS {component} MF RGB32 {rw}x{rh} G row means: {}",
+                got.join(" ")
+            );
+            println!(
+                "ROWS {component} ffmpeg-yuv bt709 {w}x{h} G row means: {}",
+                want.join(" ")
+            );
+        }
         for accepted in [&[F::Nv12][..], &[F::Rgba8][..]] {
             match MfCodec::new().decode_video(DECODER_ID, &request(&output, 0., accepted)) {
                 Ok(frame) => {

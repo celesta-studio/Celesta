@@ -583,6 +583,40 @@ pub fn run(
                         );
                     }
                 }
+                // Round 2: re-apply the colors to the changed type.
+                if !upfront
+                    && !advanced
+                    && flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0
+                    && let Ok(changed) = reader.GetCurrentMediaType(stream)
+                {
+                    changed.SetUINT32(&MF_MT_YUV_MATRIX, 1).ok();
+                    changed.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, 2).ok();
+                    changed.SetUINT32(&MF_MT_VIDEO_CHROMA_SITING, 5).ok();
+                    let result = reader.SetCurrentMediaType(stream, None, &changed);
+                    println!("  REAPPLY after ReadSample #{index}: SetCurrentMediaType {result:?}");
+                    if let Ok(again) = reader.GetCurrentMediaType(stream) {
+                        color_line(
+                            &format!("{label} 7 GetCurrentMediaType after re-apply"),
+                            &again,
+                        );
+                    }
+                    if let Some(decoder) = &decoder
+                        && let Ok(t) = decoder.GetOutputCurrentType(0)
+                    {
+                        color_line(
+                            &format!("{label} 7 decoder output current after re-apply"),
+                            &t,
+                        );
+                    }
+                }
+            }
+            if index > 0 && !upfront && !advanced {
+                if let Ok(current) = reader.GetCurrentMediaType(stream) {
+                    color_line(
+                        &format!("{label} 8 GetCurrentMediaType after ReadSample #{index}"),
+                        &current,
+                    );
+                }
             }
             if let Some(sample) = sample {
                 if frame.is_none() {
@@ -605,5 +639,78 @@ pub fn run(
             chain(&format!("{label} after reading"), &reader, stream, false);
         }
         frame
+    }
+}
+
+/// Opens `path` with advanced video processing and RGB32 output, as the
+/// RGBA fallback does; prints the chain and types, and gives the first
+/// frame's size and its per-row mean of the green channel.
+pub fn run_rgb(path: &Path, label: &str) -> Option<(u32, u32, Vec<f64>)> {
+    start();
+    println!("=== RGB32 {label} ({})", path.display());
+    unsafe {
+        let mut attributes = None;
+        MFCreateAttributes(&mut attributes, 1).ok()?;
+        let attributes = attributes?;
+        attributes
+            .SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)
+            .ok()?;
+        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), &attributes).ok()?;
+        let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+        reader
+            .SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)
+            .ok();
+        reader.SetStreamSelection(stream, true).ok();
+        let partial = MFCreateMediaType().ok()?;
+        partial.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ok();
+        partial.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).ok();
+        println!(
+            "  SetCurrentMediaType(RGB32): {:?}",
+            reader.SetCurrentMediaType(stream, None, &partial)
+        );
+        let current = reader.GetCurrentMediaType(stream).ok()?;
+        color_line(&format!("{label} RGB32 after select"), &current);
+        dump("RGB32 after select", &media_type_attrs(&current));
+        chain(&format!("{label} RGB32"), &reader, stream, false);
+        let mut flags = 0u32;
+        let mut sample = None;
+        reader
+            .ReadSample(stream, 0, None, Some(&mut flags), None, Some(&mut sample))
+            .ok()?;
+        println!("  RGB32 ReadSample #0 flags={}", flag_names(flags));
+        let current = reader.GetCurrentMediaType(stream).ok()?;
+        color_line(&format!("{label} RGB32 after ReadSample"), &current);
+        dump("RGB32 after ReadSample", &media_type_attrs(&current));
+        chain(
+            &format!("{label} RGB32 after ReadSample"),
+            &reader,
+            stream,
+            false,
+        );
+        let size = current.GetUINT64(&MF_MT_FRAME_SIZE).ok()?;
+        let (w, h) = ((size >> 32) as u32, size as u32);
+        let stride = current
+            .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+            .ok()
+            .map(|v| v as i32);
+        let buffer = sample?.ConvertToContiguousBuffer().ok()?;
+        let mut data = std::ptr::null_mut();
+        let mut length = 0;
+        buffer.Lock(&mut data, None, Some(&mut length)).ok()?;
+        let pitch = stride.unwrap_or(w as i32 * 4);
+        println!("  RGB32 buffer {length} bytes, stride {pitch}");
+        let mut rows = Vec::new();
+        for y in 0..h as isize {
+            let row = if pitch < 0 {
+                data.offset((h as isize - 1 - y) * (-pitch) as isize)
+            } else {
+                data.offset(y * pitch as isize)
+            };
+            let pixels = std::slice::from_raw_parts(row, w as usize * 4);
+            let sum: u64 = pixels.chunks_exact(4).map(|p| u64::from(p[1])).sum();
+            rows.push(sum as f64 / w as f64);
+        }
+        buffer.Unlock().ok();
+        Some((w, h, rows))
     }
 }
