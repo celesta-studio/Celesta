@@ -17,7 +17,6 @@ const SWATCHES = ['ground', 'main', 'second', 'accent', 'panel', 'line', 'grey',
 
 /** The card, in whatever palette surrounds it. */
 function Card() {
-  const P = useP();
   const font = { fontFamily: FONT.display };
   return (
     <Group>

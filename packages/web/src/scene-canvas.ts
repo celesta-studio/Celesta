@@ -835,7 +835,6 @@ export class SceneCanvas {
         previousEnd = run.end;
       }
       checkFontRuns(style.fontRuns, count);
-      const fontRuns = style.fontRuns ?? [];
       await loadFeatureFonts(style);
       if (style.visibleCharacters != null && (!Number.isSafeInteger(style.visibleCharacters) || style.visibleCharacters < 0)) {
         throw new Error('Text visibleCharacters must be a non-negative integer');

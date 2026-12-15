@@ -56,7 +56,7 @@ import type {
 import { FILTER_PROPS, ShaderEffect, builtinFilter, isIdentityFilter } from './shader';
 import type { BuiltinFilter } from './shader';
 import type { JsonValue } from './generated/serde_json/JsonValue';
-import { SECONDS_TIMESCALE, isBefore, secondsFromTime, secondsToTime, sequenceWindow } from './time';
+import { isBefore, secondsFromTime, secondsToTime, sequenceWindow } from './time';
 
 const HOST_TYPES = new Set([
   'composition',

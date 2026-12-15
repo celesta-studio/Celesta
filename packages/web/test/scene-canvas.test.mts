@@ -284,7 +284,7 @@ test('a translucent group draws its children onto a canvas of its own and fades 
   // the output once, at the group's opacity.
   await draw([rect('#fff'), rect('#f00')]);
   const fills = ofKind(operations, 'fill');
-  assert.deepEqual(fills.map(([, id, alpha, color]) => [alpha, color]), [[1, '#fff'], [1, '#f00']]);
+  assert.deepEqual(fills.map(([, , alpha, color]) => [alpha, color]), [[1, '#fff'], [1, '#f00']]);
   assert.notEqual(fills[0][1], output.id);
   assert.deepEqual(operations.filter(([kind, id]) => kind === 'composite' && id === output.id), [['composite', output.id, 0.5, fills[0][1], 'source-over']]);
 
