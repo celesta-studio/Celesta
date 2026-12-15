@@ -40,10 +40,10 @@ builds on the CLI archives and the `celesta-cli` formula
   `celesta-cli.rb` with its own class name, at the `0.0.0` placeholder. Each
   formula `conflicts_with` the other: both link `celesta` and
   `celesta-exporter`.
-- The formula is not named `celesta-cli-beta`, after the cask. Homebrew
+- The formula is not named `celesta-cli@beta`, after the cask. Homebrew
   derives a formula's class from its name (`Formulary.class_s`) and turns
   `@` into `AT` only before a digit (`python@3.12` → `PythonAT312`), so
-  `celesta-cli-beta` would need the class `CelestaCli@beta`, which Ruby
+  `celesta-cli@beta` would need the class `CelestaCli@beta`, which Ruby
   cannot define, and no `brew install` could load it. A cask's token is not a
   class name, so `celesta@beta` works. (`celesta-cli-beta` is also not a
   versioned formula, so `brew style` accepts its `conflicts_with`.)
