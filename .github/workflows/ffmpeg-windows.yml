@@ -58,15 +58,10 @@ jobs:
       matrix:
         arch: ${{ fromJSON(inputs.arch == 'all' && '["x64","arm64"]' || format('["{0}"]', inputs.arch)) }}
         variant: [Standard, X264]
+        # The architecture's settings are expressions below rather than
+        # include entries: an entry for an architecture the input left out
+        # would run as a job of its own.
         include:
-          - arch: x64
-            runner: windows-latest
-            package-prefix: Celesta.FFmpeg.Windows
-            summary-prefix: ''
-          - arch: arm64
-            runner: windows-11-arm
-            package-prefix: Celesta.FFmpeg.Windows.Arm64
-            summary-prefix: ARM64_
           - variant: Standard
             features: zlib,opus,vpx,mp3lame
             license: LGPL-2.1-or-later
@@ -79,7 +74,8 @@ jobs:
             notice: GPL-SOURCE-OFFER.md
             ports: ffmpeg,x264
     env:
-      PACKAGE_ID: ${{ matrix.package-prefix }}.${{ matrix.variant }}
+      # The x64 packages keep the names they had before arm64 ones existed.
+      PACKAGE_ID: ${{ matrix.arch == 'arm64' && 'Celesta.FFmpeg.Windows.Arm64' || 'Celesta.FFmpeg.Windows' }}.${{ matrix.variant }}
       FFMPEG_FEATURES: ${{ matrix.features }}
       FFMPEG_LICENSE: ${{ matrix.license }}
       FFMPEG_NOTICE: ${{ matrix.notice }}
@@ -90,7 +86,7 @@ jobs:
       # along for linking FFmpeg dynamically.
       STATIC_TRIPLET: ${{ matrix.arch }}-windows-static-md-release
       DYNAMIC_TRIPLET: ${{ matrix.arch }}-windows-release
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 150
     defaults:
       run:
@@ -215,7 +211,7 @@ jobs:
       - name: Publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          VARIANT: ${{ matrix.summary-prefix }}${{ matrix.variant }}
+          VARIANT: ${{ matrix.arch == 'arm64' && 'ARM64_' || '' }}${{ matrix.variant }}
         run: |
           dotnet nuget push $env:PACKAGE_PATH `
             --source "https://nuget.pkg.github.com/$env:GITHUB_REPOSITORY_OWNER/index.json" `
