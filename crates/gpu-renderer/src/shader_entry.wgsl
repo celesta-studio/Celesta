@@ -1,15 +1,11 @@
 // The entry points every custom shader is assembled with (`shader.rs`),
-// after the author's code: a full-screen triangle whose fragments call the
-// author's `effect` and clamp its result to a valid premultiplied color.
+// after the author's code, with `fullscreen.wgsl` before them: a full-screen
+// triangle whose fragments call the author's `effect` and clamp its result
+// to a valid premultiplied color.
 
 @vertex
 fn celesta_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-    let vertices = array<vec2f, 3>(
-        vec2f(-1.0, -1.0),
-        vec2f(3.0, -1.0),
-        vec2f(-1.0, 3.0),
-    );
-    return vec4f(vertices[index], 0.0, 1.0);
+    return celesta_fullscreen_position(index);
 }
 
 @fragment

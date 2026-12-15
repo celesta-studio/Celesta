@@ -13,17 +13,8 @@ struct VertexOutput {
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32) -> VertexOutput {
-    let vertices = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>(3.0, -1.0),
-        vec2<f32>(-1.0, 3.0),
-    );
-    return VertexOutput(vec4<f32>(vertices[index], 0.0, 1.0));
+    return VertexOutput(celesta_fullscreen_position(index));
 }
-
-// Rec. 709 luma of sRGB-encoded values. On a premultiplied color it already
-// includes the alpha, as `celesta_renderer`'s `mask_value` multiplies it in.
-const LUMA = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 fn masked(position: vec4<f32>, luminance: bool, invert: bool) -> vec4<f32> {
     let texel = vec2<i32>(floor(position.xy));
@@ -31,7 +22,9 @@ fn masked(position: vec4<f32>, luminance: bool, invert: bool) -> vec4<f32> {
     let mask = textureLoad(matte, texel, 0);
     var shown = mask.a;
     if luminance {
-        shown = dot(mask.rgb, LUMA);
+        // On a premultiplied color the luma already includes the alpha, as
+        // `celesta_renderer`'s `mask_value` multiplies it in.
+        shown = dot(mask.rgb, CELESTA_LUMA);
     }
     if invert {
         shown = 1.0 - shown;

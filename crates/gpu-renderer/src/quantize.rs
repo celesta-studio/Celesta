@@ -34,7 +34,12 @@ impl Quantizer {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Celesta quantize shader"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("dither.wgsl"), include_str!("quantize.wgsl")).into(),
+                concat!(
+                    include_str!("fullscreen.wgsl"),
+                    include_str!("dither.wgsl"),
+                    include_str!("quantize.wgsl")
+                )
+                .into(),
             ),
         });
         let mut quantizer = Self {

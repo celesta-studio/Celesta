@@ -66,7 +66,16 @@ impl NativePreviewBridge {
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::include_wgsl!("native_preview.wgsl"));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Celesta native preview shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("fullscreen.wgsl"),
+                    include_str!("native_preview.wgsl")
+                )
+                .into(),
+            ),
+        });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Celesta native preview sampler"),
             mag_filter: wgpu::FilterMode::Linear,

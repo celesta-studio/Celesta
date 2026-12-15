@@ -12,12 +12,10 @@ const INVERT: u32 = 5u;
 const TINT: u32 = 6u;
 const VIGNETTE: u32 = 7u;
 
-// Rec. 709 luma, as CSS `saturate()` and `grayscale()` use.
-const LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
-
-// CSS `saturate()`: 1 keeps the color, 0 is its luma.
+// CSS `saturate()`: 1 keeps the color, 0 is its luma (`CELESTA_LUMA`, from
+// `fullscreen.wgsl`, which the entry points bring).
 fn saturated(rgb: vec3f, amount: f32) -> vec3f {
-    return mix(vec3f(dot(rgb, LUMA)), rgb, amount);
+    return mix(vec3f(dot(rgb, CELESTA_LUMA)), rgb, amount);
 }
 
 // CSS `hue-rotate()`.

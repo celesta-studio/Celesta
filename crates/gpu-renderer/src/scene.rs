@@ -1187,7 +1187,9 @@ impl ScenePipelines {
         });
         let convert_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Celesta scene convert shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("fullscreen.wgsl"), include_str!("scene.wgsl")).into(),
+            ),
         });
         let unlit = Arc::new(
             CompiledShader::compile(

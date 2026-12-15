@@ -30,7 +30,10 @@ const BUILTINS_SIZE: u64 = 8 * 4;
 const PARAMS_SIZE: u64 = MAX_SHADER_PARAMS as u64 * 16;
 
 const PRELUDE: &str = include_str!("shader_prelude.wgsl");
-const ENTRY: &str = include_str!("shader_entry.wgsl");
+const ENTRY: &str = concat!(
+    include_str!("fullscreen.wgsl"),
+    include_str!("shader_entry.wgsl")
+);
 const COLOR_FILTER: &str = include_str!("color_filter.wgsl");
 const BUILTIN_EFFECT: &str = include_str!("builtin_effect.wgsl");
 

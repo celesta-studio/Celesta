@@ -21,7 +21,16 @@ impl AveragePipeline {
             bind_group_layouts: &[Some(texture_layout)],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::include_wgsl!("average.wgsl"));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Celesta average shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("fullscreen.wgsl"),
+                    include_str!("average.wgsl")
+                )
+                .into(),
+            ),
+        });
         // `sample * weight + canvas`, on every channel, alpha included.
         let add = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::Constant,

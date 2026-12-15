@@ -48,7 +48,12 @@ impl MaskPipelines {
             bind_group_layouts: &[Some(texture_layout), Some(texture_layout)],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::include_wgsl!("mask.wgsl"));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Celesta mask shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("fullscreen.wgsl"), include_str!("mask.wgsl")).into(),
+            ),
+        });
         let pipelines = ENTRY_POINTS.map(|entry_point| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Celesta mask pipeline"),
