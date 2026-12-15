@@ -272,7 +272,7 @@ export default function Root() {
 
 /// An entry whose `prepare()` never resolves, after writing its runtime's
 /// process id to `pid.txt` beside it.
-fn hanging_entry() -> (tempfile::TempDir, PathBuf, PathBuf) {
+pub(crate) fn hanging_entry() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let (dir, entry) = entry("");
     let pid_file = dir.path().join("pid.txt");
     let source = format!(
@@ -294,7 +294,7 @@ export default function Root() {{
 }
 
 /// Waits for `prepare()` to write its runtime's process id.
-async fn wait_for_pid(pid_file: &Path) -> String {
+pub(crate) async fn wait_for_pid(pid_file: &Path) -> String {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         if let Ok(pid) = std::fs::read_to_string(pid_file)
@@ -328,7 +328,7 @@ fn running(pid: &str) -> bool {
 }
 
 /// Waits for process `pid` to end.
-async fn wait_for_exit(pid: &str) {
+pub(crate) async fn wait_for_exit(pid: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while running(pid) {
         assert!(Instant::now() < deadline, "the runtime {pid} still runs");

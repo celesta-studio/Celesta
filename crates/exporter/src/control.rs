@@ -4,6 +4,7 @@ use crate::subtitles::SubtitleFormat;
 use celesta_composition::Rational;
 use celesta_media::ComponentRef;
 use celesta_plugin_host::PluginKillSwitch;
+use celesta_react_bridge::RuntimeStop;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -158,19 +159,24 @@ pub struct AudioLoudness {
 }
 
 /// Cancels an export from another thread. The export stops before its next
-/// frame or stage, and the plugin and codec processes it runs are killed, so
-/// a frame or media request in progress (a plugin that hangs, say) ends at
-/// once too. Clones share it.
+/// frame or stage, and the plugin and codec processes and the React runtime
+/// it runs are killed, so a frame or media request in progress (a plugin
+/// that hangs, a `prepare()` that waits on a remote API, say) ends at once
+/// too. Clones share it.
 #[derive(Clone, Debug, Default)]
 pub struct ExportCancellation {
     pub(crate) cancelled: Arc<AtomicBool>,
     pub(crate) plugins: PluginKillSwitch,
+    /// The React runtime of the export, killed on cancel; one export runs
+    /// one at a time.
+    pub(crate) runtime: RuntimeStop,
 }
 
 impl ExportCancellation {
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
         self.plugins.kill();
+        self.runtime.stop();
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -180,6 +186,12 @@ impl ExportCancellation {
     /// What kills the export's plugin and codec processes on cancel.
     pub(crate) fn plugins(&self) -> PluginKillSwitch {
         self.plugins.clone()
+    }
+
+    /// What kills the export's React runtime on cancel, also while it waits
+    /// on `prepare()` or a frame.
+    pub(crate) fn runtime(&self) -> RuntimeStop {
+        self.runtime.clone()
     }
 
     /// `error`, or [`ExportError::Cancelled`] once the export was

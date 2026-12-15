@@ -844,7 +844,7 @@ impl Exporter {
             companion.map(|c| (c.project, c.project_asset_root)),
         );
         let project = project_owned.as_ref().map(|(p, root)| (*p, root.as_path()));
-        let mut bridge = runtime.spawn(entry, project, self)?;
+        let mut bridge = runtime.spawn(entry, project, self, cancellation)?;
         bridge.set_debug_guides(request.debug_guides);
         let metadata = bridge.metadata().clone();
         crate::react_entry::report_composition(&metadata, &mut progress);

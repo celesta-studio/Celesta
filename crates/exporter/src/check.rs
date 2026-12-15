@@ -216,7 +216,7 @@ impl Exporter {
         let project = project_owned
             .as_ref()
             .map(|(project, root)| (*project, root.as_path()));
-        let bridge = runtime.spawn(entry, project, self)?;
+        let bridge = runtime.spawn(entry, project, self, cancellation)?;
         let metadata = bridge.metadata().clone();
         crate::react_entry::report_composition(&metadata, &mut progress);
         let duration = Time::frames(

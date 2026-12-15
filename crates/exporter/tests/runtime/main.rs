@@ -3,6 +3,7 @@
 //! target builds only with the `runtime-tests` feature, and a runtime that is
 //! not built fails its tests. See `docs/handoff/2026-11-11-test-groups.md`.
 
+mod cancel;
 #[path = "../common/mod.rs"]
 mod common;
 mod export;

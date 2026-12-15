@@ -124,6 +124,46 @@ async fn export_video_cancel_stops_and_frees_the_gpu() {
     client.cancel().await.unwrap();
 }
 
+#[tokio::test]
+async fn export_video_cancel_ends_a_hanging_prepare_and_frees_the_gpu() {
+    crate::require_runtime();
+    let (dir, hanging, pid_file) = crate::inspect::hanging_entry();
+    let output = dir.path().join("hanging.mp4");
+    // Bound before the client, so they drop after it.
+    let home = tempfile::tempdir().unwrap();
+    let plugin = TestCodecPlugin::new();
+    let (client, _) = client_with_test_codec(&plugin, home.path()).await;
+    let handle = client
+        .send_cancellable_request(
+            ClientRequest::CallToolRequest(Request::new(params(
+                "export_video",
+                json!({ "source": hanging, "output": output }),
+            ))),
+            PeerRequestOptions::no_options(),
+        )
+        .await
+        .unwrap();
+    let pid = crate::inspect::wait_for_pid(&pid_file).await;
+    handle.cancel(None).await.unwrap();
+    crate::inspect::wait_for_exit(&pid).await;
+
+    let (_dir2, short) = entry(&scene(10, 160, 90));
+    let next = tokio::time::timeout(
+        Duration::from_secs(60),
+        call(
+            &client,
+            "render_frames",
+            json!({ "source": short, "frames": [0] }),
+        ),
+    )
+    .await
+    .expect("the cancelled export released the GPU");
+    assert!(!is_error(&next), "{}", text(&next));
+    assert!(!output.exists());
+    // Stop the server before `plugin` removes the codec program it may run.
+    client.cancel().await.unwrap();
+}
+
 #[test]
 fn stdout_carries_only_json_rpc() {
     crate::require_runtime();
