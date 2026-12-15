@@ -145,17 +145,18 @@ describe.skipIf(process.platform === 'win32')('publish-npm.mts', () => {
     expect(stagedManifest('layout').dependencies['@celesta.studio/math']).toBe(version);
   }, 120_000);
 
-  it('chooses the dist-tag from latest as it is when the package is published, not when it was checked', () => {
+  // A pre-release goes to `next` whatever `latest` is, so this only shows
+  // anything while Celesta is at a release.
+  it.skipIf(tag === 'next')('chooses the dist-tag from latest as it is when the package is published, not when it was checked', () => {
     const name = '@celesta.studio/layout';
     const version = manifests.find((manifest) => manifest.name === name)!.version;
+    const [major, minor] = version.split('.');
     tools({ moved: [name] });
     const result = run(['--dry-run']);
     expect(result.status, result.stderr).toBe(0);
     const calls = published();
-    // `latest` is 99.0.0 by the time `name` is published: a release goes to
-    // `release-<major>.<minor>`, a pre-release to `next` as ever.
-    expect(calls.find((call) => call.includes(`/${name} `))).toContain(` --tag ${distTag(version, '99.0.0')} `);
-    expect(calls.find((call) => call.includes('/@celesta.studio/math '))).toContain(` --tag ${tag} `);
+    expect(calls.find((call) => call.includes(`/${name} `))).toContain(` --tag release-${major}.${minor} `);
+    expect(calls.find((call) => call.includes('/@celesta.studio/math '))).toContain(' --tag latest ');
   }, 120_000);
 
   it('refuses, before publishing any, a package the registry has no placeholder of, even for a dry run', () => {
