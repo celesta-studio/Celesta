@@ -318,14 +318,21 @@ function normalizeMotions({ motion, motions }: VrmProps): VrmMotion[] {
 /** Each distinct `src` (`===`) once, as `motion<i>`, `i` the index of its first motion. */
 function motionClips(motions: VrmMotion[]): Record<string, AssetInput> {
   const clips: Record<string, AssetInput> = {};
-  motions.forEach((motion, index) => {
-    if (clipIndex(motions, index) === index) clips[`motion${index}`] = motion.src;
+  clipIndices(motions).forEach((clip, index) => {
+    if (clip === index) clips[`motion${index}`] = motions[index].src;
   });
   return clips;
 }
 
-function clipIndex(motions: VrmMotion[], index: number): number {
-  return motions.findIndex((motion) => motion.src === motions[index].src);
+/** For each motion, the index of the first motion with its `src`, found in one pass. */
+function clipIndices(motions: VrmMotion[]): number[] {
+  const first = new Map<AssetInput, number>();
+  return motions.map((motion, index) => {
+    const clip = first.get(motion.src);
+    if (clip !== undefined) return clip;
+    first.set(motion.src, index);
+    return index;
+  });
 }
 
 /** What the layer sends on `frame` at `fps`: a pure function of them. */
@@ -362,6 +369,7 @@ function frameData(props: VrmProps, frame: number, fps: number, motionList: VrmM
 
 /** The motions in seconds, each naming its clip's asset. */
 function motionData(motions: VrmMotion[], fps: number): VrmMotionData[] {
+  const clips = clipIndices(motions);
   return motions.map((motion, index) => {
     const from = motion.from ?? 0;
     if (!Number.isFinite(from)) throw new Error(`Vrm motion ${index} from is a finite number of frames`);
@@ -374,7 +382,7 @@ function motionData(motions: VrmMotion[], fps: number): VrmMotionData[] {
       throw new Error(`Vrm motion ${index} fadeInEasing is the name of an easing, such as 'ease-in-out'`);
     }
     return {
-      clip: `motion${clipIndex(motions, index)}`,
+      clip: `motion${clips[index]}`,
       from: from / fps,
       ...(motion.loop ? { loop: true } : {}),
       ...(fadeIn !== undefined ? { fadeIn: fadeIn / fps } : {}),
