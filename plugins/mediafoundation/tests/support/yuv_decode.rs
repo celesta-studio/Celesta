@@ -388,15 +388,22 @@ fn exercise(path: &Path, expected: DecodedColor, rgba_limit: u8) {
                 7 => &[][..],
                 _ => &[F::Nv12][..],
             };
-            eprintln!("TRACE test {transport:?} t={time} {accepted:?}");
+            eprintln!("TRACE test start {transport:?} t={time} {accepted:?}");
+            let clock = std::time::Instant::now();
             let answer = process
                 .decode_video(DECODER_ID, &request(path, time, accepted))
                 .unwrap_or_else(|error| {
                     panic!("{} {transport:?} t={time}: {error}", path.display())
                 });
+            let child = clock.elapsed();
             let rgba = MfCodec::new()
                 .decode_video(DECODER_ID, &request(path, time, &[F::Rgba8]))
                 .unwrap();
+            eprintln!(
+                "TRACE test {transport:?} t={time} {accepted:?}: child {:.3}s, in-process {:.3}s",
+                child.as_secs_f64(),
+                (clock.elapsed() - child).as_secs_f64()
+            );
             assert_eq!(rgba.pixel_format, F::Rgba8);
             if !accepted.contains(&F::Nv12) {
                 assert_eq!(answer, rgba);
@@ -741,10 +748,12 @@ fn wide_primaries_and_linear_transfer_keep_rgba() {
     }
 }
 
-// TEMPORARY (#1104): how often an in-process RGBA decode of the HEVC file
-// hangs, with the RGB32 type at the display size and at the coded size.
+// TEMPORARY (#1104): whether HEVC RGBA decodes stall when two decoders run
+// at once: alone, two threads in this process, or the plugin process (with
+// prefetch) beside one in this process.
 #[test]
 fn hevc_nv12_seek_probe() {
+    use std::time::{Duration, Instant};
     if !available("hevc_nv12") {
         return;
     }
@@ -754,46 +763,84 @@ fn hevc_nv12_seek_probe() {
         println!("PROBE skipped: {error}");
         return;
     }
-    for coded in [false, true] {
-        // SAFETY: test-only toggle; read by this process's decoder.
-        unsafe {
-            if coded {
-                std::env::set_var("CELESTA_MF_RGB32_CODED", "1");
-            } else {
-                std::env::remove_var("CELESTA_MF_RGB32_CODED");
-            }
-        }
-        let (mut done, mut hung, mut sizes) = (0, Vec::new(), std::collections::BTreeSet::new());
-        let started = std::time::Instant::now();
-        'outer: for round in 0..30 {
-            for time in [1.75, 1.5, 0.0, 1.25, 1.75, 2.0] {
-                let path = output.clone();
-                let (send, receive) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
-                    let frame = MfCodec::new()
-                        .decode_video(DECODER_ID, &request(&path, time, &[]))
-                        .map(|frame| (frame.width, frame.height));
-                    let _ = send.send(frame);
-                });
-                match receive.recv_timeout(std::time::Duration::from_secs(5)) {
-                    Ok(Ok(size)) => {
-                        done += 1;
-                        sizes.insert(size);
+    let times = [1.75, 1.5, 0.0, 1.25, 1.75, 2.0];
+    let in_process = |path: PathBuf, time: f64| {
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let clock = Instant::now();
+            let result = MfCodec::new().decode_video(DECODER_ID, &request(&path, time, &[]));
+            let _ = send.send((result.is_ok(), clock.elapsed()));
+        });
+        receive
+    };
+    for mode in ["alone", "two-threads", "with-process"] {
+        let mut process = (mode == "with-process").then(|| {
+            let executable = PathBuf::from(env!("CARGO_BIN_EXE_celesta-codec-mediafoundation"));
+            let mut process = MediaProcess::start_with(
+                &executable,
+                executable.parent().unwrap(),
+                &Default::default(),
+                FrameTransport::Pipe,
+                ProviderUse::Decode,
+            )
+            .unwrap();
+            process.set_decode_prefetch(true);
+            process
+        });
+        let started = Instant::now();
+        let (mut count, mut slowest, mut stalls) = (0, Duration::ZERO, Vec::new());
+        'outer: for round in 0..15 {
+            for (index, &time) in times.iter().enumerate() {
+                let first = in_process(output.clone(), time);
+                let second = (mode == "two-threads")
+                    .then(|| in_process(output.clone(), times[(index + 3) % times.len()]));
+                if let Some(process) = &mut process {
+                    let clock = Instant::now();
+                    let accepted = if index % 2 == 0 {
+                        &[F::Nv12][..]
+                    } else {
+                        &[][..]
+                    };
+                    let ok = process
+                        .decode_video(
+                            DECODER_ID,
+                            &request(&output, times[(index + 1) % times.len()], accepted),
+                        )
+                        .is_ok();
+                    let took = clock.elapsed();
+                    slowest = slowest.max(took);
+                    if !ok || took > Duration::from_secs(2) {
+                        stalls.push(format!(
+                            "r{round} process t={time} ok={ok} {:.1}s",
+                            took.as_secs_f64()
+                        ));
                     }
-                    Ok(Err(error)) => {
-                        println!("PROBE coded={coded} round={round} t={time}: error {error}")
-                    }
-                    Err(_) => {
-                        hung.push((round, time));
-                        if hung.len() >= 4 {
-                            break 'outer;
+                }
+                for receive in [Some(first), second].into_iter().flatten() {
+                    match receive.recv_timeout(Duration::from_secs(10)) {
+                        Ok((ok, took)) => {
+                            count += 1;
+                            slowest = slowest.max(took);
+                            if !ok || took > Duration::from_secs(2) {
+                                stalls.push(format!(
+                                    "r{round} t={time} ok={ok} {:.1}s",
+                                    took.as_secs_f64()
+                                ));
+                            }
+                        }
+                        Err(_) => {
+                            stalls.push(format!("r{round} t={time} HUNG >10s"));
+                            if stalls.len() >= 4 {
+                                break 'outer;
+                            }
                         }
                     }
                 }
             }
         }
         println!(
-            "PROBE coded={coded}: {done} decoded, sizes {sizes:?}, hung {hung:?}, {:.1}s",
+            "PROBE {mode}: {count} in-process decodes, slowest {:.2}s, stalls {stalls:?}, {:.1}s",
+            slowest.as_secs_f64(),
             started.elapsed().as_secs_f64()
         );
     }
