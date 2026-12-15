@@ -225,3 +225,14 @@ fn shadow_depths(position: vec3f) -> vec2f {
     let held = textureLoad(celesta_shadow_map, texel, 0);
     return select(vec2f(0.0, 1.0), vec2f(point.z, held), point.w == 1.0);
 }
+
+// A blend entry point's straight color: `color` with its alpha clamped to
+// 0…1, the fragment discarded below 2^−10. Called after the material has
+// run, so its texture samples stay in uniform control flow.
+fn celesta_blend(color: vec4f) -> vec4f {
+    let alpha = clamp(color.a, 0.0, 1.0);
+    if alpha < 0.0009765625 {
+        discard;
+    }
+    return vec4f(color.rgb, alpha);
+}
