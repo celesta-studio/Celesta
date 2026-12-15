@@ -232,20 +232,6 @@ pub fn create_private_dir_all(folder: &Path) -> io::Result<()> {
     builder.create(folder)
 }
 
-/// Writes `contents` to a new or truncated `file`, on Unix readable and
-/// writable by the user alone (0600) whatever the umask.
-fn write_private(file: &Path, contents: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options.open(file)?.write_all(contents)
-}
-
 /// `path` with links resolved, or as given (absolute) when it does not exist.
 fn resolved(path: &Path) -> PathBuf {
     std::fs::canonicalize(path)
@@ -319,12 +305,19 @@ impl UserSettings {
         })?;
         create_private_dir_all(folder).map_err(write)?;
         let text = serde_json::to_string_pretty(self).map_err(|error| write(error.into()))?;
-        let temporary = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        write_private(&temporary, (text + "\n").as_bytes()).map_err(write)?;
-        std::fs::rename(&temporary, path).map_err(|error| {
-            let _ = std::fs::remove_file(&temporary);
-            write(error)
-        })
+        // A new temporary file is 0600 on Unix whatever the umask, and is
+        // removed when dropped, so a failed write or rename leaves nothing.
+        let mut temporary = tempfile::Builder::new()
+            .prefix(".settings.")
+            .suffix(".tmp")
+            .tempfile_in(folder)
+            .map_err(write)?;
+        io::Write::write_all(&mut temporary, (text + "\n").as_bytes()).map_err(write)?;
+        temporary.as_file().sync_all().map_err(write)?;
+        temporary
+            .persist(path)
+            .map(drop)
+            .map_err(|error| write(error.error))
     }
 
     /// Reads the user's settings, applies `change`, and writes them back.
@@ -734,6 +727,25 @@ mod tests {
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(&folder), 0o700);
         UserSettings::load(&path).unwrap();
+    }
+
+    #[test]
+    fn a_failed_save_leaves_no_temporary_file() {
+        let root = tempfile::tempdir().unwrap();
+        // A folder that is not empty where the file should go: the rename
+        // over it fails on every platform.
+        let path = root.path().join(SETTINGS_FILE);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("kept"), "").unwrap();
+        assert!(matches!(
+            UserSettings::default().save(&path),
+            Err(SettingsError::Write { .. })
+        ));
+        let names: Vec<_> = std::fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [SETTINGS_FILE]);
     }
 
     #[test]
