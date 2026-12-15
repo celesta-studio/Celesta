@@ -15,36 +15,39 @@ fit.
 ## Specification
 
 `celesta_range_includes(range, version)` in `crates/plugin-host`
-(`manifest.rs`, re-exported) reads each comparator as Cargo does, without the
-pre-release gate. This is node-semver's `includePrerelease`, with one
-difference:
+(`manifest.rs`, re-exported) evaluates each comparator with the semver crate,
+as Cargo does, without the pre-release gate. So a pre-release is in a range
+by semver order (node-semver's `includePrerelease`):
 
-- A full version compares by semver order: `>=0.11.0, <1.0` includes
-  `0.12.0-beta.1`; `>=0.12.0, <1.0` does not (`0.12.0-beta.1 < 0.12.0`);
-  `>=0.12.0-beta.1, <1.0` includes beta.1 and beta.2.
-- A partial version covers all of its versions, pre-releases included, and
-  its bounds lie before the first of them: `<1.0`, `^0.11.0` (`<0.12.0-0`),
-  `~0.11.2` leave out the next line's pre-releases; `0.11.*`, `=0.11`,
-  `>=0.11`, `<=0.11`, `~0.11`, `^0.11` include `0.11.0-beta.1`.
-- The difference: `<X.Y.Z` with no pre-release also leaves out the
-  pre-releases of `X.Y.Z` (node-semver would include `1.0.0-alpha.1` in
-  `<1.0.0`). `celesta_range_for`, `scripts/plugins/build.mts`, and
-  `celesta-plugin-build` write default ranges such as `>=0.12.0, <0.13.0`, and
-  published plugins carry them; under node's reading those plugins would
-  load in `0.13.0-alpha.1`, the release that may break them. This is the same
-  as PEP 440's rule for `<V`. A bound naming a pre-release (`<1.0.0-beta.1`)
+- `>=1.2.0, <2.0` includes `1.3.0-beta.1`; `>=1.3.0, <2.0` does not
+  (`1.3.0-beta.1 < 1.3.0`); `>=1.3.0-beta.1, <2.0` includes beta.1 and
+  beta.2.
+- Upper bounds with a partial version, `^` and `~` leave out the next line's
+  pre-releases (`<2.0` and `^1.2.3` leave out `2.0.0-alpha.1`).
+- One bound keeps the gate: `<X.Y.Z` with no pre-release leaves out the
+  pre-releases of `X.Y.Z`, as Cargo does (node-semver would include
+  `2.0.0-alpha.1` in `<2.0.0`). `celesta_range_for`,
+  `scripts/plugins/build.mts`, and `celesta-plugin-build` write default
+  ranges such as `>=0.12.0, <0.13.0`, and published plugins carry them; read
+  as node does, those plugins would load in `0.13.0-alpha.1`, the release
+  that may break them. A bound naming a pre-release (`<2.0.0-beta.1`)
   compares by order.
+- A pre-release inside a partial version's own line (`1.2.0-rc.1` against
+  `>=1.2` or `1.2.*`) is as the semver crate reads it, and may differ from
+  npm `semver` on the TypeScript side. Ranges written by Celesta's tools use
+  full versions.
 
 Plugin-to-plugin `dependencies` and a project's requirements keep Cargo's
 rule (`approval.rs`, `lock_check.rs`, `registry-client`'s `meets`).
 
 ## Implementation
 
-- `crates/plugin-host/src/manifest.rs`: `celesta_range_includes` and
-  `comparator_includes` evaluate each operator (`=`, `>`, `>=`, `<`, `<=`,
-  `~`, `^`, wildcards) themselves; the semver crate's `Comparator::matches`
-  applies the gate too (`eval.rs`, `matches_comparator`), so it is not used.
-  `Manifest::works_with` uses it.
+- `crates/plugin-host/src/manifest.rs`: `celesta_range_includes`. A release
+  is matched by `VersionReq::matches`. For a pre-release `X.Y.Z-p`, a range
+  with `<X.Y.Z` is refused; otherwise `>=X.Y.Z-0` (true for every
+  pre-release of `X.Y.Z`) is added to the comparators, which passes the
+  semver crate's gate (`eval.rs`, `pre_is_compatible`), and the crate
+  evaluates the rest by order. `Manifest::works_with` uses it.
 - Everything else that tests a `celesta` range against the host uses it:
   `Lockfile::unloadable` (`lock.rs`), the registry client's candidates,
   locked-version reuse, rejection reasons (`resolve.rs`), and the offer's
@@ -61,8 +64,9 @@ rule (`approval.rs`, `lock_check.rs`, `registry-client`'s `meets`).
 
 - `cargo test -p celesta-plugin-host -p celesta-registry-client`:
   `celesta_ranges_match_pre_releases_by_order`,
-  `celesta_ranges_read_every_operator_without_the_pre_release_gate` (every
-  operator, with and without pre-releases and partial versions), and
+  `celesta_ranges_read_pre_releases_by_order` (releases, pre-releases by
+  order, bounds naming pre-releases, `<X.Y.Z`, `^`, `~`, wildcards, build
+  metadata), and
   `a_celesta_pre_release_is_in_a_range_by_order` (registry offer).
 - `cargo clippy -p celesta-plugin-host -p celesta-registry-client
   --all-targets -- -D warnings`, `cargo fmt --all --check`.

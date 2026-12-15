@@ -87,100 +87,48 @@ pub fn celesta_range_for(version: &semver::Version) -> String {
 
 /// Whether the `celesta` range `range` includes Celesta `version`.
 ///
-/// Each comparator is read as Cargo reads it, but without Cargo's
-/// pre-release gate (under which a pre-release such as `0.12.0-beta.1` only
-/// matches when a comparator names a pre-release of `0.12.0`): this is a
-/// single comparison against the running Celesta, not dependency
-/// resolution, and a plugin cannot name the pre-releases that come after
-/// it. This is node-semver's `includePrerelease`, with one difference:
+/// Each comparator is evaluated by the semver crate, as Cargo evaluates it,
+/// but without Cargo's pre-release gate (under which a pre-release only
+/// matches when a comparator names a pre-release of the same
+/// `major.minor.patch`): this is a single comparison against the running
+/// Celesta, not dependency resolution, and a plugin cannot name the
+/// pre-releases that come after it. So a pre-release is in a range by semver
+/// order: `>=1.2.0, <2.0` includes `1.3.0-beta.1`, and `>=1.3.0` does not.
 ///
-/// - A comparator with a full version compares by semver order, so
-///   `>=0.11.0, <1.0` includes `0.12.0-beta.1`, and `>=0.12.0` does not
-///   (`0.12.0-beta.1` comes before `0.12.0`).
-/// - A partial version stands for all of its versions, pre-releases
-///   included, and the bounds it gives lie before the first of them:
-///   `<1.0` and `^0.11.0` (`<0.12.0-0`) leave out `1.0.0-alpha.1` and
-///   `0.12.0-beta.1`, while `0.11.*`, `>=0.11`, `<=0.11`, and `~0.11`
-///   include `0.11.0-beta.1`.
-/// - The difference: `<` before a release, such as `<1.0.0`, also leaves
-///   out that release's pre-releases (`1.0.0-alpha.1`), as `<1.0` and `^`
-///   do, where node-semver would include them. Such a bound is the next
-///   release that may break the plugin, as [`celesta_range_for`] and the
-///   build scripts write it, and its pre-releases break it just as well.
-///   A bound with a pre-release (`<1.0.0-beta.1`) compares by order.
+/// One bound keeps the gate: `<X.Y.Z`, with no pre-release, leaves out the
+/// pre-releases of `X.Y.Z`, as Cargo does. Such a bound is the next release
+/// that may break the plugin, as [`celesta_range_for`] and the build scripts
+/// write it, and its pre-releases break it just as well.
 ///
 /// Plugin-to-plugin `dependencies` keep Cargo's rule.
 pub fn celesta_range_includes(range: &semver::VersionReq, version: &semver::Version) -> bool {
-    range
+    if version.pre.is_empty() {
+        return range.matches(version);
+    }
+    let names_its_release = |comparator: &semver::Comparator| {
+        comparator.major == version.major
+            && comparator.minor == Some(version.minor)
+            && comparator.patch == Some(version.patch)
+            && comparator.pre.is_empty()
+    };
+    if range
         .comparators
         .iter()
-        .all(|comparator| comparator_includes(comparator, version))
-}
-
-/// [`celesta_range_includes`] for one comparator: the semver crate's own
-/// evaluation of its operator (whose `Comparator::matches` keeps the gate),
-/// where a partial version (no patch) matches pre-releases too and `<` a
-/// release leaves out its pre-releases.
-fn comparator_includes(comparator: &semver::Comparator, version: &semver::Version) -> bool {
-    use semver::Op;
-    use std::cmp::Ordering;
-    // How `version` compares with the comparator's version, over the parts
-    // the comparator gives: `Equal` when a partial version covers it.
-    let order = || {
-        version
-            .major
-            .cmp(&comparator.major)
-            .then_with(|| {
-                comparator
-                    .minor
-                    .map_or(Ordering::Equal, |minor| version.minor.cmp(&minor))
-            })
-            .then_with(|| {
-                comparator
-                    .patch
-                    .map_or(Ordering::Equal, |patch| version.patch.cmp(&patch))
-            })
-            .then_with(|| match comparator.patch {
-                Some(_) => version.pre.cmp(&comparator.pre),
-                None => Ordering::Equal,
-            })
-    };
-    match comparator.op {
-        Op::Exact | Op::Wildcard => order() == Ordering::Equal,
-        Op::Greater => order() == Ordering::Greater,
-        Op::GreaterEq => order() != Ordering::Less,
-        Op::Less => {
-            order() == Ordering::Less
-                && !(comparator.pre.is_empty()
-                    && !version.pre.is_empty()
-                    && comparator.patch == Some(version.patch)
-                    && comparator.minor == Some(version.minor)
-                    && comparator.major == version.major)
-        }
-        Op::LessEq => order() != Ordering::Greater,
-        // At least the version, below the next minor (the next major when
-        // only the major is given).
-        Op::Tilde => {
-            order() != Ordering::Less
-                && version.major == comparator.major
-                && comparator.minor.is_none_or(|minor| version.minor == minor)
-        }
-        // At least the version, below the next change of its leftmost
-        // non-zero part (of the last part given, when all are zero).
-        Op::Caret => {
-            order() != Ordering::Less
-                && version.major == comparator.major
-                && match (comparator.minor, comparator.patch) {
-                    (None, _) => true,
-                    (Some(minor), _) if comparator.major > 0 => version.minor >= minor,
-                    (Some(0), Some(patch)) => version.minor == 0 && version.patch == patch,
-                    (Some(minor), _) => version.minor == minor,
-                }
-        }
-        // `Op` is non-exhaustive: an operator Celesta does not know
-        // includes nothing.
-        _ => false,
+        .any(|comparator| comparator.op == semver::Op::Less && names_its_release(comparator))
+    {
+        return false;
     }
+    // The gate passes when a comparator names a pre-release of the version;
+    // `>=X.Y.Z-0` does, and holds for every pre-release of `X.Y.Z`.
+    let mut ungated = range.clone();
+    ungated.comparators.push(semver::Comparator {
+        op: semver::Op::GreaterEq,
+        major: version.major,
+        minor: Some(version.minor),
+        patch: Some(version.patch),
+        pre: semver::Prerelease::new("0").expect("0 is a pre-release"),
+    });
+    ungated.matches(version)
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -355,8 +303,7 @@ impl Manifest {
     }
 
     /// Whether its `celesta` range includes Celesta `version`, as
-    /// [`celesta_range_includes`] reads it: by semver order, with no gate
-    /// on pre-releases, so `">=0.11.0, <1.0"` includes `0.12.0-beta.1`.
+    /// [`celesta_range_includes`] reads it: a pre-release by semver order.
     /// False when it has no range Celesta can read.
     pub fn works_with(&self, version: &semver::Version) -> bool {
         self.celesta_range()
@@ -2874,34 +2821,11 @@ pub(crate) mod tests {
         assert!(works_with(range, "0.9.7"));
         assert!(!works_with(range, "0.8.9"));
         assert!(!works_with(range, "0.10.0"));
-        // A pre-release is in a range by semver order, with no gate: a
-        // plugin cannot name the pre-releases that come after it.
+        // A pre-release is in a range by semver order (see
+        // `celesta_ranges_read_pre_releases_by_order`).
         assert!(works_with(range, "0.9.8-beta.1"));
         assert!(!works_with(range, "0.9.0-beta.1"));
         assert!(!works_with(range, "0.10.0-beta.1"));
-        // celesta-plugin-live2d works with 0.11 and on.
-        let open = ">=0.11.0, <1.0";
-        for version in ["0.11.0", "0.11.4", "0.12.0-beta.1", "0.12.0", "0.99.0"] {
-            assert!(works_with(open, version), "{version}");
-        }
-        assert!(!works_with(open, "0.11.0-beta.1"));
-        assert!(!works_with(open, "0.10.9"));
-        // `<1.0` lies before every 1.0.0, pre-releases included.
-        assert!(!works_with(open, "1.0.0-alpha.1"));
-        assert!(!works_with(open, "1.0.0"));
-        // So does `<1.0.0`, unlike node-semver: the next release that may
-        // break a plugin is the first of its pre-releases.
-        assert!(!works_with(">=0.11.0, <1.0.0", "1.0.0-alpha.1"));
-        assert!(works_with(">=0.11.0, <1.0.0", "0.99.0-rc.1"));
-        // A plugin that needs the 0.12.0 release is left out of its betas.
-        assert!(!works_with(">=0.12.0, <1.0", "0.12.0-beta.1"));
-        assert!(works_with(">=0.12.0, <1.0", "0.12.0"));
-        let beta = ">=0.12.0-beta.1, <1.0";
-        assert!(works_with(beta, "0.12.0-beta.1"));
-        assert!(works_with(beta, "0.12.0-beta.2"));
-        assert!(works_with(beta, "0.12.0"));
-        assert!(works_with(beta, "0.12.1-beta.1"));
-        assert!(!works_with(beta, "0.12.0-alpha.3"));
         // Build metadata plays no part.
         assert!(works_with(range, "0.9.1+abc"));
         // Cargo's other forms read too.
@@ -2912,108 +2836,58 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn celesta_ranges_read_every_operator_without_the_pre_release_gate() {
+    fn celesta_ranges_read_pre_releases_by_order() {
         let includes = |range: &str, version: &str| {
             celesta_range_includes(
                 &semver::VersionReq::parse(range).unwrap(),
                 &semver::Version::parse(version).unwrap(),
             )
         };
-        // (range, included, left out), as node-semver reads them with
-        // `includePrerelease`, but for `<` before a release.
+        // (range, included, left out)
         let cases: &[(&str, &[&str], &[&str])] = &[
-            ("=0.11.0", &["0.11.0"], &["0.11.0-beta.1", "0.11.1"]),
+            // Releases are matched as Cargo matches them.
+            (">=1.2.0, <2.0", &["1.2.0", "1.9.9"], &["1.1.9", "2.0.0"]),
+            // A pre-release lies before its release and after the one
+            // before.
             (
-                "=0.11.0-beta.1",
-                &["0.11.0-beta.1"],
-                &["0.11.0", "0.11.0-beta.2"],
+                ">=1.2.0, <2.0",
+                &["1.3.0-beta.1", "1.2.1-rc.1"],
+                &["1.2.0-rc.1", "1.1.9-rc.1"],
+            ),
+            (">1.2.0", &["1.2.1-alpha.1"], &["1.2.0-rc.1", "1.2.0"]),
+            ("<=1.2.0", &["1.2.0-rc.1", "1.2.0"], &["1.2.1-alpha.1"]),
+            ("=1.2.0", &["1.2.0"], &["1.2.0-rc.1"]),
+            // A bound naming a pre-release compares by order.
+            (
+                ">=1.2.0-beta.2",
+                &["1.2.0-beta.2", "1.2.0-rc.1", "1.2.0", "1.3.0-alpha.1"],
+                &["1.2.0-beta.1", "1.2.0-alpha.9"],
             ),
             (
-                "=0.11",
-                &["0.11.0-beta.1", "0.11.0", "0.11.9-rc.1"],
-                &["0.12.0-0", "0.10.9"],
+                "<1.2.0-beta.2",
+                &["1.2.0-beta.1", "1.1.0-rc.1"],
+                &["1.2.0-beta.2", "1.2.0"],
             ),
-            ("=0", &["0.0.0-0", "0.99.0"], &["1.0.0-0"]),
-            (
-                ">0.11.0",
-                &["0.11.1-beta.1", "0.12.0"],
-                &["0.11.0", "0.11.0-rc.1"],
-            ),
-            (
-                ">0.11.0-beta.1",
-                &["0.11.0-beta.2", "0.11.0"],
-                &["0.11.0-beta.1"],
-            ),
-            (
-                ">0.11",
-                &["0.12.0-beta.1", "0.12.0"],
-                &["0.11.9", "0.11.9-rc.1"],
-            ),
-            (">0", &["1.0.0-alpha.1"], &["0.99.0"]),
-            (">=0.11.0", &["0.11.0", "0.11.1-beta.1"], &["0.11.0-rc.1"]),
-            (
-                ">=0.11",
-                &["0.11.0-beta.1", "0.11.0"],
-                &["0.10.9", "0.10.9-rc.1"],
-            ),
-            // Unlike node-semver, which includes 0.12.0-beta.1.
-            (
-                "<0.12.0",
-                &["0.11.9", "0.11.9-rc.1"],
-                &["0.12.0-beta.1", "0.12.0"],
-            ),
-            (
-                "<0.12.0-beta.2",
-                &["0.12.0-beta.1"],
-                &["0.12.0-beta.2", "0.12.0"],
-            ),
-            (
-                "<0.12",
-                &["0.11.9", "0.11.9-rc.1"],
-                &["0.12.0-0", "0.12.0-beta.1"],
-            ),
-            ("<=0.12.0", &["0.12.0", "0.12.0-beta.1"], &["0.12.1-beta.1"]),
-            ("<=0.12", &["0.12.9-rc.1", "0.12.9"], &["0.13.0-0"]),
-            (
-                "~0.11.2",
-                &["0.11.2", "0.11.3-beta.1"],
-                &["0.11.2-beta.1", "0.12.0-beta.1"],
-            ),
-            (
-                "~0.11.2-beta.1",
-                &["0.11.2-beta.1", "0.11.2", "0.11.5"],
-                &["0.11.2-alpha.1"],
-            ),
-            ("~0.11", &["0.11.0-beta.1", "0.11.9"], &["0.12.0-0"]),
-            ("~1", &["1.0.0-0", "1.9.0"], &["2.0.0-0", "0.9.0"]),
+            ("=1.2.0-beta.1", &["1.2.0-beta.1"], &["1.2.0-beta.2"]),
+            // `<X.Y.Z` leaves out the pre-releases of `X.Y.Z`, as does an
+            // upper bound with a partial version.
+            ("<2.0.0", &["1.9.9-rc.1"], &["2.0.0-alpha.1"]),
+            ("<2.0", &["1.9.9-rc.1"], &["2.0.0-alpha.1"]),
+            ("<2", &["1.9.9-rc.1"], &["2.0.0-alpha.1"]),
+            // So do `^` and `~` at the end of what they take in.
             (
                 "^1.2.3",
-                &["1.2.3", "1.9.0-rc.1"],
+                &["1.2.4-rc.1", "1.9.0-rc.1"],
                 &["1.2.3-rc.1", "2.0.0-alpha.1"],
             ),
-            ("^1.2", &["1.2.0-0", "1.9.0"], &["1.1.9", "2.0.0-0"]),
-            ("^1", &["1.0.0-0", "1.9.0"], &["2.0.0-0"]),
-            (
-                "^0.11.0",
-                &["0.11.0", "0.11.5-rc.1"],
-                &["0.11.0-rc.1", "0.12.0-beta.1"],
-            ),
-            (
-                "^0.11.0-beta.1",
-                &["0.11.0-beta.2", "0.11.1-beta.1"],
-                &["0.12.0-0"],
-            ),
-            ("^0.11", &["0.11.0-0", "0.11.9"], &["0.12.0-0", "0.10.9"]),
-            ("^0.0.3", &["0.0.3"], &["0.0.3-rc.1", "0.0.4-0"]),
-            ("^0.0", &["0.0.0-0", "0.0.9"], &["0.1.0-0"]),
-            ("^0", &["0.0.0-0", "0.99.0"], &["1.0.0-0"]),
-            (
-                "0.11.*",
-                &["0.11.0-beta.1", "0.11.9"],
-                &["0.12.0-0", "0.10.9"],
-            ),
-            ("0.*", &["0.0.0-0", "0.99.0-rc.1"], &["1.0.0-0"]),
-            ("*", &["0.0.0-0", "9.0.0"], &[]),
+            ("^0.2.3", &["0.2.4-rc.1"], &["0.2.3-rc.1", "0.3.0-alpha.1"]),
+            ("~1.2.3", &["1.2.4-rc.1"], &["1.2.3-rc.1", "1.3.0-alpha.1"]),
+            // A lower bound with a partial version, and wildcards.
+            (">1.2", &["1.3.0-alpha.1"], &["1.2.9-rc.1"]),
+            ("1.*", &["1.9.0"], &["2.0.0-alpha.1", "0.9.0"]),
+            ("*", &["1.0.0-alpha.1", "9.0.0"], &[]),
+            // Build metadata plays no part.
+            (">=1.2.0, <2.0", &["1.3.0-beta.1+abc", "1.3.0+abc"], &[]),
         ];
         for (range, included, left_out) in cases {
             for version in *included {

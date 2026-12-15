@@ -329,16 +329,16 @@ mod tests {
     fn a_celesta_pre_release_is_in_a_range_by_order() {
         let registry = TestRegistry::new();
         registry.publish("acme.one", "1.0.0", &["macos-aarch64"]);
-        set_celesta(&registry, "acme.one", &["1.0.0"], ">=0.11.0, <1.0");
+        set_celesta(&registry, "acme.one", &["1.0.0"], ">=1.2.0, <2.0");
         let index = index_of(&registry, "acme.one");
 
-        assert_eq!(global(&index, "0.12.0-beta.1", false), Ok(version("1.0.0")));
-        assert_eq!(global(&index, "0.11.0", false), Ok(version("1.0.0")));
+        assert_eq!(global(&index, "1.3.0-beta.1", false), Ok(version("1.0.0")));
+        assert_eq!(global(&index, "1.2.0", false), Ok(version("1.0.0")));
         assert_eq!(
-            global(&index, "1.0.0-alpha.1", false),
+            global(&index, "2.0.0-alpha.1", false),
             Err(NoOffer::NeedsCelesta {
                 newest: version("1.0.0"),
-                celesta: ">=0.11.0, <1.0".parse().unwrap(),
+                celesta: ">=1.2.0, <2.0".parse().unwrap(),
             })
         );
     }
