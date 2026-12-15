@@ -31,6 +31,15 @@ impl PixelBounds {
         (bounds[2] > bounds[0] && bounds[3] > bounds[1]).then_some(Self(bounds))
     }
 
+    /// The smallest rectangle that holds every point.
+    pub(crate) fn of_points(points: [(f32, f32); 4]) -> Self {
+        let min = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min);
+        let max = |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
+        let xs = points.map(|(x, _)| x);
+        let ys = points.map(|(_, y)| y);
+        Self([min(xs), min(ys), max(xs), max(ys)])
+    }
+
     pub(crate) fn expand(self, x: f32, y: f32) -> Self {
         let [left, top, right, bottom] = self.0;
         Self([left - x, top - y, right + x, bottom + y])

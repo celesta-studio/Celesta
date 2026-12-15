@@ -788,10 +788,10 @@ impl GpuRenderer {
                     false,
                 )?;
                 let mut state = state;
-                state.transform.a *= (display_width / f64::from(texture.width)) as f32;
-                state.transform.b *= (display_width / f64::from(texture.width)) as f32;
-                state.transform.c *= (display_height / f64::from(texture.height)) as f32;
-                state.transform.d *= (display_height / f64::from(texture.height)) as f32;
+                state.transform.scale_axes(
+                    (display_width / f64::from(texture.width)) as f32,
+                    (display_height / f64::from(texture.height)) as f32,
+                );
                 output.push(PreparedItem::Layer(PreparedLayer::new(
                     texture,
                     layer.transform.anchor,
@@ -848,10 +848,7 @@ impl GpuRenderer {
                 let mut state = state;
                 let x = (f64::from(size.canvas_width) / f64::from(size.width)) as f32;
                 let y = (f64::from(size.canvas_height) / f64::from(size.height)) as f32;
-                state.transform.a *= x;
-                state.transform.b *= x;
-                state.transform.c *= y;
-                state.transform.d *= y;
+                state.transform.scale_axes(x, y);
                 output.push(PreparedItem::Layer(PreparedLayer::new(
                     texture,
                     layer.transform.anchor,
@@ -910,10 +907,7 @@ impl GpuRenderer {
                 let mut state = state;
                 let x = (display_width / f64::from(width)) as f32;
                 let y = (display_height / f64::from(height)) as f32;
-                state.transform.a *= x;
-                state.transform.b *= x;
-                state.transform.c *= y;
-                state.transform.d *= y;
+                state.transform.scale_axes(x, y);
                 let mipmaps = self.render_quality == RenderQuality::Final
                     && state.transform.texels_per_pixel(1.0) >= 2.0;
                 let texture = if self.measuring_plane {
@@ -1149,10 +1143,7 @@ impl GpuRenderer {
                 let mut state = state;
                 let x = canvas[0] / texture.width as f32;
                 let y = canvas[1] / texture.height as f32;
-                state.transform.a *= x;
-                state.transform.b *= x;
-                state.transform.c *= y;
-                state.transform.d *= y;
+                state.transform.scale_axes(x, y);
                 output.push(PreparedItem::Layer(PreparedLayer::new(
                     texture,
                     layer.transform.anchor,
@@ -1183,10 +1174,7 @@ impl GpuRenderer {
                 let mut state = state;
                 let x = canvas[0] / texture.width as f32;
                 let y = canvas[1] / texture.height as f32;
-                state.transform.a *= x;
-                state.transform.b *= x;
-                state.transform.c *= y;
-                state.transform.d *= y;
+                state.transform.scale_axes(x, y);
                 output.push(PreparedItem::Layer(PreparedLayer::new(
                     texture,
                     layer.transform.anchor,

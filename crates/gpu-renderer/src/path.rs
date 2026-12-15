@@ -67,15 +67,10 @@ impl PendingPath {
         let right = fold(|(x, _)| x, false)? + reach;
         let bottom = fold(|(_, y)| y, false)? + reach;
         let t = self.state.transform;
-        let corners = [(left, top), (right, top), (left, bottom), (right, bottom)].map(|(x, y)| {
-            let (x, y) = (x as f32, y as f32);
-            (t.a * x + t.c * y + t.tx, t.b * x + t.d * y + t.ty)
-        });
-        let xs = corners.map(|(x, _)| x);
-        let ys = corners.map(|(_, y)| y);
-        let min = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min);
-        let max = |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
-        Some(PixelBounds([min(xs), min(ys), max(xs), max(ys)]))
+        Some(PixelBounds::of_points(
+            [(left, top), (right, top), (left, bottom), (right, bottom)]
+                .map(|(x, y)| t.apply(x as f32, y as f32)),
+        ))
     }
 
     pub(crate) fn shape(&self) -> PathShape<'_> {
