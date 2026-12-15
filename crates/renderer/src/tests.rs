@@ -2977,6 +2977,60 @@ fn oversized_text_does_not_evict_cached_layouts() {
 }
 
 #[test]
+fn a_frame_with_more_than_32_texts_reuses_its_layouts_on_the_next_frame() {
+    let scene = clip_scene(
+        (0..40)
+            .map(|i| Layer {
+                id: format!("text {i}"),
+                transform: EvaluatedTransform::default(),
+                opacity: 1.0,
+                blend_mode: BlendMode::Normal,
+                effects: Default::default(),
+                content: LayerContent::Text {
+                    text: format!("text {i}"),
+                    style: Box::default(),
+                    max_width: None,
+                    baseline_anchor: false,
+                },
+            })
+            .collect(),
+    );
+    let mut renderer = CpuRenderer::default();
+    renderer.render(&scene).unwrap();
+    let first = renderer.text_rasterizer.shaped_buffers.clone();
+    assert_eq!(first.len(), 40);
+    renderer.render(&scene).unwrap();
+    let second = &renderer.text_rasterizer.shaped_buffers;
+    assert_eq!(second.len(), 40);
+    for (key, cached) in &first {
+        assert!(std::sync::Arc::ptr_eq(&cached.buffer, &second[key].buffer));
+    }
+}
+
+#[test]
+fn layouts_the_last_frame_did_not_use_are_evicted() {
+    let mut rasterizer = TextRasterizer::new();
+    let style = TextStyle::default();
+    rasterizer.begin_frame();
+    for i in 0..32 {
+        rasterizer.shaped_buffer(&format!("old {i}"), &style, None, 1.0);
+    }
+    rasterizer.begin_frame();
+    for i in 0..32 {
+        rasterizer.shaped_buffer(&format!("new {i}"), &style, None, 1.0);
+    }
+    rasterizer.begin_frame();
+    rasterizer.shaped_buffer("newest", &style, None, 1.0);
+    assert_eq!(rasterizer.shaped_buffers.len(), 33);
+    assert!(
+        rasterizer
+            .shaped_buffers
+            .keys()
+            .all(|key| !key.starts_with("\"old"))
+    );
+}
+
+#[test]
 fn metrics_retain_empty_line_source_offsets() {
     let mut rasterizer = TextRasterizer::new();
     let metrics = rasterizer.measure("A\r\n\r\nB\n\n", &TextStyle::default(), None);
