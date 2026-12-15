@@ -49,7 +49,12 @@ Owner decisions (2026-12-15):
   before the first read, so no decoded frame is lost. The reader's own type
   is kept if it refuses.
 - `tests/support/yuv_decode.rs`: the Windows aarch64 `ignore` from #1101 on
-  `hevc_nv12_and_ten_bit_fallback_when_available` is gone.
+  `hevc_nv12_and_ten_bit_fallback_when_available` is gone. `rgba_gate`
+  takes its limit. It is `HEVC_RGBA_LIMIT` (6) for HEVC and `RGBA_LIMIT` (4)
+  for everything else, as the owner decided. The video processor and our
+  NV12-to-RGBA conversion upsample and round 4:2:0 chroma differently. On
+  Windows arm64 with HEVC Video Extensions, the 64x36 file differed by max 5
+  (mean 0.26) at t=1, and by max 3 at earlier times.
 
 ## Checks
 

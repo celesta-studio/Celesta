@@ -317,7 +317,17 @@ fn exact_planes(label: &str, actual: &VideoFrame, reference: &VideoFrame) {
     );
 }
 
-fn rgba_gate(label: &str, actual: &VideoFrame, reference: &VideoFrame) {
+/// How far Media Foundation's own RGBA may differ from our NV12 made RGBA,
+/// in any channel.
+const RGBA_LIMIT: u8 = 4;
+
+/// [`RGBA_LIMIT`] for HEVC. The video processor and our NV12-to-RGBA
+/// conversion upsample and round 4:2:0 chroma differently. On Windows arm64
+/// with HEVC Video Extensions the 64x36 test file differed by max 5 (mean
+/// 0.26) at t=1, and by max 3 at earlier times (#1102).
+const HEVC_RGBA_LIMIT: u8 = 6;
+
+fn rgba_gate(label: &str, actual: &VideoFrame, reference: &VideoFrame, limit: u8) {
     let actual = actual.to_rgba().unwrap();
     assert_eq!(
         (actual.width, actual.height),
@@ -344,12 +354,13 @@ fn rgba_gate(label: &str, actual: &VideoFrame, reference: &VideoFrame) {
         sum as f64 / (f64::from(actual.width) * f64::from(actual.height) * 3.)
     );
     assert!(
-        max <= 4,
+        max <= limit,
         "{label}: Media Foundation's own RGBA differs by {max}"
     );
 }
 
-fn exercise(path: &Path, expected: DecodedColor) {
+/// `rgba_limit`: [`rgba_gate`]'s limit.
+fn exercise(path: &Path, expected: DecodedColor, rgba_limit: u8) {
     for transport in [FrameTransport::SharedMemory, FrameTransport::Pipe] {
         let executable = PathBuf::from(env!("CARGO_BIN_EXE_celesta-codec-mediafoundation"));
         let mut process = MediaProcess::start_with(
@@ -397,7 +408,7 @@ fn exercise(path: &Path, expected: DecodedColor) {
                     answer.height
                 );
                 exact_planes(&label, &answer, &ffmpeg(path, time));
-                rgba_gate(&label, &answer, &rgba);
+                rgba_gate(&label, &answer, &rgba, rgba_limit);
             }
         }
     }
@@ -435,6 +446,7 @@ fn h264_nv12_matches_ffmpeg_and_our_rgba_over_both_transports_and_prefetch() {
                 },
                 chroma_location: Default::default(),
             },
+            RGBA_LIMIT,
         );
     }
 }
@@ -465,6 +477,7 @@ fn hevc_nv12_and_ten_bit_fallback_when_available() {
                     range: DecodedRange::Limited,
                     chroma_location: Default::default(),
                 },
+                HEVC_RGBA_LIMIT,
             );
         }
     }
@@ -540,7 +553,7 @@ fn aligned_1080p_nv12_matches_ffmpeg() {
         let rgba = MfCodec::new()
             .decode_video(DECODER_ID, &request(&output, 0., &[]))
             .unwrap();
-        rgba_gate("1080p", &frame, &rgba);
+        rgba_gate("1080p", &frame, &rgba, RGBA_LIMIT);
     }
 }
 
