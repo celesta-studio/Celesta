@@ -1,6 +1,6 @@
 {
   "name": "@celesta.studio/plugin-kit",
-  "version": "0.11.0",
+  "version": "0.12.0-beta.1",
   "description": "Types and helpers for writing Celesta plugin hooks.",
   "keywords": [
     "celesta",
