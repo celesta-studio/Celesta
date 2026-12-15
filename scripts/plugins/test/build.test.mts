@@ -22,7 +22,8 @@ import { workspaceVersion } from '../version.mts';
 const script = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'build.mts');
 // The Celesta the script belongs to, whose version the manifests' ranges follow.
 const repository = resolve(dirname(script), '..', '..');
-const range = celestaRange(workspaceVersion(readFileSync(join(repository, 'Cargo.toml'), 'utf8')));
+const version = workspaceVersion(readFileSync(join(repository, 'Cargo.toml'), 'utf8'));
+const range = celestaRange(version);
 
 // A plugin with a process, a module and a license file, in a temporary
 // folder. `CARGO` is Node, run in the plugin's folder, so `cargo metadata ...`
@@ -170,14 +171,15 @@ describe('build.mts', () => {
   it('respects an explicit celesta range in plugin.json and --celesta override', () => {
     const source = JSON.parse(readFileSync(join(plugin, 'plugin.json'), 'utf8'));
     delete source.module;
-    writeFileSync(join(plugin, 'plugin.json'), JSON.stringify({ ...source, celesta: '>=0.1.0' }));
+    // Both ranges hold this Celesta, a pre-release too, and differ from `range`.
+    writeFileSync(join(plugin, 'plugin.json'), JSON.stringify({ ...source, celesta: `>=${version}` }));
     const fromSource = build(LINUX);
     expect(fromSource.status, fromSource.stderr).toBe(0);
-    expect(manifest().celesta).toBe('>=0.1.0');
+    expect(manifest().celesta).toBe(`>=${version}`);
 
-    const overridden = build(LINUX, ['--celesta', '>=0.0.1']);
+    const overridden = build(LINUX, ['--celesta', `=${version}`]);
     expect(overridden.status, overridden.stderr).toBe(0);
-    expect(manifest().celesta).toBe('>=0.0.1');
+    expect(manifest().celesta).toBe(`=${version}`);
   });
 
   it('copies_skills_into_the_plugin_folder', () => {

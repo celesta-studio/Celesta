@@ -504,7 +504,8 @@ mod tests {
         crate::manifest::tests::write_manifest(
             &folder.join(id),
             serde_json::json!({
-                "id": id, "version": "1.0.0", "protocol": 1, "celesta": "*",
+                "id": id, "version": "1.0.0", "protocol": 1,
+                "celesta": crate::manifest::tests::COMPATIBLE,
                 "hooks": "js/hooks.mjs", "dependencies": dependencies,
             }),
         );

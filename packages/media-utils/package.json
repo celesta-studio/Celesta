@@ -1,6 +1,6 @@
 {
   "name": "@celesta.studio/media-utils",
-  "version": "0.11.0",
+  "version": "0.12.0-beta.1",
   "description": "Media metadata helpers (preloadMedia, mediaDurationInFrames) and audio spectrum analysis (loadAudioSpectrum, useAudioSpectrum) for Celesta compositions.",
   "homepage": "https://celesta.natsuneko.cat/en/docs/",
   "bugs": "https://github.com/celesta-studio/Celesta/issues",

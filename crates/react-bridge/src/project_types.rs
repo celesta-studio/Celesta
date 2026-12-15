@@ -536,7 +536,8 @@ pub(crate) mod tests {
         write(
             &plugin.directory.join("celesta-plugin.json"),
             &serde_json::json!({
-                "id": "palette", "version": "0.1.0", "protocol": 1, "celesta": "*",
+                "id": "palette", "version": "0.1.0", "protocol": 1,
+                "celesta": format!("={}", celesta_plugin_host::CELESTA_VERSION),
                 "module": "js/index.js", "types": "js/index.d.ts",
                 "hooks": "js/hooks.mjs", "ambientTypes": "types/ambient.d.ts",
             })
