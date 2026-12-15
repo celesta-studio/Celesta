@@ -66,3 +66,25 @@ Owner decisions (2026-12-15):
   runs on `Plugins (Windows arm64)` only, because x64 runners have no HEVC
   codec. The unit test `a_stream_change_type_takes_back_only_missing_color`
   covers `lacks_only_color`.
+
+## Known issue: HEVC RGB32 decodes sometimes hang on Windows arm64
+
+On `windows-11-arm`, a few HEVC decodes through the RGB32 path (HEVC Video
+Extensions followed by the video processor) never return.
+
+- **Where it hangs:** a fresh reader reads its first frame, which brings the
+  decoder's type change. The hang is in the first `ReadSample` after the
+  following seek.
+- **Measured rate** (CI run 49665529839, one decode at a time, in-process):
+  - RGB32 at the coded size (64x48): 2 of 800 decodes hung.
+  - RGB32 at the display size (`select_rgb32`): 1 of 800 hung.
+  - NV12: 0 of 160 hung.
+- **Not caused by this change:** `select_rgb32` does not raise the rate.
+- **Speed:** an RGB32 decode takes about 0.25 s, against about 0.02 s for
+  NV12.
+
+`hevc_nv12_and_ten_bit_fallback_when_available` makes about 40 RGB32 decodes,
+so it can hang now and then. `plugins/.config/nextest.toml` stops the NV12
+decode tests after 3 minutes, so a hang fails the test with its output
+instead of running to the job's timeout. In the plugin process, the host's
+60 s request deadline ends such a decode.
