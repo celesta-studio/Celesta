@@ -557,20 +557,58 @@ fn select_nv12(
     color: DecodedColor,
 ) -> Result<IMFMediaType, MediaError> {
     let current = select_output(reader, stream, MFMediaType_Video, MFVideoFormat_NV12)?;
-    // SAFETY: live reader and the complete uncompressed media type it selected.
+    set_nv12_color(reader, stream, &current, color)
+}
+
+/// Sets `current`, a complete NV12 type of the reader, with `color`'s
+/// attributes as the stream's type, and gives the type the reader then has.
+fn set_nv12_color(
+    reader: &IMFSourceReader,
+    stream: u32,
+    current: &IMFMediaType,
+    color: DecodedColor,
+) -> Result<IMFMediaType, MediaError> {
+    // SAFETY: live reader and a complete uncompressed media type of it.
     unsafe {
         for (key, value) in color_attributes(color) {
             check("SetUINT32(NV12 color)", current.SetUINT32(&key, value))?;
         }
         check(
             "SetCurrentMediaType(NV12 color)",
-            reader.SetCurrentMediaType(stream, None, &current),
+            reader.SetCurrentMediaType(stream, None, current),
         )?;
         check(
             "GetCurrentMediaType(NV12)",
             reader.GetCurrentMediaType(stream),
         )
     }
+}
+
+/// Whether `current`, the NV12 type a stream change gave, lacks some of
+/// `color`'s attributes and states none that disagree with them or with the
+/// source's `primaries`. HEVC Video Extensions' decoder rebuilds its type on
+/// the first frame without the matrix and chroma siting, which the reader
+/// does not carry over (#1102); its pixels are still `color`'s. A stated
+/// value that differs means the colorimetry really changed, so the type is
+/// kept and refused as before.
+fn lacks_only_color(current: &IMFMediaType, color: DecodedColor, primaries: Option<u32>) -> bool {
+    let attributes = color_attributes(color);
+    // 0 is each attribute's unknown value.
+    let stated = |key: &GUID| u32_of(current, key).filter(|value| *value != 0);
+    attributes.iter().any(|(key, _)| stated(key).is_none())
+        && stated(&MF_MT_YUV_MATRIX)
+            .is_none_or(|value| crate::nv12::matrix_matches(Some(value), color.matrix))
+        && attributes
+            .iter()
+            .filter(|(key, _)| *key != MF_MT_YUV_MATRIX)
+            .all(|(key, value)| stated(key).is_none_or(|stated| stated == *value))
+        && match (
+            stated(&MF_MT_VIDEO_PRIMARIES),
+            primaries.filter(|value| *value != 0),
+        ) {
+            (Some(stated), Some(source)) => stated == source,
+            _ => true,
+        }
 }
 
 #[derive(Clone, Copy)]
@@ -938,9 +976,23 @@ impl Run {
             self.ended = read.ended;
             if read.changed {
                 // SAFETY: a plain COM call on a live interface.
-                let current = check("IMFSourceReader::GetCurrentMediaType", unsafe {
+                let mut current = check("IMFSourceReader::GetCurrentMediaType", unsafe {
                     self.source.reader.GetCurrentMediaType(self.stream)
                 })?;
+                if let Some(native) = self.native {
+                    let primaries = native_type(&self.source.reader, self.stream)
+                        .ok()
+                        .flatten()
+                        .and_then(|native| u32_of(&native, &MF_MT_VIDEO_PRIMARIES));
+                    if lacks_only_color(&current, native.color, primaries) {
+                        current = set_nv12_color(
+                            &self.source.reader,
+                            self.stream,
+                            &current,
+                            native.color,
+                        )?;
+                    }
+                }
                 self.layout = Layout::of(&current)?;
                 if let Some(native) = self.native {
                     self.native = Some(NativeLayout::of(
@@ -1511,5 +1563,70 @@ mod tests {
         assert_eq!(reduced(60, 2), Some(Rational::new(30, 1)));
         assert_eq!(reduced(0, 1), None);
         assert_eq!(reduced(30, 0), None);
+    }
+
+    #[test]
+    fn a_stream_change_type_takes_back_only_missing_color() {
+        let Some(_started) =
+            crate::mf::gate::started("a_stream_change_type_takes_back_only_missing_color")
+        else {
+            return;
+        };
+        let bt709 = DecodedColor {
+            matrix: DecodedMatrix::Bt709,
+            range: DecodedRange::Limited,
+            chroma_location: Default::default(),
+        };
+        let with = |values: &[(GUID, u32)]| {
+            // SAFETY: a new media type, only written here.
+            unsafe {
+                let made = windows::Win32::Media::MediaFoundation::MFCreateMediaType().unwrap();
+                for (key, value) in values {
+                    made.SetUINT32(key, *value).unwrap();
+                }
+                made
+            }
+        };
+        // HEVC Video Extensions after its first frame: range, transfer
+        // (gamma 2.2) and BT.709 primaries, no matrix or chroma siting.
+        let hevc = [
+            (MF_MT_VIDEO_NOMINAL_RANGE, 2),
+            (MF_MT_TRANSFER_FUNCTION, 4),
+            (MF_MT_VIDEO_PRIMARIES, 2),
+        ];
+        assert!(lacks_only_color(&with(&hevc), bt709, Some(2)));
+        assert!(lacks_only_color(&with(&hevc), bt709, None));
+        assert!(lacks_only_color(&with(&[]), bt709, Some(2)));
+        // Unknown (0) counts as missing.
+        assert!(lacks_only_color(
+            &with(&[(MF_MT_YUV_MATRIX, 0), (MF_MT_VIDEO_CHROMA_SITING, 0)]),
+            bt709,
+            Some(2)
+        ));
+        // Nothing missing: the type stays as the decoder gave it.
+        let full = color_attributes(bt709);
+        assert!(!lacks_only_color(&with(&full), bt709, Some(2)));
+        // A stated value that disagrees: the colorimetry changed.
+        assert!(!lacks_only_color(
+            &with(&[(MF_MT_VIDEO_NOMINAL_RANGE, 1)]),
+            bt709,
+            Some(2)
+        ));
+        assert!(!lacks_only_color(
+            &with(&[(MF_MT_YUV_MATRIX, 2)]),
+            bt709,
+            Some(2)
+        ));
+        assert!(!lacks_only_color(
+            &with(&[(MF_MT_VIDEO_CHROMA_SITING, 6)]),
+            bt709,
+            Some(2)
+        ));
+        // BT.2020 primaries where the source states BT.709.
+        assert!(!lacks_only_color(
+            &with(&[(MF_MT_VIDEO_NOMINAL_RANGE, 2), (MF_MT_VIDEO_PRIMARIES, 9)]),
+            bt709,
+            Some(2)
+        ));
     }
 }
