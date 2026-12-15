@@ -3,7 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+  # #1102 investigation branch: CI is off for its pull request.
   pull_request:
+    branches: [never-on-the-1102-investigation-branch]
   workflow_dispatch:
 
 permissions:

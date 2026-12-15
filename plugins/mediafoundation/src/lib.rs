@@ -124,6 +124,11 @@ pub use mf::provider::{MfCodec, install, registered};
 #[doc(hidden)]
 pub use mf::gate;
 
+/// #1102 diagnostics (investigation branch only).
+#[cfg(windows)]
+#[doc(hidden)]
+pub use mf::diag1102;
+
 /// The colour description in the SPS of a track config's `avcC` (`hevc`
 /// false) or `hvcC` record: whether its range is full, and its primaries,
 /// transfer characteristics, and matrix coefficients as H.273 numbers. None

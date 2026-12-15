@@ -1,0 +1,73 @@
+# #1102 investigation only: never merged.
+name: Investigate 1102
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "1"
+  CARGO_PROFILE_TEST_DEBUG: "1"
+  MISE_DISABLE_TOOLS: rust,mr-boxington
+
+jobs:
+  # Named `plugins` so rust-cache restores main's plugins cache.
+  plugins:
+    name: Investigate 1102 (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+          - name: Windows arm64
+            os: windows-11-arm
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: System information
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, BuildNumber, OSArchitecture
+          Get-CimInstance Win32_Processor | Format-List Name, Architecture, NumberOfCores
+          Get-CimInstance Win32_VideoController | Format-List Name, DriverVersion, PNPDeviceID, AdapterCompatibility
+          Get-AppxPackage -AllUsers | Where-Object { $_.Name -match 'HEVC|HEIF|VP9|AV1|Codec|Extension' } | Format-List Name, Version, Architecture, PackageFullName
+          Get-ChildItem 'HKLM:\SOFTWARE\Classes\MediaFoundation\Transforms' | ForEach-Object { $p = Get-ItemProperty $_.PSPath; "$($_.PSChildName) $($p.'(default)') $($p.MFTFlags)" }
+
+      - name: Isolate Rust toolchain
+        run: echo "RUSTUP_HOME=$RUNNER_TEMP/celesta-rustup" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: 1.100.1
+
+      - uses: jdx/mise-action@v5.4.0
+        with:
+          version: 2026.12.8
+          cache_save: false
+
+      - uses: $/.github/actions/setup-ffmpeg
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: plugins -> target
+          env-vars: FFMPEG_VERSION FFMPEG_FEATURES FFMPEG_IMAGE_OS FFMPEG_IMAGE_VERSION FFMPEG_DEPS_HASH
+          save-if: false
+
+      - name: Diagnostics
+        working-directory: plugins
+        run: cargo test -p celesta-codec-mediafoundation --locked --test decode diag_1102 -- --nocapture --test-threads=1
+
+      - name: The failing test, not ignored
+        if: ${{ !cancelled() }}
+        working-directory: plugins
+        run: cargo test -p celesta-codec-mediafoundation --locked --test decode hevc_nv12_and_ten_bit_fallback_when_available -- --include-ignored --nocapture --test-threads=1

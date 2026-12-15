@@ -2,6 +2,7 @@
 
 pub(crate) mod audio;
 pub(crate) mod decoder;
+pub mod diag1102;
 pub(crate) mod enumerate;
 pub mod gate;
 pub(crate) mod media_type;

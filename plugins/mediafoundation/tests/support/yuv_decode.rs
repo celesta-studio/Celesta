@@ -732,3 +732,133 @@ fn wide_primaries_and_linear_transfer_keep_rgba() {
         fallback(&output);
     }
 }
+
+// ---- #1102 diagnostics (investigation branch only, never merged) ----
+
+fn diag_nv12(reference: &VideoFrame) -> Vec<u8> {
+    let y = (reference.width * reference.height) as usize;
+    if reference.pixel_format == F::Nv12 {
+        return reference.pixels.as_ref().clone();
+    }
+    let mut pixels = reference.pixels[..y].to_vec();
+    for index in 0..y / 4 {
+        pixels.extend([
+            reference.pixels[y + index],
+            reference.pixels[y + y / 4 + index],
+        ]);
+    }
+    pixels
+}
+
+fn diag_compare(label: &str, actual: &[u8], expected: &[u8], luma: usize) {
+    if actual.len() != expected.len() {
+        println!(
+            "DIFF {label}: length {} vs {}",
+            actual.len(),
+            expected.len()
+        );
+        return;
+    }
+    for (plane, range) in [("Y", 0..luma), ("UV", luma..expected.len())] {
+        let (mut max, mut sum, mut differing) = (0u8, 0u64, 0usize);
+        for (a, e) in actual[range.clone()].iter().zip(&expected[range.clone()]) {
+            let d = a.abs_diff(*e);
+            max = max.max(d);
+            sum += u64::from(d);
+            differing += usize::from(d != 0);
+        }
+        println!(
+            "DIFF {label} {plane}: max={max} mean={:.4} differing={differing}/{} actual[..8]={:?} expected[..8]={:?}",
+            sum as f64 / range.len() as f64,
+            range.len(),
+            &actual[range.start..range.start + 8],
+            &expected[range.start..range.start + 8],
+        );
+    }
+}
+
+/// `nv12` (`width`x`height`) to RGB with limited-range `kr`/`kb`.
+fn diag_rgb(nv12: &[u8], width: usize, height: usize, kr: f64, kb: f64) -> Vec<[f64; 3]> {
+    let kg = 1. - kr - kb;
+    let mut out = Vec::new();
+    for row in 0..height {
+        for column in 0..width {
+            let y = (f64::from(nv12[row * width + column]) - 16.) * 255. / 219.;
+            let c = width * height + (row / 2) * width + (column / 2) * 2;
+            let cb = (f64::from(nv12[c]) - 128.) * 255. / 224.;
+            let cr = (f64::from(nv12[c + 1]) - 128.) * 255. / 224.;
+            let r = y + 2. * (1. - kr) * cr;
+            let b = y + 2. * (1. - kb) * cb;
+            let g = (y - kr * r - kb * b) / kg;
+            out.push([r, g, b].map(|v| v.clamp(0., 255.)));
+        }
+    }
+    out
+}
+
+#[test]
+fn diag_1102() {
+    celesta_codec_mediafoundation::diag1102::enumerate();
+    let directory = tempfile::tempdir().unwrap();
+    for component in ["h264", "hevc"] {
+        let output = directory.path().join(format!("{component}.mp4"));
+        if let Err(error) = generated(&output, component, false) {
+            println!("DIAG {component}: cannot encode: {error}");
+            continue;
+        }
+        let reference = ffmpeg(&output, 0.);
+        println!(
+            "DIAG {component}: ffmpeg reference {}x{} {:?} {:?}",
+            reference.width, reference.height, reference.pixel_format, reference.color
+        );
+        let (w, h) = (reference.width, reference.height);
+        let expected = diag_nv12(&reference);
+        for (advanced, upfront) in [(false, false), (false, true), (true, false)] {
+            let label = format!("{component} advanced={advanced} upfront={upfront}");
+            match celesta_codec_mediafoundation::diag1102::run(
+                &output, component, advanced, upfront, w, h,
+            ) {
+                Some(actual) => diag_compare(&label, &actual, &expected, (w * h) as usize),
+                None => println!("DIFF {label}: no frame"),
+            }
+        }
+        for accepted in [&[F::Nv12][..], &[F::Rgba8][..]] {
+            match MfCodec::new().decode_video(DECODER_ID, &request(&output, 0., accepted)) {
+                Ok(frame) => {
+                    println!(
+                        "PRODUCT {component} accepted={accepted:?}: {:?} {}x{} color={:?}",
+                        frame.pixel_format, frame.width, frame.height, frame.color
+                    );
+                    if frame.pixel_format == F::Nv12 {
+                        diag_compare(
+                            &format!("{component} product nv12"),
+                            &frame.pixels,
+                            &expected,
+                            (w * h) as usize,
+                        );
+                    }
+                    if frame.pixel_format == F::Rgba8 {
+                        for (name, kr, kb) in [("bt709", 0.2126, 0.0722), ("bt601", 0.299, 0.114)] {
+                            let rgb = diag_rgb(&expected, w as usize, h as usize, kr, kb);
+                            let (mut max, mut sum) = (0f64, 0f64);
+                            for (index, want) in rgb.iter().enumerate() {
+                                for channel in 0..3 {
+                                    let d = (f64::from(frame.pixels[index * 4 + channel])
+                                        - want[channel])
+                                        .abs();
+                                    max = max.max(d);
+                                    sum += d;
+                                }
+                            }
+                            println!(
+                                "RGBA {component} MF rgba vs ffmpeg-yuv as {name} limited: max={max:.2} mean={:.3}",
+                                sum / (rgb.len() * 3) as f64
+                            );
+                        }
+                    }
+                }
+                Err(error) => println!("PRODUCT {component} accepted={accepted:?}: error {error}"),
+            }
+        }
+    }
+}
