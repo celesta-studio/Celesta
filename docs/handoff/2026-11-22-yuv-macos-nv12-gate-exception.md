@@ -25,3 +25,11 @@ reports max 3 / mean 0.372541 / differing 6968 over each transport. Clippy:
 `Finished dev profile [unoptimized + debuginfo] target(s) in 0.36s`.
 Formatting and diff checks exit 0. Signing, CI and review results are reported
 after publication.
+
+## 2026-12-15: widened to every aarch64 system
+
+Linux arm64 CI (`ubuntu-24.04-arm`, job `152506589283`) failed the same
+comparison with max 199, while the independent-reference test passed with max
+0, so the cause follows the architecture rather than macOS. The owner widened
+the guard to `#[cfg(target_arch = "aarch64")]`; issue #1098 tracks the
+investigation. See `2026-12-15-ci-arm64.md`.
