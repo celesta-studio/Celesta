@@ -1,7 +1,7 @@
 {
   "plugins": {
     "dependencies": {
-      "voicevox": "0.10.0-alpha.3"
+      "voicevox": "0.12.0-beta.1"
     }
   }
 }

@@ -1,39 +1,39 @@
 {
   "format": 1,
-  "celesta": "0.11.0",
+  "celesta": "0.12.0-beta.1",
   "plugins": {
     "code": {
-      "celesta": ">=0.11.0, <0.12.0",
+      "celesta": ">=0.12.0-beta.1, <0.13.0",
       "registry": "https://registry.celesta.studio",
       "targets": {
         "any": {
-          "sha256": "sha256:c828de0dd57e9d07e268721641fc234ce23bf309be3a0d28b7349fdac4f3e6b4",
-          "treeHash": "sha256:664146cf4aa8f7404379524cbeb1c47a2e03ba63377a1d6de19d0769bc89bca7"
+          "sha256": "sha256:89f0d38cc1771a9463150d8bef0c988334a197f82dfffa858d3b2ca73e90f07e",
+          "treeHash": "sha256:29ccb5ffc038c2583d2dd480d4486b975c1ed9a72f7702c36d5e71060991e20a"
         }
       },
-      "version": "0.11.0"
+      "version": "0.12.0-beta.1"
     },
     "lottie": {
-      "celesta": ">=0.11.0, <0.12.0",
+      "celesta": ">=0.12.0-beta.1, <0.13.0",
       "registry": "https://registry.celesta.studio",
       "targets": {
         "any": {
-          "sha256": "sha256:e9f6430fe8e7064d01f1394364658d68f8246ffabecefb0093adbd3aaf545431",
-          "treeHash": "sha256:a71b02a0a45c6b4ec467a8a22e3484d123a6528ab1c7d3239bb526913538d183"
+          "sha256": "sha256:b452baa38e14a5a7b848d1ac1c2e989cc262385d8a96a3f923cd733312e10d52",
+          "treeHash": "sha256:bec7ce241c7c205cf3e083ca2d41022c5b0ce30f6800c6bd7fdd119f507969ee"
         }
       },
-      "version": "0.11.0"
+      "version": "0.12.0-beta.1"
     },
     "score": {
-      "celesta": ">=0.11.0, <0.12.0",
+      "celesta": ">=0.12.0-beta.1, <0.13.0",
       "registry": "https://registry.celesta.studio",
       "targets": {
         "any": {
-          "sha256": "sha256:dd9124f65b882cded5d82486ea1841c015a01fa2d5410bcc6faf911f1502b2b5",
-          "treeHash": "sha256:0d29fe68b400cee40c60df3e058a9fea33d2df3e8271622adf003812a144c377"
+          "sha256": "sha256:1f21e3eafe31e832e459a9f9165520f4ad078e9b9a9d3acbf4f329c469e96619",
+          "treeHash": "sha256:819810094ed1942841eac46d8c12572e3f00fcc4b9d17f641ae7210aecac21b3"
         }
       },
-      "version": "0.11.0"
+      "version": "0.12.0-beta.1"
     }
   },
   "targets": [

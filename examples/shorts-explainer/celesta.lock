@@ -1,17 +1,17 @@
 {
   "format": 1,
-  "celesta": "0.10.0-alpha.4",
+  "celesta": "0.12.0-beta.1",
   "plugins": {
     "voicevox": {
-      "celesta": ">=0.10.0-alpha.4, <0.11.0",
+      "celesta": ">=0.12.0-beta.1, <0.13.0",
       "registry": "https://registry.celesta.studio",
       "targets": {
         "any": {
-          "sha256": "sha256:f18b910e6e26bdb3e3a213bbb9eafe39ae82881ff02ebf27ccc8f49faeec0ea0",
-          "treeHash": "sha256:b492614fb6450ea774c2dc0ef80c33397ccd808a42d4c2b31ebb878179c9ca26"
+          "sha256": "sha256:e7803f2d644d33f220e1b6663931e9020d3e04f837d80a8d1d41fe37f9fcd2f8",
+          "treeHash": "sha256:9c0d721097be95cf171e886190d412c5c1bf2a67869bfedb4b08a1cb0854d542"
         }
       },
-      "version": "0.10.0-alpha.4"
+      "version": "0.12.0-beta.1"
     }
   },
   "targets": [
