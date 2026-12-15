@@ -14,7 +14,7 @@ import * as React from 'react';
 
 import { blinkPhase } from '@celesta.studio/character';
 import type { BlinkTiming, LipSyncTrack, MouthShape } from '@celesta.studio/character';
-import { PluginLayer, useCurrentFrame, useScene3D, useVideoConfig } from '@celesta.studio/react';
+import { PluginLayer, linearColor, useCurrentFrame, useScene3D, useVideoConfig } from '@celesta.studio/react';
 import type { AssetInput, Easing, JsonValue, KeyframeAnimation, PluginLayerProps } from '@celesta.studio/react';
 
 /** VRM 1.0's mouth expressions, from the vowels a, i, u, e, o. */
@@ -519,16 +519,4 @@ function lights(given: VrmLights): NonNullable<VrmData['lights']> {
     })),
     ...(given.ambient !== undefined ? { ambient: linearColor(given.ambient) } : {}),
   };
-}
-
-/** `#rgb` or `#rrggbb` (sRGB) as linear RGB. */
-function linearColor(color: string): [number, number, number] {
-  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color);
-  if (!match) throw new Error('Vrm lights colors are #rgb or #rrggbb');
-  const hex = match[1].length === 3 ? [...match[1]].map((digit) => digit + digit).join('') : match[1];
-  const channel = (index: number) => {
-    const value = parseInt(hex.slice(index * 2, index * 2 + 2), 16) / 255;
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  };
-  return [channel(0), channel(1), channel(2)];
 }
