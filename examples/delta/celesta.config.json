@@ -3,7 +3,8 @@
     "dependencies": {
       "code": "0.12.0-beta.1",
       "lottie": "0.12.0-beta.1",
-      "score": "0.12.0-beta.1"
+      "score": "0.12.0-beta.1",
+      "vrm": "0.12.0-beta.1"
     },
     "paths": ["./plugins"]
   }

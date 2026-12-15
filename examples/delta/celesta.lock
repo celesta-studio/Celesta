@@ -34,6 +34,25 @@
         }
       },
       "version": "0.12.0-beta.1"
+    },
+    "vrm": {
+      "celesta": ">=0.12.0-beta.1, <0.13.0",
+      "registry": "https://registry.celesta.studio",
+      "targets": {
+        "linux-x86_64": {
+          "sha256": "sha256:fb9133ed5ebc1c63c4786486f511aa919d889acc1e7b2e19cafa3e6536621c20",
+          "treeHash": "sha256:c7bf333f37852ee760677d88a17831e4dd8c4532af2be4fb203c28b99eb85521"
+        },
+        "macos-aarch64": {
+          "sha256": "sha256:fae0ac418d7104c301b83b48de07b1be67208fdc44d587316f17c9ca52c84c95",
+          "treeHash": "sha256:4ffe3f17e249c9b4fce2fb10d9a57af74f64d16b1396990de239598d68d6710d"
+        },
+        "windows-x86_64": {
+          "sha256": "sha256:66feecb26cf3dc6fe7f0b53cdc5f857342445fe688d6533adedf1e33959e8a73",
+          "treeHash": "sha256:fe9c1407d070a3ea60c90ca71cb97ecbc56321a502fbe7f18bb4c2083dc77b43"
+        }
+      },
+      "version": "0.12.0-beta.1"
     }
   },
   "targets": [
