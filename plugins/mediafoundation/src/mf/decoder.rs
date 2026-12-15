@@ -358,9 +358,11 @@ fn open_source_processing(path: &Path, processing: bool) -> Result<Source, Media
                 attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1),
             )?;
         }
+        stage("create reader");
         MFCreateSourceReaderFromURL(&HSTRING::from(full.as_path()), &attributes)
     }
     .map_err(|_| unsupported(path))?;
+    stage("reader created");
 
     let mut probe = MediaProbe {
         duration: presentation_duration(&reader),
@@ -435,10 +437,12 @@ fn select_output(
             "SetGUID(MF_MT_SUBTYPE)",
             partial.SetGUID(&MF_MT_SUBTYPE, &subtype),
         )?;
+        stage("select output");
         check(
             "IMFSourceReader::SetCurrentMediaType",
             reader.SetCurrentMediaType(stream, None, &partial),
         )?;
+        stage("output selected");
         check(
             "IMFSourceReader::GetCurrentMediaType",
             reader.GetCurrentMediaType(stream),
@@ -853,6 +857,7 @@ fn read_sample(reader: &IMFSourceReader, stream: u32, doing: &str) -> Result<Rea
     let mut time = 0i64;
     let mut sample = None;
     // SAFETY: each out pointer is a live local of the type the call writes.
+    stage("ReadSample");
     check(&format!("IMFSourceReader::ReadSample ({doing})"), unsafe {
         reader.ReadSample(
             stream,
@@ -863,6 +868,7 @@ fn read_sample(reader: &IMFSourceReader, stream: u32, doing: &str) -> Result<Rea
             Some(&mut sample),
         )
     })?;
+    stage(&format!("ReadSample -> flags={flags:#x} time={time}"));
     let flag = |bit: i32| flags & bit as u32 != 0;
     if flag(MF_SOURCE_READERF_ERROR.0) {
         return Err(MediaError::Codec(format!(
@@ -900,9 +906,19 @@ fn seek(reader: &IMFSourceReader, seconds: f64, duration: Option<Time>) -> Resul
     };
     // SAFETY: a `VT_I8` variant in hns, the time format `GUID_NULL` asks;
     // it holds nothing to clear.
-    check("IMFSourceReader::SetCurrentPosition", unsafe {
+    stage(&format!("seek {hns}"));
+    let result = check("IMFSourceReader::SetCurrentPosition", unsafe {
         reader.SetCurrentPosition(&GUID::zeroed(), &position)
-    })
+    });
+    stage("seeked");
+    result
+}
+
+/// TEMPORARY (#1104): traces a decoder step when CELESTA_MF_TRACE is set.
+pub(crate) fn stage(what: &str) {
+    if std::env::var_os("CELESTA_MF_TRACE").is_some() {
+        eprintln!("STAGE {:?} {what}", std::thread::current().id());
+    }
 }
 
 /// A decoded frame, shown from `seconds` of media time.
@@ -1261,7 +1277,11 @@ impl MfDecoder {
             if media > 0.0 {
                 run.seek(media)?;
             }
-            return run.frame_at(time, path);
+            let frame = run.frame_at(time, path);
+            stage("frame done, dropping run");
+            drop(run);
+            stage("run dropped");
+            return frame;
         };
 
         self.requests = self.requests.saturating_add(1);

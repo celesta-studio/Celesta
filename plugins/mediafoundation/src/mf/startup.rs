@@ -46,7 +46,9 @@ impl Started {
 impl Drop for Started {
     fn drop(&mut self) {
         // SAFETY: balances `MFStartup`; it may run on any thread.
+        crate::mf::decoder::stage("MFShutdown");
         let _ = unsafe { MFShutdown() };
+        crate::mf::decoder::stage("MFShutdown done");
         if self.com && thread::current().id() == self.thread {
             // SAFETY: balances `CoInitializeEx`, on the thread that called it.
             unsafe { CoUninitialize() };
