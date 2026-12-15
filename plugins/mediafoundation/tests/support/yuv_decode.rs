@@ -740,3 +740,61 @@ fn wide_primaries_and_linear_transfer_keep_rgba() {
         fallback(&output);
     }
 }
+
+// TEMPORARY (#1104): how often an in-process RGBA decode of the HEVC file
+// hangs, with the RGB32 type at the display size and at the coded size.
+#[test]
+fn hevc_nv12_seek_probe() {
+    if !available("hevc_nv12") {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("hevc-probe.mp4");
+    if let Err(error) = generated(&output, "hevc", false) {
+        println!("PROBE skipped: {error}");
+        return;
+    }
+    for coded in [false, true] {
+        // SAFETY: test-only toggle; read by this process's decoder.
+        unsafe {
+            if coded {
+                std::env::set_var("CELESTA_MF_RGB32_CODED", "1");
+            } else {
+                std::env::remove_var("CELESTA_MF_RGB32_CODED");
+            }
+        }
+        let (mut done, mut hung, mut sizes) = (0, Vec::new(), std::collections::BTreeSet::new());
+        let started = std::time::Instant::now();
+        'outer: for round in 0..30 {
+            for time in [1.75, 1.5, 0.0, 1.25, 1.75, 2.0] {
+                let path = output.clone();
+                let (send, receive) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let frame = MfCodec::new()
+                        .decode_video(DECODER_ID, &request(&path, time, &[]))
+                        .map(|frame| (frame.width, frame.height));
+                    let _ = send.send(frame);
+                });
+                match receive.recv_timeout(std::time::Duration::from_secs(5)) {
+                    Ok(Ok(size)) => {
+                        done += 1;
+                        sizes.insert(size);
+                    }
+                    Ok(Err(error)) => {
+                        println!("PROBE coded={coded} round={round} t={time}: error {error}")
+                    }
+                    Err(_) => {
+                        hung.push((round, time));
+                        if hung.len() >= 4 {
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "PROBE coded={coded}: {done} decoded, sizes {sizes:?}, hung {hung:?}, {:.1}s",
+            started.elapsed().as_secs_f64()
+        );
+    }
+}

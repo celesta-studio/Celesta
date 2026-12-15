@@ -564,6 +564,10 @@ fn select_rgb32(
     display: Option<(u32, u32)>,
 ) -> Result<IMFMediaType, MediaError> {
     let current = select_output(reader, stream, MFMediaType_Video, MFVideoFormat_RGB32)?;
+    // TEMPORARY probe toggle (#1104 hang investigation).
+    if std::env::var_os("CELESTA_MF_RGB32_CODED").is_some() {
+        return Ok(current);
+    }
     let Some((width, height)) = display.filter(|&size| {
         size.0 > 0 && size.1 > 0 && pair_of(&current, &MF_MT_FRAME_SIZE) != Some(size)
     }) else {
@@ -848,9 +852,8 @@ fn read_sample(reader: &IMFSourceReader, stream: u32, doing: &str) -> Result<Rea
     let mut flags = 0u32;
     let mut time = 0i64;
     let mut sample = None;
-    eprintln!("TRACE ReadSample ({doing}) ...");
     // SAFETY: each out pointer is a live local of the type the call writes.
-    let result = check(&format!("IMFSourceReader::ReadSample ({doing})"), unsafe {
+    check(&format!("IMFSourceReader::ReadSample ({doing})"), unsafe {
         reader.ReadSample(
             stream,
             0,
@@ -859,13 +862,7 @@ fn read_sample(reader: &IMFSourceReader, stream: u32, doing: &str) -> Result<Rea
             Some(&mut time),
             Some(&mut sample),
         )
-    });
-    eprintln!(
-        "TRACE ReadSample ({doing}) -> ok={} flags={flags:#x} time={time} sample={}",
-        result.is_ok(),
-        sample.is_some()
-    );
-    result?;
+    })?;
     let flag = |bit: i32| flags & bit as u32 != 0;
     if flag(MF_SOURCE_READERF_ERROR.0) {
         return Err(MediaError::Codec(format!(
@@ -892,7 +889,6 @@ fn seek(reader: &IMFSourceReader, seconds: f64, duration: Option<Time>) -> Resul
         let last = (end * HNS_PER_SECOND).floor() as i64 - 1;
         hns = hns.min(last.max(0));
     }
-    eprintln!("TRACE seek {seconds} -> {hns}");
     let position = PROPVARIANT {
         Anonymous: PROPVARIANT_0 {
             Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
@@ -965,7 +961,6 @@ impl Run {
     /// A reader of `path`'s video in the negotiated pixel format.
     fn open(path: &Path, accepted: &[DecodedPixelFormat]) -> Result<Self, MediaError> {
         let wants_nv12 = accepted.contains(&DecodedPixelFormat::Nv12);
-        eprintln!("TRACE Run::open {accepted:?}");
         let mut source = open_source_processing(path, !wants_nv12)?;
         let color = wants_nv12
             .then(|| {
@@ -1107,11 +1102,6 @@ impl Run {
 
     /// The frame shown at presentation time `time` (clamped to the file).
     fn frame_at(&mut self, time: f64, path: &Path) -> Result<VideoFrame, MediaError> {
-        eprintln!(
-            "TRACE frame_at t={time} nv12={} ended={}",
-            self.native.is_some(),
-            self.ended
-        );
         let media = self.reader_seconds(time);
         self.walk(media)?;
         if self.current.is_none() {
