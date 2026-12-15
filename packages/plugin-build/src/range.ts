@@ -85,7 +85,9 @@ export function isCargoRequirement(requirement: string): boolean {
 }
 
 /**
- * Whether `version` satisfies the Cargo version requirement `requirement`.
+ * Whether `version` satisfies the Cargo version requirement `requirement`,
+ * with Cargo's gate on pre-releases. A `celesta` range is read with
+ * {@link celestaIncludes} instead.
  *
  * Evaluated via npm `semver`: matches Cargo for standard ranges (such as
  * `>=0.12.0`, `>=0.12.0, <0.13.0`, `^0.12.0`, `>=0.12.0-alpha.1, <0.13.0`),
@@ -100,6 +102,20 @@ export function satisfies(version: string, requirement: string): boolean {
 }
 
 /**
+ * Whether Celesta `version` is in the `celesta` range `requirement`, as
+ * `celesta_range_includes` in `crates/plugin-host` reads it: by semver order,
+ * without Cargo's gate on pre-releases (npm's `includePrerelease`), so
+ * `>=0.11.0, <1.0` includes `0.12.0-beta.1` and `>=0.12.0` does not. Unlike
+ * npm, `<` before a release (`<1.0.0`) also leaves out its pre-releases, as
+ * `<1.0` and `^` do.
+ */
+export function celestaIncludes(version: string, requirement: string): boolean {
+  const parsed = parseVersion(version.trim());
+  const range = toNpmRange(requirement).replace(/(^| )<(\d+\.\d+\.\d+)(?= |$)/g, '$1<$2-0');
+  return semver.satisfies(parsed, range, { includePrerelease: true });
+}
+
+/**
  * Fails unless each of `versions`, a list of what a version is (such as
  * `"@celesta.studio/plugin-build"`) and the version, is in the `celesta`
  * range `range` from `sourcePath`.
@@ -108,7 +124,7 @@ export function checkCelestaRange(range: string, versions: ReadonlyArray<readonl
   for (const [what, version] of versions) {
     let holds: boolean;
     try {
-      holds = satisfies(version, range);
+      holds = celestaIncludes(version, range);
     } catch (error) {
       throw new Error(`${sourcePath}: celesta: ${(error as Error).message}`);
     }

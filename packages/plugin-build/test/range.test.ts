@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { celestaRange, checkCelestaRange, isCargoRequirement, isSemver, satisfies, toNpmRange } from '../src/range.ts';
+import { celestaIncludes, celestaRange, checkCelestaRange, isCargoRequirement, isSemver, satisfies, toNpmRange } from '../src/range.ts';
 
 describe('isSemver', () => {
   it.each(['0.11.0', '1.2.3', '0.12.0-alpha.2', '1.0.0+build.5', '1.2.3-rc.0+meta'])('accepts %j', (v) => {
@@ -110,10 +110,46 @@ describe('satisfies', () => {
   });
 });
 
+describe('celestaIncludes', () => {
+  // The same cases as celesta_range_includes in crates/plugin-host.
+  it.each([
+    ['>=0.11.0, <1.0', ['0.11.0', '0.11.4', '0.12.0-beta.1', '0.12.0', '0.99.0'], ['0.11.0-beta.1', '0.10.9', '1.0.0-alpha.1', '1.0.0']],
+    ['>=0.11.0, <1.0.0', ['0.99.0-rc.1'], ['1.0.0-alpha.1']],
+    ['>=0.12.0, <1.0', ['0.12.0'], ['0.12.0-beta.1']],
+    ['>=0.12.0-beta.1, <1.0', ['0.12.0-beta.1', '0.12.0-beta.2', '0.12.0', '0.12.1-beta.1'], ['0.12.0-alpha.3']],
+    ['>=0.9.0, <0.10.0', ['0.9.8-beta.1', '0.9.1+abc'], ['0.9.0-beta.1', '0.10.0-beta.1']],
+    ['=0.11.0', ['0.11.0'], ['0.11.0-beta.1', '0.11.1']],
+    ['=0.11', ['0.11.0-beta.1', '0.11.0', '0.11.9-rc.1'], ['0.12.0-0', '0.10.9']],
+    ['>0.11.0', ['0.11.1-beta.1', '0.12.0'], ['0.11.0', '0.11.0-rc.1']],
+    ['>0.11', ['0.12.0-beta.1', '0.12.0'], ['0.11.9', '0.11.9-rc.1']],
+    ['>=0.11.0', ['0.11.0', '0.11.1-beta.1'], ['0.11.0-rc.1']],
+    ['>=0.11', ['0.11.0-beta.1', '0.11.0'], ['0.10.9', '0.10.9-rc.1']],
+    ['<0.12.0', ['0.11.9', '0.11.9-rc.1'], ['0.12.0-beta.1', '0.12.0']],
+    ['<0.12.0-beta.2', ['0.12.0-beta.1'], ['0.12.0-beta.2', '0.12.0']],
+    ['<0.12', ['0.11.9', '0.11.9-rc.1'], ['0.12.0-0', '0.12.0-beta.1']],
+    ['<=0.12.0', ['0.12.0', '0.12.0-beta.1'], ['0.12.1-beta.1']],
+    ['<=0.12', ['0.12.9-rc.1', '0.12.9'], ['0.13.0-0']],
+    ['~0.11.2', ['0.11.2', '0.11.3-beta.1'], ['0.11.2-beta.1', '0.12.0-beta.1']],
+    ['~0.11', ['0.11.0-beta.1', '0.11.9'], ['0.12.0-0']],
+    ['^1.2.3', ['1.2.3', '1.9.0-rc.1'], ['1.2.3-rc.1', '2.0.0-alpha.1']],
+    ['^0.11.0', ['0.11.0', '0.11.5-rc.1'], ['0.11.0-rc.1', '0.12.0-beta.1']],
+    ['^0.11', ['0.11.0-0', '0.11.9'], ['0.12.0-0', '0.10.9']],
+    ['0.11.*', ['0.11.0-beta.1', '0.11.9'], ['0.12.0-0', '0.10.9']],
+    ['*', ['0.0.0-0', '9.0.0'], []],
+  ] as const)('reads %j by order, pre-releases included', (range, included, leftOut) => {
+    for (const version of included) expect(celestaIncludes(version, range), version).toBe(true);
+    for (const version of leftOut) expect(celestaIncludes(version, range), version).toBe(false);
+  });
+});
+
 describe('checkCelestaRange', () => {
   it('names what the range leaves out', () => {
     expect(() => checkCelestaRange('>=0.11.0', [['@celesta.studio/plugin-build', '0.11.2']], 'plugin.json')).not.toThrow();
     expect(() => checkCelestaRange('>=0.11.0, <0.12.0', [['@celesta.studio/plugin-build', '0.11.2']], 'plugin.json')).not.toThrow();
+    expect(() => checkCelestaRange('>=0.11.0, <1.0', [['@celesta.studio/plugin-build', '0.12.0-beta.1']], 'plugin.json')).not.toThrow();
+    expect(() => checkCelestaRange('>=0.12.0, <1.0', [['@celesta.studio/plugin-build', '0.12.0-beta.1']], 'plugin.json')).toThrow(
+      'plugin.json: celesta is ">=0.12.0, <1.0", which leaves out @celesta.studio/plugin-build 0.12.0-beta.1',
+    );
     expect(() =>
       checkCelestaRange(
         '>=0.11.0, <0.12.0',
