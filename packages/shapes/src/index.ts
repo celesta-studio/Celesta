@@ -7,6 +7,7 @@ import {
   layerPropertyGroups,
   markPrimitive,
   num,
+  offsetPaint as offsetPaintOf,
   propertyTable,
   registerPrimitiveProperties,
   required,
@@ -409,15 +410,9 @@ function ellipseCommands(cx: number, cy: number, rx: number, ry: number): PathCo
   return commands;
 }
 
-/** `paint` with its gradient points moved by `dx`/`dy`. */
+/** `paint` with its gradient points moved by `dx`/`dy`; no paint stays none. */
 function offsetPaint(paint: string | Paint | undefined, dx: number, dy: number): string | Paint | undefined {
-  if (paint === undefined || typeof paint === 'string' || paint.type === 'solid') {
-    return paint;
-  }
-  const move = ({ x, y }: { x: number; y: number }) => ({ x: x + dx, y: y + dy });
-  return paint.type === 'linear'
-    ? { ...paint, start: move(paint.start), end: move(paint.end) }
-    : { ...paint, center: move(paint.center) };
+  return paint === undefined ? undefined : offsetPaintOf(paint, dx, dy);
 }
 
 /**
