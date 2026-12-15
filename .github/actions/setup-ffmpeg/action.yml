@@ -45,11 +45,12 @@ runs:
         STANDARD_PACKAGE_SHA256: 'df7c63e0c2f0aa63c30b9c4853e4acd3a9232c7a51428f750fcb568915dd1f69'
         X264_PACKAGE_VERSION: '8.1.4-5'
         X264_PACKAGE_SHA256: '63d8abd4eb82008b121247e288b4c8f2cc58f7fb7e073e7597c55a0fdb7043bc'
-        # The Celesta.FFmpeg.Windows.Arm64 packages, for arm64 runners.
-        ARM64_STANDARD_PACKAGE_VERSION: ''
-        ARM64_STANDARD_PACKAGE_SHA256: ''
-        ARM64_X264_PACKAGE_VERSION: ''
-        ARM64_X264_PACKAGE_SHA256: ''
+        # The Celesta.FFmpeg.Windows.Arm64 packages, for arm64 runners. From
+        # run 49573446832 (vcpkg 2026.07.29, FFmpeg 8.1.4).
+        ARM64_STANDARD_PACKAGE_VERSION: '8.1.4-7'
+        ARM64_STANDARD_PACKAGE_SHA256: '4a8cea9c0f79b7e52fb9160f61cc1cec2e55e054df257643da0425b9738c3201'
+        ARM64_X264_PACKAGE_VERSION: '8.1.4-7'
+        ARM64_X264_PACKAGE_SHA256: '9810e3b43d7f71b0e8de9badf8b457faa1bd33514becad1999d497c933eace4c'
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         # x64 packages keep the names they had before arm64 ones existed.
