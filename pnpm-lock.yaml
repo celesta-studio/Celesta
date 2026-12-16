@@ -519,7 +519,7 @@ importers:
         version: 19.3.3
       ag-psd:
         specifier: ^34.0.0
-        version: 34.2.5
+        version: 34.2.6
 
   examples/shorts-loop:
     dependencies:
@@ -737,7 +737,7 @@ importers:
         version: 19.3.3
       ag-psd:
         specifier: ^34.0.0
-        version: 34.2.5
+        version: 34.2.6
 
   externals/aivis-speech/js:
     devDependencies:
@@ -927,7 +927,7 @@ importers:
         version: 19.3.3
       ag-psd:
         specifier: ^34.0.0
-        version: 34.2.5
+        version: 34.2.6
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
@@ -2672,8 +2672,8 @@ packages:
     resolution: {integrity: sha512-h8lQ8tacZYnR3vNQTgibj+tODHI5/+l06Au2Pcriv/Gmet0eaj4TwWH41sO9wnHDiQsEj19q0drzdWdeAHtweg==}
     engines: {node: '>=6.5'}
 
-  ag-psd@34.2.5:
-    resolution: {integrity: sha512-HvHurQHzy5IyOB4z2ATjV49mgbkC05yqsqcEiUN1dLQghlV2niYuDadWIqL8AMpq5+WF00X2/mwhQjz1C3L3DA==}
+  ag-psd@34.2.6:
+    resolution: {integrity: sha512-80hwHstHNAP9lS7ZG5pdsaypYf1WgV+wjDsJXTU1Z+llq3VMrLFOewHIah0obOSzDcahVvpEglF1LUEgebadng==}
 
   agentkeepalive@4.6.0:
     resolution: {integrity: sha512-kja8j7PjmncONqaTsB8fQ+wE2mSU2DJ9D4XKoJ5PFWIdRMa6SLSN1ff4mOr4jCbfRSsxR4keIiySJU0N9T5hIQ==}
@@ -4613,7 +4613,7 @@ snapshots:
     dependencies:
       event-target-shim: 5.0.1
 
-  ag-psd@34.2.5:
+  ag-psd@34.2.6:
     dependencies:
       base64-js: 1.5.1
       pako: 2.1.0
