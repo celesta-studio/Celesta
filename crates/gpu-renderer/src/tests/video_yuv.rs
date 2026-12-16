@@ -2,8 +2,9 @@ use super::*;
 use crate::texture::{LayerTexture, VideoUploads};
 use celesta_composition::LayerFilter;
 use celesta_media::{
-    DecodedColor, DecodedMatrix, DecodedPixelFormat as F, DecodedRange, Decoder, FrameTransport,
-    MediaBackend, MediaProcess, MediaRegistry, ProviderUse, RegisteredPlugin, VideoRequest,
+    DecodedColor, DecodedMatrix, DecodedPixelFormat as F, DecodedPrimaries, DecodedRange,
+    DecodedTransfer, Decoder, FrameTransport, MediaBackend, MediaProcess, MediaRegistry,
+    ProviderUse, RegisteredPlugin, VideoRequest,
 };
 use celesta_plugin_host::{MediaManifest, MediaOrigin};
 use std::sync::{Arc, mpsc};
@@ -105,6 +106,7 @@ fn pattern(
             matrix,
             range,
             chroma_location: Default::default(),
+            ..Default::default()
         }),
         (0..len)
             .map(|i| ((i * 73 + 19) % 256) as u8)
@@ -132,6 +134,65 @@ fn upload(renderer: &mut GpuRenderer, frame: &VideoFrame) -> LayerTexture {
                 frame,
             )
             .unwrap()
+    }
+}
+
+#[test]
+fn p010_planes_match_cpu_conversion() {
+    let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
+        return;
+    };
+    for (width, height) in [(1, 1), (17, 19)] {
+        let samples = F::P010.frame_bytes(width, height).unwrap() / 2;
+        let pixels = Arc::new(
+            (0..samples)
+                .flat_map(|i| {
+                    let code = ((i * 73 + 19) % 1024) as u16;
+                    ((code << 6) | (i as u16 & 63)).to_le_bytes()
+                })
+                .collect::<Vec<_>>(),
+        );
+        for range in [DecodedRange::Limited, DecodedRange::Full] {
+            use DecodedMatrix::{Bt601, Bt709, Bt2020};
+            use DecodedTransfer::{Hlg, Pq, Sdr, Srgb};
+            let legacy = pattern(F::Nv12, width, height, Bt709, range);
+            renderer.video_uploads.begin_render();
+            drop(upload(&mut renderer, &legacy));
+            for (matrix, primaries, transfer, peak_luminance) in [
+                (Bt601, DecodedPrimaries::Bt709, Sdr, None),
+                (Bt709, DecodedPrimaries::Bt709, Sdr, None),
+                (Bt2020, DecodedPrimaries::Bt2020, Sdr, None),
+                (Bt2020, DecodedPrimaries::Bt2020, Srgb, None),
+                (Bt2020, DecodedPrimaries::Bt2020, Pq, Some(1500)),
+                (Bt709, DecodedPrimaries::Bt709, Pq, Some(203)),
+                (Bt2020, DecodedPrimaries::Bt2020, Hlg, None),
+                (Bt709, DecodedPrimaries::Bt709, Hlg, None),
+            ] {
+                let frame = VideoFrame::new(
+                    width,
+                    height,
+                    F::P010,
+                    Some(DecodedColor {
+                        matrix,
+                        range,
+                        primaries,
+                        transfer,
+                        peak_luminance,
+                        ..Default::default()
+                    }),
+                    pixels.clone(),
+                )
+                .unwrap();
+                renderer.video_uploads.begin_render();
+                let texture = upload(&mut renderer, &frame);
+                gate(
+                    &format!("P010 {width}x{height} {matrix:?} {range:?} {transfer:?}"),
+                    &read_texture(&renderer, &texture),
+                    &frame.to_rgba().unwrap().pixels,
+                    1,
+                );
+            }
+        }
     }
 }
 
@@ -455,6 +516,114 @@ fn ffmpeg_fixtures_meet_texture_and_scene_gates() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn ffmpeg_p010_fixtures_match_cpu_conversion() {
+    let Some(program) = program() else {
+        eprintln!("set CELESTA_TEST_FFMPEG for the P010 real-plugin pixel gate");
+        return;
+    };
+    let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
+        panic!("the P010 pixel gate requires a GPU");
+    };
+    let mut decoder = backend(&program, &[F::P010]);
+    for name in ["p010-sdr.mp4", "p010-pq.mp4", "p010-hlg.mp4"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins/ffmpeg/tests/fixtures")
+            .join(name)
+            .canonicalize()
+            .unwrap();
+        let frame = decoder.decode_frame_for("clip", &path, 0.).unwrap();
+        assert_eq!(frame.pixel_format, F::P010);
+        renderer.video_uploads.begin_render();
+        let texture = upload(&mut renderer, &frame);
+        gate(
+            name,
+            &read_texture(&renderer, &texture),
+            &frame.to_rgba().unwrap().pixels,
+            1,
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires CELESTA_TEST_FFMPEG and a 10-bit HDR CELESTA_YUV_BENCH_INPUT"]
+fn benchmark_p010_decode_render() {
+    let program = program().expect("CELESTA_TEST_FFMPEG");
+    let input = PathBuf::from(
+        std::env::var_os("CELESTA_YUV_BENCH_INPUT").expect("CELESTA_YUV_BENCH_INPUT"),
+    )
+    .canonicalize()
+    .unwrap();
+    let expected = if std::env::var("CELESTA_DECODE_YUV").as_deref() == Ok("0") {
+        F::Rgba8
+    } else {
+        F::P010
+    };
+    let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
+        panic!("benchmark requires a GPU");
+    };
+    println!("BENCH adapter={:?}", renderer.adapter_info());
+
+    let formats = &[F::P010];
+    let mut probe = backend(&program, formats);
+    let video = probe.probe(&input).unwrap().video.as_ref().unwrap();
+    let (width, height, frame_rate) = (video.width, video.height, video.frame_rate.unwrap());
+    let fps = frame_rate.numerator as f64 / frame_rate.denominator as f64;
+    let frame = probe.decode_frame_for("clip", &input, 0.).unwrap();
+    assert_eq!(frame.pixel_format, expected);
+    let bytes = frame.pixels.len();
+    drop(probe);
+    let mut scene = empty_scene(width, height);
+    scene.layers.push(video_at("clip", 0., 0., 1.));
+    let LayerContent::Video { asset, .. } = &mut scene.layers[0].content else {
+        unreachable!()
+    };
+    asset.location = AssetLocation::File {
+        path: input.to_string_lossy().into_owned(),
+    };
+    const WARMUP: usize = 4;
+    const MEASURED: usize = 120;
+    for repeat in 0..3 {
+        renderer.video_uploads = VideoUploads::default();
+        renderer.video_decoder = Some(Box::new(backend(&program, formats)));
+        let mut start = Instant::now();
+        for index in 0..WARMUP + MEASURED {
+            let LayerContent::Video { timing, .. } = &mut scene.layers[0].content else {
+                unreachable!()
+            };
+            timing.source_time_seconds = index as f64 / fps;
+            if index == WARMUP {
+                start = Instant::now();
+            }
+            let output = renderer.render(&scene).unwrap();
+            if repeat == 0
+                && index == WARMUP - 1
+                && let Some(directory) = std::env::var_os("CELESTA_YUV_SHOTS")
+            {
+                image::save_buffer(
+                    PathBuf::from(directory).join(format!("hdr-{expected:?}.png")),
+                    output.pixels(),
+                    output.width,
+                    output.height,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+            std::hint::black_box(output);
+        }
+        let seconds = start.elapsed().as_secs_f64();
+        assert_eq!(
+            renderer.video_uploads.yuv_allocations() > 0,
+            expected == F::P010
+        );
+        println!(
+            "P010 BENCH repeat={repeat} format={expected:?} frame_bytes={bytes} frames={MEASURED} wall_s={seconds:.6} fps={:.3} ms/frame={:.3}",
+            MEASURED as f64 / seconds,
+            seconds * 1000. / MEASURED as f64
+        );
     }
 }
 

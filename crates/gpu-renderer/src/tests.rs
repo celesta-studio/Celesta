@@ -4771,6 +4771,7 @@ fn materializes_yuv_before_the_rgba_upload_path() {
                     matrix: DecodedMatrix::Bt709,
                     range: DecodedRange::Full,
                     chroma_location: Default::default(),
+                    ..Default::default()
                 }),
                 vec![128; 6],
             )

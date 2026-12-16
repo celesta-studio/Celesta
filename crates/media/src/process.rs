@@ -83,6 +83,7 @@ pub struct MediaProcess {
     child: PluginChild,
     /// The slot decoded frames arrive in, when the plugin accepted it.
     frames: Option<SharedSegment>,
+    understands_p010: bool,
     /// The slots video frames to encode go through, when the plugin
     /// accepted them.
     ring: Option<FrameRing>,
@@ -309,6 +310,7 @@ impl MediaProcess {
         Ok(Self {
             child,
             frames,
+            understands_p010: hello.header["p010DecodeFormat"] == true,
             ring,
             ring_declined: false,
             ring_open: false,
@@ -670,6 +672,23 @@ impl Decoder for MediaProcess {
         }
         let path = absolute(request.path);
         self.idle("decodeVideo")?;
+        // Older protocol-2 plugins reject an unknown format in the offer.
+        let legacy_formats;
+        let request = if !self.understands_p010 && request.accepts(crate::DecodedPixelFormat::P010)
+        {
+            legacy_formats = request
+                .accepted_pixel_formats
+                .iter()
+                .copied()
+                .filter(|format| *format != crate::DecodedPixelFormat::P010)
+                .collect::<Vec<_>>();
+            VideoRequest {
+                accepted_pixel_formats: &legacy_formats,
+                ..*request
+            }
+        } else {
+            *request
+        };
         let session = request
             .sequential
             .filter(|_| self.prefetch_enabled)
@@ -702,7 +721,7 @@ impl Decoder for MediaProcess {
             decoder,
             &VideoRequest {
                 path: &path,
-                ..*request
+                ..request
             },
         )?;
         let frame = named(
@@ -726,7 +745,7 @@ impl Decoder for MediaProcess {
                 &VideoRequest {
                     path: &path,
                     time,
-                    ..*request
+                    ..request
                 },
             )?;
             // A failed send leaves the decoded frame valid; the process's

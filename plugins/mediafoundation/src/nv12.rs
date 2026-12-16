@@ -89,6 +89,7 @@ pub(crate) fn color(tags: &VideoColor, range: u32, chroma: u32) -> Option<Decode
             _ => return None,
         },
         chroma_location: Default::default(),
+        ..Default::default()
     })
 }
 

@@ -445,6 +445,7 @@ fn h264_nv12_matches_ffmpeg_and_our_rgba_over_both_transports_and_prefetch() {
                     DecodedRange::Limited
                 },
                 chroma_location: Default::default(),
+                ..Default::default()
             },
             RGBA_LIMIT,
         );
@@ -483,6 +484,7 @@ fn hevc_nv12_and_ten_bit_fallback_when_available() {
                     matrix: DecodedMatrix::Bt709,
                     range: DecodedRange::Limited,
                     chroma_location: Default::default(),
+                    ..Default::default()
                 },
                 HEVC_RGBA_LIMIT,
             );

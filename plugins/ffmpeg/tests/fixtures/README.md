@@ -16,6 +16,9 @@ do not require a separate encoder or CLI installation.
 | `yuv-odd-i420.mkv` | 1919×1079 | one FFV1 I420 frame; RGBA fallback |
 | `yuv-native-nv12.nut` | 128×72 | one raw NV12 frame, untagged |
 | `yuv-sequence.mp4` | 128×72 | eight H.264 I420 frames at 4 fps, BT.709 limited |
+| `p010-sdr.mp4` | 96×64 | one HEVC Main 10 frame, BT.709 limited |
+| `p010-pq.mp4` | 96×64 | one HEVC Main 10 frame, BT.2020 non-constant, PQ limited |
+| `p010-hlg.mp4` | 96×64 | one HEVC Main 10 frame, BT.2020 non-constant, HLG limited |
 
 To generate equivalent test inputs, use `-f lavfi -i
 "testsrc2=size=WIDTHxHEIGHT:rate=RATE"` and `-frames:v N`. H.264 uses
@@ -29,6 +32,13 @@ answer and compares against that, rather than storing an RGB golden image.
 
 Libx264 cannot encode odd-width/height I420; the odd H.264 case deliberately
 uses 4:4:4, and the separate FFV1 case verifies genuinely odd I420 fallback.
+
+For the P010 fixtures use `testsrc2=size=96x64:rate=1` with one frame,
+`-c:v libx265 -pix_fmt yuv420p10le -x265-params lossless=1`,
+`-color_range tv -chroma_sample_location left`. Set `-color_primaries bt709
+-colorspace bt709 -color_trc bt709` for SDR or `-color_primaries bt2020
+-colorspace bt2020nc` with `-color_trc smpte2084` (PQ) or
+`-color_trc arib-std-b67` (HLG).
 
 `covered-audio.mp3` is a short synthetic sine tone with a 16×16 PNG
 embedded as ID3 cover art (`attached_pic`), not a video track.

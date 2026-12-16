@@ -1952,6 +1952,7 @@ fn materializes_an_injected_yuv_video_frame() {
                     matrix: DecodedMatrix::Bt709,
                     range: DecodedRange::Full,
                     chroma_location: Default::default(),
+                    ..Default::default()
                 }),
                 vec![128; 6],
             )

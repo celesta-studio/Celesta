@@ -516,6 +516,7 @@ impl EditorView {
         .with_video_decoder(
             MediaBackend::new()
                 .with_accepted_pixel_formats(&[
+                    celesta_media::DecodedPixelFormat::P010,
                     celesta_media::DecodedPixelFormat::Nv12,
                     celesta_media::DecodedPixelFormat::Yuv420p,
                     celesta_media::DecodedPixelFormat::Rgba8,

@@ -539,6 +539,7 @@ fn color_attributes(color: DecodedColor) -> [(GUID, u32); 3] {
             match color.matrix {
                 DecodedMatrix::Bt601 => 2,
                 DecodedMatrix::Bt709 => 1,
+                DecodedMatrix::Bt2020 => 4,
             },
         ),
         (
@@ -1641,6 +1642,7 @@ mod tests {
             matrix: DecodedMatrix::Bt709,
             range: DecodedRange::Limited,
             chroma_location: Default::default(),
+            ..Default::default()
         };
         let with = |values: &[(GUID, u32)]| {
             // SAFETY: a new media type, only written here.

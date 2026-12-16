@@ -11,6 +11,7 @@ mod error;
 mod loudness;
 mod mix;
 mod nv12;
+mod p010;
 mod process;
 pub mod protocol;
 mod provider;
@@ -38,6 +39,7 @@ pub use mix::{
     mix_audio_graph_unclipped_cancellable, mix_audio_graph_with_ducks_cancellable, video_seconds,
 };
 pub use nv12::pack_nv12;
+pub use p010::P010Color;
 pub use process::{
     DECODE_PREFETCH_VARIABLE, FrameTransport, MediaProcess, SHARED_FRAME_BYTES,
     SHARED_MEMORY_VARIABLE,
@@ -60,5 +62,6 @@ pub use settings::{
 };
 pub use types::{
     AudioBuffer, AudioStream, DecodedChromaLocation, DecodedColor, DecodedMatrix,
-    DecodedPixelFormat, DecodedRange, MediaProbe, VideoFrame, VideoStream,
+    DecodedPixelFormat, DecodedPrimaries, DecodedRange, DecodedTransfer, MediaProbe, VideoFrame,
+    VideoStream,
 };

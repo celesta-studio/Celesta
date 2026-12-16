@@ -219,7 +219,7 @@ pub(crate) fn pts_us(frame: &AVFrame) -> Option<i64> {
 ///
 /// # Safety
 /// `frame` must be a valid frame.
-unsafe fn peak_luminance(frame: &AVFrame) -> u32 {
+pub(crate) unsafe fn peak_luminance(frame: &AVFrame) -> u32 {
     let side_data = |kind| {
         // SAFETY: FFmpeg only reads the frame's side data array.
         let data = unsafe { av_frame_get_side_data(frame, kind) };

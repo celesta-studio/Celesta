@@ -400,7 +400,7 @@ impl VideoUploads {
                 celesta_media::MediaError::Codec("expected a YUV video frame".into()).into(),
             );
         }
-        let mut yuv = self.yuv.take().unwrap_or_else(|| VideoYuv::new(device));
+        let mut yuv = self.yuv.take().unwrap_or_else(VideoYuv::new);
         #[cfg(test)]
         {
             yuv.skip_dispatch = self.skip_conversion;
@@ -412,7 +412,7 @@ impl VideoUploads {
         let planes: Vec<_> = sources
             .iter()
             .map(|source| {
-                let row_bytes = source.width * source.channels;
+                let row_bytes = source.width * source.bytes_per_pixel;
                 let size = (row_bytes * source.height) as usize;
                 let pixels = &frame.pixels[offset..offset + size];
                 offset += size;
