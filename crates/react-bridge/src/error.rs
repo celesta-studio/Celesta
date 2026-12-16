@@ -10,6 +10,11 @@ pub enum ReactBridgeError {
         executable: PathBuf,
         source: io::Error,
     },
+    /// A plugin the runtime would load changed since the user allowed it
+    /// ([`RuntimePlugins::check_approved`](celesta_plugin_host::RuntimePlugins::check_approved)),
+    /// so the runtime was not started.
+    #[error("{0}")]
+    PluginChanged(String),
     #[error("the Node.js React runtime did not provide its stdio pipes")]
     MissingPipe,
     #[error("could not communicate with the Node.js React runtime: {0}")]

@@ -1348,7 +1348,7 @@ pub struct InstalledPlugins {
 /// What a React runtime's process is told about plugins, as environment
 /// variables: give it explicitly (as `Command::env` does) rather than
 /// through Celesta's own environment.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RuntimePlugins {
     /// [`PLUGINS_ENV`]: the plugins it may load (`plugins`) and the ones
     /// that wait for approval (`waiting`), each an object by id of
@@ -1357,9 +1357,23 @@ pub struct RuntimePlugins {
     pub plugins: String,
     /// [`WAITING_IMPORTS_ENV`]: what their imports resolve to.
     pub waiting_imports: WaitingImports,
+    /// The plugins in `plugins` whose code the runtime loads and that the
+    /// user allowed for their fingerprint ([`PluginEntry::approved`]),
+    /// checked again before each runtime starts
+    /// ([`RuntimePlugins::check_approved`]).
+    pub approved: Vec<PluginEntry>,
 }
 
 impl RuntimePlugins {
+    /// Whether every plugin in [`RuntimePlugins::approved`] is still what
+    /// the user allowed; the error names the first that is not. A runtime
+    /// must not start with them otherwise.
+    pub fn check_approved(&self) -> Result<(), String> {
+        self.approved
+            .iter()
+            .try_for_each(PluginEntry::check_approved)
+    }
+
     /// The variables to set, by name.
     pub fn env(&self) -> [(&'static str, &std::ffi::OsStr); 2] {
         [
@@ -1710,6 +1724,23 @@ impl InstalledPlugins {
         RuntimePlugins {
             plugins: plugins.to_string(),
             waiting_imports: self.waiting_imports,
+            approved: self
+                .plugins
+                .iter()
+                .enumerate()
+                // The first of an id, as `runtime_entries` passes it.
+                .filter(|(index, entry)| {
+                    !self.plugins[..*index]
+                        .iter()
+                        .any(|earlier| earlier.manifest.id == entry.manifest.id)
+                })
+                .map(|(_, entry)| entry)
+                .filter(|entry| {
+                    entry.approved.is_some()
+                        && (entry.module().is_some() || entry.hooks().is_some())
+                })
+                .cloned()
+                .collect(),
         }
     }
 

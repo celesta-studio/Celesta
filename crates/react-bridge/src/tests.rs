@@ -32,6 +32,55 @@ fn reports_a_missing_node_executable() {
     assert!(matches!(result, Err(ReactBridgeError::Executable { .. })));
 }
 
+/// Every runtime the editor starts (preview, audio, occurrences, schemas,
+/// reload) goes through `spawn_with_options`, so a plugin replaced since the
+/// user allowed it is refused here before Node starts at all.
+#[test]
+fn a_plugin_changed_since_it_was_allowed_stops_the_runtime_from_starting() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("p");
+    std::fs::create_dir_all(directory.join("js")).unwrap();
+    std::fs::write(
+        directory.join(celesta_plugin_host::MANIFEST),
+        r#"{ "id": "p", "version": "1", "protocol": 1, "celesta": "*", "module": "js/index.js" }"#,
+    )
+    .unwrap();
+    std::fs::write(directory.join("js/index.js"), "export {};").unwrap();
+    let (mut plugins, errors) = celesta_plugin_host::discover(&[root.path().to_owned()]);
+    assert!(errors.is_empty(), "{errors:?}");
+    plugins[0].approved = Some(celesta_plugin_host::fingerprint(&plugins[0]).unwrap());
+    let installed = celesta_plugin_host::InstalledPlugins {
+        plugins,
+        ..Default::default()
+    };
+    let spawn = |installed: &celesta_plugin_host::InstalledPlugins| {
+        ReactBridge::spawn_with_options(
+            "/definitely-not-installed/celesta-node",
+            "cli.js",
+            "entry.tsx",
+            &PropertyInputs::default(),
+            crate::types::SpawnOptions {
+                plugins: Some(installed.runtime()),
+                ..Default::default()
+            },
+        )
+    };
+    // As allowed, it gets as far as starting Node.
+    assert!(matches!(
+        spawn(&installed),
+        Err(ReactBridgeError::Executable { .. })
+    ));
+
+    std::fs::write(directory.join("js/index.js"), "export const x = 1;").unwrap();
+    let Err(ReactBridgeError::PluginChanged(message)) = spawn(&installed) else {
+        panic!("a changed plugin was handed to the runtime");
+    };
+    assert!(
+        message.contains("changed since you allowed it"),
+        "{message}"
+    );
+}
+
 #[test]
 fn an_unexpected_exit_shows_the_runtime_s_last_output() {
     let bare = ReactBridgeError::UnexpectedExit {

@@ -372,7 +372,7 @@ pub(crate) struct PreviewResult {
 
 /// The Node.js runtime a preview's `TimelineContent::Component` clips resolve
 /// against — the same paths `ComponentSchemaWorker` uses.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ReactPreviewContext {
     pub(crate) node: PathBuf,
     pub(crate) cli_script: PathBuf,
