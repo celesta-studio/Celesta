@@ -54,6 +54,9 @@ pub(crate) struct PluginContent<'a> {
 pub struct PluginNotice {
     pub layer: String,
     pub plugin: String,
+    /// The model's files, by the names the layer gave them: what tells two
+    /// models with the same terms apart.
+    pub model: BTreeMap<String, PathBuf>,
     pub level: NoticeLevel,
     pub message: String,
 }
@@ -1934,13 +1937,18 @@ impl GpuRenderer {
             .expect("opened above")
             .last_used = renders;
         let open = &self.meshes.models[&key];
+        // Once per model: two layers drawing it list its notices once, and
+        // two models with the same terms list them for each.
         for notice in &open.notices {
             if !self.plugin_notices.iter().any(|reported| {
-                reported.plugin == content.plugin && reported.message == notice.message
+                reported.plugin == content.plugin
+                    && reported.model == key.1
+                    && reported.message == notice.message
             }) {
                 self.plugin_notices.push(PluginNotice {
                     layer: layer.to_owned(),
                     plugin: content.plugin.to_owned(),
+                    model: key.1.clone(),
                     level: notice.level,
                     message: notice.message.clone(),
                 });

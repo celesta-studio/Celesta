@@ -39,9 +39,12 @@ A was picked, together with C's split of notes from warnings.
 2. **Acknowledge.** The strip gets a close button ("Acknowledge"). It marks
    every warning shown now as acknowledged and hides the strip.
 3. **Identity.** A warning is recognized by a key that leaves out where it
-   came from: a plugin notice's key is its plugin and message, without the
-   layer path, so reordering layers does not bring it back; any other
-   warning's key is its text.
+   came from: a plugin notice's key is its plugin, its model's files, and
+   its message, without the layer path, so reordering layers does not bring
+   it back, and another model with the same terms is warned about again
+   (owner's choice in review); any other warning's key is its text. A
+   warning that lists names (unresolved components) is one warning, so a
+   new name brings the whole of it back.
 4. **New warnings bring the strip back,** listing only the warnings not
    acknowledged, and a muted "N acknowledged" line for the rest.
 5. **Problems tab:** lists every preview warning; acknowledged ones are
@@ -52,8 +55,9 @@ A was picked, together with C's split of notes from warnings.
 7. **React Preview dock panel** shows the same summary as the strip
    (unacknowledged warnings, "N acknowledged").
 8. **Lifetime:** acknowledgements live in the editor view for as long as the
-   app runs; they survive preview reloads and project reloads, and are lost
-   on quit.
+   app runs; they survive preview reloads and reopening the same project
+   (Reload Plugins, a plugin allowed), are dropped when another project
+   opens, and are lost on quit.
 
 ## Left to the builder
 

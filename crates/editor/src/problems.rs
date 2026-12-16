@@ -375,6 +375,15 @@ impl Problems {
         self.acknowledged_warnings.clear();
     }
 
+    /// Moves `previous`'s acknowledgements here, for a view that reopens the
+    /// same project (Reload Plugins, a plugin allowed): its warnings stay
+    /// acknowledged. Nothing else moves; the new preview reports its own
+    /// warnings.
+    pub(crate) fn take_acknowledgements_from(&mut self, previous: &mut Problems) {
+        self.acknowledged_warnings
+            .extend(previous.acknowledged_warnings.drain());
+    }
+
     /// The current preview warnings as a warnings box summarizes them.
     pub(crate) fn warnings_summary(&self) -> WarningsSummary<'_> {
         let unacknowledged: Vec<&str> = self
@@ -796,6 +805,17 @@ mod tests {
             "vrm: Credit: required",
         )]);
         assert!(unacknowledged(&problems).is_empty());
+    }
+
+    #[test]
+    fn a_reopened_project_keeps_only_the_acknowledgements() {
+        let mut previous = with_warnings(&["a", "b"]);
+        previous.acknowledge_preview_warnings();
+        let mut reopened = Problems::default();
+        reopened.take_acknowledgements_from(&mut previous);
+        assert!(reopened.preview_warnings().is_empty());
+        reopened.set_preview_warnings(warnings(&["a", "c"]));
+        assert_eq!(unacknowledged(&reopened), ["c"]);
     }
 
     #[test]

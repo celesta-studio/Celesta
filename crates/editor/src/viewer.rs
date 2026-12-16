@@ -717,6 +717,11 @@ impl EditorView {
             .p_2()
             .text_sm()
             .text_color(cx.theme().warning)
+            // The strip lies over the canvas, whose press selects a layer,
+            // adds an element, or pins a comment: a press on the strip or
+            // its buttons is the strip's alone. Only the press stops here;
+            // the release still ends a drag.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .flex()

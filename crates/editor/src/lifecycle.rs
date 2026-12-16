@@ -765,6 +765,12 @@ impl EditorView {
             next.found_plugins.project.as_ref(),
         );
         next.problems.set(Source::AgentSkills, skills);
+        // Reopening the same project (Reload Plugins, a plugin allowed or
+        // set up) keeps the preview warnings the user acknowledged; another
+        // project starts without.
+        if self.source_path == next.source_path {
+            next.problems.take_acknowledgements_from(&mut self.problems);
+        }
         next.session = self.session.wrapping_add(1);
         next.focus_handle = self.focus_handle.take();
         next.master_volume_focus = self.master_volume_focus.take();

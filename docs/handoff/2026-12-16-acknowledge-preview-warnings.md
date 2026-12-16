@@ -16,8 +16,14 @@ Design: `docs/superpowers/specs/2026-12-16-acknowledge-preview-warnings-design.m
 - Info-level plugin notices (a VRM model's terms that do not restrict the
   video) are preview *notes*: listed in Problems as "Preview note" with the
   info icon, never in the strip or the counts.
-- Acknowledgements live in memory for as long as the editor view runs;
-  they are not saved.
+- Acknowledgements live in memory and are not saved. Reopening the same
+  project (`replace_contents` with the same `source_path`: Reload Plugins, a
+  plugin allowed or set up) carries them over; another project starts
+  without them.
+- A plugin warning is recognized per model: another model with the same
+  terms is warned about again.
+- A press on the strip does not reach the canvas under it (selecting a
+  layer, adding an element, pinning a comment).
 - Exports are unchanged: `PluginNotice`'s `Display` keeps the `note: `
   prefix for the exporter's report.
 
@@ -28,9 +34,19 @@ Design: `docs/superpowers/specs/2026-12-16-acknowledge-preview-warnings-design.m
   `warnings_summary()` replaces `summarize_warnings` and returns the listed
   unacknowledged warnings, how many more, and how many acknowledged.
 - `crates/editor/src/preview.rs`: `plugin_diagnostics` splits a frame's
-  plugin notices. A warning's key is `plugin: message`, without the layer
-  path, so the same notice from a moved or second layer stays
-  acknowledged. Other preview warnings are keyed by their text.
+  plugin notices. A warning's key is its plugin, its model's files, and its
+  message, without the layer path, so the same model's notice from a moved
+  or second layer stays acknowledged. Other preview warnings are keyed by
+  their text; an unresolved-components warning is one entry with its names
+  on lines of their own (`with_component_names`), so a new name brings the
+  whole warning back.
+- `crates/gpu-renderer/src/mesh.rs`: `PluginNotice::model` is the model's
+  files by name, and a render lists a notice once per model rather than
+  once per plugin and message. The exporter still prints each plugin and
+  message once per export.
+- `crates/editor/src/lifecycle.rs`: `replace_contents` moves the
+  acknowledgements (`Problems::take_acknowledgements_from`) when the same
+  project reopens.
 - `crates/editor/src/viewer.rs`: the strip's × button; it shows while
   `has_unacknowledged_preview_warnings()`. The React Preview dock box
   (`panels.rs`) shows the same summary under the same condition, without a
@@ -43,6 +59,6 @@ Design: `docs/superpowers/specs/2026-12-16-acknowledge-preview-warnings-design.m
 ## Checks
 
 - `cargo test -p celesta-editor` (new tests in `problems.rs` and
-  `preview.rs`).
-- `cargo clippy -p celesta-editor --all-targets -- -D warnings`.
+  `preview.rs`) and `cargo test -p celesta-gpu-renderer plugin_notices`.
+- `cargo clippy -p celesta-editor -p celesta-gpu-renderer -p celesta-exporter --all-targets -- -D warnings`.
 - Screenshots of a VRM scene before and after, in the pull request.
