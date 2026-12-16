@@ -704,7 +704,7 @@ function roundedRectCommands(left: number, top: number, width: number, height: n
 }
 
 /** `paint` with its gradient points moved by `dx`/`dy`. */
-function offsetPaint(paint: string | Paint, dx: number, dy: number): string | Paint {
+export function offsetPaint(paint: string | Paint, dx: number, dy: number): string | Paint {
   if (typeof paint === 'string' || paint.type === 'solid') {
     return paint;
   }
