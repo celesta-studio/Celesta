@@ -45,6 +45,10 @@ The ruler keeps its tick marks when a timecode won't fit, and shows only complet
 
 `<DebugOverlay />` outlines a safe area, shades the canvas outside it, and marks the center point, and `<DebugBounds>` outlines a group of layers. They appear in the Celesta preview, and in PNG frames and contact sheets exported with `--debug-guides`, but never in a video, so you can leave them in while you work. `useDebugGuides()` tells your own components when guides are drawn.
 
+## Preview warnings
+
+Warnings about the shown frame, such as a font that fell back to another or a term of a model's terms of use, appear in a yellow strip along the bottom of the preview, and the status bar counts them. Once you have read them, close the strip with its **×** button: the warnings it showed are acknowledged and stop being counted. The strip comes back only when a warning you have not acknowledged appears, and then lists just that one, with how many others are acknowledged. **Problems** keeps listing every warning, the acknowledged ones muted, and **Show acknowledged warnings again** brings them all back. Acknowledgements last until you quit Celesta. A plugin's notice is recognized by its plugin and text, so the same notice from a layer you moved stays acknowledged.
+
 ## When a scene throws
 
 A scene of `<Scenes>`, `<Series>`, or `<TransitionSeries>` that throws while it renders draws an error card in the preview, with its name, id, and the error, and the rest of the composition keeps playing. **Problems** lists the error with its stack, and the status bar counts it. Exports fail on such a scene instead. See [When a scene throws](/en/docs/motion-toolkit/#when-a-scene-throws).

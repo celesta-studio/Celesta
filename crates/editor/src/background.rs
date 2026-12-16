@@ -67,6 +67,7 @@ impl EditorView {
             }
         }
         self.problems.set_preview_warnings(result.warnings);
+        self.problems.set_preview_notes(result.notes);
         self.problems
             .set_scene_errors(result.scene_errors.iter().map(scene_problem).collect());
         self.hit_regions = result.hit_regions;

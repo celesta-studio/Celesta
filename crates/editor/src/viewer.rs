@@ -33,7 +33,7 @@ use crate::layer_select::{
 };
 use crate::meter::audio_meter;
 use crate::preview::PreviewPresentation;
-use crate::problems::{ActiveProblem, Source, flow_line_breaks, summarize_warnings};
+use crate::problems::{ActiveProblem, Source, flow_line_breaks};
 use crate::problems_panel::{detail_block, show_in_problems_row};
 use crate::timecode::format_timecode;
 use crate::timeline_drag::BandDrag;
@@ -221,7 +221,9 @@ impl EditorView {
         let frame_size = (settings.width as f32, settings.height as f32);
         let overlay_color = cx.theme().foreground.opacity(0.55);
         let preview_problem = self.problems.active(Source::Preview).cloned();
-        let has_warnings = !self.problems.preview_warnings().is_empty();
+        // Acknowledged warnings stay in Problems; the strip comes back for
+        // one the user has not seen.
+        let has_warnings = self.problems.has_unacknowledged_preview_warnings();
         let show_safe_areas = self.show_safe_areas;
         let drag_state = self.drag_state();
         // Why a chosen Center is not in effect: the toggle's warning and the
@@ -697,16 +699,17 @@ impl EditorView {
         }
     }
 
-    /// The current frame's preview warnings (font fallbacks), along the
-    /// bottom of the viewer.
+    /// The current frame's unacknowledged preview warnings (font
+    /// fallbacks, a model's terms of use), along the bottom of the viewer,
+    /// with a button that acknowledges them and closes the strip.
     fn preview_warnings_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex_none()
             .mx_2()
             .mb_2()
             .flex()
-            .flex_col()
-            .gap_1()
+            .items_start()
+            .gap_2()
             .rounded(cx.theme().radius)
             .border_1()
             .border_color(cx.theme().warning.opacity(0.5))
@@ -714,19 +717,40 @@ impl EditorView {
             .p_2()
             .text_sm()
             .text_color(cx.theme().warning)
-            .children(self.preview_warnings_summary("preview-warnings-show-problems", cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .children(self.preview_warnings_summary("preview-warnings-show-problems", cx)),
+            )
+            .child(
+                Button::new("acknowledge-preview-warnings")
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::Close)
+                    .accessibility_label("Acknowledge warnings")
+                    .tooltip("Acknowledge warnings until a new one appears")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.problems.acknowledge_preview_warnings();
+                        cx.notify();
+                    })),
+            )
     }
 
-    /// The preview warnings as a summary for a warnings box: the first
-    /// [`SUMMARY_WARNING_LIMIT`](crate::problems::SUMMARY_WARNING_LIMIT),
-    /// each flowed into two lines at most, how many more there are, and a
-    /// way into the Problems tab, which has the full text.
+    /// The unacknowledged preview warnings as a summary for a warnings box:
+    /// the first [`SUMMARY_WARNING_LIMIT`](crate::problems::SUMMARY_WARNING_LIMIT),
+    /// each flowed into two lines at most, how many more there are, how many
+    /// were acknowledged, and a way into the Problems tab, which has the
+    /// full text.
     pub(crate) fn preview_warnings_summary(
         &self,
         button_id: &'static str,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let summary = summarize_warnings(self.problems.preview_warnings());
+        let summary = self.problems.warnings_summary();
         let mut lines: Vec<AnyElement> = summary
             .shown
             .iter()
@@ -743,6 +767,14 @@ impl EditorView {
                 div()
                     .text_color(cx.theme().muted_foreground)
                     .child(format!("{} more", summary.hidden))
+                    .into_any_element(),
+            );
+        }
+        if summary.acknowledged > 0 {
+            lines.push(
+                div()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("{} acknowledged", summary.acknowledged))
                     .into_any_element(),
             );
         }

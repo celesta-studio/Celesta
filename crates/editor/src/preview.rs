@@ -1,14 +1,15 @@
 use crate::add_element::{DropLookup, DropRequest, read_drop_lookup};
 use crate::helpers::prepare_preview_frame;
 use crate::layer_select::LookupResult;
-use crate::problems::error_chain;
+use crate::problems::{PreviewWarning, error_chain};
 use crate::source::{PropertyArgs, WatchStamp};
 use crate::worker::LatestWorker;
 use celesta_composition::{
     Layer, LayerContent, Scene, ShaderSource, TextColorRun, TextFontRun, Time,
 };
 use celesta_gpu_renderer::{
-    GpuRenderer, HitRegion, LayerFrame, RenderQuality, TextLayout, layer_frame, parent_space,
+    GpuRenderer, HitRegion, LayerFrame, NoticeLevel, PluginNotice, RenderQuality, TextLayout,
+    layer_frame, parent_space,
 };
 use celesta_plugin_host::RuntimePlugins;
 use celesta_react_bridge::{
@@ -336,9 +337,11 @@ pub(crate) struct PreviewResult {
     pub(crate) frame: Result<PreviewPresentation, String>,
     /// Recoverable diagnostics for this frame: unresolved `registerComponent`
     /// names (hidden from the preview), React runtime failures, font
-    /// fallbacks, missing glyphs, and plugin notices (an info notice keeps its
-    /// `note: ` prefix).
-    pub(crate) warnings: Vec<String>,
+    /// fallbacks, missing glyphs, and warning-level plugin notices.
+    pub(crate) warnings: Vec<PreviewWarning>,
+    /// Info-level plugin notices, such as a model's terms of use: shown in
+    /// Problems, not warned about.
+    pub(crate) notes: Vec<String>,
     /// The scenes that threw while this frame rendered and drew their error
     /// card instead; whole React frames only.
     pub(crate) scene_errors: Vec<SceneError>,
@@ -640,6 +643,8 @@ pub(crate) fn spawn_preview(mut renderer: GpuRenderer) -> anyhow::Result<Preview
             _ => None,
         };
         let drawn = evaluated.map(|scene| edited.as_ref().unwrap_or(scene));
+        let mut plugin_warnings = Vec::new();
+        let mut notes = Vec::new();
         let frame = drawn.clone().and_then(|scene| {
             let frame = renderer
                 .render_preview(scene)
@@ -647,7 +652,7 @@ pub(crate) fn spawn_preview(mut renderer: GpuRenderer) -> anyhow::Result<Preview
                 .map(prepare_preview_frame);
             warnings.extend(renderer.font_fallbacks().iter().map(ToString::to_string));
             warnings.extend(renderer.missing_glyphs().iter().map(ToString::to_string));
-            warnings.extend(renderer.plugin_notices().iter().map(ToString::to_string));
+            (plugin_warnings, notes) = plugin_diagnostics(renderer.plugin_notices());
             frame
         });
         // Measured after the render, which loaded its fonts.
@@ -696,7 +701,12 @@ pub(crate) fn spawn_preview(mut renderer: GpuRenderer) -> anyhow::Result<Preview
         });
         PreviewResult {
             frame,
-            warnings,
+            warnings: warnings
+                .into_iter()
+                .map(PreviewWarning::new)
+                .chain(plugin_warnings)
+                .collect(),
+            notes,
             scene_errors,
             hit_regions,
             layer_source,
@@ -893,6 +903,30 @@ pub(crate) fn resolve_preview_components(
     warnings
 }
 
+/// The plugin notices of a frame as preview warnings and notes. A
+/// warning-level notice is remembered by its plugin and message, not its
+/// layer, so acknowledging it holds for every layer that shows the model;
+/// an info-level one is a note, without the `note: ` prefix its `Display`
+/// gives an export report.
+pub(crate) fn plugin_diagnostics(notices: &[PluginNotice]) -> (Vec<PreviewWarning>, Vec<String>) {
+    let mut warnings = Vec::new();
+    let mut notes = Vec::new();
+    for notice in notices {
+        let text = format!(
+            "{} (layer {}): {}",
+            notice.plugin, notice.layer, notice.message
+        );
+        match notice.level {
+            NoticeLevel::Info => notes.push(text),
+            NoticeLevel::Warning => warnings.push(PreviewWarning::keyed(
+                text,
+                format!("{}: {}", notice.plugin, notice.message),
+            )),
+        }
+    }
+    (warnings, notes)
+}
+
 pub(crate) fn append_component_names(
     requests: &[(String, BTreeMap<String, serde_json::Value>)],
     warnings: &mut Vec<String>,
@@ -1056,6 +1090,55 @@ mod tests {
             height: 1,
             pixels: vec![0; 4],
         }))
+    }
+
+    fn notice(layer: &str, level: NoticeLevel, message: &str) -> PluginNotice {
+        PluginNotice {
+            layer: layer.to_owned(),
+            plugin: "vrm".to_owned(),
+            level,
+            message: message.to_owned(),
+        }
+    }
+
+    #[test]
+    fn plugin_info_notices_are_notes() {
+        let (warnings, notes) =
+            plugin_diagnostics(&[notice("root.1", NoticeLevel::Info, "Contact: x")]);
+        assert!(warnings.is_empty());
+        assert_eq!(notes, ["vrm (layer root.1): Contact: x"]);
+    }
+
+    #[test]
+    fn plugin_warning_key_leaves_out_the_layer() {
+        let (warnings, notes) = plugin_diagnostics(&[
+            notice(
+                "root.1",
+                NoticeLevel::Warning,
+                "Avatar use: only the author",
+            ),
+            notice(
+                "root.2",
+                NoticeLevel::Warning,
+                "Avatar use: only the author",
+            ),
+        ]);
+        assert!(notes.is_empty());
+        assert_eq!(
+            warnings
+                .iter()
+                .map(|warning| warning.text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "vrm (layer root.1): Avatar use: only the author",
+                "vrm (layer root.2): Avatar use: only the author",
+            ]
+        );
+        assert!(
+            warnings
+                .iter()
+                .all(|warning| warning.key == "vrm: Avatar use: only the author")
+        );
     }
 
     fn image(preview: Option<&PreviewPresentation>) -> &Arc<RenderImage> {
