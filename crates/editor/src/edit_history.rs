@@ -101,7 +101,11 @@ impl Pending {
                     path: file.path.clone(),
                 });
             }
-            writes.push((file.path.as_path(), written));
+            writes.push(FileWrite {
+                path: &file.path,
+                expected,
+                text: written,
+            });
         }
         write_files(&writes)
     }
@@ -257,41 +261,62 @@ fn read(path: &Path) -> Result<Option<String>, HistoryError> {
     }
 }
 
+/// One file of a [`write_files`] step.
+#[derive(Clone, Copy, Debug)]
+struct FileWrite<'a> {
+    path: &'a Path,
+    /// The text the file was read with; `None` when it did not exist.
+    expected: Option<&'a str>,
+    /// The text to write; `None` removes the file.
+    text: Option<&'a str>,
+}
+
 /// Writes every file of `writes` as one step, as far as the file system
 /// allows. A read-only file among them refuses the step before anything is
 /// written: a rename would replace it, dropping its read-only bit, where its
 /// folder is writable, and fail with a bare "Access is denied" on Windows.
-/// Each text first goes to a [`StagedFile`] beside its file, and only once
-/// all of them are written are they published over their files and the
+/// Each text first goes to a [`StagedFile`] beside its file. Once all of them
+/// are written, every file is read again, and one that no longer holds its
+/// `expected` text refuses the step with [`HistoryError::ChangedOutside`]
+/// before anything is published, so a write from elsewhere since the read is
+/// kept (a write that lands between this check and the publish is not
+/// caught). Only then are the staged files published over their files and the
 /// `None` files removed. A failed staging leaves every file alone. A failed
 /// publish leaves the files published before it changed, and no history
 /// entry records that change. Staged files not published are removed when
 /// they drop.
-fn write_files(writes: &[(&Path, Option<&str>)]) -> Result<(), HistoryError> {
+fn write_files(writes: &[FileWrite<'_>]) -> Result<(), HistoryError> {
     let failed = |path: &Path, source| HistoryError::Io {
         path: path.to_owned(),
         source,
     };
-    for &(path, _) in writes {
-        if fs::metadata(path).is_ok_and(|metadata| metadata.permissions().readonly()) {
+    for write in writes {
+        if fs::metadata(write.path).is_ok_and(|metadata| metadata.permissions().readonly()) {
             return Err(HistoryError::ReadOnly {
-                path: path.to_owned(),
+                path: write.path.to_owned(),
             });
         }
     }
     let mut staged = Vec::with_capacity(writes.len());
-    for &(path, text) in writes {
-        let Some(text) = text else { continue };
-        let file = stage(path, text).map_err(|source| failed(path, source))?;
-        staged.push((file, path));
+    for write in writes {
+        let Some(text) = write.text else { continue };
+        let file = stage(write.path, text).map_err(|source| failed(write.path, source))?;
+        staged.push((file, write.path));
+    }
+    for write in writes {
+        if read(write.path)?.as_deref() != write.expected {
+            return Err(HistoryError::ChangedOutside {
+                path: write.path.to_owned(),
+            });
+        }
     }
     for (file, path) in staged {
         file.publish(path, true)
             .map_err(|source| failed(path, source))?;
     }
-    for &(path, text) in writes {
-        if text.is_none() {
-            fs::remove_file(path).map_err(|source| failed(path, source))?;
+    for write in writes {
+        if write.text.is_none() {
+            fs::remove_file(write.path).map_err(|source| failed(write.path, source))?;
         }
     }
     Ok(())
@@ -308,7 +333,9 @@ fn stage(path: &Path, text: &str) -> io::Result<StagedFile> {
 
 /// Reads `path` (a missing file reads as `""`), lets `edit` compute the new
 /// text, and writes it atomically; an existing file whose text `edit` left
-/// as it was is not written (see [`FileEdit::changes`]).
+/// as it was is not written (see [`FileEdit::changes`]). A file changed
+/// elsewhere since the read is left alone and the write refused (see
+/// [`write_files`]).
 pub(crate) fn write_recorded(
     path: &Path,
     edit: impl FnOnce(&str) -> Result<String, String>,
@@ -316,7 +343,12 @@ pub(crate) fn write_recorded(
     let before = read(path).map_err(|error| error.to_string())?;
     let after = edit(before.as_deref().unwrap_or(""))?;
     if before.as_deref() != Some(after.as_str()) {
-        write_files(&[(path, Some(&after))]).map_err(|error| error.to_string())?;
+        write_files(&[FileWrite {
+            path,
+            expected: before.as_deref(),
+            text: Some(&after),
+        }])
+        .map_err(|error| error.to_string())?;
     }
     Ok(FileEdit {
         path: path.to_owned(),
@@ -329,7 +361,8 @@ pub(crate) fn write_recorded(
 /// of them at once (so it can check the set together), writes every changed
 /// file to a temp file first and renames them only when all temp writes
 /// succeeded. Paths `edit` leaves out, or returns unchanged, are not written.
-/// Returns the edits of the files written, in the order `edit` gave them.
+/// When any file to write changed elsewhere since the read, no file is
+/// written and the error names it (see [`write_files`]). Returns the edits of the files written, in the order `edit` gave them.
 pub(crate) fn write_all_recorded(
     paths: Vec<PathBuf>,
     edit: impl FnOnce(&Texts) -> Result<Vec<(PathBuf, String)>, String>,
@@ -361,7 +394,11 @@ pub(crate) fn write_all_recorded(
     files.retain(FileEdit::changes);
     let writes: Vec<_> = files
         .iter()
-        .map(|file| (file.path.as_path(), Some(file.after.as_str())))
+        .map(|file| FileWrite {
+            path: &file.path,
+            expected: file.before.as_deref(),
+            text: Some(&file.after),
+        })
         .collect();
     write_files(&writes).map_err(|error| error.to_string())?;
     Ok(files)
@@ -892,7 +929,18 @@ mod tests {
         fs::write(dir.join("blocked"), "").unwrap();
         let blocked = dir.join("blocked/b.txt");
 
-        let result = write_files(&[(&written, Some("y")), (&blocked, Some("q"))]);
+        let result = write_files(&[
+            FileWrite {
+                path: &written,
+                expected: Some("x"),
+                text: Some("y"),
+            },
+            FileWrite {
+                path: &blocked,
+                expected: None,
+                text: Some("q"),
+            },
+        ]);
 
         assert!(matches!(result, Err(HistoryError::Io { path, .. }) if path == blocked));
         assert_eq!(fs::read_to_string(&written).unwrap(), "x");
@@ -944,6 +992,107 @@ mod tests {
         assert_eq!(error, "the pair does not fit");
         assert_eq!(fs::read_to_string(&a).unwrap(), "x");
         assert_eq!(fs::read_to_string(&b).unwrap(), "p");
+    }
+
+    /// The names left in `dir`, sorted (a leftover staged file shows here).
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_write_from_elsewhere_during_the_edit_is_kept() {
+        let dir = scratch("outside-save");
+        let file = dir.join("a.txt");
+        fs::write(&file, "old").unwrap();
+
+        let error = write_recorded(&file, |text| {
+            assert_eq!(text, "old");
+            fs::write(&file, "external").unwrap();
+            Ok("ours".to_owned())
+        })
+        .unwrap_err();
+
+        assert_eq!(error, format!("{} changed outside Celesta", file.display()));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "external");
+        assert_eq!(names(&dir), ["a.txt"], "the staged file is removed");
+    }
+
+    #[test]
+    fn a_file_created_elsewhere_during_the_edit_is_kept() {
+        let dir = scratch("outside-create");
+        let file = dir.join("a.txt");
+
+        let error = write_all_recorded(vec![file.clone()], |_| {
+            fs::write(&file, "external").unwrap();
+            Ok(vec![(file.clone(), "ours".to_owned())])
+        })
+        .unwrap_err();
+
+        assert_eq!(error, format!("{} changed outside Celesta", file.display()));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "external");
+    }
+
+    #[test]
+    fn a_later_file_changed_elsewhere_leaves_every_file_alone() {
+        let dir = scratch("outside-later");
+        let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+        fs::write(&a, "a0").unwrap();
+        fs::write(&b, "b0").unwrap();
+        let mut history = EditHistory::default();
+
+        let result = write_all_recorded(vec![a.clone(), b.clone()], |_| {
+            fs::write(&b, "external").unwrap();
+            Ok(vec![
+                (a.clone(), "a1".to_owned()),
+                (b.clone(), "b1".to_owned()),
+            ])
+        })
+        .map(|files| history.push(HistoryEntry { files }));
+
+        assert_eq!(
+            result.unwrap_err(),
+            format!("{} changed outside Celesta", b.display())
+        );
+        assert_eq!(fs::read_to_string(&a).unwrap(), "a0");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "external");
+        assert_eq!(
+            names(&dir),
+            ["a.txt", "b.txt"],
+            "the staged files are removed"
+        );
+        assert_eq!(history.undo().unwrap(), None, "nothing is recorded");
+    }
+
+    #[test]
+    fn a_save_without_outside_changes_undoes_and_redoes() {
+        let dir = scratch("save-undo");
+        let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+        fs::write(&a, "a0").unwrap();
+        fs::write(&b, "b0").unwrap();
+        let mut history = EditHistory::default();
+
+        let files = write_all_recorded(vec![a.clone(), b.clone()], |_| {
+            Ok(vec![
+                (a.clone(), "a1".to_owned()),
+                (b.clone(), "b1".to_owned()),
+            ])
+        })
+        .unwrap();
+        history.push(HistoryEntry { files });
+
+        assert_eq!(fs::read_to_string(&a).unwrap(), "a1");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "b1");
+        assert_eq!(history.undo().unwrap(), Some(vec![a.clone(), b.clone()]));
+        assert_eq!(fs::read_to_string(&a).unwrap(), "a0");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "b0");
+        assert_eq!(history.redo().unwrap(), Some(vec![a.clone(), b.clone()]));
+        assert_eq!(fs::read_to_string(&a).unwrap(), "a1");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "b1");
     }
 
     #[test]
