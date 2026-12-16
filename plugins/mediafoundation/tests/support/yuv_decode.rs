@@ -452,6 +452,13 @@ fn h264_nv12_matches_ffmpeg_and_our_rgba_over_both_transports_and_prefetch() {
 }
 
 #[test]
+// On Windows arm64, HEVC Video Extensions' RGB32 path sometimes never
+// returns from the first ReadSample after a seek, so this test can hang
+// (#1105).
+#[cfg_attr(
+    all(windows, target_arch = "aarch64"),
+    ignore = "HEVC RGB32 decodes sometimes hang on Windows arm64 (#1105)"
+)]
 fn hevc_nv12_and_ten_bit_fallback_when_available() {
     if !available("hevc_nv12") {
         return;

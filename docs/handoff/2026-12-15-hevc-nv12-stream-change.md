@@ -48,8 +48,9 @@ Owner decisions (2026-12-15):
   drops the sample size and apertures, then sets the type again. This happens
   before the first read, so no decoded frame is lost. The reader's own type
   is kept if it refuses.
-- `tests/support/yuv_decode.rs`: the Windows aarch64 `ignore` from #1101 on
-  `hevc_nv12_and_ten_bit_fallback_when_available` is gone. `rgba_gate`
+- `tests/support/yuv_decode.rs`: `hevc_nv12_and_ten_bit_fallback_when_available`
+  is still ignored on Windows aarch64, now for the decoder hang (#1105, see
+  below) and no longer for #1102. `rgba_gate`
   takes its limit. It is `HEVC_RGBA_LIMIT` (6) for HEVC and `RGBA_LIMIT` (4)
   for everything else, as the owner decided. The video processor and our
   NV12-to-RGBA conversion upsample and round 4:2:0 chroma differently. On
@@ -63,8 +64,9 @@ Owner decisions (2026-12-15):
   run in CI. `exercise` decodes at 0 to 5 s, with seeks back and prefetch,
   over both transports. At each time it compares NV12 with FFmpeg and our
   RGBA with NV12 converted to RGBA. H.264 runs on every Windows job. HEVC
-  runs on `Plugins (Windows arm64)` only, because x64 runners have no HEVC
-  codec. The unit test `a_stream_change_type_takes_back_only_missing_color`
+  could only run on `Plugins (Windows arm64)`, because x64 runners have no
+  HEVC codec. It is ignored there (#1105), so run it with `--ignored` on a
+  machine with HEVC Video Extensions. The unit test `a_stream_change_type_takes_back_only_missing_color`
   covers `lacks_only_color`.
 
 ## Known issue: HEVC RGB32 decodes sometimes hang on Windows arm64
@@ -83,8 +85,11 @@ Extensions followed by the video processor) never return.
 - **Speed:** an RGB32 decode takes about 0.25 s, against about 0.02 s for
   NV12.
 
-`hevc_nv12_and_ten_bit_fallback_when_available` makes about 40 RGB32 decodes,
-so it can hang now and then. `plugins/.config/nextest.toml` stops the NV12
-decode tests after 3 minutes, so a hang fails the test with its output
-instead of running to the job's timeout. In the plugin process, the host's
-60 s request deadline ends such a decode.
+`hevc_nv12_and_ten_bit_fallback_when_available` makes about 40 RGB32 decodes.
+It passed in runs 49659460647 (9.1 s) and 49665529839 (16.2 s); in both, NV12
+matched FFmpeg exactly (max=0) at every time. It timed out in run 49670078190.
+The owner chose to keep it ignored on Windows aarch64 and track the hang in
+issue #1105. `plugins/.config/nextest.toml` stops the NV12 decode tests after
+3 minutes, so a hang fails the test with its output instead of running to the
+job's timeout. In the plugin process, the host's 60 s request deadline ends
+such a decode.
