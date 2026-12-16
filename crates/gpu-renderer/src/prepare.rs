@@ -1077,7 +1077,7 @@ impl GpuRenderer {
                 // frame, and a texture per rect per frame dominates the cost
                 // of dense geometry and of full-screen gradients alike.
                 let paint = resolve_rect_paint(fill.as_ref(), stroke.as_ref())
-                    .map_err(GpuRenderError::Text)?;
+                    .map_err(GpuRenderError::Paint)?;
                 output.push(PreparedItem::Layer(PreparedLayer {
                     content: PreparedContent::Rect(RectShape::new(
                         *width,
@@ -1209,7 +1209,7 @@ impl GpuRenderer {
                 colors,
             } => {
                 let color = match color {
-                    Some(color) => parse_color(color).map_err(GpuRenderError::Text)?,
+                    Some(color) => parse_color(color).map_err(GpuRenderError::Paint)?,
                     None => CpuColor::rgba(255, 255, 255, 255),
                 };
                 let mut columns = InstanceColumns {
@@ -1418,7 +1418,7 @@ impl GpuRenderer {
                     let (width, height) = path.space;
                     let Some(rasterized) =
                         rasterize_path(&path.shape(), path.state.transform.into(), width, height)
-                            .map_err(GpuRenderError::Text)?
+                            .map_err(GpuRenderError::Path)?
                     else {
                         continue;
                     };
@@ -1685,7 +1685,7 @@ pub(crate) fn outline_paths(
         .map(|path| {
             let (width, height) = path.space;
             let flattened = flatten_path(&path.shape(), path.state.transform.into(), width, height)
-                .map_err(GpuRenderError::Text)?;
+                .map_err(GpuRenderError::Path)?;
             Ok(flattened.map(|flattened| {
                 let entries = PathEntries::build(&flattened, entry_limit);
                 (flattened, entries)

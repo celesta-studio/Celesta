@@ -39,6 +39,14 @@ pub enum GpuRenderError {
     Media(#[from] MediaError),
     #[error("could not rasterize GPU text: {0}")]
     Text(#[source] RenderError),
+    /// A rect's fill or stroke, or an `Instances` layer's colour, that
+    /// cannot be painted, such as a gradient stop with a bad colour.
+    #[error("invalid GPU paint: {0}")]
+    Paint(#[source] RenderError),
+    /// A path that cannot be flattened or rasterized, such as one whose
+    /// fill or stroke has a bad colour.
+    #[error("could not draw GPU path: {0}")]
+    Path(#[source] RenderError),
     #[error("invalid GPU layer effect: {0}")]
     Effects(#[source] RenderError),
     /// A custom shader that does not compile, or a layer's use of one that
@@ -142,6 +150,8 @@ impl GpuRenderError {
             | Self::Psd(_)
             | Self::Media(_)
             | Self::Text(_)
+            | Self::Paint(_)
+            | Self::Path(_)
             | Self::Effects(_)
             | Self::Shader { .. }
             | Self::BuiltinFilter { .. }
@@ -184,8 +194,10 @@ mod tests {
 
     #[test]
     fn scene_errors_are_told_apart_from_gpu_failures() {
-        let color = RenderError::InvalidColor("ink".to_owned());
-        assert!(GpuRenderError::Text(color).is_scene_error());
+        let color = || RenderError::InvalidColor("ink".to_owned());
+        assert!(GpuRenderError::Text(color()).is_scene_error());
+        assert!(GpuRenderError::Paint(color()).is_scene_error());
+        assert!(GpuRenderError::Path(color()).is_scene_error());
         assert!(GpuRenderError::PathsTooComplex(1 << 24).is_scene_error());
         assert!(!GpuRenderError::Poll(wgpu::PollError::Timeout).is_scene_error());
         assert!(!GpuRenderError::MapCallbackDropped.is_scene_error());
