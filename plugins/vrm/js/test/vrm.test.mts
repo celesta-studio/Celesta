@@ -125,7 +125,7 @@ test('lights_take_srgb_hex', () => {
   assert.deepEqual(lights.ambient, [1, 1, 1]);
   assert.throws(
     () => vrmData({ src, lights: { directional: [{ direction: [0, -1, 0], color: 'red' }] } }, 0, 30),
-    /Vrm lights colors are #rgb or #rrggbb/,
+    /a light color is #rgb or #rrggbb/,
   );
   assert.equal(vrmData({ src }, 0, 30).lights, undefined);
 
