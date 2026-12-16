@@ -295,10 +295,7 @@ impl PreparedInstances {
         let scale_x = (particle.width * f64::from(raster_scale) / f64::from(texture.width)) as f32;
         let scale_y =
             (particle.height * f64::from(raster_scale) / f64::from(texture.height)) as f32;
-        transform.a *= scale_x;
-        transform.b *= scale_x;
-        transform.c *= scale_y;
-        transform.d *= scale_y;
+        transform.scale_axes(scale_x, scale_y);
         let exact = transform.is_uniform_scale(raster_scale);
         let level_of_detail = level_of_detail(transform, raster_scale, exact);
         if exact {
@@ -335,18 +332,14 @@ impl Particle {
     fn quad(&self, [margin_x, margin_y]: [f32; 2]) -> PixelBounds {
         let half_width = (self.width / 2.0) as f32 + self.width as f32 * margin_x;
         let half_height = (self.height / 2.0) as f32 + self.height as f32 * margin_y;
-        let t = self.transform;
-        let corners = [
-            (-half_width, -half_height),
-            (half_width, -half_height),
-            (-half_width, half_height),
-            (half_width, half_height),
-        ]
-        .map(|(x, y)| (t.a * x + t.c * y + t.tx, t.b * x + t.d * y + t.ty));
-        let xs = corners.map(|(x, _)| x);
-        let ys = corners.map(|(_, y)| y);
-        let min = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min);
-        let max = |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
-        PixelBounds([min(xs), min(ys), max(xs), max(ys)])
+        PixelBounds::of_points(
+            [
+                (-half_width, -half_height),
+                (half_width, -half_height),
+                (-half_width, half_height),
+                (half_width, half_height),
+            ]
+            .map(|(x, y)| self.transform.apply(x, y)),
+        )
     }
 }

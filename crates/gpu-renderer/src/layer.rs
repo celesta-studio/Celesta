@@ -427,12 +427,7 @@ impl PreparedLayer {
     /// The box of the layer's quad placed by `transform`, reaching
     /// `margin_u` and `margin_v` of its size past each edge.
     fn quad(&self, transform: Affine, margins: [f32; 2]) -> PixelBounds {
-        let corners = self.quad_corners(transform, margins);
-        let xs = corners.map(|(x, _)| x);
-        let ys = corners.map(|(_, y)| y);
-        let min = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min);
-        let max = |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
-        PixelBounds([min(xs), min(ys), max(xs), max(ys)])
+        PixelBounds::of_points(self.quad_corners(transform, margins))
     }
 
     /// The corners of the quad `quad` boxes, in order around it.
@@ -464,10 +459,7 @@ impl PreparedLayer {
         .map(|[u, v]| {
             let x = (u - anchor[0]) * width;
             let y = (v - anchor[1]) * height;
-            (
-                transform.a * x + transform.c * y + transform.tx,
-                transform.b * x + transform.d * y + transform.ty,
-            )
+            transform.apply(x, y)
         })
     }
 

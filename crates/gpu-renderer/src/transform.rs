@@ -231,6 +231,23 @@ impl Affine {
         }
     }
 
+    /// Where the transform places the point `(x, y)`.
+    pub(crate) fn apply(self, x: f32, y: f32) -> (f32, f32) {
+        (
+            self.a * x + self.c * y + self.tx,
+            self.b * x + self.d * y + self.ty,
+        )
+    }
+
+    /// Stretches the local x axis by `x` and the y axis by `y` before the
+    /// transform, as placing a texture of one size at another does.
+    pub(crate) fn scale_axes(&mut self, x: f32, y: f32) {
+        self.a *= x;
+        self.b *= x;
+        self.c *= y;
+        self.d *= y;
+    }
+
     /// Whether the transform collapses the layer to nothing, or is so
     /// stretched (a skew near ±90°) that drawing it would only overflow.
     pub(crate) fn is_degenerate(self) -> bool {

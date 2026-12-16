@@ -166,19 +166,11 @@ impl TextPlacement {
     /// The box the text covers once rasterized, placed by `transform`.
     pub(crate) fn bounds(&self, transform: Affine) -> PixelBounds {
         let [left, top, right, bottom] = self.reached();
-        let t = transform;
-        let corners = [(left, top), (right, top), (left, bottom), (right, bottom)].map(|(x, y)| {
-            let (x, y) = ((x - self.anchor_x) as f32, (y - self.anchor_y) as f32);
-            (t.a * x + t.c * y + t.tx, t.b * x + t.d * y + t.ty)
-        });
-        let min = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min);
-        let max = |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
-        PixelBounds([
-            min(corners.map(|(x, _)| x)),
-            min(corners.map(|(_, y)| y)),
-            max(corners.map(|(x, _)| x)),
-            max(corners.map(|(_, y)| y)),
-        ])
+        PixelBounds::of_points(
+            [(left, top), (right, top), (left, bottom), (right, bottom)].map(|(x, y)| {
+                transform.apply((x - self.anchor_x) as f32, (y - self.anchor_y) as f32)
+            }),
+        )
     }
 
     /// How much of the text to rasterize at `raster_scale` when placed by
