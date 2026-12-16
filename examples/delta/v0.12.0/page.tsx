@@ -79,7 +79,8 @@ export function Progress({ x, y, width, current, progress }: { x: number; y: num
 }
 
 export function PageBack({ index }: { index: number }) {
-  return <NameBack name={FEATURES[index].name} />;
+  // The first name lands letter by letter; the others are there when the cut's band has crossed (letters landing under the band would flash).
+  return <NameBack name={FEATURES[index].name} from={index === 0 ? 2 : -30} />;
 }
 
 export function PageFront({ chapter, index }: { chapter: Chapter; index: number }) {
@@ -97,7 +98,8 @@ export function PageFront({ chapter, index }: { chapter: Chapter; index: number 
   const pulls = chapter.merged.map(([pull]) => `#${pull}`).join(' ');
   return (
     <Group>
-      {layout.portrait ? <Rect x={g.column - 22} y={label - 16} width={g.headWidth + 44} height={head - label + headHeight * g.headLines + 30} fill={P.ground} opacity={0.8 * ease(frame, 4, 10)} /> : null}
+      {/* A backing for the label and headline: her sleeves pass behind them. */}
+      <Rect x={g.column - 22} y={label - 16} width={g.headWidth + 44} height={head - label + headHeight * g.headLines + 30} fill={P.ground} opacity={0.88 * ease(frame, 4, 10)} />
       <Text x={g.column} y={label} opacity={ease(frame, 6, 10)} style={mono(22, P.main, 700)}>{`Δ${number(index)} / ${FEATURE_COUNT}`}</Text>
       <Text x={g.column + 140} y={label} opacity={ease(frame, 6, 10)} style={mono(22, P.grey, 700)}>{chapter.key}</Text>
       {layout.portrait ? null : <Text x={g.column + g.width} y={label} anchorX={1} opacity={ease(frame, 10, 10)} style={mono(20, P.dim, 700)}>{pulls}</Text>}

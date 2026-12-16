@@ -1,6 +1,6 @@
 import { Group, Rect, Scene3D, Text } from '@celesta.studio/react';
 import { Vrm } from '@celesta-plugin/vrm';
-import { AVATAR } from '../cast';
+import { AVATAR, IDLE_TRACKS, IDLE_TRACKS_OTHER } from '../cast';
 import { STAGE } from '../layout';
 import { useP } from '../theme';
 import { FPS } from '../timeline';
@@ -11,7 +11,6 @@ import { TitleBand, mono, rise } from './common';
 // positions; one camera goes around them, so the nearer one covers the
 // farther, whichever that is on this frame.
 
-const ARMS = { leftUpperArm: { roll: [{ frame: 0, value: -66 }] }, rightUpperArm: { roll: [{ frame: 0, value: 66 }] } };
 const MEMBERS: readonly (readonly [number, number, number])[] = [[-0.55, 0, 0.25], [0, 0, -0.35], [0.55, 0, 0.25]];
 const VIEW = { x: 470, width: STAGE.width - 470, height: STAGE.height - 45 };
 
@@ -42,7 +41,7 @@ export function Scene3DDemo({ frame }: DemoProps) {
         <Scene3D width={VIEW.width} height={VIEW.height} camera={{ position, target: [0, 0.7, 0], fov: 30 }}
           lights={{ directional: [{ direction: [-0.4, -0.6, -0.7] }, { direction: [0.6, -0.1, 0.8], color: P.main, intensity: 1.4 }], ambient: '#3c3f4a' }}>
           {MEMBERS.map((member, i) => (
-            <Vrm key={i} src={AVATAR} position={[...member]} tracks={ARMS} expressions={{ happy: i === 1 ? 0.8 : 0.3 }} />
+            <Vrm key={i} src={AVATAR} position={[...member]} tracks={i === 1 ? IDLE_TRACKS_OTHER : IDLE_TRACKS} expressions={{ happy: i === 1 ? 0.8 : 0.3 }} />
           ))}
         </Scene3D>
       </Group>

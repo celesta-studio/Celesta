@@ -1,6 +1,6 @@
 import { Group, Rect, Scene3D, Text } from '@celesta.studio/react';
 import { Vrm } from '@celesta-plugin/vrm';
-import { AVATAR } from '../cast';
+import { AVATAR, IDLE_TRACKS, IDLE_TRACKS_OTHER } from '../cast';
 import { STAGE } from '../layout';
 import { useP } from '../theme';
 import { BAR, FPS } from '../timeline';
@@ -11,7 +11,6 @@ import { TitleBand, mono, rise } from './common';
 // first bar `shadows` is off; from the second it is on, and the one nearer
 // the light shadows the other.
 
-const ARMS = { leftUpperArm: { roll: [{ frame: 0, value: -62 }] }, rightUpperArm: { roll: [{ frame: 0, value: 62 }] } };
 const VIEW = { x: 0, width: 700, height: STAGE.height - 45 };
 
 export function ShadowsDemo({ frame }: DemoProps) {
@@ -33,8 +32,8 @@ export function ShadowsDemo({ frame }: DemoProps) {
         <Rect width={VIEW.width} height={VIEW.height} fill={P.ground} />
         <Scene3D width={VIEW.width} height={VIEW.height} camera={{ position: [0.3, 1.0, 2.5], target: [0.05, 0.78, 0], fov: 30 }}
           lights={{ directional: [{ direction, intensity: 1.2 }], ambient: '#5a5d68' }} shadows={on}>
-          <Vrm src={AVATAR} position={[-0.24, 0, 0.12]} rotation={[0, 20, 0]} tracks={ARMS} expressions={{ relaxed: 0.6 }} />
-          <Vrm src={AVATAR} position={[0.24, 0, -0.06]} rotation={[0, -16, 0]} tracks={ARMS} expressions={{ happy: 0.6 }} />
+          <Vrm src={AVATAR} position={[-0.24, 0, 0.12]} rotation={[0, 20, 0]} tracks={IDLE_TRACKS} expressions={{ relaxed: 0.6 }} />
+          <Vrm src={AVATAR} position={[0.24, 0, -0.06]} rotation={[0, -16, 0]} tracks={IDLE_TRACKS_OTHER} expressions={{ happy: 0.6 }} />
         </Scene3D>
       </Group>
       <Rect x={VIEW.width} y={45} width={1} height={VIEW.height} fill={P.line} />
