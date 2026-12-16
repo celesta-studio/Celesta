@@ -475,6 +475,12 @@ pub struct PluginEntry {
     /// running, if it took its id from one. A locked version ranks among
     /// media plugins as what it replaced ([`PluginEntry::media_origin`]).
     pub replaces: Option<PluginSource>,
+    /// The fingerprint ([`crate::fingerprint`]) the user allowed it as,
+    /// when [`InstalledPlugins::allowed_by`] let it run for that reason.
+    /// Its files are checked against it again before it runs
+    /// ([`PluginEntry::check_approved`]), as they may have been replaced
+    /// since.
+    pub approved: Option<String>,
 }
 
 impl PluginEntry {
@@ -1043,6 +1049,7 @@ pub(crate) fn read_manifest(
             directory: directory.to_path_buf(),
             source,
             replaces: None,
+            approved: None,
         },
         skipped,
     )))
@@ -1799,6 +1806,7 @@ pub(crate) mod tests {
             directory: PathBuf::from("plugin"),
             source: PluginSource::Explicit,
             replaces: None,
+            approved: None,
         };
         let any = entry(&[(os.to_owned(), "any")]);
         assert_eq!(any.executable(), Some(PathBuf::from("plugin/any")));
@@ -1887,6 +1895,7 @@ pub(crate) mod tests {
             directory: folder.clone(),
             source: PluginSource::Explicit,
             replaces: None,
+            approved: None,
         };
         assert_eq!(entry.skill_dirs(), [folder.join("skills").join("a")]);
     }

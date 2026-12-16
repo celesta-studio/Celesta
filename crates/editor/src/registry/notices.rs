@@ -497,6 +497,7 @@ mod tests {
             directory: directory.to_path_buf(),
             source,
             replaces: None,
+            approved: None,
         }
     }
 

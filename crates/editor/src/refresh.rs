@@ -388,6 +388,16 @@ impl EditorView {
         let loaded = react.loaded.clone();
         let (node, cli_script) = react_runtime_paths();
         let plugins = self.plugins.runtime();
+        // The ones Node loads, to check again that they are still what the
+        // user allowed (their programs run only through a `PluginHost`,
+        // which checks them itself).
+        let loaded_plugins: Vec<_> = self
+            .plugins
+            .plugins
+            .iter()
+            .filter(|plugin| plugin.module().is_some() || plugin.manifest.hooks.is_some())
+            .cloned()
+            .collect();
         let same_composition = composition_id.as_deref() == Some(react.composition_id.as_str());
         let frame = if same_composition {
             self.clock.frame()
@@ -415,19 +425,24 @@ impl EditorView {
                     // Re-read --props-file so edits to a variant show up too.
                     match property_args.load(&entry) {
                         Ok(properties) => {
-                            let result = ReactBridge::spawn_with_options(
-                                &node,
-                                &cli_script,
-                                &entry,
-                                &properties,
-                                SpawnOptions {
-                                    composition_id,
-                                    plugins: Some(plugins),
-                                    ..SpawnOptions::default()
-                                },
-                            )
-                            .map(|bridge| (entry, bridge.metadata().clone()))
-                            .map_err(PreviewLoadError::from_bridge);
+                            let approved = loaded_plugins
+                                .iter()
+                                .try_for_each(|plugin| plugin.check_approved());
+                            let result = approved.map_err(PreviewLoadError::from).and_then(|()| {
+                                ReactBridge::spawn_with_options(
+                                    &node,
+                                    &cli_script,
+                                    &entry,
+                                    &properties,
+                                    SpawnOptions {
+                                        composition_id,
+                                        plugins: Some(plugins),
+                                        ..SpawnOptions::default()
+                                    },
+                                )
+                                .map(|bridge| (entry, bridge.metadata().clone()))
+                                .map_err(PreviewLoadError::from_bridge)
+                            });
                             ReactReload {
                                 watched,
                                 changed,

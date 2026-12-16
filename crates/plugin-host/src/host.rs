@@ -43,8 +43,10 @@ struct PluginProcess(PluginChild);
 
 impl PluginProcess {
     /// Starts `entry`'s program, registered with `kill` before it is asked
-    /// anything, so killing the switch also ends a slow `hello`.
+    /// anything, so killing the switch also ends a slow `hello`. A plugin
+    /// whose files changed since the user allowed it is not started.
     fn start(entry: &PluginEntry, kill: &PluginKillSwitch) -> Result<Self, RequestError> {
+        entry.check_approved().map_err(RequestError::Unavailable)?;
         let executable = entry.executable().ok_or_else(|| {
             RequestError::Unavailable(format!(
                 "{} has no executable for this platform",
@@ -847,6 +849,7 @@ mod failure_tests {
             directory: directory.to_owned(),
             source: PluginSource::Explicit,
             replaces: None,
+            approved: None,
         }
     }
 
@@ -931,6 +934,32 @@ mod failure_tests {
         let error = host.open("p", &BTreeMap::new()).unwrap_err();
         assert!(matches!(error, PluginError::Unavailable { .. }), "{error}");
         assert_eq!(starts(directory.path()), 2);
+    }
+
+    #[test]
+    fn a_plugin_changed_since_it_was_allowed_is_not_started() {
+        let directory = tempfile::tempdir().unwrap();
+        answers(directory.path(), "hello", &[hello("p")]);
+        // It rewrites itself, as its own updater might, then exits.
+        let mut entry = plugin(directory.path(), "cat hello\necho '# updated' >> plugin.sh");
+        std::fs::write(directory.path().join(crate::manifest::MANIFEST), "{}").unwrap();
+        entry.approved = Some(crate::fingerprint(&entry).unwrap());
+        let mut host = PluginHost::new([entry]);
+        let error = host.open("p", &BTreeMap::new()).unwrap_err();
+        let PluginError::Unavailable { message, .. } = error else {
+            panic!("{error}");
+        };
+        // Not restarted as it is now.
+        assert!(
+            message.contains("changed since you allowed it"),
+            "{message}"
+        );
+        assert_eq!(starts(directory.path()), 1);
+
+        // Nor started at all, once stopped.
+        host.stop("p");
+        host.open("p", &BTreeMap::new()).unwrap_err();
+        assert_eq!(starts(directory.path()), 1);
     }
 
     /// A plugin runs in its own folder, so a relative asset path is sent as
@@ -1086,6 +1115,7 @@ mod out_of_step {
             directory: directory.to_path_buf(),
             source: PluginSource::Explicit,
             replaces: None,
+            approved: None,
         }
     }
 
