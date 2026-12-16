@@ -28,6 +28,12 @@ pub const PLUGIN_PATH_ENV: &str = "CELESTA_PLUGIN_PATH";
 /// [`WAITING_IMPORTS_ENV`] says.
 pub const WAITING_PLUGIN_PATH_ENV: &str = "CELESTA_WAITING_PLUGIN_PATH";
 
+/// The environment variable that tells the React runtime which plugins it
+/// may load and which wait for approval, as JSON (see
+/// [`RuntimePlugins::plugins`]), so it looks them up instead of searching
+/// folders itself.
+pub const PLUGINS_ENV: &str = "CELESTA_PLUGINS";
+
 /// The environment variable saying what the React runtime does with an
 /// import of a plugin that waits for approval ([`WaitingImports`]):
 /// `stand-in`, or anything else (`fail`) to fail the import.
@@ -1355,6 +1361,11 @@ pub struct InstalledPlugins {
 /// through Celesta's own environment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RuntimePlugins {
+    /// [`PLUGINS_ENV`]: the plugins it may load (`plugins`) and the ones
+    /// that wait for approval (`waiting`), each an object by id of
+    /// `{ "directory", "module"?, "hooks"?, "dependencies": [<id>…] }`,
+    /// paths absolute.
+    pub plugins: String,
     /// [`PLUGIN_PATH_ENV`]: the plugins it may load.
     pub path: std::ffi::OsString,
     /// [`WAITING_PLUGIN_PATH_ENV`]: the plugins that wait for approval.
@@ -1365,8 +1376,9 @@ pub struct RuntimePlugins {
 
 impl RuntimePlugins {
     /// The variables to set, by name.
-    pub fn env(&self) -> [(&'static str, &std::ffi::OsStr); 3] {
+    pub fn env(&self) -> [(&'static str, &std::ffi::OsStr); 4] {
         [
+            (PLUGINS_ENV, std::ffi::OsStr::new(&self.plugins)),
             (PLUGIN_PATH_ENV, &self.path),
             (WAITING_PLUGIN_PATH_ENV, &self.waiting),
             (
@@ -1400,6 +1412,31 @@ fn path_list(entries: &[PluginEntry]) -> std::ffi::OsString {
             .filter(|directory| !breaks_path_list(directory)),
     )
     .expect("paths without the separator or a quote join")
+}
+
+/// `entries` as the React runtime looks them up ([`RuntimePlugins::plugins`]),
+/// first of an id winning. A path that is not Unicode is written lossily, as
+/// Node reads paths as strings anyway.
+fn runtime_entries(entries: &[PluginEntry]) -> serde_json::Map<String, serde_json::Value> {
+    let path = |file: PathBuf| serde_json::Value::from(file.to_string_lossy());
+    let mut map = serde_json::Map::new();
+    for entry in entries {
+        if map.contains_key(&entry.manifest.id) {
+            continue;
+        }
+        let mut plugin = serde_json::Map::new();
+        plugin.insert("directory".into(), path(entry.directory.clone()));
+        if let Some(module) = entry.module() {
+            plugin.insert("module".into(), path(module));
+        }
+        if let Some(hooks) = entry.hooks() {
+            plugin.insert("hooks".into(), path(hooks));
+        }
+        let dependencies = entry.manifest.dependencies.keys().cloned();
+        plugin.insert("dependencies".into(), dependencies.collect());
+        map.insert(entry.manifest.id.clone(), plugin.into());
+    }
+    map
 }
 
 impl InstalledPlugins {
@@ -1702,7 +1739,12 @@ impl InstalledPlugins {
     /// Everything the React runtime is told: [`Self::runtime_path`], the
     /// waiting plugins, and what their imports resolve to.
     pub fn runtime(&self) -> RuntimePlugins {
+        let plugins = serde_json::json!({
+            "plugins": runtime_entries(&self.plugins),
+            "waiting": runtime_entries(&self.waiting),
+        });
         RuntimePlugins {
+            plugins: plugins.to_string(),
             path: self.runtime_path(),
             waiting: path_list(&self.waiting),
             waiting_imports: self.waiting_imports,
@@ -2572,6 +2614,7 @@ pub(crate) mod tests {
         assert_eq!(
             runtime.env().map(|(name, value)| (name, value.to_owned())),
             [
+                (PLUGINS_ENV, runtime.plugins.clone().into()),
                 (PLUGIN_PATH_ENV, installed.runtime_path()),
                 (
                     WAITING_PLUGIN_PATH_ENV,
@@ -2582,12 +2625,55 @@ pub(crate) mod tests {
         );
         // A set made by hand fails a waiting plugin's import.
         assert_eq!(
-            InstalledPlugins::default().runtime().env()[2],
+            InstalledPlugins::default().runtime().env()[3],
             (WAITING_IMPORTS_ENV, std::ffi::OsStr::new("fail"))
         );
+    }
+
+    #[test]
+    fn the_runtime_looks_each_plugin_up_by_id() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("first");
+        write_plugin(&first, "one", "1");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(first.join(MANIFEST)).unwrap()).unwrap();
+        manifest["hooks"] = "js/hooks.js".into();
+        manifest["dependencies"] = serde_json::json!({ "two": "^1" });
+        std::fs::write(first.join(MANIFEST), manifest.to_string()).unwrap();
+        write_plugin(&root.path().join("second"), "one", "1");
+        write_plugin(&root.path().join("waiting"), "two", "1");
+        let entry = |name: &str| discover(&[root.path().join(name)]).0.remove(0);
+        let installed = InstalledPlugins {
+            plugins: vec![entry("first"), entry("second")],
+            waiting: vec![entry("waiting")],
+            waiting_imports: WaitingImports::StandIn,
+        };
+        let text = |file: PathBuf| file.to_string_lossy().into_owned();
+        let plugins: serde_json::Value =
+            serde_json::from_str(&installed.runtime().plugins).unwrap();
         assert_eq!(
-            InstalledPlugins::default().runtime(),
-            RuntimePlugins::default()
+            plugins,
+            serde_json::json!({
+                "plugins": {
+                    "one": {
+                        "directory": text(first.clone()),
+                        "module": text(manifest_path(&first, "js/index.js")),
+                        "hooks": text(manifest_path(&first, "js/hooks.js")),
+                        "dependencies": ["two"],
+                    },
+                },
+                "waiting": {
+                    "two": {
+                        "directory": text(root.path().join("waiting")),
+                        "module": text(manifest_path(&root.path().join("waiting"), "js/index.js")),
+                        "dependencies": [],
+                    },
+                },
+            })
+        );
+        assert_eq!(
+            InstalledPlugins::default().runtime().plugins,
+            r#"{"plugins":{},"waiting":{}}"#
         );
     }
 

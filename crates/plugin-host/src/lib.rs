@@ -48,9 +48,9 @@ pub use lock::{
 pub use lock_check::{LockProblem, check_lock};
 pub use manifest::{
     CELESTA_VERSION, ComponentInfo, ComponentSource, DiscoveryError, InstalledPlugins, MANIFEST,
-    Manifest, PLUGIN_PATH_ENV, PluginEntry, PluginRole, RuntimePlugins, WAITING_PLUGIN_PATH_ENV,
-    celesta_range_for, celesta_range_includes, discover, discover_in, is_contained_path,
-    is_valid_id, manifest_path, platform, plugin_paths,
+    Manifest, PLUGIN_PATH_ENV, PLUGINS_ENV, PluginEntry, PluginRole, RuntimePlugins,
+    WAITING_PLUGIN_PATH_ENV, celesta_range_for, celesta_range_includes, discover, discover_in,
+    is_contained_path, is_valid_id, manifest_path, platform, plugin_paths,
 };
 pub use media::{
     CODEC_PROGRAM_PREFIX, MANIFEST_FLAG, MediaAudioEncoderEntry, MediaDecoderEntry, MediaDiscovery,
