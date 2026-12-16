@@ -21,6 +21,7 @@ import {
   readProjectPlugins,
   resolvePluginImport,
   resolvePluginModule,
+  runtimePlugins,
   standInSource,
 } from '../src/plugins.js';
 import { contentOf } from './layer-content.mjs';
@@ -105,6 +106,44 @@ test('finds plugins in each path, first of an id winning', async () => {
   assert.deepEqual(plugins.skipped, []);
   assert.deepEqual(resolvePluginModule('@celesta-plugin/flag', plugins), { path: join(first, 'js', 'index.ts') });
   assert.match((resolvePluginModule('@celesta-plugin/missing', plugins) as { error: string }).error, /no plugin "missing"/);
+});
+
+test('looks up the plugins Celesta passes, without searching folders', async () => {
+  const dir = pluginPath(['flag']);
+  const passed = {
+    plugins: { flag: { directory: join(dir, 'flag'), module: join(dir, 'flag', 'js', 'index.ts'), dependencies: ['beep-voice'] } },
+    waiting: { 'beep-voice': { directory: join(dir, 'beep-voice'), hooks: join(dir, 'beep-voice', 'hooks.mjs'), dependencies: [] } },
+  };
+  const { plugins, waiting } = await runtimePlugins({
+    CELESTA_PLUGINS: JSON.stringify(passed),
+    CELESTA_PLUGIN_PATH: pluginPath(['beep-voice']),
+  });
+  assert.deepEqual(plugins, {
+    found: [{ id: 'flag', directory: join(dir, 'flag'), module: join(dir, 'flag', 'js', 'index.ts'), dependencies: ['beep-voice'] }],
+    skipped: [],
+  });
+  assert.deepEqual(waiting, {
+    found: [{ id: 'beep-voice', directory: join(dir, 'beep-voice'), hooks: join(dir, 'beep-voice', 'hooks.mjs'), dependencies: [] }],
+    skipped: [],
+  });
+});
+
+test('run on its own, follows a linked plugin folder as Celesta does', async (context) => {
+  const target = join(pluginPath(['flag']), 'flag');
+  const root = mkdtempSync(join(tmpdir(), 'celesta-plugins-'));
+  scratch.push(root);
+  try {
+    // Windows creates symbolic links only in developer mode or as an administrator.
+    symlinkSync(target, join(root, 'flag'), 'junction');
+  } catch {
+    context.skip();
+  }
+  const { plugins, waiting } = await runtimePlugins({ CELESTA_PLUGIN_PATH: root });
+  assert.deepEqual(
+    plugins.found.map((plugin) => [plugin.id, plugin.module]),
+    [['flag', join(root, 'flag', 'js', 'index.ts')]],
+  );
+  assert.deepEqual(waiting, { found: [], skipped: [] });
 });
 
 test('plugin ids and manifest paths stay inside their directories', () => {

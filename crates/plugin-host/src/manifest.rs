@@ -23,10 +23,17 @@ pub const MANIFEST: &str = "celesta-plugin.json";
 pub const PLUGIN_PATH_ENV: &str = "CELESTA_PLUGIN_PATH";
 
 /// The environment variable listing, like [`PLUGIN_PATH_ENV`], the plugins
-/// that wait for the user's approval. The React runtime runs none of their
-/// code: it resolves their imports to stand-ins or fails them, as
-/// [`WAITING_IMPORTS_ENV`] says.
+/// that wait for the user's approval, which only a React runtime run on its
+/// own reads: Celesta passes them in [`PLUGINS_ENV`]. The React runtime runs
+/// none of their code: it resolves their imports to stand-ins or fails them,
+/// as [`WAITING_IMPORTS_ENV`] says.
 pub const WAITING_PLUGIN_PATH_ENV: &str = "CELESTA_WAITING_PLUGIN_PATH";
+
+/// The environment variable that tells the React runtime which plugins it
+/// may load and which wait for approval, as JSON (see
+/// [`RuntimePlugins::plugins`]), so it looks them up instead of searching
+/// folders itself.
+pub const PLUGINS_ENV: &str = "CELESTA_PLUGINS";
 
 /// The environment variable saying what the React runtime does with an
 /// import of a plugin that waits for approval ([`WaitingImports`]):
@@ -855,17 +862,6 @@ fn invalid_reason(manifest: &Manifest, directory: &Path) -> Option<String> {
     None
 }
 
-/// Whether `directory`'s path would break the path list the React runtime
-/// gets (`CELESTA_PLUGIN_PATH`): it holds the list's separator (`;` on
-/// Windows, `:` elsewhere), or a `"`, which Windows uses to quote such
-/// entries and the runtime does not read. `join_paths` cannot be relied on
-/// to say so: on Windows it quotes an entry with `;` instead of failing.
-fn breaks_path_list(directory: &Path) -> bool {
-    let text = directory.as_os_str().to_string_lossy();
-    let separator = if cfg!(windows) { ';' } else { ':' };
-    text.contains(separator) || text.contains('"')
-}
-
 /// Why a plugin from `source` cannot be used, if other users could change
 /// it: `directory` or anything inside it, since a program loads libraries
 /// beside it and a module imports files the manifest does not name (see
@@ -1017,14 +1013,6 @@ pub(crate) fn read_manifest(
     }
     if let Some(reason) = unsafe_plugin(directory, source) {
         return Err(DiscoveryError::Invalid { path, reason });
-    }
-    // The React runtime gets each plugin directory in a path list, which a
-    // directory with the list's separator in its name would split.
-    if breaks_path_list(directory) {
-        return Err(DiscoveryError::Invalid {
-            path,
-            reason: "its folder's path contains the path-list separator or a quote".into(),
-        });
     }
     let mut skipped: Vec<DiscoveryError> = media_problems(&text)
         .into_iter()
@@ -1334,7 +1322,7 @@ pub(crate) type PluginRead = Result<(PluginEntry, Vec<DiscoveryError>), Discover
 /// The plugins found in every location Celesta searches ([`search_paths`]
 /// with `explicit` first), as one set every part of Celesta shares: the
 /// renderer's [`crate::PluginHost`] and the React runtime's
-/// `CELESTA_PLUGIN_PATH` ([`InstalledPlugins::runtime`]) are made from the
+/// `CELESTA_PLUGINS` ([`InstalledPlugins::runtime`]) are made from the
 /// same discovery, so they agree on what is installed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InstalledPlugins {
@@ -1355,20 +1343,20 @@ pub struct InstalledPlugins {
 /// through Celesta's own environment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RuntimePlugins {
-    /// [`PLUGIN_PATH_ENV`]: the plugins it may load.
-    pub path: std::ffi::OsString,
-    /// [`WAITING_PLUGIN_PATH_ENV`]: the plugins that wait for approval.
-    pub waiting: std::ffi::OsString,
+    /// [`PLUGINS_ENV`]: the plugins it may load (`plugins`) and the ones
+    /// that wait for approval (`waiting`), each an object by id of
+    /// `{ "directory", "module"?, "hooks"?, "dependencies": [<id>…] }`,
+    /// paths absolute.
+    pub plugins: String,
     /// [`WAITING_IMPORTS_ENV`]: what their imports resolve to.
     pub waiting_imports: WaitingImports,
 }
 
 impl RuntimePlugins {
     /// The variables to set, by name.
-    pub fn env(&self) -> [(&'static str, &std::ffi::OsStr); 3] {
+    pub fn env(&self) -> [(&'static str, &std::ffi::OsStr); 2] {
         [
-            (PLUGIN_PATH_ENV, &self.path),
-            (WAITING_PLUGIN_PATH_ENV, &self.waiting),
+            (PLUGINS_ENV, std::ffi::OsStr::new(&self.plugins)),
             (
                 WAITING_IMPORTS_ENV,
                 std::ffi::OsStr::new(self.waiting_imports.as_str()),
@@ -1389,17 +1377,29 @@ fn report(errors: Vec<DiscoveryError>) {
     }
 }
 
-/// `entries`' directories as a path list, in order. Discovery skips
-/// directories that would break the list (see `read_manifest`); a set made
-/// by hand leaves them out here, so joining what remains cannot fail.
-fn path_list(entries: &[PluginEntry]) -> std::ffi::OsString {
-    std::env::join_paths(
-        entries
-            .iter()
-            .map(|entry| &entry.directory)
-            .filter(|directory| !breaks_path_list(directory)),
-    )
-    .expect("paths without the separator or a quote join")
+/// `entries` as the React runtime looks them up ([`RuntimePlugins::plugins`]),
+/// first of an id winning. A path that is not Unicode is written lossily, as
+/// Node reads paths as strings anyway.
+fn runtime_entries(entries: &[PluginEntry]) -> serde_json::Map<String, serde_json::Value> {
+    let path = |file: PathBuf| serde_json::Value::from(file.to_string_lossy());
+    let mut map = serde_json::Map::new();
+    for entry in entries {
+        if map.contains_key(&entry.manifest.id) {
+            continue;
+        }
+        let mut plugin = serde_json::Map::new();
+        plugin.insert("directory".into(), path(entry.directory.clone()));
+        if let Some(module) = entry.module() {
+            plugin.insert("module".into(), path(module));
+        }
+        if let Some(hooks) = entry.hooks() {
+            plugin.insert("hooks".into(), path(hooks));
+        }
+        let dependencies = entry.manifest.dependencies.keys().cloned();
+        plugin.insert("dependencies".into(), dependencies.collect());
+        map.insert(entry.manifest.id.clone(), plugin.into());
+    }
+    map
 }
 
 impl InstalledPlugins {
@@ -1691,20 +1691,17 @@ impl InstalledPlugins {
         Ok(plugins)
     }
 
-    /// The value of `CELESTA_PLUGIN_PATH` for the React runtime: each plugin
-    /// directory in search order, so the runtime resolves
-    /// `@celesta-plugin/<id>` to the same plugins, without searching any
-    /// folder itself.
-    pub fn runtime_path(&self) -> std::ffi::OsString {
-        path_list(&self.plugins)
-    }
-
-    /// Everything the React runtime is told: [`Self::runtime_path`], the
-    /// waiting plugins, and what their imports resolve to.
+    /// Everything the React runtime is told: the plugins it may load and the
+    /// waiting ones, by id, so it resolves `@celesta-plugin/<id>` to the same
+    /// plugins without searching any folder itself, and what the waiting
+    /// ones' imports resolve to.
     pub fn runtime(&self) -> RuntimePlugins {
+        let plugins = serde_json::json!({
+            "plugins": runtime_entries(&self.plugins),
+            "waiting": runtime_entries(&self.waiting),
+        });
         RuntimePlugins {
-            path: self.runtime_path(),
-            waiting: path_list(&self.waiting),
+            plugins: plugins.to_string(),
             waiting_imports: self.waiting_imports,
         }
     }
@@ -2549,7 +2546,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_runtime_gets_each_plugin_directory_in_order() {
+    fn the_runtime_gets_its_plugins_and_what_waiting_imports_resolve_to() {
         let root = tempfile::tempdir().unwrap();
         write_plugin(&root.path().join("b"), "two", "1");
         write_plugin(&root.path().join("a"), "one", "1");
@@ -2564,30 +2561,71 @@ pub(crate) mod tests {
             waiting: found[1..].to_vec(),
             waiting_imports: WaitingImports::StandIn,
         };
-        let path: Vec<_> = std::env::split_paths(&installed.runtime_path()).collect();
-        assert_eq!(path, [root.path().join("a"), root.path().join("b")]);
         let runtime = installed.runtime();
-        assert_eq!(runtime.path, installed.runtime_path());
-        assert_eq!(runtime.waiting, root.path().join("b").into_os_string());
+        let plugins: serde_json::Value = serde_json::from_str(&runtime.plugins).unwrap();
+        let ids = |set: &str| -> Vec<String> {
+            plugins[set].as_object().unwrap().keys().cloned().collect()
+        };
+        assert_eq!(ids("plugins"), ["one", "two"]);
+        assert_eq!(ids("waiting"), ["two"]);
         assert_eq!(
             runtime.env().map(|(name, value)| (name, value.to_owned())),
             [
-                (PLUGIN_PATH_ENV, installed.runtime_path()),
-                (
-                    WAITING_PLUGIN_PATH_ENV,
-                    root.path().join("b").into_os_string()
-                ),
+                (PLUGINS_ENV, runtime.plugins.clone().into()),
                 (WAITING_IMPORTS_ENV, "stand-in".into()),
             ]
         );
         // A set made by hand fails a waiting plugin's import.
         assert_eq!(
-            InstalledPlugins::default().runtime().env()[2],
+            InstalledPlugins::default().runtime().env()[1],
             (WAITING_IMPORTS_ENV, std::ffi::OsStr::new("fail"))
         );
+    }
+
+    #[test]
+    fn the_runtime_looks_each_plugin_up_by_id() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("first");
+        write_plugin(&first, "one", "1");
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(first.join(MANIFEST)).unwrap()).unwrap();
+        manifest["hooks"] = "js/hooks.js".into();
+        manifest["dependencies"] = serde_json::json!({ "two": "^1" });
+        std::fs::write(first.join(MANIFEST), manifest.to_string()).unwrap();
+        write_plugin(&root.path().join("second"), "one", "1");
+        write_plugin(&root.path().join("waiting"), "two", "1");
+        let entry = |name: &str| discover(&[root.path().join(name)]).0.remove(0);
+        let installed = InstalledPlugins {
+            plugins: vec![entry("first"), entry("second")],
+            waiting: vec![entry("waiting")],
+            waiting_imports: WaitingImports::StandIn,
+        };
+        let text = |file: PathBuf| file.to_string_lossy().into_owned();
+        let plugins: serde_json::Value =
+            serde_json::from_str(&installed.runtime().plugins).unwrap();
         assert_eq!(
-            InstalledPlugins::default().runtime(),
-            RuntimePlugins::default()
+            plugins,
+            serde_json::json!({
+                "plugins": {
+                    "one": {
+                        "directory": text(first.clone()),
+                        "module": text(manifest_path(&first, "js/index.js")),
+                        "hooks": text(manifest_path(&first, "js/hooks.js")),
+                        "dependencies": ["two"],
+                    },
+                },
+                "waiting": {
+                    "two": {
+                        "directory": text(root.path().join("waiting")),
+                        "module": text(manifest_path(&root.path().join("waiting"), "js/index.js")),
+                        "dependencies": [],
+                    },
+                },
+            })
+        );
+        assert_eq!(
+            InstalledPlugins::default().runtime().plugins,
+            r#"{"plugins":{},"waiting":{}}"#
         );
     }
 
@@ -2670,32 +2708,31 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_folder_that_would_break_the_runtime_path_is_skipped() {
+    fn a_folder_with_a_path_list_separator_or_a_quote_is_found() {
         let root = tempfile::tempdir().unwrap();
-        let separator = if cfg!(windows) { ';' } else { ':' };
-        write_plugin(&root.path().join(format!("a{separator}b")), "split", "1");
-        write_plugin(&root.path().join("plain"), "plain", "1");
+        // Windows allows no `"` in a file name.
+        let names: &[&str] = if cfg!(windows) {
+            &["a;b"]
+        } else {
+            &["a:b", "a;b", "a\"b"]
+        };
+        for (index, name) in names.iter().enumerate() {
+            write_plugin(&root.path().join(name), &format!("p{index}"), "1");
+        }
         let (found, errors) = discover(&[root.path().to_path_buf()]);
-        let ids: Vec<_> = found
-            .iter()
-            .map(|entry| entry.manifest.id.as_str())
-            .collect();
-        assert_eq!(ids, ["plain"]);
-        assert!(
-            matches!(&errors[..], [DiscoveryError::Invalid { reason, .. }] if reason.contains("separator")),
-            "{errors:?}"
-        );
-
-        // A set made by hand with such a folder leaves it out of the path.
-        let mut by_hand = InstalledPlugins {
+        assert!(errors.is_empty(), "{errors:?}");
+        let installed = InstalledPlugins {
             plugins: found,
             ..InstalledPlugins::default()
         };
-        let mut split = by_hand.plugins[0].clone();
-        split.directory = root.path().join(format!("a{separator}b"));
-        by_hand.plugins.push(split);
-        let path: Vec<_> = std::env::split_paths(&by_hand.runtime_path()).collect();
-        assert_eq!(path, [root.path().join("plain")]);
+        let plugins: serde_json::Value =
+            serde_json::from_str(&installed.runtime().plugins).unwrap();
+        for (index, name) in names.iter().enumerate() {
+            assert_eq!(
+                plugins["plugins"][format!("p{index}")]["directory"],
+                root.path().join(name).to_string_lossy().as_ref()
+            );
+        }
     }
 
     #[test]

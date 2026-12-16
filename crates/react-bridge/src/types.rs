@@ -35,8 +35,8 @@ pub struct SpawnOptions {
     /// [`InstalledPlugins::runtime`](celesta_plugin_host::InstalledPlugins::runtime)
     /// gives them; pass the same set the renderer's plugin host runs. `None`
     /// discovers every location Celesta searches, waiting for nothing. The
-    /// runtime never reads `CELESTA_PLUGIN_PATH` from Celesta's own
-    /// environment as it is.
+    /// runtime always gets them in `CELESTA_PLUGINS`, so it never searches
+    /// `CELESTA_PLUGIN_PATH` from Celesta's own environment as it is.
     pub plugins: Option<RuntimePlugins>,
     /// The registry the runtime's media probes go through. `None` takes the
     /// one [`celesta_media::set_registry`] has chosen when a probe first

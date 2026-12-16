@@ -64,13 +64,12 @@ import type { HookResult } from './hooks';
 import {
   PLUGIN_SPECIFIER,
   WAITING_IMPORTS_ENV,
-  WAITING_PLUGIN_PATH_ENV,
-  findPlugins,
   hookPlugins,
   isWithin,
   readProjectPlugins,
   realOrResolved,
   resolvePluginImport,
+  runtimePlugins,
   standInSource,
   undeclaredRunHints,
 } from './plugins';
@@ -874,10 +873,11 @@ async function loadEntry(entryPath: string, sourceLocations: boolean): Promise<L
     },
     plugins: [],
   };
-  // The plugin directories and the project are read once per bundle, so a
-  // reload sees plugins installed since.
-  const plugins = findPlugins();
-  const waiting = findPlugins(process.env[WAITING_PLUGIN_PATH_ENV] ?? '');
+  // The plugins and the project are read once per bundle, so a reload sees
+  // plugins installed since.
+  const found = runtimePlugins();
+  const plugins = found.then((set) => set.plugins);
+  const waiting = found.then((set) => set.waiting);
   const project = readProjectPlugins(entryDirectory);
   const hooked: HookResult = await applyBundlerHooks(options, await hookPlugins(await plugins, await project), {
     entry: entryPath,
