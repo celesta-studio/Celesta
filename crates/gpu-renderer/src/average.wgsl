@@ -11,12 +11,7 @@ struct VertexOutput {
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32) -> VertexOutput {
-    let vertices = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>(3.0, -1.0),
-        vec2<f32>(-1.0, 3.0),
-    );
-    return VertexOutput(vec4<f32>(vertices[index], 0.0, 1.0));
+    return VertexOutput(celesta_fullscreen_position(index));
 }
 
 @fragment

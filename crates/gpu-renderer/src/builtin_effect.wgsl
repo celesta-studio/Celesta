@@ -12,8 +12,6 @@ const SCANLINES: u32 = 5u;
 const ZOOM_BLUR: u32 = 6u;
 const CHROMA_KEY: u32 = 7u;
 
-// Rec. 709 luma, as the color filters use.
-const LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
 const PI: f32 = 3.14159265358979;
 const TAU: f32 = 6.28318530717959;
 const ZOOM_SAMPLES: i32 = 32;
@@ -60,9 +58,10 @@ fn bands_to(t: f32, spacing: f32, width: f32) -> f32 {
     return period * width + min(t - period * spacing, width);
 }
 
-// BT.709 Cb and Cr of a straight sRGB-encoded color.
+// BT.709 Cb and Cr of a straight sRGB-encoded color. `CELESTA_LUMA` is
+// `fullscreen.wgsl`'s, which the entry points bring.
 fn chroma(rgb: vec3f) -> vec2f {
-    let y = dot(rgb, LUMA);
+    let y = dot(rgb, CELESTA_LUMA);
     return vec2f((rgb.b - y) / 1.8556, (rgb.r - y) / 1.5748);
 }
 
@@ -86,7 +85,7 @@ fn effect(input: EffectInput) -> vec4f {
             let grid = turned(local, -angle);
             let cell = floor(grid / size);
             let color = cell_average(box.xy, cell, size, angle);
-            let luma = clamp(dot(unpremultiply(color).rgb, LUMA), 0.0, 1.0);
+            let luma = clamp(dot(unpremultiply(color).rgb, CELESTA_LUMA), 0.0, 1.0);
             let radius = size * sqrt(luma / PI);
             let distance = length(grid - (cell + 0.5) * size);
             // No pixel takes more than the whole dot, however small.
@@ -152,10 +151,10 @@ fn effect(input: EffectInput) -> vec4f {
                 let toward = key / reach;
                 cbcr -= toward * max(dot(cbcr, toward), 0.0) * spill;
             }
-            let y = dot(color.rgb, LUMA);
+            let y = dot(color.rgb, CELESTA_LUMA);
             let r = y + 1.5748 * cbcr.y;
             let b = y + 1.8556 * cbcr.x;
-            let g = (y - LUMA.r * r - LUMA.b * b) / LUMA.g;
+            let g = (y - CELESTA_LUMA.r * r - CELESTA_LUMA.b * b) / CELESTA_LUMA.g;
             return premultiply(vec4f(clamp(vec3f(r, g, b), vec3f(0.0), vec3f(1.0)), color.a * keep));
         }
         default: {

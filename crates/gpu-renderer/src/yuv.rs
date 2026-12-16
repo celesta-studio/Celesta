@@ -72,7 +72,12 @@ impl YuvConverter {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Celesta yuv420p shader"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("dither.wgsl"), include_str!("yuv420p.wgsl")).into(),
+                concat!(
+                    include_str!("fullscreen.wgsl"),
+                    include_str!("dither.wgsl"),
+                    include_str!("yuv420p.wgsl")
+                )
+                .into(),
             ),
         });
         let target = |format| {

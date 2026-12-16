@@ -134,7 +134,12 @@ impl EffectProcessor {
             bind_group_layouts: &[Some(texture_layout), Some(&params_layout)],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::include_wgsl!("effect.wgsl"));
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Celesta effect shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("fullscreen.wgsl"), include_str!("effect.wgsl")).into(),
+            ),
+        });
         let pipelines = ["fragment", "downsample", "upsample"].map(|entry_point| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Celesta Gaussian effect pipeline"),
