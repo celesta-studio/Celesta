@@ -76,7 +76,7 @@ A dependency can also be a plugin in one of the project's [own folders](/en/docs
 {
   "plugins": {
     "dependencies": {
-      "code": "0.10.0",
+      "code": "0.12.0",
       "flag": "0.1.0"
     },
     "paths": ["./plugins"]
