@@ -1,11 +1,13 @@
 // Content plugins' JavaScript: `@celesta-plugin/<id>` resolves to the
-// `module` a plugin's celesta-plugin.json names, found as celesta-plugin-host
-// finds plugins (crates/plugin-host): each absolute path of
-// CELESTA_PLUGIN_PATH is a plugin directory or a directory of them, the
-// first plugin with an id wins, and a manifest with a bad id or a module
-// outside its directory is skipped. A plugin listed in
-// CELESTA_WAITING_PLUGIN_PATH instead waits for the user's approval, and none
-// of its code runs: when CELESTA_WAITING_PLUGIN_IMPORTS is `stand-in` (the
+// `module` a plugin's celesta-plugin.json names. Celesta discovers the
+// plugins (crates/plugin-host) and passes them in CELESTA_PLUGINS, which this
+// only looks up. Run on its own, without CELESTA_PLUGINS, the runtime falls
+// back to searching CELESTA_PLUGIN_PATH as Celesta would: each absolute path
+// is a plugin directory or a directory of them, the first plugin with an id
+// wins, and a manifest with a bad id or a module outside its directory is
+// skipped. A waiting plugin (CELESTA_PLUGINS' `waiting`, or one listed in
+// CELESTA_WAITING_PLUGIN_PATH) waits for the user's approval, and none of
+// its code runs: when CELESTA_WAITING_PLUGIN_IMPORTS is `stand-in` (the
 // app), its import resolves to a stand-in; otherwise (command-line tools and
 // the MCP server) the import fails, saying how to allow it. See
 // docs/handoff/2026-11-01-plugin-system.md,
@@ -15,6 +17,7 @@
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 
+export const PLUGINS_ENV = 'CELESTA_PLUGINS';
 export const PLUGIN_PATH_ENV = 'CELESTA_PLUGIN_PATH';
 export const WAITING_PLUGIN_PATH_ENV = 'CELESTA_WAITING_PLUGIN_PATH';
 export const WAITING_IMPORTS_ENV = 'CELESTA_WAITING_PLUGIN_IMPORTS';
@@ -135,25 +138,36 @@ async function readManifest(directory: string): Promise<FoundPlugin | SkippedPlu
   return plugin;
 }
 
-/** The plugins `root` holds: itself when it has a manifest, else its subdirectories', in name order. */
+async function isDirectory(file: string): Promise<boolean> {
+  try {
+    return (await stat(file)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The plugins `root` holds: itself when it has a manifest, else its
+ * subdirectories', in name order, a linked folder followed as Celesta does.
+ */
 async function pluginsIn(root: string): Promise<(FoundPlugin | SkippedPlugin | undefined)[]> {
   if (await isFile(path.join(root, MANIFEST))) return [await readManifest(root)];
-  let children: string[];
+  let names: string[];
   try {
-    children = (await readdir(root, { withFileTypes: true }))
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort();
+    names = (await readdir(root)).sort();
   } catch {
     return [];
   }
-  return Promise.all(children.map((child) => readManifest(path.join(root, child))));
+  const children = names.map((name) => path.join(root, name));
+  const folders = await Promise.all(children.map(isDirectory));
+  return Promise.all(children.filter((_, index) => folders[index]).map(readManifest));
 }
 
 /**
  * The plugins under `CELESTA_PLUGIN_PATH`, first of each id, and the ones
  * skipped. A relative entry is skipped too: its folder would depend on where
- * the runtime happens to be started.
+ * the runtime happens to be started. Only for `celesta-react-render` run on
+ * its own: Celesta passes the plugins it found instead ({@link runtimePlugins}).
  */
 export async function findPlugins(pluginPath = process.env[PLUGIN_PATH_ENV] ?? ''): Promise<Plugins> {
   const entries = pluginPath.split(path.delimiter).filter(Boolean);
@@ -169,6 +183,42 @@ export async function findPlugins(pluginPath = process.env[PLUGIN_PATH_ENV] ?? '
     else if (!found.some((other) => other.id === plugin.id)) found.push(plugin);
   }
   return { found, skipped };
+}
+
+/** One plugin as Celesta passes it in `CELESTA_PLUGINS` (crates/plugin-host's `RuntimePlugins`). */
+interface PassedPlugin {
+  directory: string;
+  module?: string;
+  hooks?: string;
+  dependencies?: string[];
+}
+
+function passedPlugins(byId: Record<string, PassedPlugin> | undefined): Plugins {
+  const found = Object.entries(byId ?? {}).map(([id, plugin]) => ({
+    id,
+    directory: plugin.directory,
+    ...(plugin.module === undefined ? {} : { module: plugin.module }),
+    ...(plugin.hooks === undefined ? {} : { hooks: plugin.hooks }),
+    dependencies: plugin.dependencies ?? [],
+  }));
+  return { found, skipped: [] };
+}
+
+/**
+ * The plugins that may run and the ones that wait for approval: as Celesta
+ * passes them in `CELESTA_PLUGINS`, `{ "plugins": { "<id>": { "directory",
+ * "module"?, "hooks"?, "dependencies" } }, "waiting": { … } }` with absolute
+ * paths, else, for `celesta-react-render` run on its own, searched for under
+ * `CELESTA_PLUGIN_PATH` and `CELESTA_WAITING_PLUGIN_PATH` ({@link findPlugins}).
+ */
+export async function runtimePlugins(env: NodeJS.ProcessEnv = process.env): Promise<{ plugins: Plugins; waiting: Plugins }> {
+  const passed = env[PLUGINS_ENV];
+  if (passed !== undefined) {
+    const parsed = JSON.parse(passed) as { plugins?: Record<string, PassedPlugin>; waiting?: Record<string, PassedPlugin> };
+    return { plugins: passedPlugins(parsed.plugins), waiting: passedPlugins(parsed.waiting) };
+  }
+  const [plugins, waiting] = await Promise.all([findPlugins(env[PLUGIN_PATH_ENV] ?? ''), findPlugins(env[WAITING_PLUGIN_PATH_ENV] ?? '')]);
+  return { plugins, waiting };
 }
 
 const PROJECT_CONFIG = 'celesta.config.json';
