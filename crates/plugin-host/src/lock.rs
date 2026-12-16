@@ -6,7 +6,7 @@
 //! and replaced atomically. It keeps keys this build does not know so that
 //! a newer build's lock survives a round trip.
 
-use crate::manifest::{CELESTA_VERSION, is_contained_path, manifest_path};
+use crate::manifest::{CELESTA_VERSION, celesta_range_includes, is_contained_path, manifest_path};
 use celesta_registry_format::{Hash, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -334,7 +334,7 @@ impl Lockfile {
     pub fn unloadable(&self, celesta: &semver::Version) -> Vec<String> {
         self.plugins
             .iter()
-            .filter(|(_, locked)| !locked.celesta.matches(celesta))
+            .filter(|(_, locked)| !celesta_range_includes(&locked.celesta, celesta))
             .map(|(id, _)| id.clone())
             .collect()
     }

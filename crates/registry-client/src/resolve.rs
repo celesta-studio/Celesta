@@ -4,7 +4,9 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use celesta_plugin_host::{LocalPlugin, LockedArtifact, LockedPlugin, Lockfile, Requirer};
+use celesta_plugin_host::{
+    LocalPlugin, LockedArtifact, LockedPlugin, Lockfile, Requirer, celesta_range_includes,
+};
 use celesta_registry_format::{AdvisoryList, Index, Target, VersionEntry};
 use semver::{Comparator, Op, Version, VersionReq};
 
@@ -872,7 +874,9 @@ fn keep(
     }
     let previous = input.previous?;
     let locked = previous.plugins.get(id)?;
-    if !meets(requirements, &locked.version) || !locked.celesta.matches(input.celesta) {
+    if !meets(requirements, &locked.version)
+        || !celesta_range_includes(&locked.celesta, input.celesta)
+    {
         return None;
     }
     if let Some(advisory) = blocking(input, id, &locked.version) {
@@ -956,7 +960,7 @@ fn choose(
                 && !v.yanked
                 && !v.withdrawn
                 && !blocked(input, id, &v.version)
-                && v.celesta.matches(input.celesta)
+                && celesta_range_includes(&v.celesta, input.celesta)
         })
         .collect();
     versions.sort_by(|a, b| b.version.cmp(&a.version));
@@ -1055,7 +1059,7 @@ fn refusal(input: &ResolveInput, id: &str, requirement: &VersionReq, index: &Ind
         "withdrawn".to_owned()
     } else if let Some(advisory) = input.advisories.and_then(|l| l.blocking(id, &v.version)) {
         format!("blocked by {}", advisory.id)
-    } else if !v.celesta.matches(input.celesta) {
+    } else if !celesta_range_includes(&v.celesta, input.celesta) {
         format!("works with Celesta {}, not {}", v.celesta, input.celesta)
     } else {
         format!("no build for {}", input.host.as_str())

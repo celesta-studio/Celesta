@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use celesta_plugin_host::celesta_range_includes;
 use celesta_registry_format::{AdvisoryList, Index, Target, VersionEntry};
 use semver::{Comparator, Op, Prerelease, Version, VersionReq};
 
@@ -147,7 +148,7 @@ pub fn offered_version(input: &OfferInput) -> Result<Version, NoOffer> {
         }
     }
 
-    if newest.celesta.matches(input.celesta) {
+    if celesta_range_includes(&newest.celesta, input.celesta) {
         Err(NoOffer::NoBuild {
             host: input.host.clone(),
         })
@@ -320,6 +321,24 @@ mod tests {
             Err(NoOffer::NeedsCelesta {
                 newest: version("2.0.0"),
                 celesta: ">=0.11.0".parse().unwrap(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_celesta_pre_release_is_in_a_range_by_order() {
+        let registry = TestRegistry::new();
+        registry.publish("acme.one", "1.0.0", &["macos-aarch64"]);
+        set_celesta(&registry, "acme.one", &["1.0.0"], ">=1.2.0, <2.0");
+        let index = index_of(&registry, "acme.one");
+
+        assert_eq!(global(&index, "1.3.0-beta.1", false), Ok(version("1.0.0")));
+        assert_eq!(global(&index, "1.2.0", false), Ok(version("1.0.0")));
+        assert_eq!(
+            global(&index, "2.0.0-alpha.1", false),
+            Err(NoOffer::NeedsCelesta {
+                newest: version("1.0.0"),
+                celesta: ">=1.2.0, <2.0".parse().unwrap(),
             })
         );
     }
