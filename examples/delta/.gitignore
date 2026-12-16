@@ -5,3 +5,6 @@ node_modules/
 *.vtt
 /plugins/
 delta-*.gif
+v0.12.0/assets/*.vrm
+v0.12.0/assets/*.vrma
+delta-*.m4a

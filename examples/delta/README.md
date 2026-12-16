@@ -4,7 +4,9 @@ Celesta のリリースごとに「前のバージョンから何が変わった
 インク黒とオレンジ、Bebas Neue の見出し、Space Grotesk の本文、JetBrains Mono のコードで、
 各機能をリリースノートの 1 ページのように見せます。見出し、何ができるか、それを使う差分、マージされた PR、そしてその場で動くデモです。
 
-- `film-0.11.0.tsx` — v0.10.0 → v0.11.0 の 60 秒「FINAL」（エントリ）。Celesta の File → Open… で開きます。
+- `film-0.12.0.tsx` — v0.11.0 → v0.12.0 の 60 秒「DEPTH」（エントリ）。Celesta の File → Open… で開きます。VRM アバターが必要です（下の「アバター（v0.12.0）」）。
+- `shorts-0.12.0.tsx` — 同じ 60 秒を 1080×1920 に組み直したショート版（エントリ）。
+- `film-0.11.0.tsx` — v0.10.0 → v0.11.0 の 60 秒「FINAL」（エントリ）。
 - `shorts-0.11.0.tsx` — 同じ 60 秒を 1080×1920 に組み直したショート版（エントリ）。
 - `film-0.10.0.tsx` — v0.9.0 → v0.10.0 の 84 秒「PATCH」（エントリ）。
   サンプルプラグインの `flag` と `turntable` を使います。`examples/delta` で `pnpm run plugins` を一度実行すると `plugins/` にビルドされ、
@@ -16,20 +18,124 @@ Celesta のリリースごとに「前のバージョンから何が変わった
 - `film-0.7.0.tsx`・`shorts-0.7.0.tsx` — v0.6.0 → v0.7.0 の 91 秒と、そのショート版。
 - `film-0.6.0.tsx` — v0.5.0 → v0.6.0 の 62 秒。
 - `components/` — シリーズ共通の見た目。配色・書体（`theme.ts`）、章のページ（`ChapterShell.tsx`）、右上の進行表示（`Hud.tsx`）、差分パネル（`DiffPanel.tsx`）、WGSL シェーダー（`shaders.ts`）、背景のドット（`Backdrop.tsx`）、Δ マーク（`Delta.tsx`）。0.7.0 は BGM のメーター付きの `Hud.tsx` を `v0.7.0/` に持ちます。
-- `v0.11.0/`・`v0.10.0/`・`v0.9.0/`・`v0.8.0/`・`v0.7.0/`・`v0.6.0/` — 各リリースの中身。冒頭（`Open.tsx`）、章の一覧（`chapters.tsx`）とデモ（`demos/`）、アウトロ（`Outro.tsx`）、リリースノートの PR 一覧（`prs.ts`）、テンポと章の位置（`timeline.ts`）。
+- `v0.12.0/`・`v0.11.0/`・`v0.10.0/`・`v0.9.0/`・`v0.8.0/`・`v0.7.0/`・`v0.6.0/` — 各リリースの中身。冒頭（`Open.tsx`）、章の一覧（`chapters.tsx`）とデモ（`demos/`）、アウトロ（`Outro.tsx`）、リリースノートの PR 一覧（`prs.ts`）、テンポと章の位置（`timeline.ts`）。
   0.7.0 以降は 2 つのエントリが同じカット（`reel.tsx`）を、それぞれのキャンバスに組んで再生します。
   0.8.0 は章をページとして切り替える代わりに、1 枚の紙（`sheet.ts`・`tiles.tsx`）をカメラが読む構成で、冒頭は `open.tsx` です。
   0.9.0 は放送の構成で、マルチビューアー（`multiview.tsx`）と、機能ごとの番組（`program.tsx`、縦長は `ShortProgram.tsx`）、音のミックス（`mix.ts`・`voices.ts`）を持ちます。
   0.10.0 はモジュラーラックの構成で、ラック（`rack.tsx`）と、モジュールのパネル（`module.tsx`）、機能ごとのページ（`program.tsx`）を持ちます。
   0.11.0 はラフカットから仕上げまでの構成で、シーンごとの色面のパレット（`theme.tsx`）、シーン一覧のボード（`board.tsx`）、機能ごとのページ（`page.tsx`）、キャンバスごとの配置（`layout.ts`）、
   パレット（`theme.tsx`）、データで書いた BGM（`score.ts`）を持ちます。
-- `make-score-<version>.py` — BGM を生成する Python スクリプト。標準ライブラリのみ。 0.10.0 までの映像が使います（0.11.0 の BGM は `v0.11.0/score.ts` で、score プラグインが合成します）。
-- `poster-0.11.0.jpg`・`poster-0.10.0.jpg`・`poster-0.9.0.jpg`・`poster-0.8.0.jpg`・`poster-0.7.0.jpg`・`poster.jpg` — 0.11.0 から 0.7.0 は `poster` コンポジションの書き出し（0.11.0 から 0.8.0 は JPEG で直接）、0.6.0 は映像のアウトロから抽出した静止画。
+  0.12.0 は 1 つの 3D 空間の構成で、空間とカメラとアバターの振り付け（`cast.tsx`）、空間の奥と手前に分けたページ（`page.tsx`）、冒頭と締め（`open.tsx`・`outro.tsx`）を持ちます。
+- `vrm0-to-vrm1.py` — VRM 0.x のアバターを VRM 1.0 に変換する Python スクリプト。標準ライブラリのみ。0.12.0 のアバターの準備に使います。
+- `make-score-<version>.py` — BGM を生成する Python スクリプト。標準ライブラリのみ。 0.10.0 までの映像が使います（0.11.0 からの BGM は `v<version>/score.ts` で、score プラグインが合成します）。
+- `poster-0.12.0.jpg`・`poster-0.11.0.jpg`・`poster-0.10.0.jpg`・`poster-0.9.0.jpg`・`poster-0.8.0.jpg`・`poster-0.7.0.jpg`・`poster.jpg` — 0.12.0 から 0.7.0 は `poster` コンポジションの書き出し（0.12.0 から 0.8.0 は JPEG で直接）、0.6.0 は映像のアウトロから抽出した静止画。
 
 次のリリースは `film-<version>.tsx` と `v<version>/` を足し、`components/` を使い回します。
 `components/` は v0.6.0 の API だけで書かれており、0.6.0 の映像はそのまま v0.6.0 で動きます。
 
-![poster](poster-0.11.0.jpg)
+![poster](poster-0.12.0.jpg)
+
+## 構成（v0.12.0）
+
+v0.11.0 のタグから v0.12.0 までの差分です（マージされたプルリクエスト 104 本、539 コミット）。
+
+0.12.0 でいちばん大きいのは `<Scene3D>` です。3D のプラグインレイヤーが 1 つの空間・1 台のカメラ・1 組のライトを共有し、立っている位置で互いを隠し、影を落とし合います。
+そこで映像は、その空間の中で進みます。VRM アバターが 60 秒ずっと同じ空間に立ち、各シーンは「奥」と「手前」の 2 枚に分かれて、空間をその間に挟みます。
+奥は黒地と、そのシーンの色で画面いっぱいに組んだ機能名。手前は読むもの（番号、見出し、デモの板、PR 番号、1 語ずつ反転するキャプション）です。
+アバターは機能名の前、板の後ろに立ちます。カメラはシーンごとに角度が決まっていて、シーンの中でゆっくり回り込み、背後からそのシーンの色のライトが当たります。
+
+見た目は、黒地に 1 シーン 1 色（オレンジ・黄・ピンク・青・ライム・ティール。0.11.0 の 6 色）。0.11.0 は色面に黒い文字でしたが、0.12.0 は暗い空間に色の文字とライトです。
+機能から機能へのカットでは、次のシーンの色の帯が番号と一緒に画面を横切ります（締めへはそのまま切り替わります）。締めは「0.12.0」の前に 3 人が並び、その手前にシリーズのスローガン「Every update is a diff.」が入ります。
+
+1920×1080、30 fps、120 BPM（1 拍 = 15 フレーム、1 小節 = 60 フレーム。シリーズの `components/theme.ts` の格子そのまま）。
+冒頭 4 小節、10 の機能が 2 小節ずつ、MORE が 2 小節、締め 4 小節で 60 秒です。
+
+| 時間 | 内容 |
+| --- | --- |
+| 0–2 秒 | 暗闇。カメラが 30 m 先から寄ってくる |
+| 2–4 秒 | タイトル「DEPTH」がアバターの後ろに入る |
+| 4–6 秒 | 10 の機能名が 8 分音符ごとに 1 枚ずつ、アバターの手前に並ぶ |
+| 6–8 秒 | カメラが最初の機能の角度へ移り、文字が引く |
+| 8–20 秒 | Δ01 SCENE3D・Δ02 SHADOWS・Δ03 MATERIALS。各 4 秒 |
+| 20–32 秒 | Δ04 KEYFRAMES・Δ05 PROPERTIES・Δ06 SOUND ONLY |
+| 32–40 秒 | Δ07 PLUGINS・Δ08 INSTALL |
+| 40–48 秒 | Δ09 FASTER・Δ10 HARDWARE |
+| 48–52 秒 | MORE — VRM MOTION / UPDATE NOTICE / APP ICON / FROM REMOTION / FIRST VIDEO / AUDIO RELOAD / QUARANTINE / ARM64 CI が 8 分音符ごとに 1 行ずつ |
+| 52–60 秒 | 2 人がアバターの後ろから左右に出て 3 人になり、「EVERY UPDATE IS A DIFF.」が入る |
+
+VRM プラグインは 0.10.0 の題材で、v1.0.0 以降はこのリポジトリから分かれる予定なので、章にはしていません。アバターは舞台の出演者で、VRM の変更（`motion`、VRMA の視線、フェードのイージング）は MORE の 1 行です。
+SHAREVOX・COEIROINK のようなプラグイン単体の追加も扱っていません。
+
+BGM は D マイナー（Dm9 – B♭maj7 – F – C）。4 つ打ちのキック、2・4 拍のクラップ、ハイハット、ベース、ビブラフォンのアルペジオで、PROPERTIES からグロッケンのリードが入ります。
+SOUND ONLY の最初の小節はドラムが止まるブレイクです。
+
+## 新機能で作っている部分（v0.12.0）
+
+- **空間**: `v0.12.0/cast.tsx` の `<Scene3D>` が映像全体で 1 つ。`camera` はシーンごとのショット（頭の位置・寄り・回り込みの角度）から毎フレーム計算し、`lights` は白のキーライトとそのシーンの色のリムライト、`shadows` は常にオンです。
+  空間はキャンバスと同じ大きさのレイヤーなので、アバターを画面の左に寄せるのはレイヤーの `x` です。締めの 2 人は `<Sequence>` で囲んだメンバーで、3 人が互いを隠し、影を落とし合います。
+- **奥と手前**: `v0.12.0/reel.tsx` は同じシーン一覧を 2 回 `<Scenes>` で再生し（奥の一覧と手前の一覧）、その間に空間を描きます。機能名がアバターに隠れ、アバターが板に隠れるのはこの順番です。
+- **振り付け**: アバターの動きは VRMA ではなく、`<Vrm tracks>` のボーンごとのキーフレームです。`cast.tsx` がポーズ（腕や背骨の角度と、立ち方: 体重をどちらの脚に乗せるか・どれだけ腰を落とすか・どちらの脚を浮かせるか）と
+  キュー（フレームとポーズ）から 60 秒分のトラックを一度だけ組み立てます。拍ごとにひざが沈み、2 拍ごとに体重が左右の脚を行き来します。足は床の同じ場所に着いたままで、
+  脚の角度は「腰がどこにあり、足首がどこにあるか」から解いています（2 ボーンの逆運動学。`leg()`）。腰を上下に揺らしているのではなく、ひざが曲がった結果として腰が下がります。
+  トラックは毎フレーム同じ値なので、髪・耳・しっぽ・袖の揺れ（スプリングボーン）は先頭から通しでシミュレートされます。表情は `expressions`、視線は `lookAt="camera"` です。
+- **SCENE3D・SHADOWS のデモ**: 板の中に 2 つめの `<Scene3D>` があります。SCENE3D は 3 人を 1 台のカメラが回り込み、コードの `camera.position` はその値。SHADOWS は 1 小節めが `shadows={false}`、2 小節めからオンで、横から当たるライトが左右に動きます。
+- **PROPERTIES のデモ**: 円の `blur` と `blendMode`、四角の `rotation`、`<Arrow>` と `<Line>` の端点。パネルの行の値は、隣のレイヤーに渡している props そのものです。
+- **KEYFRAMES のデモ**: 四角は、一覧に出ているキーそのものを `keyframes()` に渡して動かしています。2 小節めに 3 つめのキーが増えます。
+- **SOUND ONLY のデモ**: 波形はこの映像の `score.events` を 8 分音符ごとに集めたもの。コマンドは実際に通ります（下の「書き出し」の `.m4a`）。
+- **音**: 0.11.0 と同じく `v0.12.0/score.ts` の `defineScore()` を score プラグインが合成します。0.12.0 ではこの BGM だけを `.m4a`・`.wav`・`.mp3` に書き出せます。
+
+## ショート版（v0.12.0）
+
+`shorts-0.12.0.tsx` は本編と同じ 60 秒・同じ BGM・同じカット・同じ空間を 1080×1920 で再生する縦長版です（YouTube Shorts 向け）。
+
+- **カメラ**: ショットは縦長用の位置を持ちます（`cast.tsx` の `shots()`）。ページではアバターは右上、機能名の右端の前に胸から上で立ちます。
+- **ページ**: 上から機能名、番号と見出し（左の列）、板（デモは本編と同じ 1110×560 を 0.9 倍で）、進行のバー、キャプションの順です。板から下は黒で塗ってあり、アバターは板の向こうに立って見えます。PR 番号の行は省いています。
+- **セーフエリア**: 読ませる文字は `'vertical-social'`（上 192・右 200・下 384・左 72 px）の内側にあります。アバターと板の絵は右端がセーフエリアを越えますが、絵なのでそのままにしています。
+- **補助線**: `<DebugOverlay safeArea="vertical-social" />` を入れてあり、アプリのプレビューと `--debug-guides` 付きの PNG にだけ描かれます（MP4 には描かれません）。
+
+## アバター（v0.12.0）
+
+出演しているのは [RadDoll V3](https://booth.pm/ja/items/3741802)（まおー / @三丁目の魔界）です。利用規約（VN3 ライセンス）は個人の商用利用と動画での利用を認めていますが、
+**再配布（改変したものを含む）は認めていません**。そのため VRM ファイルはリポジトリに入っておらず、`v0.12.0/assets/*.vrm` は `.gitignore` 済みです。法人で使うときは権利者への確認が必要です。
+
+配布されている VRM は VRM 0.x で、Celesta の VRM プラグインは VRM 1.0 だけを開きます。BOOTH からダウンロードしたあと、同梱のスクリプトで変換します。
+
+```sh
+cd examples/delta
+python3 vrm0-to-vrm1.py ~/Downloads/RadDollV3_v3.02/VRM/RadDollV3_VRM.vrm v0.12.0/assets/RadDollV3.vrm
+```
+
+`vrm0-to-vrm1.py` は標準ライブラリだけで、UniVRM が書き出した VRM 0.x の GLB を VRM 1.0 に書き換えます（Y 軸まわりの半回転、ヒューマノイド、表情、視線、MToon、スプリングボーン）。
+自分で使うための形式変換で、変換後のファイルも再配布できません。ほかのアバターで試すときは `v0.12.0/cast.tsx` の `AVATAR` と、頭の高さ `HEAD` を合わせてください。
+
+## 書き出し（v0.12.0）
+
+レジストリのプラグイン（`code`・`score`・`lottie`・`vrm`）を入れ、アバターを置いてから書き出します。
+
+```sh
+cd examples/delta
+celesta plugin install
+celesta export --react --loudness streaming --preset 'YouTube 1080p' ./film-0.12.0.tsx delta-0.12.0.mp4 \
+  --subtitles 'delta-0.12.0.{lang}.srt' --subtitles 'delta-0.12.0.{lang}.vtt'
+celesta export --react --loudness streaming --preset 'YouTube Shorts' ./shorts-0.12.0.tsx delta-0.12.0-shorts.mp4
+celesta export --react --loudness streaming ./film-0.12.0.tsx delta-0.12.0.m4a
+celesta export --react --composition poster ./film-0.12.0.tsx --frame 0 --quality 85 poster-0.12.0.jpg
+celesta export --react --from 0 --to 8 --video-option scale=25 --video-option frameRate=15 ./film-0.12.0.tsx delta-0.12.0.gif
+```
+
+`package.json` の `export`・`export:shorts`・`export:audio`・`poster`・`export:gif` が同じコマンドです（0.11.0 のものは `export:0.11.0` などに移しました）。
+3 行めが 0.12.0 の音声だけの書き出しで、フレームは描かれません。
+
+`celesta.config.json` と `celesta.lock` には `vrm` プラグインを足してあります。
+
+## 本物と演出（v0.12.0）
+
+- **実際の機能**: 上に挙げたもののほか、INSTALL のコマンドと npm のパッケージ名（private でないワークスペースパッケージ 14 個）、HARDWARE のエンコーダー id（`plugins/ffmpeg/plugin.json` と AVFoundation の `hardware` 設定）、
+  FASTER の 3 つの数値（`docs/handoff/2026-12-11-instances-overdraw.md`・`…-opaque-occlusion.md`・`…-rect-bridge-packing.md` の計測。場面もマシンも別々なので、行どうしは比べられません）。
+- **説明のための描画**: MATERIALS の格子は「頂点ごとに動かす・頂点ごとの値を持つ」という考え方の図で、シーンマテリアルそのものではありません（本物はメディアプラグインの中の WGSL です）。
+  KEYFRAMES のインスペクターと PROPERTIES のパネルはエディターの画面を写したものではなく、handoff の記述に合わせて描いたものです。
+  PLUGINS の `jingle` プラグインは説明用の架空の例で、キー名・フック・フォルダー構成が本物です。INSTALL の brew の出力と SOUND ONLY の出力行は要約です。SHADOWS の「2048 px」はシャドウマップの既定の大きさです。
+- **数値**: PR の数は `git log --first-parent --merges v0.11.0..` のマージ、コミットの数は `git rev-list --count v0.11.0..` です（タグを打つ前の main での値。タグで変わったら `v0.12.0/timeline.ts` の `PULLS`・`COMMITS` を直します）。
 
 ## 構成（v0.11.0）
 
