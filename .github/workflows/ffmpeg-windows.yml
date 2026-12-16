@@ -1,14 +1,18 @@
 name: FFmpeg for Windows
 
 # Builds the FFmpeg libraries Celesta links on Windows and publishes them to
-# GitHub Packages as two NuGet packages, which .github/actions/setup-ffmpeg
-# downloads:
+# GitHub Packages as two NuGet packages for each architecture, which
+# .github/actions/setup-ffmpeg downloads:
 #
 # - Celesta.FFmpeg.Windows.Standard: LGPL FFmpeg with zlib, libopus, and
 #   libvpx (both BSD licensed), and LAME (LGPL 2.0 or later), for the bundled
 #   ffmpeg plugin.
 # - Celesta.FFmpeg.Windows.X264: GPL FFmpeg with libx264, for the optional
 #   ffmpeg-x264 download.
+#
+# Those are x64. Celesta.FFmpeg.Windows.Arm64.Standard and
+# Celesta.FFmpeg.Windows.Arm64.X264 hold the same builds for arm64, built
+# natively on windows-11-arm.
 #
 # Built in every job, vcpkg rebuilt FFmpeg and its codec libraries (about 35
 # minutes for each build) whenever its cache was gone or a runner image
@@ -22,6 +26,13 @@ name: FFmpeg for Windows
 
 on:
   workflow_dispatch:
+    inputs:
+      arch:
+        # One architecture publishes new versions of its packages only.
+        description: Architectures to build and publish
+        type: choice
+        options: [all, x64, arm64]
+        default: all
 
 permissions:
   contents: read
@@ -41,10 +52,15 @@ env:
 
 jobs:
   build:
-    name: Build and publish (${{ matrix.variant }})
+    name: Build and publish (${{ matrix.arch }} ${{ matrix.variant }})
     strategy:
       fail-fast: false
       matrix:
+        arch: ${{ fromJSON(inputs.arch == 'all' && '["x64","arm64"]' || format('["{0}"]', inputs.arch)) }}
+        variant: [Standard, X264]
+        # The architecture's settings are expressions below rather than
+        # include entries: an entry for an architecture the input left out
+        # would run as a job of its own.
         include:
           - variant: Standard
             features: zlib,opus,vpx,mp3lame
@@ -58,12 +74,19 @@ jobs:
             notice: GPL-SOURCE-OFFER.md
             ports: ffmpeg,x264
     env:
-      PACKAGE_ID: Celesta.FFmpeg.Windows.${{ matrix.variant }}
+      # The x64 packages keep the names they had before arm64 ones existed.
+      PACKAGE_ID: ${{ matrix.arch == 'arm64' && 'Celesta.FFmpeg.Windows.Arm64' || 'Celesta.FFmpeg.Windows' }}.${{ matrix.variant }}
       FFMPEG_FEATURES: ${{ matrix.features }}
       FFMPEG_LICENSE: ${{ matrix.license }}
       FFMPEG_NOTICE: ${{ matrix.notice }}
       FFMPEG_PORTS: ${{ matrix.ports }}
-    runs-on: windows-latest
+      # Release-only triplets: the vcpkg crate links only lib/, never
+      # debug/lib, so debug builds would double the build for nothing.
+      # The static one is what Celesta links; the DLLs of the dynamic one come
+      # along for linking FFmpeg dynamically.
+      STATIC_TRIPLET: ${{ matrix.arch }}-windows-static-md-release
+      DYNAMIC_TRIPLET: ${{ matrix.arch }}-windows-release
+    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 150
     defaults:
       run:
@@ -72,10 +95,6 @@ jobs:
       # For the source notice that goes into the package and the licence check.
       - uses: actions/checkout@v7.0.1
 
-      # Release-only triplets: the vcpkg crate links only lib/, never
-      # debug/lib, so debug builds would double the build for nothing.
-      # x64-windows-static-md-release is what Celesta links; the DLLs of
-      # x64-windows-release come along for linking FFmpeg dynamically.
       - name: Build FFmpeg
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'vcpkg'
@@ -95,11 +114,26 @@ jobs:
             if ($count -ne 1) { throw "$($edit.File) has $count lines matching $($edit.Pattern), not 1" }
             [IO.File]::WriteAllText($path, [regex]::Replace($text, $edit.Pattern, $edit.Replacement))
           }
+          # vcpkg ships no release-only arm64 triplets, so write each missing
+          # one from its x64 counterpart with the architecture replaced.
+          $triplets = Join-Path $root 'triplets'
+          foreach ($triplet in @($env:STATIC_TRIPLET, $env:DYNAMIC_TRIPLET)) {
+            if (Get-ChildItem -Recurse -LiteralPath $triplets -Filter "$triplet.cmake") { continue }
+            $x64 = Get-ChildItem -Recurse -LiteralPath $triplets -Filter "$($triplet -replace '^[^-]+-', 'x64-').cmake"
+            if (@($x64).Count -ne 1) { throw "vcpkg has no single x64 counterpart of $triplet" }
+            $text = Get-Content -Raw -LiteralPath $x64.FullName
+            $pattern = '(?m)^set\(VCPKG_TARGET_ARCHITECTURE x64\)(?=\r?$)'
+            $count = [regex]::Matches($text, $pattern).Count
+            if ($count -ne 1) { throw "$($x64.Name) has $count lines matching $pattern, not 1" }
+            $architecture = $triplet.Split('-')[0]
+            [IO.File]::WriteAllText((Join-Path $triplets "community/$triplet.cmake"),
+              [regex]::Replace($text, $pattern, "set(VCPKG_TARGET_ARCHITECTURE $architecture)"))
+          }
           & "$root/bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
           & "$root/vcpkg.exe" install --clean-after-build `
-            "ffmpeg[$env:FFMPEG_FEATURES]:x64-windows-static-md-release" `
-            "ffmpeg[$env:FFMPEG_FEATURES]:x64-windows-release"
+            "ffmpeg[$env:FFMPEG_FEATURES]:$env:STATIC_TRIPLET" `
+            "ffmpeg[$env:FFMPEG_FEATURES]:$env:DYNAMIC_TRIPLET"
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg install failed' }
           "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
 
@@ -112,7 +146,7 @@ jobs:
       - name: Pack
         run: |
           $listing = & "$env:VCPKG_ROOT/vcpkg.exe" list ffmpeg
-          $match = $listing | Select-String '^ffmpeg:x64-windows-static-md-release\s+([0-9.]+)'
+          $match = $listing | Select-String "^ffmpeg:$env:STATIC_TRIPLET\s+([0-9.]+)"
           if (-not $match) { throw "ffmpeg is not installed: $listing" }
           $version = "$($match.Matches[0].Groups[1].Value)-$env:GITHUB_RUN_NUMBER"
           Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "packaging/$env:FFMPEG_NOTICE") -Destination $env:VCPKG_ROOT
@@ -124,7 +158,7 @@ jobs:
               <id>$env:PACKAGE_ID</id>
               <version>$version</version>
               <authors>$env:GITHUB_REPOSITORY_OWNER</authors>
-              <description>FFmpeg[$env:FFMPEG_FEATURES] ($env:FFMPEG_LICENSE), built by vcpkg $env:VCPKG_TAG for x64-windows-static-md-release and x64-windows-release.</description>
+              <description>FFmpeg[$env:FFMPEG_FEATURES] ($env:FFMPEG_LICENSE), built by vcpkg $env:VCPKG_TAG for $env:STATIC_TRIPLET and $env:DYNAMIC_TRIPLET.</description>
               <license type="expression">$env:FFMPEG_LICENSE</license>
               <repository type="git" url="$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" commit="$env:GITHUB_SHA" />
             </metadata>
@@ -145,16 +179,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'could not list the package' }
           $expected = @(
             'vcpkg/installed/vcpkg/status',
-            'vcpkg/installed/x64-windows-static-md-release/lib/avcodec.lib',
-            'vcpkg/installed/x64-windows-release/lib/avcodec.lib',
+            "vcpkg/installed/$env:STATIC_TRIPLET/lib/avcodec.lib",
+            "vcpkg/installed/$env:DYNAMIC_TRIPLET/lib/avcodec.lib",
             "vcpkg/$env:FFMPEG_NOTICE")
           foreach ($port in $env:FFMPEG_PORTS.Split(',')) {
-            $expected += "vcpkg/installed/x64-windows-static-md-release/share/$port/copyright"
+            $expected += "vcpkg/installed/$env:STATIC_TRIPLET/share/$port/copyright"
           }
           foreach ($entry in $expected) {
             if ($entries -notcontains $entry) { throw "the package lacks $entry" }
           }
-          if (-not ($entries -like 'vcpkg/installed/x64-windows-release/bin/avcodec-*.dll')) {
+          if (-not ($entries -like "vcpkg/installed/$env:DYNAMIC_TRIPLET/bin/avcodec-*.dll")) {
             throw 'the package lacks the avcodec DLL'
           }
           # The standard package must never carry GPL code.
@@ -167,7 +201,8 @@ jobs:
           # pinned packages, and scripts/check-ffmpeg-features.Tests.ps1 tests it.
           & (Join-Path $env:GITHUB_WORKSPACE 'scripts/check-ffmpeg-features.ps1') `
             -InstalledPath (Join-Path $env:VCPKG_ROOT 'installed') `
-            -Features $env:FFMPEG_FEATURES -License $env:FFMPEG_LICENSE
+            -Features $env:FFMPEG_FEATURES -License $env:FFMPEG_LICENSE `
+            -Triplets $env:STATIC_TRIPLET, $env:DYNAMIC_TRIPLET
           "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
           "PACKAGE_PATH=$nupkg" >> $env:GITHUB_ENV
 
@@ -176,7 +211,7 @@ jobs:
       - name: Publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          VARIANT: ${{ matrix.variant }}
+          VARIANT: ${{ matrix.arch == 'arm64' && 'ARM64_' || '' }}${{ matrix.variant }}
         run: |
           dotnet nuget push $env:PACKAGE_PATH `
             --source "https://nuget.pkg.github.com/$env:GITHUB_REPOSITORY_OWNER/index.json" `

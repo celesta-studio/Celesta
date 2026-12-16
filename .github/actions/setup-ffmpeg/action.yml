@@ -5,7 +5,8 @@ description: >
   prefix: the standard LGPL build (zlib, libopus, libvpx, LAME) for the ffmpeg
   plugin and the GPL x264 build for the optional ffmpeg-x264 plugin. Windows
   downloads them as the Celesta.FFmpeg.Windows.Standard and
-  Celesta.FFmpeg.Windows.X264 packages (VCPKG_ROOT, VCPKGRS_TRIPLET, and
+  Celesta.FFmpeg.Windows.X264 packages, or their Celesta.FFmpeg.Windows.Arm64
+  counterparts on arm64 (VCPKG_ROOT, VCPKGRS_TRIPLET, and
   FFMPEG_X264_VCPKG_ROOT are exported); macOS and Linux build them from source
   with scripts/build-ffmpeg-linux.sh (PKG_CONFIG_PATH and
   FFMPEG_X264_PKG_CONFIG_PATH are exported).
@@ -44,8 +45,21 @@ runs:
         STANDARD_PACKAGE_SHA256: 'df7c63e0c2f0aa63c30b9c4853e4acd3a9232c7a51428f750fcb568915dd1f69'
         X264_PACKAGE_VERSION: '8.1.4-5'
         X264_PACKAGE_SHA256: '63d8abd4eb82008b121247e288b4c8f2cc58f7fb7e073e7597c55a0fdb7043bc'
+        # The Celesta.FFmpeg.Windows.Arm64 packages, for arm64 runners. From
+        # run 49573446832 (vcpkg 2026.07.29, FFmpeg 8.1.4).
+        ARM64_STANDARD_PACKAGE_VERSION: '8.1.4-7'
+        ARM64_STANDARD_PACKAGE_SHA256: '4a8cea9c0f79b7e52fb9160f61cc1cec2e55e054df257643da0425b9738c3201'
+        ARM64_X264_PACKAGE_VERSION: '8.1.4-7'
+        ARM64_X264_PACKAGE_SHA256: '9810e3b43d7f71b0e8de9badf8b457faa1bd33514becad1999d497c933eace4c'
         GITHUB_TOKEN: ${{ github.token }}
       run: |
+        # x64 packages keep the names they had before arm64 ones existed.
+        switch ($env:RUNNER_ARCH) {
+          'X64' { $arch = 'x64'; $idPrefix = 'celesta.ffmpeg.windows'; $pin = '' }
+          'ARM64' { $arch = 'arm64'; $idPrefix = 'celesta.ffmpeg.windows.arm64'; $pin = 'ARM64_' }
+          default { throw "No FFmpeg packages for $env:RUNNER_ARCH Windows runners" }
+        }
+        $triplet = "$arch-windows-static-md-release"
         # The progress bar slows down large downloads.
         $ProgressPreference = 'SilentlyContinue'
         $credentials = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("token:$env:GITHUB_TOKEN"))
@@ -56,9 +70,12 @@ runs:
         $roots = @{}
         $versions = @()
         foreach ($package in @(
-            @{ Variant = 'Standard'; Version = $env:STANDARD_PACKAGE_VERSION; Sha256 = $env:STANDARD_PACKAGE_SHA256; Notice = 'FFMPEG-SOURCE.md'; Ports = @('ffmpeg', 'zlib', 'opus', 'libvpx', 'mp3lame'); Features = 'zlib,opus,vpx,mp3lame'; License = 'LGPL-2.1-or-later' },
-            @{ Variant = 'X264'; Version = $env:X264_PACKAGE_VERSION; Sha256 = $env:X264_PACKAGE_SHA256; Notice = 'GPL-SOURCE-OFFER.md'; Ports = @('ffmpeg', 'x264'); Features = 'x264'; License = 'GPL-2.0-or-later' })) {
-          $id = "celesta.ffmpeg.windows.$($package.Variant.ToLowerInvariant())"
+            @{ Variant = 'Standard'; Notice = 'FFMPEG-SOURCE.md'; Ports = @('ffmpeg', 'zlib', 'opus', 'libvpx', 'mp3lame'); Features = 'zlib,opus,vpx,mp3lame'; License = 'LGPL-2.1-or-later' },
+            @{ Variant = 'X264'; Notice = 'GPL-SOURCE-OFFER.md'; Ports = @('ffmpeg', 'x264'); Features = 'x264'; License = 'GPL-2.0-or-later' })) {
+          $name = "$pin$($package.Variant.ToUpperInvariant())"
+          $package.Version = [Environment]::GetEnvironmentVariable("${name}_PACKAGE_VERSION")
+          $package.Sha256 = [Environment]::GetEnvironmentVariable("${name}_PACKAGE_SHA256")
+          $id = "$idPrefix.$($package.Variant.ToLowerInvariant())"
           if (-not $package.Version -or -not $package.Sha256) {
             throw "Pin the $id version and SHA-256 that ffmpeg-windows.yml reports."
           }
@@ -81,7 +98,7 @@ runs:
           tar -xf $nupkg -C $root
           if ($LASTEXITCODE -ne 0) { throw "could not extract $id" }
           $vcpkg = Join-Path $root 'vcpkg'
-          $installed = Join-Path $vcpkg 'installed/x64-windows-static-md-release'
+          $installed = Join-Path $vcpkg "installed/$triplet"
           foreach ($file in @('lib/avcodec.lib') + ($package.Ports | ForEach-Object { "share/$_/copyright" })) {
             if (-not (Test-Path -LiteralPath (Join-Path $installed $file))) { throw "$id lacks $file" }
           }
@@ -89,7 +106,8 @@ runs:
           # ffmpeg-windows.yml's licence check before publishing, run here on
           # real packages so a pull request that changes it tests it too.
           & (Join-Path $env:GITHUB_WORKSPACE 'scripts/check-ffmpeg-features.ps1') `
-            -InstalledPath (Join-Path $vcpkg 'installed') -Features $package.Features -License $package.License
+            -InstalledPath (Join-Path $vcpkg 'installed') -Features $package.Features -License $package.License `
+            -Triplets $triplet, "$arch-windows-release"
           # NuGet leaves out dotfiles and empty directories, and the vcpkg crate
           # needs the .vcpkg-root marker and the status updates directory.
           New-Item -ItemType File -Force (Join-Path $vcpkg '.vcpkg-root') | Out-Null
@@ -99,7 +117,7 @@ runs:
         }
         "VCPKG_ROOT=$($roots['Standard'])" >> $env:GITHUB_ENV
         "FFMPEG_X264_VCPKG_ROOT=$($roots['X264'])" >> $env:GITHUB_ENV
-        "VCPKGRS_TRIPLET=x64-windows-static-md-release" >> $env:GITHUB_ENV
+        "VCPKGRS_TRIPLET=$triplet" >> $env:GITHUB_ENV
         # A different build changes cached build output, so expose the
         # versions for the Rust cache key (rust-cache `env-vars`).
         "FFMPEG_VERSION=$($versions -join ',')" >> $env:GITHUB_ENV
