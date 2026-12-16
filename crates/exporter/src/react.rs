@@ -1,3 +1,4 @@
+use crate::control::ExportCancellation;
 use crate::error::ExportError;
 use crate::exporter::Exporter;
 use celesta_project::Project;
@@ -58,12 +59,15 @@ impl ReactRuntimeOptions {
 
     /// Starts the entry with these properties over the companion project's,
     /// resolving `@celesta-plugin/<id>` among `exporter`'s plugins and
-    /// probing media through its registry.
+    /// probing media through its registry. Cancelling `cancellation` kills
+    /// the runtime, also while `prepare()` runs, and fails the spawn as
+    /// [`ExportError::Cancelled`].
     pub(crate) fn spawn(
         &self,
         entry: &Path,
         project: Option<(&Project, &Path)>,
         exporter: &Exporter,
+        cancellation: &ExportCancellation,
     ) -> Result<ReactBridge, ExportError> {
         let properties = match project {
             Some((project, asset_root)) => {
@@ -82,10 +86,11 @@ impl ReactRuntimeOptions {
                 composition_id: self.composition_id.clone(),
                 plugins: Some(exporter.plugins().runtime()),
                 media: Some(exporter.media()),
+                stop: Some(cancellation.runtime()),
                 ..SpawnOptions::default()
             },
         )
-        .map_err(ExportError::React)
+        .map_err(|error| cancellation.settle(ExportError::React(error)))
     }
 }
 

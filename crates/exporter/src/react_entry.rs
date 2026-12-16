@@ -165,6 +165,7 @@ impl Exporter {
                 .as_ref()
                 .map(|(project, root)| (*project, root.as_path())),
             self,
+            cancellation,
         )?;
         let metadata = bridge.metadata().clone();
         report_composition(&metadata, progress);
@@ -442,6 +443,7 @@ impl Exporter {
                 .as_ref()
                 .map(|(project, root)| (*project, root.as_path())),
             self,
+            cancellation,
         )?;
         let metadata = bridge.metadata().clone();
         report_composition(&metadata, &mut progress);
@@ -489,6 +491,8 @@ impl Exporter {
                 .as_ref()
                 .map(|(project, root)| (*project, root.as_path())),
             self,
+            // Nothing cancels a description.
+            &ExportCancellation::default(),
         )?;
         report_composition(bridge.metadata(), &mut progress);
         report_short_chapters(bridge.metadata(), None, &mut progress);
@@ -555,7 +559,7 @@ fn collect_react_subtitles(
         reports.extend(
             bridge
                 .collect_subtitles(start_frame + done, frames)
-                .map_err(ExportError::React)?,
+                .map_err(|error| cancellation.settle(ExportError::React(error)))?,
         );
         done += frames;
         progress(ExportProgress::Rendering {
