@@ -208,7 +208,7 @@ impl SceneLint {
 
     /// Reads composition frame `frame`'s scene.
     pub fn observe(&mut self, frame: u64, scene: &Scene) {
-        let mut walk = Walk::new(scene, self.contrast, self.indexed);
+        let mut walk = Walk::for_frame(scene, self.contrast, self.indexed);
         walk.layers(&scene.layers, Affine::IDENTITY, 1.0, Certainty::EXACT);
         if frame == 0 && !walk.content {
             let mut issue = QualityIssue::new(
@@ -431,7 +431,20 @@ impl Backdrop {
 
 const GRID_SIDE: usize = 32;
 const MAX_BACKDROP_CELLS: usize = 64;
+// The small-rect benchmark broke even at roughly 50 texts per frame.
+const MIN_TEXT_LAYERS_FOR_INDEX: usize = 64;
 type DrawnBackdrop = (Backdrop, Vec<ClipBox>);
+
+fn enough_text_for_index(layers: &[Layer], remaining: &mut usize) -> bool {
+    layers.iter().any(|layer| match &layer.content {
+        LayerContent::Text { .. } => {
+            *remaining -= 1;
+            *remaining == 0
+        }
+        LayerContent::Group { layers, .. } => enough_text_for_index(layers, remaining),
+        _ => false,
+    })
+}
 
 /// Canvas buckets, kept in draw order. Out-of-grid anchors use the full
 /// list; unbounded or wide backdrops go in every query's ordered fallback.
@@ -594,6 +607,12 @@ struct Walk {
 }
 
 impl Walk {
+    fn for_frame(scene: &Scene, contrast: bool, indexed: bool) -> Self {
+        let mut remaining = MIN_TEXT_LAYERS_FOR_INDEX;
+        let indexed = indexed && contrast && enough_text_for_index(&scene.layers, &mut remaining);
+        Self::new(scene, contrast, indexed)
+    }
+
     fn new(scene: &Scene, contrast: bool, indexed: bool) -> Self {
         Self {
             short_side: f64::from(scene.width.min(scene.height).max(1)),
@@ -1088,6 +1107,47 @@ mod tests {
     }
 
     #[test]
+    fn grid_build_requires_enough_text_layers_in_the_frame() {
+        for count in [
+            0,
+            2,
+            MIN_TEXT_LAYERS_FOR_INDEX - 1,
+            MIN_TEXT_LAYERS_FOR_INDEX,
+            MIN_TEXT_LAYERS_FOR_INDEX + 1,
+        ] {
+            let texts: Vec<_> = (0..count)
+                .map(|i| text(&format!("text-{i}"), "#FFFFFF", 20.0, 1.0))
+                .collect();
+            let scene = scene(json!([
+                rect("bg", "#FFFFFF"),
+                {
+                    "id": "outer", "transform": {}, "content": { "type": "group", "layers": [{
+                        "id": "inner", "transform": {},
+                        "content": { "type": "group", "layers": texts },
+                    }] },
+                },
+            ]));
+            let mut walk = Walk::for_frame(&scene, true, true);
+            walk.layers(&scene.layers, Affine::IDENTITY, 1.0, Certainty::EXACT);
+            assert_eq!(
+                walk.grid.as_ref().map(|grid| grid.indexed),
+                (count >= MIN_TEXT_LAYERS_FOR_INDEX).then_some(1),
+            );
+            assert!(Walk::for_frame(&scene, true, false).grid.is_none());
+            assert!(Walk::for_frame(&scene, false, true).grid.is_none());
+
+            let mut hardware = SceneLint::for_export(Rational::new(30, 1), true);
+            hardware.observe(1, &scene);
+            let oracle = lint(&[(1, scene)]);
+            assert_eq!(oracle.len(), count);
+            assert_eq!(
+                serde_json::to_value(hardware.finish()).unwrap(),
+                serde_json::to_value(oracle).unwrap(),
+            );
+        }
+    }
+
+    #[test]
     fn indexed_lint_preserves_the_event_stream() {
         let mut rounded = rect("round", "#FFFFFF");
         rounded["content"]["cornerRadius"] = json!(50);
@@ -1114,7 +1174,7 @@ mod tests {
         after["id"] = json!("after");
         let mut unknown_overdrawn = corner.clone();
         unknown_overdrawn["id"] = json!("unknown_overdrawn");
-        let frames = [
+        let mut frames = [
             (0, scene(json!([]))),
             (
                 1,
@@ -1131,6 +1191,14 @@ mod tests {
             ),
             (2, scene(json!([rounded, corner, after]))),
         ];
+        let probes = scene(json!(
+            (0..MIN_TEXT_LAYERS_FOR_INDEX)
+                .map(|i| text(&format!("probe-{i}"), "#FFFFFF", 20.0, 1.0))
+                .collect::<Vec<_>>()
+        ));
+        for (_, scene) in &mut frames[1..] {
+            scene.layers.splice(..0, probes.layers.iter().cloned());
+        }
         let oracle = lint(&frames);
         let mut indexed = SceneLint::for_export(Rational::new(30, 1), true);
         for (frame, scene) in &frames {

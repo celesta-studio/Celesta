@@ -6,11 +6,16 @@ previous lint checked every circle at every text anchor, taking 20.82 s across
 on the critical path. The packed wire path and lint bucketing are used for
 hardware export, not software export.
 
-Scene lint builds canvas buckets lazily as text is encountered. It uses each
-backdrop's existing inverse transform to conservatively reject tiles, then
-merges tile and wide/unbounded candidates in their original draw order. Exact
-coverage and clipping still use the existing predicates, and anchors outside
-the grid use the linear scan. The lint's coverage model is unchanged: rounded
+Scene lint builds canvas buckets lazily as text is encountered, and only
+on hardware frames with at least 64 text layers. A short-circuiting count
+walks group children without evaluating transforms or counting masks;
+frames below the threshold go straight to the linear scan. The cutoff is
+just above the roughly 50-text crossover measured in PR review for small
+shapes, so shape-heavy frames with just a caption don't build the grid.
+The grid uses each backdrop's existing inverse transform to conservatively
+reject tiles, then merges tile and wide/unbounded candidates in draw order.
+Coverage and clipping still use the exact predicates, and anchors outside the
+grid use the linear scan. The lint's coverage model is unchanged: rounded
 rects use the same local box as before, translucent fills composite in draw
 order, and a covering unknown backdrop suppresses the measurement. Unit tests
 compare ordered coverage against a linear scan and check full event parity.
@@ -46,6 +51,16 @@ The final wall time was 28.7% lower than `main` and 20.1% lower than the
 lint-only run. The MP4, all 30 decoded frame hashes (manifest SHA-256
 `93c9825a5e2c1c0850a95d159ed5733e0f87a6dc22f23d233c1b46c5112042c2`), and
 all 1,000 ordered `low_contrast_text` warnings matched `main` exactly.
+
+After adding the threshold, the full grid took 16.95 s wall / 14.56 s render
+in a repeat run with the same frame hashes and ordered warnings. A matching
+99,000-circle scene with only two digits took 16.75 s wall / 14.25 s render
+before and 16.73 s wall / 14.30 s render after, with identical frame hashes
+and two identical warnings. In a separate release-mode lint-only benchmark
+with 99,000 10 px circles and two texts (100 samples per mode), hardware lint
+fell from 58.09 ms to 10.53 ms per frame (median); the ungated linear reference
+was 9.05 ms in the latter run. The threshold avoids the grid-build cost, not
+the text-count pass, and the full exports are single-run measurements.
 
 Separate instrumented runs measured the following elapsed times summed over
 30 frames. Threads overlap; the rows are not additive. Final `renderAt`
