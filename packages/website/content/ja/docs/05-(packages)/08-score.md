@@ -8,7 +8,7 @@
 > celesta plugin add score
 > ```
 >
-> プラグインのバージョンは Celesta 本体に連動しています。プレリリース版の Celesta を使う場合は、`celesta plugin add score@0.10.0-alpha.4` のようにプレリリースバージョンを明示してください。リリースに含まれるまでは、リポジトリのチェックアウト先で `node scripts/plugins/build.mts plugins/score` を実行してビルドし、`Celesta-export` に `--plugin-dir plugins/dist` を渡すか、そのフォルダを `CELESTA_PLUGIN_PATH` に追加してください。
+> プラグインのバージョンは Celesta 本体に連動しています。プレリリース版の Celesta を使う場合は、`celesta plugin add score@0.10.0-alpha.4` のようにプレリリースバージョンを明示してください。レジストリには Celesta 0.11.0 から登録されています。まだリリースされていない変更を試すときは、リポジトリのチェックアウト先で `node scripts/plugins/build.mts plugins/score` を実行してビルドし、`Celesta-export` に `--plugin-dir plugins/dist` を渡すか、そのフォルダを `CELESTA_PLUGIN_PATH` に追加してください。
 
 スコアは Node のファイルシステムを使って書き出すため、動作するのはデスクトップアプリと `Celesta-export` です。ブラウザのプレイグラウンド（`@celesta.studio/web`）では動作しません。
 

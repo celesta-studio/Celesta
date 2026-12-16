@@ -10,8 +10,9 @@ and simple melodic parts from data written in the entry, so a film needs no
 audio files for them. It is a first-party plugin from Celesta's registry:
 **never `npm install` it**. A project declares it with
 `celesta plugin add score` (`score@<Celesta version>` on a pre-release), when
-the user wants it added. Until a release carries it, build it from a Celesta
-checkout (`node scripts/plugins/build.mts plugins/score`) and pass
+the user wants it added. It is in the registry from Celesta 0.11.0. To try
+changes that are not released yet, build it from a Celesta checkout
+(`node scripts/plugins/build.mts plugins/score`) and pass
 `--plugin-dir <checkout>/plugins/dist` to `Celesta-export` and `inspect.mjs`
 (through `CELESTA_PLUGIN_PATH`).
 

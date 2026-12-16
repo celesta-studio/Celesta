@@ -1,6 +1,6 @@
 {
   "name": "@celesta.studio/sharevox",
-  "version": "0.12.0-beta.1",
+  "version": "0.12.0",
   "private": true,
   "description": "SHAREVOX AudioQuery and WAV lip sync and cached narration synthesis for Celesta compositions.",
   "license": "MIT OR Apache-2.0",

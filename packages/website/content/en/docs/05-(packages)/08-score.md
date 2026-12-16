@@ -8,7 +8,7 @@
 > celesta plugin add score
 > ```
 >
-> The plugin's versions follow Celesta's; on a pre-release of Celesta, name that version, as in `celesta plugin add score@0.10.0-alpha.4`. Until a release carries it, build it from a checkout with `node scripts/plugins/build.mts plugins/score` and pass `--plugin-dir plugins/dist` to `Celesta-export`, or put that folder in `CELESTA_PLUGIN_PATH`.
+> The plugin's versions follow Celesta's; on a pre-release of Celesta, name that version, as in `celesta plugin add score@0.10.0-alpha.4`. It is in the registry from Celesta 0.11.0. To try changes that are not released yet, build it from a checkout with `node scripts/plugins/build.mts plugins/score` and pass `--plugin-dir plugins/dist` to `Celesta-export`, or put that folder in `CELESTA_PLUGIN_PATH`.
 
 The score is rendered with Node's file system, so it plays in the desktop app and `Celesta-export`, not in the browser playground (`@celesta.studio/web`).
 

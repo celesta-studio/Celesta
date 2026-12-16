@@ -29,8 +29,8 @@ Move a scene's length in `timeline.ts` or the typing speed in
 
 ## Run it
 
-`score` comes from Celesta's plugin registry. Until a release carries it,
-build it from this checkout and name the folder:
+`score` comes from Celesta's plugin registry. To run the example against
+the `score` in this checkout, build it and name the folder:
 
 ```sh
 node scripts/plugins/build.mts plugins/score

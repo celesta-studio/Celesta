@@ -1,6 +1,6 @@
 {
   "name": "@celesta.studio/plugin-build",
-  "version": "0.12.0-beta.1",
+  "version": "0.12.0",
   "description": "Builds a Celesta plugin into the plugin directory Celesta loads, and the archives the plugin registry takes.",
   "keywords": [
     "celesta",

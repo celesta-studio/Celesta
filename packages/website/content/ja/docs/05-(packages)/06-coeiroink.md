@@ -8,7 +8,7 @@
 > celesta plugin add coeiroink
 > ```
 >
-> プラグインのバージョンは Celesta 本体に連動しています。プレリリース版の Celesta を使う場合は、`celesta plugin add coeiroink@0.12.0-alpha.1` のようにプレリリースバージョンを明示してください。リリースに含まれるまでは、リポジトリのチェックアウト先で `node scripts/plugins/build.mts externals/coeiroink` を実行してビルドし、`Celesta-export` に `--plugin-dir externals/dist` を渡すか、そのフォルダを `CELESTA_PLUGIN_PATH` に追加してください。
+> プラグインのバージョンは Celesta 本体に連動しています。プレリリース版の Celesta を使う場合は、`celesta plugin add coeiroink@0.12.0-alpha.1` のようにプレリリースバージョンを明示してください。レジストリには Celesta 0.12.0 から登録されています。まだリリースされていない変更を試すときは、リポジトリのチェックアウト先で `node scripts/plugins/build.mts externals/coeiroink` を実行してビルドし、`Celesta-export` に `--plugin-dir externals/dist` を渡すか、そのフォルダを `CELESTA_PLUGIN_PATH` に追加してください。
 
 ブラウザのプレイグラウンドには対応していません。
 
