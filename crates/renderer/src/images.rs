@@ -139,16 +139,21 @@ pub(crate) fn render_tinted_image_pixels(
         .max(1.0) as u32;
     let left = (state.position.x - f64::from(width) * anchor.x).round() as i32;
     let top = (state.position.y - f64::from(height) * anchor.y).round() as i32;
-    for destination_y in 0..height {
-        for destination_x in 0..width {
-            let source_x = destination_x * image_width / width;
-            let source_y = destination_y * image_height / height;
-            let source_offset = ((source_y * image_width + source_x) * 4) as usize;
-            let x = left + destination_x as i32;
-            let y = top + destination_y as i32;
-            if x < 0 || y < 0 || x >= frame.width as i32 || y >= frame.height as i32 {
-                continue;
-            }
+    // Only the destination pixels that land in the frame are visited, so a
+    // zoomed-in image costs what it covers rather than its scaled size.
+    let visible = |start: i32, size: u32, frame_size: u32| {
+        let start = i64::from(start);
+        let size = i64::from(size);
+        (-start).clamp(0, size) as u32..(i64::from(frame_size) - start).clamp(0, size) as u32
+    };
+    let columns = visible(left, width, frame.width);
+    for destination_y in visible(top, height, frame.height) {
+        for destination_x in columns.clone() {
+            let source_x = u64::from(destination_x) * u64::from(image_width) / u64::from(width);
+            let source_y = u64::from(destination_y) * u64::from(image_height) / u64::from(height);
+            let source_offset = ((source_y * u64::from(image_width) + source_x) * 4) as usize;
+            let x = (i64::from(left) + i64::from(destination_x)) as i32;
+            let y = (i64::from(top) + i64::from(destination_y)) as i32;
             let coverage = clip_coverage(&state.clip, x, y);
             if coverage == 0.0 {
                 continue;
@@ -166,5 +171,49 @@ pub(crate) fn render_tinted_image_pixels(
                 state.blend_mode,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clip::ParentState;
+
+    #[test]
+    fn scaled_image_samples_its_last_column_without_overflow() {
+        // 4096 source columns scaled to 1_100_000 destination columns: the
+        // last destination column times the source width is past u32::MAX.
+        let image_width = 4096;
+        let mut pixels = [0, 0, 255, 255].repeat(image_width as usize);
+        let last = pixels.len() - 4;
+        pixels[last..].copy_from_slice(&[255, 0, 0, 255]);
+        let destination_width = 1_100_000.0;
+        let mut frame = RgbaFrame {
+            width: 4,
+            height: 1,
+            pixels: vec![0; 16],
+        };
+        let state = ParentState {
+            position: Point {
+                x: -(destination_width - 4.0),
+                y: 0.0,
+            },
+            scale: Point {
+                x: destination_width / f64::from(image_width),
+                y: 1.0,
+            },
+            ..ParentState::default()
+        };
+
+        render_image_pixels(
+            &mut frame,
+            image_width,
+            1,
+            &pixels,
+            Point { x: 0.0, y: 0.0 },
+            &state,
+        );
+
+        assert_eq!(frame.pixels, [255, 0, 0, 255].repeat(4));
     }
 }
