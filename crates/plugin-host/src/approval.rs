@@ -606,9 +606,13 @@ mod tests {
             // The runtime stands in for it, and does not load it.
             assert_eq!(allowed.plugins.waiting, [allowed.pending[0].entry.clone()]);
             assert_eq!(allowed.plugins.waiting_imports, WaitingImports::StandIn);
-            let runtime = allowed.plugins.runtime();
-            assert_eq!(runtime.path, "");
-            assert_eq!(runtime.waiting, root.path().join("p").into_os_string());
+            let runtime: serde_json::Value =
+                serde_json::from_str(&allowed.plugins.runtime().plugins).unwrap();
+            assert_eq!(runtime["plugins"], serde_json::json!({}));
+            assert_eq!(
+                runtime["waiting"]["p"]["directory"],
+                root.path().join("p").to_string_lossy().as_ref()
+            );
         }
 
         let pending = found(root.path(), PluginSource::User)

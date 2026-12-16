@@ -1232,6 +1232,23 @@ mod tests {
             .collect()
     }
 
+    /// The plugin directories the React runtime is told of, by set
+    /// (`plugins` or `waiting`).
+    fn runtime_directories(
+        plugins: &InstalledPlugins,
+    ) -> std::collections::HashMap<String, Vec<PathBuf>> {
+        let passed: serde_json::Value = serde_json::from_str(&plugins.runtime().plugins).unwrap();
+        ["plugins", "waiting"]
+            .into_iter()
+            .map(|set| {
+                let directories = passed[set].as_object().unwrap().values();
+                let directories =
+                    directories.map(|plugin| PathBuf::from(plugin["directory"].as_str().unwrap()));
+                (set.to_owned(), directories.collect())
+            })
+            .collect()
+    }
+
     #[test]
     fn a_project_is_asked_about_until_its_folder_is_trusted() {
         let project = Project::new("ask");
@@ -1316,19 +1333,17 @@ mod tests {
             .unwrap();
         assert!(waiting.declared().iter().any(is_project));
         assert!(waiting.failure_note().unwrap().contains('p'));
-        let runtime: Vec<_> = std::env::split_paths(&waiting.installed.runtime_path()).collect();
-        assert!(!runtime.contains(&pending.entry.directory));
+        let runtime = runtime_directories(&waiting.installed);
+        assert!(!runtime["plugins"].contains(&pending.entry.directory));
         // The runtime stands in for it instead.
-        let standing_in: Vec<_> =
-            std::env::split_paths(&waiting.installed.runtime().waiting).collect();
-        assert_eq!(standing_in, std::slice::from_ref(&pending.entry.directory));
+        assert!(runtime["waiting"].contains(&pending.entry.directory));
 
         // Allowed: it runs.
         settings.allow("p", &pending.entry.directory, &pending.fingerprint);
         let allowed = found(&settings);
         assert!(ids(&allowed.installed).contains(&"p"));
-        let runtime: Vec<_> = std::env::split_paths(&allowed.installed.runtime_path()).collect();
-        assert!(runtime.contains(&project.0.join("plugins").join("p")));
+        let runtime = runtime_directories(&allowed.installed);
+        assert!(runtime["plugins"].contains(&project.0.join("plugins").join("p")));
     }
 
     /// A project folder that declares `acme.charts` `^1.2`, and a store
