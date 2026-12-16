@@ -16,7 +16,8 @@ use crate::settings::{Allowance, UserSettings};
 use semver::VersionReq;
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
-use std::io;
+use std::fs::File;
+use std::io::{self, Read as _};
 use std::path::Path;
 
 impl PluginSource {
@@ -48,22 +49,41 @@ pub fn fingerprint(entry: &PluginEntry) -> io::Result<String> {
     named.sort();
     named.dedup();
     let mut hash = Sha256::new();
-    let mut add = |name: &str, contents: &[u8]| {
-        // Lengths first, so no two different lists hash alike.
-        hash.update((name.len() as u64).to_le_bytes());
-        hash.update(name.as_bytes());
-        hash.update((contents.len() as u64).to_le_bytes());
-        hash.update(contents);
-    };
-    add(MANIFEST, &std::fs::read(entry.directory.join(MANIFEST))?);
+    add(
+        &mut hash,
+        MANIFEST,
+        Some(File::open(entry.directory.join(MANIFEST))?),
+    )?;
     for name in named {
-        match std::fs::read(entry.file(name)) {
-            Ok(contents) => add(name, &contents),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => add(name, b""),
+        match File::open(entry.file(name)) {
+            Ok(file) => add(&mut hash, name, Some(file))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => add(&mut hash, name, None)?,
             Err(error) => return Err(error),
         }
     }
     Ok(format!("sha256:{}", lower_hex(&hash.finalize())))
+}
+
+/// Adds `name` and the contents of `file` (none as empty) to `hash`, a
+/// piece at a time so a large file is never held whole. Lengths come first,
+/// so no two different lists hash alike.
+fn add(hash: &mut Sha256, name: &str, file: Option<File>) -> io::Result<()> {
+    hash.update((name.len() as u64).to_le_bytes());
+    hash.update(name.as_bytes());
+    let Some(mut file) = file else {
+        hash.update(0u64.to_le_bytes());
+        return Ok(());
+    };
+    hash.update(file.metadata()?.len().to_le_bytes());
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => hash.update(&buffer[..read]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// Two lowercase hex digits a byte, as `{:x}` wrote a digest before sha2
