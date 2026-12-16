@@ -2,6 +2,7 @@
 // the Celesta CLI build on. Not for compositions; nothing here is stable.
 
 export { createResolver, mount } from './render';
+export { packRects, type PackedRectRun } from './packed-rects';
 export {
   FROZEN_EPOCH_MS,
   evaluateDeterministically,

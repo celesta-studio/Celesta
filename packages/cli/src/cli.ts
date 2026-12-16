@@ -3,7 +3,6 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { packRects } from './packed-rects';
 
 import { listProjectProperties } from '@celesta.studio/react';
 import type {
@@ -19,6 +18,7 @@ import type {
 } from '@celesta.studio/react';
 import {
   createResolver,
+  type PackedRectRun,
   currentPackageName,
   holdProjectPropertyValues,
   listComponentSchemas,
@@ -237,7 +237,7 @@ function pluginRequirement(id: string): string {
 /** The answer to a `FrameRequest`. */
 export interface FrameMessage {
   scene: Scene;
-  rectRuns?: ReturnType<typeof packRects>['rectRuns'];
+  rectRuns?: PackedRectRun[];
   audio: AudioClipDescriptor[];
   subtitles?: SubtitleDescriptor[];
   /**
@@ -457,9 +457,10 @@ async function main(): Promise<void> {
         const openEnd = request.openEnd === true;
         // Compact frames leave out what Rust reads back by default, which
         // shrinks a NEBULA frame (1,500 particles) from 554 KiB to 458 KiB.
-        const { scene, audio, subtitles, statics, sceneErrors } = mounted.renderAt(request.time, request.project ?? null, {
+        const { scene, rectRuns, audio, subtitles, statics, sceneErrors } = mounted.renderAt(request.time, request.project ?? null, {
           openEnd,
           compact: request.compactTransforms === true,
+          packedRects: request.packedRects === true,
           statics: request.statics,
           debugGuides: request.debugGuides === true,
           preview: request.preview === true,
@@ -468,7 +469,8 @@ async function main(): Promise<void> {
             : {}),
         });
         answer({
-          ...(request.packedRects === true && request.compactTransforms === true ? packRects(scene) : { scene }),
+          scene,
+          ...(rectRuns ? { rectRuns } : {}),
           audio,
           ...(subtitles.length > 0 ? { subtitles } : {}),
           ...(sceneErrors ? { sceneErrors } : {}),

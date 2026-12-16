@@ -54,6 +54,7 @@ import type {
   Time,
 } from './scene';
 import { FILTER_PROPS, ShaderEffect, builtinFilter, isIdentityFilter } from './shader';
+import { appendRect, packRects, type PackedRect, type PackedRectRun, type RectChunks } from './packed-rects';
 import type { BuiltinFilter } from './shader';
 import type { JsonValue } from './generated/serde_json/JsonValue';
 import { SECONDS_TIMESCALE, isBefore, secondsFromTime, secondsToTime, sequenceWindow } from './time';
@@ -207,6 +208,8 @@ interface WalkContext {
   frameState: Map<unknown, unknown>;
   /** Leave out what Rust reads back by default; see `renderAt`'s `compact`. */
   compact: boolean;
+  /** Rows built directly from host rects, keyed by their sibling list. */
+  rectChunks?: RectChunks;
   /** Where `<Static>` layers are cached; `null` where nothing is reused. */
   statics: StaticWalk | null;
   /** Walking a `<Static>`'s children, which cannot depend on the time. */
@@ -239,6 +242,8 @@ export interface RenderAtOptions {
    * corner radius of 0. Such a scene is only for Rust to read.
    */
   compact?: boolean;
+  /** Emit compact rect runs for the video bridge; requires `compact`. */
+  packedRects?: boolean;
   /**
    * Sent by the Rust bridge: emit each `<Static>` as a reference by key
    * and return the layers the bridge still needs. `decoded` is the
@@ -279,6 +284,7 @@ export interface MountedComposition {
     options?: RenderAtOptions,
   ): {
     scene: Scene;
+    rectRuns?: PackedRectRun[];
     audio: AudioClipDescriptor[];
     subtitles: SubtitleDescriptor[];
     statics?: StaticsFrame;
@@ -562,7 +568,7 @@ const MASK_MODES: readonly MaskMode[] = ['alpha', 'luminance'];
 function buildMask(node: HostNode, path: string, context: WalkContext, audio: AudioClipDescriptor[]): GroupMask {
   const mode = extractMaskMode(node.props.mode);
   return {
-    layers: walkChildren(node, path, context, audio),
+    layers: walkChildren(node, path, withoutRectChunks(context), audio),
     ...(mode !== 'alpha' ? { mode } : {}),
     ...(node.props.invert === true ? { invert: true } : {}),
   };
@@ -604,7 +610,7 @@ function hostWalk(id: string, context: WalkContext, audio: AudioClipDescriptor[]
     frozen: context.frozen,
     frameState: context.frameState,
     resolveAsset,
-    layers: (node, path) => walkNode(node, path, context, audio),
+    layers: (node, path) => walkNode(node, path, withoutRectChunks(context), audio),
     memberId: (node, path, idPrefix = context.idPrefix, record = true) => {
       const id = layerId(node, path, { ...context, idPrefix });
       if (record) recordLayerNode(context, id, node);
@@ -709,6 +715,39 @@ function layerId(node: HostNode, path: string, context: WalkContext): string {
   return typeof id === 'string' && id.length > 0 ? flatString(`${context.idPrefix}${id}`) : path;
 }
 
+function packedHostRect(node: HostNode, path: string, context: WalkContext): PackedRect | undefined {
+  const p = node.props;
+  if (typeof p.fill !== 'string' || p.stroke !== undefined || p.rawTransform !== undefined
+    || p.rawOpacity !== undefined || p.rawEffects !== undefined || numberOr(p.opacity, 1) !== 1
+    || (p.blendMode !== undefined && p.blendMode !== 'normal') || (p.backfaceVisibility !== undefined && p.backfaceVisibility !== 'visible')
+    || p.anchorX !== 0.5 || p.anchorY !== 0.5 || p.perspective !== undefined
+    || p.blur !== undefined || p.shadow !== undefined || p.glow !== undefined || p.shader !== undefined
+    || FILTER_PROPS.some((name) => p[name] !== undefined)) return;
+  const scale = numberOr(p.scale, 1);
+  if (numberOr(p.scaleX, scale) !== 1 || numberOr(p.scaleY, scale) !== 1
+    || numberOr(p.rotation, 0) !== 0 || numberOr(p.rotationX, 0) !== 0 || numberOr(p.rotationY, 0) !== 0
+    || numberOr(p.skewX, 0) !== 0 || numberOr(p.skewY, 0) !== 0
+    || numberOr(p.originX, 0) !== 0 || numberOr(p.originY, 0) !== 0) return;
+  return [layerId(node, path, context), numberOr(p.x, 0), numberOr(p.y, 0),
+    numberOr(p.width, 0), numberOr(p.height, 0), numberOr(p.cornerRadius, 0), flatString(p.fill)];
+}
+
+function withoutRectChunks(context: WalkContext): WalkContext {
+  return context.rectChunks ? { ...context, rectChunks: undefined } : context;
+}
+
+function appendChildLayers(layers: Layer[], child: HostNode, path: string, context: WalkContext, audio: AudioClipDescriptor[]): void {
+  const chunks = context.rectChunks;
+  if (chunks && child.type === 'rect' && !hostElement('rect')) {
+    const rect = packedHostRect(child, path, context);
+    if (rect) {
+      appendRect(chunks, layers, rect);
+      return;
+    }
+  }
+  for (const layer of walkNode(child, path, context, audio)) layers.push(layer);
+}
+
 function buildLayer(
   node: HostNode,
   path: string,
@@ -735,16 +774,17 @@ function buildLayer(
     let mask: GroupMask | undefined;
     // Siblings in order, so audio is collected in the order the audio-only
     // walk collects it.
-    const layers = node.children.flatMap((child, index) => {
+    const layers: Layer[] = [];
+    node.children.forEach((child, index) => {
       const childPath = [path, index].join('.');
       if (node.type === 'group' && child.type === 'mask') {
         if (mask) {
           throw new Error('a <Group> takes at most one mask');
         }
         mask = buildMask(child, childPath, context, audio);
-        return [];
+        return;
       }
-      return walkNode(child, childPath, context, audio);
+      appendChildLayers(layers, child, childPath, context, audio);
     });
     content = {
       type: 'group',
@@ -1221,7 +1261,7 @@ function sampleLayers(
   const layers: Layer[] = [];
   node.children.forEach((sample, index) => {
     // Audio and subtitles come from one sample only.
-    const sampleContext = childSampleContext(sample, context);
+    const sampleContext = childSampleContext(sample, sample.props.live === true ? withoutRectChunks(context) : context);
     const children = sample === audible
       ? walkChildren(sample, path, sampleContext, audio)
       : walkChildren(sample, path, { ...sampleContext, subtitles: null }, []);
@@ -1578,7 +1618,7 @@ function staticLayer(node: HostNode, path: string, context: WalkContext, audio: 
   // inside.
   const walk = () => {
     const childContext: WalkContext = {
-      ...context,
+      ...withoutRectChunks(context),
       insideStatic: true,
       // A definition holds its nested `<Static>`s' layers, never references.
       statics: statics && { ...statics, refer: false },
@@ -1618,9 +1658,9 @@ function walkChildren(
     for (const child of node.children) walkNode(child, '', context, audio, true);
     return [];
   }
-  return node.children.flatMap((child, index) =>
-    walkNode(child, [parentPath, index].join('.'), context, audio),
-  );
+  const layers: Layer[] = [];
+  node.children.forEach((child, index) => appendChildLayers(layers, child, [parentPath, index].join('.'), context, audio));
+  return layers;
 }
 
 /** The values `runtimeTree` provides. */
@@ -1859,6 +1899,7 @@ export function mount(defaultExport: EntryComponent, compositionId?: string): Mo
       null,
       audioOnly ? null : subtitles,
     );
+    if (!audioOnly && compact && options.packedRects) context.rectChunks = new Map();
     if (!audioOnly && hasHostElementPreparation()) {
       for (const child of instance.children) {
         prepareHostElements(child, context);
@@ -1876,18 +1917,19 @@ export function mount(defaultExport: EntryComponent, compositionId?: string): Mo
     const staticsFrame = statics && context.statics
       ? staticSubtrees.frame(context.statics.referenced, statics.decoded)
       : undefined;
+    const scene: Scene = {
+      width: config.width,
+      height: config.height,
+      frameRate: config.frameRate,
+      time,
+      ...(fonts.length > 0 ? { fonts } : {}),
+      ...(shaders.length > 0 ? { shaders } : {}),
+      layers,
+    };
     return {
       ...(staticsFrame ? { statics: staticsFrame } : {}),
       ...(sceneErrors.length > 0 ? { sceneErrors } : {}),
-      scene: {
-        width: config.width,
-        height: config.height,
-        frameRate: config.frameRate,
-        time,
-        ...(fonts.length > 0 ? { fonts } : {}),
-        ...(shaders.length > 0 ? { shaders } : {}),
-        layers,
-      },
+      ...(context.rectChunks ? packRects(scene, context.rectChunks) : { scene }),
       audio,
       subtitles,
     };

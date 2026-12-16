@@ -135,6 +135,7 @@ fn short_scene(what: String, length: f64, span: FrameSpan) -> QualityIssue {
 pub struct SceneLint {
     frame_rate: Rational,
     contrast: bool,
+    indexed: bool,
     first_frame: Option<QualityIssue>,
     texts: BTreeMap<String, TextRecord>,
 }
@@ -192,14 +193,22 @@ impl SceneLint {
         Self {
             frame_rate,
             contrast,
+            indexed: false,
             first_frame: None,
             texts: BTreeMap::new(),
         }
     }
 
+    pub(crate) fn for_export(frame_rate: Rational, hardware: bool) -> Self {
+        Self {
+            indexed: hardware,
+            ..Self::new(frame_rate, true)
+        }
+    }
+
     /// Reads composition frame `frame`'s scene.
     pub fn observe(&mut self, frame: u64, scene: &Scene) {
-        let mut walk = Walk::new(scene, self.contrast);
+        let mut walk = Walk::new(scene, self.contrast, self.indexed);
         walk.layers(&scene.layers, Affine::IDENTITY, 1.0, Certainty::EXACT);
         if frame == 0 && !walk.content {
             let mut issue = QualityIssue::new(
@@ -402,17 +411,132 @@ enum Backdrop {
 }
 
 impl Backdrop {
-    fn covers(&self, point: (f64, f64)) -> bool {
-        match self {
+    fn area(&self) -> Option<(Affine, [f64; 4])> {
+        match *self {
             Self::Solid {
                 inverse, bounds, ..
             }
-            | Self::Unknown { inverse, bounds } => {
-                let (x, y) = inverse.apply(point);
-                bounds[0] <= x && x <= bounds[2] && bounds[1] <= y && y <= bounds[3]
-            }
-            Self::Everywhere => true,
+            | Self::Unknown { inverse, bounds } => Some((inverse, bounds)),
+            Self::Everywhere => None,
         }
+    }
+
+    fn covers(&self, point: (f64, f64)) -> bool {
+        self.area().is_none_or(|(inverse, [x0, y0, x1, y1])| {
+            let (x, y) = inverse.apply(point);
+            x0 <= x && x <= x1 && y0 <= y && y <= y1
+        })
+    }
+}
+
+const GRID_SIDE: usize = 32;
+const MAX_BACKDROP_CELLS: usize = 64;
+type DrawnBackdrop = (Backdrop, Vec<ClipBox>);
+
+/// Canvas buckets, kept in draw order. Out-of-grid anchors use the full
+/// list; unbounded or wide backdrops go in every query's ordered fallback.
+struct BackdropGrid {
+    step: [f64; 2],
+    cells: Vec<Vec<usize>>,
+    global: Vec<usize>,
+    indexed: usize,
+    hits: Vec<usize>,
+}
+
+impl BackdropGrid {
+    fn new(scene: &Scene) -> Self {
+        let step = [scene.width, scene.height]
+            .map(|side| f64::from(side.div_ceil(GRID_SIDE as u32).max(1).next_power_of_two()));
+        Self {
+            step,
+            cells: Vec::new(),
+            global: Vec::new(),
+            indexed: 0,
+            hits: Vec::new(),
+        }
+    }
+
+    fn cell(&self, (x, y): (f64, f64)) -> Option<usize> {
+        let [width, height] = self.step.map(|step| step * GRID_SIDE as f64);
+        ((0.0..width).contains(&x) && (0.0..height).contains(&y))
+            .then(|| (y / self.step[1]) as usize * GRID_SIDE + (x / self.step[0]) as usize)
+    }
+
+    fn update(&mut self, backdrops: &[DrawnBackdrop]) {
+        const GRID: [usize; 4] = [0, 0, GRID_SIDE, GRID_SIDE];
+        if self.cells.is_empty() {
+            self.cells.resize_with(GRID_SIDE * GRID_SIDE, Vec::new);
+        }
+        for (index, (backdrop, _)) in backdrops.iter().enumerate().skip(self.indexed) {
+            let Some((inverse, bounds)) = backdrop.area() else {
+                self.global.push(index);
+                continue;
+            };
+            self.hits.clear();
+            self.collect(GRID, inverse, bounds);
+            if self.hits.len() > MAX_BACKDROP_CELLS {
+                self.global.push(index);
+            } else {
+                for &cell in &self.hits {
+                    self.cells[cell].push(index);
+                }
+            }
+        }
+        self.indexed = backdrops.len();
+    }
+
+    fn collect(
+        &mut self,
+        [left, top, right, bottom]: [usize; 4],
+        inverse: Affine,
+        bounds: [f64; 4],
+    ) {
+        if self.hits.len() > MAX_BACKDROP_CELLS {
+            return;
+        }
+        let x = [left as f64 * self.step[0], right as f64 * self.step[0]];
+        let y = [top as f64 * self.step[1], bottom as f64 * self.step[1]];
+        // Bound the unchanged inverse test over the tile using its extrema
+        // at the corners. Using the inverse directly avoids double inversion
+        // and rounding a world-space bound inwards at tile boundaries.
+        let range = |a: f64, b: f64, t: f64| {
+            let i = usize::from(a < 0.0);
+            let j = usize::from(b < 0.0);
+            [a * x[i] + b * y[j] + t, a * x[1 - i] + b * y[1 - j] + t]
+        };
+        let [min_x, max_x] = range(inverse.a, inverse.c, inverse.tx);
+        let [min_y, max_y] = range(inverse.b, inverse.d, inverse.ty);
+        if max_x < bounds[0] || min_x > bounds[2] || max_y < bounds[1] || min_y > bounds[3] {
+            return;
+        }
+        let width = right - left;
+        let height = bottom - top;
+        if width == 1 && height == 1 {
+            self.hits.push(top * GRID_SIDE + left);
+        } else if width >= height {
+            let middle = left + width / 2;
+            self.collect([left, top, middle, bottom], inverse, bounds);
+            self.collect([middle, top, right, bottom], inverse, bounds);
+        } else {
+            let middle = top + height / 2;
+            self.collect([left, top, right, middle], inverse, bounds);
+            self.collect([left, middle, right, bottom], inverse, bounds);
+        }
+    }
+
+    fn candidates(&self, cell: usize) -> impl Iterator<Item = usize> + '_ {
+        let mut local = self.cells[cell].as_slice();
+        let mut global = self.global.as_slice();
+        std::iter::from_fn(move || {
+            let next = match (local.first(), global.first()) {
+                (Some(l), Some(g)) if l > g => &mut global,
+                (Some(_), _) => &mut local,
+                (None, _) => &mut global,
+            };
+            let (&index, rest) = next.split_first()?;
+            *next = rest;
+            Some(index)
+        })
     }
 }
 
@@ -458,7 +582,8 @@ struct Walk {
     contrast: bool,
     /// What was drawn so far, each with the group clips it was drawn
     /// through.
-    backdrops: Vec<(Backdrop, Vec<ClipBox>)>,
+    backdrops: Vec<DrawnBackdrop>,
+    grid: Option<BackdropGrid>,
     /// The clips of the groups the walk is in.
     clips: Vec<ClipBox>,
     texts: Vec<TextFinding>,
@@ -469,11 +594,12 @@ struct Walk {
 }
 
 impl Walk {
-    fn new(scene: &Scene, contrast: bool) -> Self {
+    fn new(scene: &Scene, contrast: bool, indexed: bool) -> Self {
         Self {
             short_side: f64::from(scene.width.min(scene.height).max(1)),
             contrast,
             backdrops: Vec::new(),
+            grid: indexed.then(|| BackdropGrid::new(scene)),
             clips: Vec::new(),
             texts: Vec::new(),
             content: false,
@@ -635,6 +761,17 @@ impl Walk {
         self.backdrops.push((backdrop, self.clips.clone()));
     }
 
+    fn behind(&mut self, point: (f64, f64)) -> Option<[u8; 3]> {
+        let backdrops = &self.backdrops;
+        if let Some(grid) = &mut self.grid
+            && let Some(cell) = grid.cell(point)
+        {
+            grid.update(backdrops);
+            return blend_backdrops(point, grid.candidates(cell).map(|index| &backdrops[index]));
+        }
+        blend_backdrops(point, backdrops.iter())
+    }
+
     /// Measures a text layer against the solid colors under its anchor
     /// point, when nothing of unknown color is there.
     fn text(&mut self, layer: &Layer, shown: &str, style: &TextStyle, world: Affine, opacity: f64) {
@@ -654,17 +791,9 @@ impl Walk {
         if !self.clips.iter().all(|clip| clip.contains(point)) {
             return;
         }
-        let mut behind = BACKGROUND.map(f64::from);
-        for (backdrop, clips) in &self.backdrops {
-            if !backdrop.covers(point) || !clips.iter().all(|clip| clip.contains(point)) {
-                continue;
-            }
-            match backdrop {
-                Backdrop::Solid { color, .. } => behind = over(behind, *color),
-                Backdrop::Unknown { .. } | Backdrop::Everywhere => return,
-            }
-        }
-        let behind = encode(behind);
+        let Some(behind) = self.behind(point) else {
+            return;
+        };
         let alpha = f64::from(fill.alpha) / 255.0 * opacity;
         let fg = encode(over(
             behind.map(f64::from),
@@ -706,6 +835,23 @@ impl Walk {
             scale,
         });
     }
+}
+
+fn blend_backdrops<'a>(
+    point: (f64, f64),
+    backdrops: impl Iterator<Item = &'a DrawnBackdrop>,
+) -> Option<[u8; 3]> {
+    let mut behind = BACKGROUND.map(f64::from);
+    for (backdrop, clips) in backdrops {
+        if !backdrop.covers(point) || !clips.iter().all(|clip| clip.contains(point)) {
+            continue;
+        }
+        match backdrop {
+            Backdrop::Solid { color, .. } => behind = over(behind, *color),
+            Backdrop::Unknown { .. } | Backdrop::Everywhere => return None,
+        }
+    }
+    Some(encode(behind))
 }
 
 /// The solid colors that border a text's glyphs: its innermost stroke,
@@ -822,6 +968,190 @@ mod tests {
             lint.observe(*frame, scene);
         }
         lint.finish()
+    }
+
+    #[test]
+    fn buckets_keep_every_covering_backdrop_in_draw_order() {
+        let scene = scene(json!([]));
+        let mut grid = BackdropGrid::new(&scene);
+        let mut backdrops = vec![(
+            Backdrop::Solid {
+                inverse: Affine::IDENTITY,
+                bounds: [0.0, 0.0, 1920.0, 1080.0],
+                color: [25.0, 50.0, 75.0, 1.0],
+            },
+            vec![],
+        )];
+        let mut seed = 0xa8ef_ce03_u32;
+        let mut random = |max: f64| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(seed) / (f64::from(u32::MAX) + 1.0) * max
+        };
+        for batch in 0..5 {
+            let mut points = vec![(0.0, 0.0), (64.0_f64.next_down(), 64.0), (64.0, 64.0)];
+            for i in 0..120 {
+                let (s, c) = random(6.0).sin_cos();
+                let sx = random(5.0) - 2.5;
+                let sy = random(5.0) - 2.5;
+                let world = Affine {
+                    a: c * sx,
+                    b: s * sx,
+                    c: -s * sy,
+                    d: c * sy,
+                    tx: random(2200.0) - 100.0,
+                    ty: random(1400.0) - 100.0,
+                };
+                let Some(inverse) = world.invert() else {
+                    continue;
+                };
+                let (width, height) = (random(150.0), random(150.0));
+                let bounds = [0.0, 0.0, width, height];
+                points.extend(
+                    [(0.0, 0.0), (width, height), (width / 2.0, height / 2.0)]
+                        .map(|point| world.apply(point)),
+                );
+                let backdrop = if i % 11 == 0 {
+                    Backdrop::Unknown { inverse, bounds }
+                } else {
+                    Backdrop::Solid {
+                        inverse,
+                        bounds,
+                        color: [random(256.0), random(256.0), random(256.0), random(1.0)],
+                    }
+                };
+                let clips = if i % 3 == 0 {
+                    vec![ClipBox {
+                        inverse,
+                        bounds: [0.0, 0.0, width / 2.0, height],
+                    }]
+                } else {
+                    vec![]
+                };
+                backdrops.push((backdrop, clips));
+            }
+            if batch == 2 {
+                backdrops.push((
+                    Backdrop::Everywhere,
+                    vec![ClipBox {
+                        inverse: Affine::IDENTITY,
+                        bounds: [300.0, 300.0, 500.0, 500.0],
+                    }],
+                ));
+            }
+            points.extend((0..100).map(|_| (random(1920.0), random(1080.0))));
+            grid.update(&backdrops);
+            assert_eq!(grid.global.first(), Some(&0));
+            for point in points {
+                let Some(cell) = grid.cell(point) else {
+                    continue;
+                };
+                let covers = |&i: &usize| {
+                    let (backdrop, clips) = &backdrops[i];
+                    backdrop.covers(point) && clips.iter().all(|clip| clip.contains(point))
+                };
+                assert_eq!(
+                    grid.candidates(cell).filter(covers).collect::<Vec<_>>(),
+                    (0..backdrops.len()).filter(covers).collect::<Vec<_>>(),
+                    "{point:?}"
+                );
+            }
+        }
+        let cell = grid.cell((0.0, 0.0)).unwrap();
+        assert!(grid.candidates(cell).count() < backdrops.len() / 2);
+    }
+
+    #[test]
+    fn off_grid_and_nonfinite_anchors_take_the_linear_path() {
+        let scene = scene(json!([]));
+        let mut walk = Walk::new(&scene, true, true);
+        walk.drawn(Backdrop::Solid {
+            inverse: Affine::IDENTITY,
+            bounds: [-100.0, -100.0, 5000.0, 5000.0],
+            color: [255.0, 0.0, 0.0, 1.0],
+        });
+        walk.drawn(Backdrop::Unknown {
+            inverse: Affine::IDENTITY,
+            bounds: [3000.0, 3000.0, 6000.0, 6000.0],
+        });
+        assert_eq!(
+            (walk.behind((-20.0, -20.0)), walk.behind((4000.0, 4000.0))),
+            (Some([255, 0, 0]), None)
+        );
+        assert_eq!(walk.behind((f64::NAN, f64::INFINITY)), Some(BACKGROUND));
+        let just_left = -f64::from_bits(1);
+        walk.drawn(Backdrop::Unknown {
+            inverse: Affine::IDENTITY,
+            bounds: [-1.0, 0.0, just_left, 10.0],
+        });
+        assert_eq!(walk.behind((just_left, 5.0)), None);
+        assert_eq!(walk.grid.as_ref().unwrap().indexed, 0);
+    }
+
+    #[test]
+    fn indexed_lint_preserves_the_event_stream() {
+        let mut rounded = rect("round", "#FFFFFF");
+        rounded["content"]["cornerRadius"] = json!(50);
+        rounded["content"]["width"] = json!(100);
+        rounded["content"]["height"] = json!(100);
+        rounded["transform"]["position"] = json!({ "x": 63, "y": 63 });
+        let mut corner = text("corner", "#FFFFFF", 20.0, 1.0);
+        corner["transform"]["position"] = json!({ "x": 64, "y": 64 });
+        let unknown = json!({
+            "id": "photo",
+            "transform": {},
+            "content": { "type": "image", "asset": { "id": "a", "location": { "type": "file", "path": "a.png" } } },
+        });
+        let clipped_unknown = json!({
+            "id": "clip",
+            "transform": {},
+            "content": {
+                "type": "group",
+                "clip": { "x": 110, "y": 110, "width": 500, "height": 500 },
+                "layers": [unknown],
+            },
+        });
+        let mut after = corner.clone();
+        after["id"] = json!("after");
+        let mut unknown_overdrawn = corner.clone();
+        unknown_overdrawn["id"] = json!("unknown_overdrawn");
+        let frames = [
+            (0, scene(json!([]))),
+            (
+                1,
+                scene(json!([
+                    rect("bg", "#000000"),
+                    rounded.clone(),
+                    corner.clone(),
+                    clipped_unknown,
+                    after.clone(),
+                    unknown,
+                    rounded.clone(),
+                    unknown_overdrawn,
+                ])),
+            ),
+            (2, scene(json!([rounded, corner, after]))),
+        ];
+        let oracle = lint(&frames);
+        let mut indexed = SceneLint::for_export(Rational::new(30, 1), true);
+        for (frame, scene) in &frames {
+            indexed.observe(*frame, scene);
+        }
+        assert_eq!(
+            serde_json::to_value(indexed.finish()).unwrap(),
+            serde_json::to_value(&oracle).unwrap(),
+        );
+        assert_eq!(oracle.len(), 3);
+        assert_eq!(oracle[0].code, QualityCode::BlankFirstFrame);
+        assert!(
+            oracle
+                .iter()
+                .any(|issue| issue.layer.as_deref() == Some("corner"))
+        );
+        assert!(
+            oracle
+                .iter()
+                .any(|issue| issue.layer.as_deref() == Some("after"))
+        );
     }
 
     #[test]

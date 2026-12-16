@@ -1,9 +1,6 @@
 // A minimal react-reconciler host config. The "DOM" here is a plain tree of
 // {type, props, children} instances — there is no real host platform, just
-// data collected for render.ts to walk into a Scene. Mutation mode is used
-// because it is the simplest mode to implement correctly; this renderer is
-// not performance-sensitive (one composition, re-rendered once per exported
-// frame, not sixty times a second against a live display).
+// data collected for render.ts to walk into a Scene.
 
 import * as React from 'react';
 import Reconciler from 'react-reconciler';
@@ -45,9 +42,11 @@ function touch(node: HostNode | null): void {
  */
 function sameProps(type: string, a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) =>
-    (key === 'children' && type !== 'text') || (Object.prototype.hasOwnProperty.call(b, key) && Object.is(a[key], b[key])));
+  for (const key of keys) {
+    if (key === 'children' && type !== 'text') continue;
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !Object.is(a[key], b[key])) return false;
+  }
+  return keys.length === Object.keys(b).length;
 }
 
 function attach(parent: HostNode | null, child: HostNode): void {

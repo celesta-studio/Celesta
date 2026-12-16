@@ -550,7 +550,7 @@ fn render_stills(
     progress: &mut impl FnMut(ExportProgress),
     scene_at: impl FnMut(u64) -> Result<Scene, ExportError>,
 ) -> Result<(), ExportError> {
-    let mut lint = SceneLint::new(frame_rate, true);
+    let mut lint = SceneLint::for_export(frame_rate, !renderer.is_software());
     let failures = match render_frames(
         frames,
         &mut lint,
