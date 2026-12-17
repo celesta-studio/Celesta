@@ -13,7 +13,7 @@ use ez_ffmpeg::filter::frame_pipeline_builder::FramePipelineBuilder;
 use ez_ffmpeg::util::ffmpeg_utils::frame_is_eof_marker;
 use ez_ffmpeg::{AVMediaType, FfmpegContext, Frame, Input, Output};
 use ffmpeg_sys_next::{
-    AV_NOPTS_VALUE, AVFrame, AVFrameSideDataType, AVPixelFormat, AVRational,
+    AV_NOPTS_VALUE, AVColorSpace, AVFrame, AVFrameSideDataType, AVPixelFormat, AVRational,
     av_frame_get_side_data, av_rescale_q,
 };
 use std::path::Path;
@@ -48,6 +48,7 @@ impl ConvertedFrames {
         start_seconds: f64,
         max_frames: Option<u64>,
         conversion: ColorConversion,
+        stream_matrix: Option<&str>,
     ) -> Result<Self, ez_ffmpeg::error::Error> {
         let (tx, rx) = sync_channel(1);
         let sink = FramePipelineBuilder::new(AVMediaType::AVMEDIA_TYPE_VIDEO)
@@ -76,8 +77,26 @@ impl ConvertedFrames {
             "[0:{stream_index}]scale=iw:ih:flags=bicubic:in_color_matrix=auto:in_range=auto:\
              out_range=full,format=rgb48le[converted]"
         );
+        let mut input =
+            Input::from(ffmpeg_path(path)).set_start_time_us(seconds_to_us(start_seconds));
+        let matrix = match stream_matrix {
+            Some("bt709") => AVColorSpace::AVCOL_SPC_BT709,
+            Some("bt470bg") => AVColorSpace::AVCOL_SPC_BT470BG,
+            Some("smpte170m") => AVColorSpace::AVCOL_SPC_SMPTE170M,
+            Some("bt2020nc") => AVColorSpace::AVCOL_SPC_BT2020_NCL,
+            Some("bt2020c") => AVColorSpace::AVCOL_SPC_BT2020_CL,
+            _ => AVColorSpace::AVCOL_SPC_UNSPECIFIED,
+        };
+        if matrix != AVColorSpace::AVCOL_SPC_UNSPECIFIED {
+            input = input.add_frame_pipeline(
+                FramePipelineBuilder::new(AVMediaType::AVMEDIA_TYPE_VIDEO)
+                    .filter("celesta_stream_matrix", Box::new(StreamMatrix(matrix)))
+                    .set_stream_index(stream_index as usize)
+                    .build(),
+            );
+        }
         let context = FfmpegContext::builder()
-            .input(Input::from(ffmpeg_path(path)).set_start_time_us(seconds_to_us(start_seconds)))
+            .input(input)
             .filter_desc(filter)
             .output(output)
             .build()?;
@@ -108,6 +127,33 @@ impl Drop for ConvertedFrames {
         if let Some(scheduler) = self.scheduler.take() {
             scheduler.abort();
         }
+    }
+}
+
+struct StreamMatrix(AVColorSpace);
+
+impl FrameFilter for StreamMatrix {
+    fn media_type(&self) -> AVMediaType {
+        AVMediaType::AVMEDIA_TYPE_VIDEO
+    }
+
+    fn request_frame_mode(&self) -> RequestFrameMode {
+        RequestFrameMode::Never
+    }
+
+    fn filter_frame(
+        &mut self,
+        mut frame: Frame,
+        _ctx: &mut FrameFilterContext,
+    ) -> Result<Option<Frame>, FrameFilterError> {
+        if !frame_is_eof_marker(&frame) {
+            // SAFETY: The owned frame is non-null and only its matrix tag is changed.
+            let frame = unsafe { &mut *frame.as_mut_ptr() };
+            if frame.colorspace == AVColorSpace::AVCOL_SPC_UNSPECIFIED {
+                frame.colorspace = self.0;
+            }
+        }
+        Ok(Some(frame))
     }
 }
 

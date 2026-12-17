@@ -994,6 +994,82 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_protocol_two_plugin_without_the_p010_flag_receives_only_legacy_formats() {
+        use crate::DecodedPixelFormat as F;
+        use celesta_plugin::MEDIA_PROTOCOL_VERSION;
+        use celesta_plugin::protocol::{read_message, write_message};
+        use serde_json::json;
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut answers = std::fs::File::create(directory.path().join("answers.bin")).unwrap();
+        write_message(
+            &mut answers,
+            &Message::new(json!({
+                "type": "hello", "protocol": MEDIA_PROTOCOL_VERSION, "roles": ["media"],
+            })),
+        )
+        .unwrap();
+        write_message(
+            &mut answers,
+            &Message {
+                header: json!({"type": "videoFrame", "width": 2, "height": 1}),
+                payload: vec![0; 8],
+            },
+        )
+        .unwrap();
+        let script = directory.path().join("plugin.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\ncat answers.bin\nexec cat > requests.bin\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut process = MediaProcess::start_with(
+            &script,
+            directory.path(),
+            &PluginKillSwitch::default(),
+            FrameTransport::Pipe,
+            ProviderUse::Decode,
+        )
+        .unwrap();
+        let frame = process
+            .decode_video(
+                "ffmpeg",
+                &VideoRequest {
+                    path: Path::new("clip.mp4"),
+                    time: 0.,
+                    sequential: None,
+                    accepted_pixel_formats: &[F::P010, F::Nv12, F::Rgba8],
+                },
+            )
+            .unwrap();
+        assert_eq!(frame.pixel_format, F::Rgba8);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let capture = || {
+            let mut requests = std::fs::File::open(directory.path().join("requests.bin")).ok()?;
+            read_message(&mut requests).ok()??;
+            read_message(&mut requests).ok()?
+        };
+        let request = loop {
+            if let Some(request) = capture() {
+                break request;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "plugin did not capture the decode request"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(request.kind(), "decodeVideo");
+        assert_eq!(
+            request.header["acceptedPixelFormats"],
+            json!(["nv12", "rgba8"])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn an_rgba16_frame_is_sent_as_a_slot_without_a_pipe_payload() {
         use crate::{Color, PixelFormat};
         use celesta_composition::Rational;

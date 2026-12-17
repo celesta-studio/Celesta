@@ -143,6 +143,35 @@ fn p010_sdr_and_hdr_match_legacy_decode_over_both_transports() {
 }
 
 #[test]
+fn container_pq_tags_survive_p010_negotiation() {
+    let mut backend = FfmpegBackend::new();
+    for (name, expected) in [
+        ("p010-container-pq.mp4", F::P010),
+        ("yuv-container-pq.mp4", F::Rgba8),
+    ] {
+        let path = fixture(name);
+        let color = &backend.probe(&path).unwrap().video.as_ref().unwrap().color;
+        assert_eq!(color.primaries.as_deref(), Some("bt2020"));
+        assert_eq!(color.transfer.as_deref(), Some("smpte2084"));
+        assert_eq!(color.matrix.as_deref(), Some("bt2020nc"));
+        backend.set_accepted_pixel_formats(&[F::P010, F::Yuv420p]);
+        let native = backend.decode_frame(&path, 0.).unwrap();
+        assert_eq!(native.pixel_format, expected, "{name}");
+        backend.set_accepted_pixel_formats(&[F::Rgba8]);
+        let legacy = backend.decode_frame(&path, 0.).unwrap();
+        assert_eq!(legacy.pixel_format, F::Rgba8);
+        if let Some(color) = native.color {
+            assert_eq!(color.matrix, DecodedMatrix::Bt2020);
+            assert_eq!(color.primaries, DecodedPrimaries::Bt2020);
+            assert_eq!(color.transfer, DecodedTransfer::Pq);
+            diff(name, &native, &legacy);
+        } else {
+            assert_eq!(native.pixels, legacy.pixels);
+        }
+    }
+}
+
+#[test]
 fn native_yuv_meets_the_rgba_pixel_gate_over_both_transports() {
     for (name, format) in [
         ("yuv-709-limited.mp4", F::Yuv420p),

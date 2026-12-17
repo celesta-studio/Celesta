@@ -21,6 +21,7 @@ struct KeptConversion {
     sources: Vec<wgpu::Texture>,
     output: wgpu::Texture,
     group: wgpu::BindGroup,
+    mip_groups: Vec<wgpu::BindGroup>,
     used: bool,
 }
 
@@ -35,6 +36,7 @@ pub(crate) struct VideoYuv {
     pub(crate) skip_dispatch: bool,
     sdr: Option<Conversion>,
     p010: Option<Conversion>,
+    mip_pipeline: Option<wgpu::ComputePipeline>,
     planes: Vec<KeptPlane>,
     groups: Vec<KeptConversion>,
     #[cfg(test)]
@@ -77,6 +79,7 @@ impl VideoYuv {
             skip_dispatch: false,
             sdr: None,
             p010: None,
+            mip_pipeline: None,
             planes: Vec::new(),
             groups: Vec::new(),
             #[cfg(test)]
@@ -228,7 +231,7 @@ impl VideoYuv {
         let index = if let Some(index) = index {
             index
         } else {
-            let view = output.create_view(&Default::default());
+            let view = mip_view(output, 0);
             let mut entries = vec![
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -260,10 +263,39 @@ impl VideoYuv {
                 layout: &conversion.layout,
                 entries: &entries,
             });
+            let mip_groups = if output.mip_level_count() > 1 {
+                let pipeline = self
+                    .mip_pipeline
+                    .get_or_insert_with(|| mip_pipeline(device));
+                let layout = pipeline.get_bind_group_layout(0);
+                (1..output.mip_level_count())
+                    .map(|level| {
+                        let source = mip_view(output, level - 1);
+                        let target = mip_view(output, level);
+                        device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("Celesta video mip levels"),
+                            layout: &layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(&source),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::TextureView(&target),
+                                },
+                            ],
+                        })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             self.groups.push(KeptConversion {
                 sources: planes.iter().map(|plane| plane.texture.clone()).collect(),
                 output: output.clone(),
                 group,
+                mip_groups,
                 used: true,
             });
             #[cfg(test)]
@@ -297,5 +329,42 @@ impl VideoYuv {
                 );
             }
         }
+        for (i, group) in self.groups[index].mip_groups.iter().enumerate() {
+            let level = i + 1;
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("Celesta video mip downsample"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(self.mip_pipeline.as_ref().expect("created with mip groups"));
+            pass.set_bind_group(0, group, &[]);
+            pass.dispatch_workgroups(
+                (frame.width >> level).max(1).div_ceil(8),
+                (frame.height >> level).max(1).div_ceil(8),
+                1,
+            );
+        }
     }
+}
+
+fn mip_view(texture: &wgpu::Texture, level: u32) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        base_mip_level: level,
+        mip_level_count: Some(1),
+        ..Default::default()
+    })
+}
+
+fn mip_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Celesta video mip downsample"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("video_mip.wgsl").into()),
+    });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("Celesta video mip downsample"),
+        layout: None,
+        module: &shader,
+        entry_point: Some("downsample"),
+        compilation_options: Default::default(),
+        cache: None,
+    })
 }

@@ -132,6 +132,7 @@ fn upload(renderer: &mut GpuRenderer, frame: &VideoFrame) -> LayerTexture {
                 &renderer.queue,
                 &renderer.texture_bind_group_layout,
                 frame,
+                false,
             )
             .unwrap()
     }
@@ -236,7 +237,8 @@ fn planes_match_cpu_conversion_and_reuse_staging() {
                                 &renderer.device,
                                 &renderer.queue,
                                 &renderer.texture_bind_group_layout,
-                                &malformed
+                                &malformed,
+                                true,
                             )
                             .is_err()
                     );
@@ -318,26 +320,68 @@ impl VideoFrameDecoder for FrameDecoder {
 }
 
 #[test]
-fn mipmaps_and_oversized_sources_keep_the_cpu_path() {
+fn oversized_sources_keep_the_cpu_path() {
     let frame = pattern(F::Nv12, 18, 14, DecodedMatrix::Bt709, DecodedRange::Limited);
-    for oversized in [false, true] {
-        let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
-            return;
-        };
-        renderer.render_quality = RenderQuality::Final;
-        if oversized {
-            renderer.max_texture_dimension = 8;
-        }
-        let mut scene = empty_scene(18, 14);
-        scene
-            .layers
-            .push(video_at("clip", 0., 0., if oversized { 1. } else { 0.25 }));
+    let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
+        return;
+    };
+    renderer.render_quality = RenderQuality::Final;
+    renderer.max_texture_dimension = 8;
+    let mut scene = empty_scene(18, 14);
+    scene.layers.push(video_at("clip", 0., 0., 1.));
+    renderer.video_decoder = Some(Box::new(FrameDecoder(frame.to_rgba().unwrap())));
+    let reference = renderer.render(&scene).unwrap();
+    renderer.video_decoder = Some(Box::new(FrameDecoder(frame)));
+    let actual = renderer.render(&scene).unwrap();
+    gate("CPU fallback", actual.pixels(), reference.pixels(), 0);
+    assert_eq!(renderer.video_uploads.yuv_allocations(), 0);
+}
+
+#[test]
+fn final_video_downscaling_generates_mips_on_the_gpu() {
+    let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
+        return;
+    };
+    renderer.render_quality = RenderQuality::Final;
+    let (width, height) = (33, 25);
+    let mut scene = empty_scene(17, 13);
+    scene.layers.push(video_at("clip", 0., 0., 0.5));
+    let hdr = VideoFrame::new(
+        width,
+        height,
+        F::P010,
+        Some(DecodedColor {
+            matrix: DecodedMatrix::Bt2020,
+            primaries: DecodedPrimaries::Bt2020,
+            transfer: DecodedTransfer::Pq,
+            ..Default::default()
+        }),
+        (0..F::P010.frame_bytes(width, height).unwrap() / 2)
+            .flat_map(|i| (((i * 73 + 19) % 1024) as u16 * 64).to_le_bytes())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    for frame in [
+        hdr,
+        pattern(
+            F::Nv12,
+            width,
+            height,
+            DecodedMatrix::Bt709,
+            DecodedRange::Limited,
+        ),
+    ] {
+        renderer.video_uploads = VideoUploads::default();
         renderer.video_decoder = Some(Box::new(FrameDecoder(frame.to_rgba().unwrap())));
         let reference = renderer.render(&scene).unwrap();
         renderer.video_decoder = Some(Box::new(FrameDecoder(frame.clone())));
         let actual = renderer.render(&scene).unwrap();
-        gate("CPU fallback", actual.pixels(), reference.pixels(), 0);
-        assert_eq!(renderer.video_uploads.yuv_allocations(), 0);
+        gate("GPU video mipmaps", actual.pixels(), reference.pixels(), 1);
+        assert!(renderer.video_uploads.yuv_allocations() > 0);
+        renderer.video_uploads = VideoUploads::default();
+        renderer.video_uploads.skip_conversion = true;
+        let skipped = renderer.render(&scene).unwrap();
+        assert_ne!(skipped.pixels(), actual.pixels());
     }
 }
 
@@ -576,8 +620,9 @@ fn benchmark_p010_decode_render() {
     assert_eq!(frame.pixel_format, expected);
     let bytes = frame.pixels.len();
     drop(probe);
-    let mut scene = empty_scene(width, height);
-    scene.layers.push(video_at("clip", 0., 0., 1.));
+    let mut scene = empty_scene(width / 2, height / 2);
+    renderer.render_quality = RenderQuality::Final;
+    scene.layers.push(video_at("clip", 0., 0., 0.5));
     let LayerContent::Video { asset, .. } = &mut scene.layers[0].content else {
         unreachable!()
     };

@@ -388,6 +388,7 @@ impl VideoUploads {
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         frame: &VideoFrame,
+        mipmaps: bool,
     ) -> Result<LayerTexture, GpuRenderError> {
         #[cfg(test)]
         {
@@ -426,7 +427,12 @@ impl VideoUploads {
                 }
             })
             .collect();
-        let key = (frame.width, frame.height, 1);
+        let levels = if mipmaps {
+            frame.width.max(frame.height).ilog2() + 1
+        } else {
+            1
+        };
+        let key = (frame.width, frame.height, levels);
         let output = if let Some(kept) = self
             .textures
             .iter_mut()
@@ -436,7 +442,7 @@ impl VideoUploads {
             kept.texture.clone()
         } else {
             let (texture, bind_group) =
-                layer_texture_storage(device, layout, frame.width, frame.height, 1);
+                layer_texture_storage(device, layout, frame.width, frame.height, levels);
             let texture = LayerTexture::from_data(TextureData {
                 _texture: texture,
                 bind_group,

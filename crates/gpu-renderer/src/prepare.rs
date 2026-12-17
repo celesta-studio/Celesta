@@ -920,7 +920,6 @@ impl GpuRenderer {
                     // Only its size counts there: the frame is not uploaded.
                     self.stand_in_texture(width, height)
                 } else if frame.pixel_format != celesta_media::DecodedPixelFormat::Rgba8
-                    && !mipmaps
                     && (width, height) == (frame.width, frame.height)
                 {
                     self.video_uploads.upload_yuv(
@@ -928,6 +927,7 @@ impl GpuRenderer {
                         &self.queue,
                         &self.texture_bind_group_layout,
                         &frame,
+                        mipmaps,
                     )?
                 } else {
                     let frame = if frame.pixel_format == celesta_media::DecodedPixelFormat::Rgba8 {

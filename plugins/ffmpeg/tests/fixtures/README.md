@@ -19,6 +19,8 @@ do not require a separate encoder or CLI installation.
 | `p010-sdr.mp4` | 96×64 | one HEVC Main 10 frame, BT.709 limited |
 | `p010-pq.mp4` | 96×64 | one HEVC Main 10 frame, BT.2020 non-constant, PQ limited |
 | `p010-hlg.mp4` | 96×64 | one HEVC Main 10 frame, BT.2020 non-constant, HLG limited |
+| `p010-container-pq.mp4` | 96×64 | one HEVC Main 10 frame, BT.2020/PQ in MP4 only |
+| `yuv-container-pq.mp4` | 96×64 | one 8-bit HEVC frame, BT.2020/PQ in MP4 only |
 
 To generate equivalent test inputs, use `-f lavfi -i
 "testsrc2=size=WIDTHxHEIGHT:rate=RATE"` and `-frames:v N`. H.264 uses
@@ -39,6 +41,14 @@ For the P010 fixtures use `testsrc2=size=96x64:rate=1` with one frame,
 -colorspace bt709 -color_trc bt709` for SDR or `-color_primaries bt2020
 -colorspace bt2020nc` with `-color_trc smpte2084` (PQ) or
 `-color_trc arib-std-b67` (HLG).
+
+For `p010-container-pq.mp4`, remux `p010-pq.mp4` with `-c copy
+-bsf:v hevc_metadata=colour_primaries=2:transfer_characteristics=2:matrix_coefficients=2
+-movflags +write_colr`. For `yuv-container-pq.mp4` encode the same test
+pattern using `yuv420p` and leave the color tags unspecified except for
+`-color_range tv`; write the color box with `-movflags +write_colr`, then
+set the three big-endian 16-bit fields following its `nclx` identifier to
+9, 16, 9 (BT.2020 primaries, PQ transfer, BT.2020 non-constant matrix).
 
 `covered-audio.mp3` is a short synthetic sine tone with a 16×16 PNG
 embedded as ID3 cover art (`attached_pic`), not a video track.

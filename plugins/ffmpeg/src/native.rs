@@ -3,7 +3,7 @@ use crate::ffmpeg_error;
 use crate::sequential::{ffmpeg_path, seconds_to_us};
 use celesta_media::{
     DecodedColor, DecodedMatrix, DecodedPixelFormat, DecodedPrimaries, DecodedRange,
-    DecodedTransfer, MediaError, VideoFrame,
+    DecodedTransfer, MediaError, VideoColor, VideoFrame,
 };
 use ez_ffmpeg::core::context::output::VSyncMethod;
 use ez_ffmpeg::core::scheduler::ffmpeg_scheduler::{FfmpegScheduler, Running};
@@ -21,7 +21,7 @@ use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
-pub(crate) fn supports_source(path: &Path, index: u32) -> bool {
+pub(crate) fn supports_source(path: &Path, index: u32, require_p010: bool) -> bool {
     let Ok(path) = CString::new(ffmpeg_path(path)) else {
         return false;
     };
@@ -61,7 +61,15 @@ pub(crate) fn supports_source(path: &Path, index: u32) -> bool {
                             std::ptr::read_unaligned((*side).data.add(index * 4).cast::<i32>())
                                 == value
                         }));
-            upright && (alpha.is_null() || CStr::from_ptr((*alpha).value).to_bytes() == b"0")
+            upright
+                && (!require_p010
+                    || [
+                        AVPixelFormat::AV_PIX_FMT_P010LE,
+                        AVPixelFormat::AV_PIX_FMT_YUV420P10LE,
+                    ]
+                    .into_iter()
+                    .any(|format| codec.format == format as i32))
+                && (alpha.is_null() || CStr::from_ptr((*alpha).value).to_bytes() == b"0")
         };
         avformat_close_input(&mut context);
         supported
@@ -85,6 +93,7 @@ impl NativeFrames {
         start: f64,
         max_frames: Option<u64>,
         accepted: &[DecodedPixelFormat],
+        stream_color: VideoColor,
     ) -> Result<Self, MediaError> {
         let (tx, rx) = sync_channel(1);
         let sink = FramePipelineBuilder::new(AVMediaType::AVMEDIA_TYPE_VIDEO)
@@ -93,6 +102,7 @@ impl NativeFrames {
                 Box::new(NativeSink {
                     tx,
                     accepted: accepted.to_vec(),
+                    stream_color,
                     remaining: max_frames,
                 }),
             )
@@ -146,6 +156,7 @@ impl Drop for NativeFrames {
 struct NativeSink {
     tx: SyncSender<NativeFrame>,
     accepted: Vec<DecodedPixelFormat>,
+    stream_color: VideoColor,
     remaining: Option<u64>,
 }
 
@@ -168,7 +179,7 @@ impl FrameFilter for NativeSink {
         let source = unsafe { &*frame.as_ptr() };
         let native = NativeFrame {
             pts_us: crate::converted::pts_us(source),
-            frame: pack(source, &self.accepted)?,
+            frame: pack(source, &self.accepted, &self.stream_color)?,
         };
         if self.tx.send(native).is_ok()
             && let Some(remaining) = &mut self.remaining
@@ -182,6 +193,7 @@ impl FrameFilter for NativeSink {
 fn pack(
     frame: &AVFrame,
     accepted: &[DecodedPixelFormat],
+    stream_color: &VideoColor,
 ) -> Result<Option<VideoFrame>, FrameFilterError> {
     if frame.width <= 0 || frame.height <= 0 || frame.width % 2 != 0 || frame.height % 2 != 0 {
         return Ok(None);
@@ -199,22 +211,23 @@ fn pack(
     } else {
         return Ok(None);
     };
-    let conversion = conversion(&video_color(
+    let mut color = video_color(
         frame.color_primaries as i32,
         frame.color_trc as i32,
         frame.colorspace as i32,
-    ));
+    );
+    color.primaries = color.primaries.or_else(|| stream_color.primaries.clone());
+    color.transfer = color.transfer.or_else(|| stream_color.transfer.clone());
+    color.matrix = color.matrix.or_else(|| stream_color.matrix.clone());
+    let conversion = conversion(&color);
     if !accepted.contains(&format) || (format != DecodedPixelFormat::P010 && conversion.is_some()) {
         return Ok(None);
     }
-    let matrix = match frame.colorspace {
-        AVColorSpace::AVCOL_SPC_BT709 => DecodedMatrix::Bt709,
-        AVColorSpace::AVCOL_SPC_UNSPECIFIED
-        | AVColorSpace::AVCOL_SPC_BT470BG
-        | AVColorSpace::AVCOL_SPC_SMPTE170M => DecodedMatrix::Bt601,
-        AVColorSpace::AVCOL_SPC_BT2020_NCL if format == DecodedPixelFormat::P010 => {
-            DecodedMatrix::Bt2020
-        }
+    let matrix = match color.matrix.as_deref() {
+        Some("bt709") => DecodedMatrix::Bt709,
+        Some("bt470bg" | "smpte170m") => DecodedMatrix::Bt601,
+        None if frame.colorspace == AVColorSpace::AVCOL_SPC_UNSPECIFIED => DecodedMatrix::Bt601,
+        Some("bt2020nc") if format == DecodedPixelFormat::P010 => DecodedMatrix::Bt2020,
         _ => return Ok(None),
     };
     if !matches!(
@@ -354,8 +367,15 @@ mod tests {
                 }
                 frame
             };
-            assert!(pack(frame, &[DecodedPixelFormat::Nv12]).unwrap().is_none());
-            let packed = pack(frame, &[DecodedPixelFormat::P010]).unwrap().unwrap();
+            let stream_color = VideoColor::default();
+            assert!(
+                pack(frame, &[DecodedPixelFormat::Nv12], &stream_color)
+                    .unwrap()
+                    .is_none()
+            );
+            let packed = pack(frame, &[DecodedPixelFormat::P010], &stream_color)
+                .unwrap()
+                .unwrap();
             assert_eq!(
                 *packed.pixels,
                 expected.map(|code| (code << 6).to_le_bytes()).concat()
@@ -371,7 +391,7 @@ mod tests {
                 })
             );
             frame.linesize[1] = 1;
-            assert!(pack(frame, &[DecodedPixelFormat::P010]).is_err());
+            assert!(pack(frame, &[DecodedPixelFormat::P010], &stream_color).is_err());
         }
     }
 }
