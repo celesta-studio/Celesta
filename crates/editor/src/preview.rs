@@ -906,11 +906,12 @@ pub(crate) fn resolve_preview_components(
 }
 
 /// The plugin notices of a frame as preview warnings and notes. A
-/// warning-level notice is remembered by its plugin, its model's files, and
-/// its message, not its layer: acknowledging it holds for every layer that
-/// shows that model, and another model with the same terms is warned about
-/// again. An info-level notice is a note, without the `note: ` prefix its
-/// `Display` gives an export report.
+/// warning-level notice is remembered by its plugin, every notice its model
+/// reported, and its message, not its layer or files: acknowledging it holds
+/// for every layer that shows that model, with any motions, and another
+/// model with the same terms (whose heading names it) is warned about again.
+/// An info-level notice is a note, without the `note: ` prefix its `Display`
+/// gives an export report.
 pub(crate) fn plugin_diagnostics(notices: &[PluginNotice]) -> (Vec<PreviewWarning>, Vec<String>) {
     let mut warnings = Vec::new();
     let mut notes = Vec::new();
@@ -922,12 +923,7 @@ pub(crate) fn plugin_diagnostics(notices: &[PluginNotice]) -> (Vec<PreviewWarnin
         match notice.level {
             NoticeLevel::Info => notes.push(text),
             NoticeLevel::Warning => {
-                let model = notice
-                    .model
-                    .iter()
-                    .map(|(name, path)| format!("{name}={}", path.display()))
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let model = notice.model_notices.join(" | ");
                 warnings.push(PreviewWarning::keyed(
                     text,
                     format!("{} [{model}]: {}", notice.plugin, notice.message),
@@ -938,28 +934,29 @@ pub(crate) fn plugin_diagnostics(notices: &[PluginNotice]) -> (Vec<PreviewWarnin
     (warnings, notes)
 }
 
-/// `heading`, then each component `requests` names once, indented on a line
-/// of its own: one warning, so acknowledging it covers these components and
-/// another component brings the whole warning back.
+/// `heading`, then each component `requests` names, indented on a line of its
+/// own: one warning, so acknowledging it covers these components and another
+/// component brings the whole warning back.
 pub(crate) fn with_component_names(
     heading: &str,
     requests: &[(String, BTreeMap<String, serde_json::Value>)],
 ) -> String {
-    let mut seen: Vec<&str> = Vec::new();
-    for (component, _) in requests {
-        if !seen.contains(&component.as_str()) {
-            seen.push(component);
-        }
-    }
-    with_names(heading, seen, None)
+    with_names(
+        heading,
+        requests.iter().map(|(component, _)| component.as_str()),
+        None,
+    )
 }
 
-/// `heading`, each of `names` indented on a line of its own, and `closing`.
+/// `heading`, each of `names` once and in order of name, indented on a line
+/// of its own, and `closing`. Sorted, so a frame that meets the same names
+/// in another order gives the same warning, still acknowledged.
 fn with_names<'a>(
     heading: &str,
     names: impl IntoIterator<Item = &'a str>,
     closing: Option<&str>,
 ) -> String {
+    let names: std::collections::BTreeSet<&str> = names.into_iter().collect();
     let mut text = heading.to_owned();
     for name in names {
         text.push_str("\n  ");
@@ -1122,18 +1119,20 @@ mod tests {
         }))
     }
 
-    fn model_notice(layer: &str, model: &str, level: NoticeLevel, message: &str) -> PluginNotice {
+    /// A notice of the model whose heading is `heading`, which reported
+    /// `message` after it.
+    fn model_notice(layer: &str, heading: &str, level: NoticeLevel, message: &str) -> PluginNotice {
         PluginNotice {
             layer: layer.to_owned(),
             plugin: "vrm".to_owned(),
-            model: BTreeMap::from([("src".to_owned(), PathBuf::from(model))]),
+            model_notices: vec![heading.to_owned(), message.to_owned()],
             level,
             message: message.to_owned(),
         }
     }
 
     fn notice(layer: &str, level: NoticeLevel, message: &str) -> PluginNotice {
-        model_notice(layer, "/a.vrm", level, message)
+        model_notice(layer, "VRM \"A\" by a", level, message)
     }
 
     #[test]
@@ -1146,14 +1145,24 @@ mod tests {
 
     #[test]
     fn component_names_are_one_warning_naming_each_once() {
-        let requests = [
-            ("Foo".to_owned(), BTreeMap::new()),
-            ("Bar".to_owned(), BTreeMap::new()),
-            ("Foo".to_owned(), BTreeMap::new()),
-        ];
+        let requests = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (name.to_string(), BTreeMap::new()))
+                .collect::<Vec<_>>()
+        };
+        let heading = "Component clips are hidden from the preview";
+        let warning = with_component_names(heading, &requests(&["Foo", "Bar", "Foo"]));
+        assert_eq!(warning, format!("{heading}\n  Bar\n  Foo"));
+        // The same names in another order: the same warning.
         assert_eq!(
-            with_component_names("Component clips are hidden from the preview", &requests),
-            "Component clips are hidden from the preview\n  Foo\n  Bar"
+            with_component_names(heading, &requests(&["Bar", "Foo"])),
+            warning
+        );
+        // Another name: another warning.
+        assert_ne!(
+            with_component_names(heading, &requests(&["Bar", "Foo", "Baz"])),
+            warning
         );
         assert_eq!(
             with_names("Unresolved:", ["Foo"], Some("Register them.")),
@@ -1164,8 +1173,18 @@ mod tests {
     #[test]
     fn plugin_warnings_of_two_models_have_their_own_keys() {
         let (warnings, _) = plugin_diagnostics(&[
-            model_notice("root.1", "/a.vrm", NoticeLevel::Warning, "Credit: required"),
-            model_notice("root.2", "/b.vrm", NoticeLevel::Warning, "Credit: required"),
+            model_notice(
+                "root.1",
+                "VRM \"A\" by a",
+                NoticeLevel::Warning,
+                "Credit: required",
+            ),
+            model_notice(
+                "root.2",
+                "VRM \"B\" by b",
+                NoticeLevel::Warning,
+                "Credit: required",
+            ),
         ]);
         assert_ne!(warnings[0].key, warnings[1].key);
     }

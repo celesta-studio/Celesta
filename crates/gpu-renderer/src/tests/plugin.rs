@@ -242,6 +242,14 @@ fn plugin_notices_are_reported_per_frame() {
         .map(ToString::to_string)
         .collect();
     assert_eq!(listed, expected);
+    // Each notice carries every notice of its model, which tells the model
+    // apart from another with the same terms.
+    for notice in renderer.plugin_notices() {
+        assert_eq!(
+            notice.model_notices,
+            ["made by someone", "not for commercial use"]
+        );
+    }
 
     // The model is already open, and its notices still hold.
     renderer.render(&twice).unwrap();

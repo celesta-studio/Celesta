@@ -39,8 +39,9 @@ A was picked, together with C's split of notes from warnings.
 2. **Acknowledge.** The strip gets a close button ("Acknowledge"). It marks
    every warning shown now as acknowledged and hides the strip.
 3. **Identity.** A warning is recognized by a key that leaves out where it
-   came from: a plugin notice's key is its plugin, its model's files, and
-   its message, without the layer path, so reordering layers does not bring
+   came from: a plugin notice's key is its plugin, every notice its model
+   reported (a VRM avatar's name and authors head them; its motions do not
+   change them), and its message, without the layer path, so reordering layers does not bring
    it back, and another model with the same terms is warned about again
    (owner's choice in review); any other warning's key is its text. A
    warning that lists names (unresolved components) is one warning, so a
