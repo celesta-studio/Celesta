@@ -372,7 +372,7 @@ def main():
     system = {"darwin": "macos", "win32": "windows", "linux": "linux"}.get(sys.platform)
     if system is None:
         parser.error("Unsupported platform")
-    arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "AMD64": "x64"}.get(platform.machine())
+    arch = {"arm64": "arm64", "aarch64": "arm64", "ARM64": "arm64", "x86_64": "x64", "AMD64": "x64"}.get(platform.machine())
     if arch is None:
         parser.error("Unsupported architecture")
     if args.plugins is None:
