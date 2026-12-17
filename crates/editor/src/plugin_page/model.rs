@@ -812,6 +812,7 @@ mod tests {
             directory: PathBuf::from("Bundled").join(id),
             source: PluginSource::Bundled,
             replaces: None,
+            approved: None,
         }
     }
 

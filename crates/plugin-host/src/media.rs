@@ -201,7 +201,7 @@ impl PluginEntry {
 
 /// A media plugin's process to start, and the components its manifest
 /// declares.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MediaPlugin {
     pub id: String,
     /// The manifest's display name ([`Manifest::display_name`]).
@@ -213,6 +213,11 @@ pub struct MediaPlugin {
     pub origin: MediaOrigin,
     /// What its manifest declares, each list in manifest order.
     pub media: MediaManifest,
+    /// The plugin as the user allowed it for its fingerprint
+    /// ([`PluginEntry::approved`]), to check again before its process
+    /// starts ([`PluginEntry::check_approved`]); none for one that needed
+    /// no approval.
+    pub approved: Option<PluginEntry>,
 }
 
 /// A media plugin program beside an installed Celesta that discovery
@@ -245,7 +250,7 @@ impl SkippedMedia {
 /// The media plugins to read media with ([`InstalledPlugins::media`]), and
 /// the media plugin programs beside Celesta that were left out, so that what
 /// names one of their components can say why rather than "not installed".
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MediaDiscovery {
     pub plugins: Vec<MediaPlugin>,
     /// Only those whose id no listed plugin has.
@@ -834,6 +839,7 @@ fn printed_manifest(program: &Path) -> Result<MediaPlugin, String> {
             .to_path_buf(),
         origin: MediaOrigin::Bundled,
         media: media.unwrap_or_default(),
+        approved: None,
     })
 }
 
@@ -933,6 +939,7 @@ fn media_plugin(entry: &PluginEntry) -> Option<MediaPlugin> {
         directory: entry.directory.clone(),
         origin: entry.media_origin(),
         media: entry.manifest.media.clone().unwrap_or_default(),
+        approved: entry.approved.is_some().then(|| entry.clone()),
     })
 }
 
@@ -1033,6 +1040,7 @@ mod tests {
                     decoders: vec![decoder("ffmpeg", "FFmpeg", &["mp4", "mov", "m4v"])],
                     ..Default::default()
                 },
+                approved: None,
             }]
         );
     }
@@ -1828,6 +1836,7 @@ mod tests {
                     decoders: vec![decoder("ffmpeg", "FFmpeg", &["mp4", "mov"])],
                     ..Default::default()
                 },
+                approved: None,
             };
             assert_eq!(
                 InstalledPlugins::default().media_with_sibling(Some(&executable)),

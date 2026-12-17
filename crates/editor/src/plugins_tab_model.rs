@@ -950,6 +950,7 @@ mod tests {
             directory: PathBuf::from(format!("{source:?}")).join(id),
             source,
             replaces: None,
+            approved: None,
         }
     }
 

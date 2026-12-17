@@ -1,6 +1,9 @@
 //! Choosing the media plugins Celesta reads and writes media with.
 
-use celesta_media::{MediaProcess, MediaRegistry, RegisteredPlugin, registry, set_registry};
+use celesta_media::{
+    MediaError, MediaProcess, MediaRegistry, ProviderFactory, RegisteredPlugin, registry,
+    set_registry,
+};
 use celesta_plugin_host::{InstalledPlugins, RESERVED_PLUGIN_ID};
 use std::sync::Arc;
 
@@ -13,15 +16,29 @@ pub fn media_registry(plugins: &InstalledPlugins) -> Arc<MediaRegistry> {
     let registered: Vec<RegisteredPlugin> = discovery
         .plugins
         .into_iter()
-        .map(|plugin| RegisteredPlugin {
-            name: plugin.name,
-            id: plugin.id,
-            version: plugin.version,
-            origin: plugin.origin,
-            directory: plugin.directory.clone(),
-            executable: Some(plugin.executable.clone()),
-            media: plugin.media,
-            factory: MediaProcess::factory(plugin.executable, plugin.directory),
+        .map(|plugin| {
+            let start = MediaProcess::factory(plugin.executable.clone(), plugin.directory.clone());
+            let approved = plugin.approved;
+            // A plugin whose files changed since the user allowed it is not
+            // started, however long after discovery it is first needed.
+            let factory: ProviderFactory = Arc::new(move |kill, purpose| {
+                if let Some(entry) = &approved {
+                    entry
+                        .check_approved()
+                        .map_err(MediaError::CodecUnavailable)?;
+                }
+                start(kill, purpose)
+            });
+            RegisteredPlugin {
+                name: plugin.name,
+                id: plugin.id,
+                version: plugin.version,
+                origin: plugin.origin,
+                directory: plugin.directory,
+                executable: Some(plugin.executable),
+                media: plugin.media,
+                factory,
+            }
         })
         .collect();
     Arc::new(builtin_registry(registered).with_skipped(discovery.skipped))
@@ -101,6 +118,52 @@ mod tests {
         assert_eq!(media.plugin(2).id, "second-media");
         assert_eq!(media.plugins().len(), 3);
         assert!(media.has_decoders());
+    }
+
+    #[test]
+    fn a_media_plugin_changed_since_it_was_allowed_is_not_started() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("m");
+        std::fs::create_dir_all(&directory).unwrap();
+        let manifest = serde_json::json!({
+            "id": "m",
+            "version": "1.0.0",
+            "protocol": 2,
+            "celesta": format!("={CELESTA_VERSION}"),
+            "roles": ["media"],
+            "executable": { std::env::consts::OS: "bin/p" },
+            "media": { "decoders": [{ "id": "main", "name": "Main", "extensions": ["wav"] }] },
+        });
+        std::fs::write(directory.join(MANIFEST), manifest.to_string()).unwrap();
+        let (mut plugins, errors) = InstalledPlugins::find_with(
+            &[root.path().to_path_buf()],
+            &[],
+            &UserSettings::default(),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let entry = &mut plugins.plugins[0];
+        entry.approved = Some(celesta_plugin_host::fingerprint(entry).unwrap());
+        let start = |plugins: &InstalledPlugins| {
+            let media = media_registry(plugins);
+            let index = media.plugin_index("m").unwrap();
+            let kill = celesta_plugin_host::PluginKillSwitch::new();
+            match (media.plugin(index).factory)(&kill, celesta_media::ProviderUse::Decode) {
+                Ok(_) => panic!("a plugin without a program started"),
+                Err(error) => error.to_string(),
+            }
+        };
+        // As allowed, it is started, and fails only for want of a program.
+        let error = start(&plugins);
+        assert!(!error.contains("changed since you allowed it"), "{error}");
+
+        // Replaced after discovery, before a backend first needs it.
+        std::fs::write(
+            directory.join(MANIFEST),
+            manifest.to_string().replace("Main", "Other"),
+        )
+        .unwrap();
+        let error = start(&plugins);
+        assert!(error.contains("changed since you allowed it"), "{error}");
     }
 
     #[test]

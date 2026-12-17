@@ -99,6 +99,14 @@ impl ReactBridge {
         properties: &PropertyInputs,
         options: SpawnOptions,
     ) -> Result<Self, ReactBridgeError> {
+        let plugins = options.plugins.unwrap_or_else(|| {
+            celesta_plugin_host::InstalledPlugins::find_reporting(&[], &[]).runtime()
+        });
+        // Every runtime starts here, so none loads a plugin's code replaced
+        // since the user allowed it.
+        plugins
+            .check_approved()
+            .map_err(ReactBridgeError::PluginChanged)?;
         let node = node.as_ref();
         // Relative asset paths in a scene resolve against the entry's directory.
         let asset_root = entry.as_ref().parent().unwrap_or(Path::new("")).to_owned();
@@ -127,9 +135,6 @@ impl ReactBridge {
         if options.source_locations {
             command.arg("--source-locations");
         }
-        let plugins = options.plugins.unwrap_or_else(|| {
-            celesta_plugin_host::InstalledPlugins::find_reporting(&[], &[]).runtime()
-        });
         command.envs(plugins.env());
         let mut child = command
             .stdin(Stdio::piped())

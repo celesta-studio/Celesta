@@ -86,6 +86,28 @@ fn add(hash: &mut Sha256, name: &str, file: Option<File>) -> io::Result<()> {
     }
 }
 
+impl PluginEntry {
+    /// Whether its files are still those the user allowed
+    /// ([`PluginEntry::approved`]); always, for a plugin that was not
+    /// allowed for its fingerprint. The error says why it may not run.
+    pub fn check_approved(&self) -> Result<(), String> {
+        let Some(approved) = &self.approved else {
+            return Ok(());
+        };
+        match fingerprint(self) {
+            Ok(current) if current == *approved => Ok(()),
+            Ok(_) => Err(format!(
+                "{} changed since you allowed it; reload plugins to allow it again",
+                self.directory.display()
+            )),
+            Err(error) => Err(format!(
+                "{} could not be checked against what you allowed: {error}",
+                self.directory.display()
+            )),
+        }
+    }
+}
+
 /// Two lowercase hex digits a byte, as `{:x}` wrote a digest before sha2
 /// 0.11, so the fingerprints saved in the settings still match.
 fn lower_hex(bytes: &[u8]) -> String {
@@ -322,7 +344,10 @@ impl InstalledPlugins {
                 }
             };
             match settings.allowance(&entry.manifest.id, &entry.directory, &fingerprint) {
-                Allowance::Allowed => allowed.plugins.plugins.push(entry),
+                Allowance::Allowed => allowed.plugins.plugins.push(PluginEntry {
+                    approved: Some(fingerprint),
+                    ..entry
+                }),
                 Allowance::Changed => {
                     allowed
                         .pending
@@ -656,6 +681,35 @@ mod tests {
         let allowed = found(root.path(), PluginSource::User).allowed_by(&settings);
         assert!(allowed.plugins.plugins.is_empty());
         assert!(allowed.pending[0].changed);
+    }
+
+    #[test]
+    fn an_allowed_plugin_is_checked_again_before_it_runs() {
+        let root = tempfile::tempdir().unwrap();
+        plugin(&root.path().join("p"), "p");
+        let explicit =
+            found(root.path(), PluginSource::Explicit).allowed_by(&UserSettings::default());
+        assert_eq!(explicit.plugins.plugins[0].approved, None);
+
+        let mut settings = UserSettings::default();
+        let pending = found(root.path(), PluginSource::User)
+            .allowed_by(&settings)
+            .pending
+            .remove(0);
+        settings.allow("p", &pending.entry.directory, &pending.fingerprint);
+        let entry = found(root.path(), PluginSource::User)
+            .allowed_by(&settings)
+            .plugins
+            .plugins
+            .remove(0);
+        assert_eq!(entry.approved, Some(pending.fingerprint));
+        assert_eq!(entry.check_approved(), Ok(()));
+
+        // Replaced while the editor stays open: refused until allowed again.
+        std::fs::write(root.path().join("p/js/index.js"), "export const x = 1;").unwrap();
+        let error = entry.check_approved().unwrap_err();
+        assert!(error.contains("changed since you allowed it"), "{error}");
+        assert_eq!(explicit.plugins.plugins[0].check_approved(), Ok(()));
     }
 
     /// What `settings` lets run of the plugins in `roots`, searched in order,

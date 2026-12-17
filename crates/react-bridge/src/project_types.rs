@@ -379,6 +379,7 @@ pub(crate) mod tests {
             directory: plugin,
             source: celesta_plugin_host::PluginSource::Explicit,
             replaces: None,
+            approved: None,
         };
         let target = scratch.0.join("project/.celesta");
         write(&target.join("plugins/old/index.d.ts"), "");
@@ -438,6 +439,7 @@ pub(crate) mod tests {
             directory,
             source: celesta_plugin_host::PluginSource::Explicit,
             replaces: None,
+            approved: None,
         }
     }
 
