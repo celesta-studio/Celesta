@@ -18,7 +18,8 @@ and `crates/plugin-host` give them.
   baseline), and `windows-aarch64` on `windows-11-arm`, where `setup-ffmpeg`
   picks the `Celesta.FFmpeg.Windows.Arm64` packages by `RUNNER_ARCH`
   (`2026-12-15-ffmpeg-windows-arm64.md`).
-- `scripts/package-media-plugins.py`: `windows_runtime` copies the MSVC CRT
+- `scripts/package-media-plugins.py`: `ARM64`, which `platform.machine()`
+  gives on Windows arm64, is a known architecture, and `windows_runtime` copies the MSVC CRT
   of the Rust host's architecture (`arm64` for `aarch64-pc-windows-msvc`,
   through the `VC.Tools.ARM64` component), not always the x64 one.
 - `crates/plugin-host/src/project.rs`: `RELEASE_TARGETS` holds the five
@@ -45,5 +46,9 @@ and `crates/plugin-host` give them.
   `node scripts/check-actions-lock.mts`.
 - `plugin-release.yml` has no branch trigger (the registry accepts only tag
   runs), so the arm64 build jobs were exercised on a throwaway branch by a
-  copy of the build job without signing or publishing; the pull request body
-  links the run.
+  copy of the build job without signing or publishing. In run 49743036500
+  both jobs passed. The Windows arm64 archives hold ARM64 (`0xaa64`) programs
+  and `vcruntime140.dll`. The Linux arm64 archives hold aarch64 ELF programs
+  and their bundled codec libraries, recorded as `ubuntu 22.04`. Every
+  manifest names all five targets, except mediafoundation, which names only
+  the two Windows targets.
