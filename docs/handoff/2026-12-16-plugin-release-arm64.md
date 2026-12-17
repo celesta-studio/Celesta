@@ -31,9 +31,11 @@ and `crates/plugin-host` give them.
   keep resolving while the registry has no arm64 build.
 - `crates/registry-client/tests/project.rs` publishes for `RELEASE_TARGETS`
   rather than its own copy of the three targets.
-- The user guide (en and ja: plugin registry, plugin development, vrm), the
-  Celesta skill, `packages/plugin-build/README.md` and
-  `packaging/plugins/README.md` name the new targets.
+- The user guide (en and ja: plugin registry, plugin development, vrm),
+  `packages/plugin-build/README.md` and `packaging/plugins/README.md` name
+  the new targets. The Celesta skill no longer describes
+  `celesta.config.json`'s contents; it only says to commit `celesta.lock` and
+  never edit it by hand (review on the pull request).
 
 ## Checks
 
