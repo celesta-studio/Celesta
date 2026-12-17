@@ -15,9 +15,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// A cached layout and the frame that last used it.
+#[derive(Clone)]
+pub(crate) struct ShapedBuffer {
+    pub(crate) buffer: Arc<cosmic_text::Buffer>,
+    pub(crate) last_used: u64,
+}
+
 pub struct TextRasterizer {
     pub(crate) font_system: FontSystem,
-    pub(crate) shaped_buffers: HashMap<String, Arc<cosmic_text::Buffer>>,
+    pub(crate) shaped_buffers: HashMap<String, ShapedBuffer>,
+    /// Advanced by [`Self::begin_frame`]; 0 until a renderer starts a frame.
+    pub(crate) shaping_frame: u64,
     /// The system's normalized locale, used by styles without `lang`.
     pub(crate) default_locale: String,
     /// Inactive systems, so alternating languages retain their shaping caches.
@@ -165,6 +174,7 @@ impl TextRasterizer {
             color_emoji_family: None,
             missing_characters: HashMap::new(),
             shaped_buffers: HashMap::new(),
+            shaping_frame: 0,
         }
     }
 
@@ -201,6 +211,7 @@ impl TextRasterizer {
             color_emoji_family: None,
             missing_characters: HashMap::new(),
             shaped_buffers: HashMap::new(),
+            shaping_frame: 0,
         }
     }
 

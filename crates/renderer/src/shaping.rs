@@ -2,7 +2,7 @@ use crate::composite::blend;
 use crate::error::RenderError;
 use crate::font_features::cosmic_features;
 use crate::font_stack::FaceRun;
-use crate::fonts::{COLOR_EMOJI_FAMILIES, TextRasterizer};
+use crate::fonts::{COLOR_EMOJI_FAMILIES, ShapedBuffer, TextRasterizer};
 use crate::linebreak::{
     PhraseSegment, WORD_JOINER, emoji_presentation_spans, insert_joiners, phrase_segments,
 };
@@ -50,8 +50,13 @@ impl TextRasterizer {
                 )
             )
         });
-        if let Some(buffer) = key.as_ref().and_then(|key| self.shaped_buffers.get(key)) {
-            return Arc::clone(buffer);
+        let frame = self.shaping_frame;
+        if let Some(cached) = key
+            .as_ref()
+            .and_then(|key| self.shaped_buffers.get_mut(key))
+        {
+            cached.last_used = frame;
+            return Arc::clone(&cached.buffer);
         }
         let requested_weight = style.font_weight.unwrap_or(400);
         // A font stack draws with its first family that has a face, except
@@ -369,13 +374,29 @@ impl TextRasterizer {
         }
         let buffer = Arc::new(buffer);
         // Bound retained layouts; long documents do not grow the cache forever.
+        // Within frames, keep what this frame and the last one used, so a
+        // frame with more texts than the bound does not reshape them all on
+        // the next frame. Without frames, start over.
         if let Some(key) = key {
             if self.shaped_buffers.len() >= 32 {
-                self.shaped_buffers.clear();
+                self.shaped_buffers
+                    .retain(|_, cached| frame > 0 && cached.last_used + 1 >= frame);
             }
-            self.shaped_buffers.insert(key, Arc::clone(&buffer));
+            self.shaped_buffers.insert(
+                key,
+                ShapedBuffer {
+                    buffer: Arc::clone(&buffer),
+                    last_used: frame,
+                },
+            );
         }
         buffer
+    }
+
+    /// Starts a frame: the layouts the last frame used stay cached through
+    /// this one, however many there are.
+    pub(crate) fn begin_frame(&mut self) {
+        self.shaping_frame += 1;
     }
 
     /// Each layout run's baseline when `style` has font runs or a font
