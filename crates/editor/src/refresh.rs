@@ -336,6 +336,7 @@ impl EditorView {
                     reuse_scene,
                 }) {
                     self.problems.set_preview_warnings(Vec::new());
+                    self.problems.set_preview_notes(Vec::new());
                     self.problems.set_scene_errors(Vec::new());
                     self.problems.fail(Source::Preview, error);
                     // No lookup answers again (see `poll_preview_results`).
@@ -344,6 +345,7 @@ impl EditorView {
             }
             Err(error) => {
                 self.problems.set_preview_warnings(Vec::new());
+                self.problems.set_preview_notes(Vec::new());
                 self.problems.set_scene_errors(Vec::new());
                 self.problems.fail(Source::Preview, error_chain(&error));
             }

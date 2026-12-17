@@ -105,9 +105,19 @@ impl EditorView {
             .active_problems()
             .map(|(source, active)| (source, active.clone()))
             .collect();
-        let warnings = self.problems.preview_warnings().to_vec();
+        // Every preview warning, acknowledged ones muted: the strip over the
+        // preview leaves them out, so this is where they can be read.
+        let warnings: Vec<(String, bool)> = self
+            .problems
+            .preview_warnings()
+            .iter()
+            .map(|warning| (warning.text.clone(), self.problems.is_acknowledged(warning)))
+            .collect();
+        let notes = self.problems.preview_notes().to_vec();
+        let any_acknowledged = self.problems.has_acknowledged_preview_warnings();
         let scene_errors = self.problems.scene_errors().to_vec();
-        let nothing_active = active.is_empty() && warnings.is_empty() && scene_errors.is_empty();
+        let nothing_active =
+            active.is_empty() && warnings.is_empty() && notes.is_empty() && scene_errors.is_empty();
         let has_history = self.problems.history().next().is_some();
         div()
             .id("problems-scroll")
@@ -157,12 +167,50 @@ impl EditorView {
                         )
                     }),
             )
-            .children(warnings.into_iter().enumerate().map(|(index, warning)| {
+            .children(
+                warnings
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (warning, acknowledged))| {
+                        let (icon, heading) = if acknowledged {
+                            (
+                                Icon::new(IconName::TriangleAlert)
+                                    .xsmall()
+                                    .text_color(muted),
+                                "Preview warning · acknowledged",
+                            )
+                        } else {
+                            (severity_icon(Severity::Warning, cx), "Preview warning")
+                        };
+                        problem_block(
+                            format!("preview-warning-{index}").into(),
+                            icon,
+                            heading.to_owned(),
+                            &warning,
+                            cx,
+                        )
+                    }),
+            )
+            .when(any_acknowledged, |panel| {
+                panel.child(
+                    div().px_3().pb_3().child(
+                        Button::new("forget-acknowledged-warnings")
+                            .xsmall()
+                            .outline()
+                            .compact_label("Show acknowledged warnings again")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.problems.forget_acknowledged_preview_warnings();
+                                cx.notify();
+                            })),
+                    ),
+                )
+            })
+            .children(notes.into_iter().enumerate().map(|(index, note)| {
                 problem_block(
-                    format!("preview-warning-{index}").into(),
-                    severity_icon(Severity::Warning, cx),
-                    "Preview warning".to_owned(),
-                    &warning,
+                    format!("preview-note-{index}").into(),
+                    severity_icon(Severity::Info, cx),
+                    "Preview note".to_owned(),
+                    &note,
                     cx,
                 )
             }))

@@ -54,6 +54,12 @@ pub(crate) struct PluginContent<'a> {
 pub struct PluginNotice {
     pub layer: String,
     pub plugin: String,
+    /// Every notice the model reported, in order: what tells two models with
+    /// the same terms apart. Not its files, which can name more than the
+    /// notices come from (a VRM avatar's motions): the same avatar with
+    /// other motions reports the same notices, and another avatar names
+    /// itself in its heading.
+    pub model_notices: Vec<String>,
     pub level: NoticeLevel,
     pub message: String,
 }
@@ -1934,13 +1940,24 @@ impl GpuRenderer {
             .expect("opened above")
             .last_used = renders;
         let open = &self.meshes.models[&key];
+        // Once per model, as its notices tell it: two layers drawing it, with
+        // the same or other motions, list its notices once, and two models
+        // with the same terms list them for each.
+        let model_notices: Vec<String> = open
+            .notices
+            .iter()
+            .map(|notice| notice.message.clone())
+            .collect();
         for notice in &open.notices {
             if !self.plugin_notices.iter().any(|reported| {
-                reported.plugin == content.plugin && reported.message == notice.message
+                reported.plugin == content.plugin
+                    && reported.model_notices == model_notices
+                    && reported.message == notice.message
             }) {
                 self.plugin_notices.push(PluginNotice {
                     layer: layer.to_owned(),
                     plugin: content.plugin.to_owned(),
+                    model_notices: model_notices.clone(),
                     level: notice.level,
                     message: notice.message.clone(),
                 });

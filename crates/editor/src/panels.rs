@@ -1060,26 +1060,29 @@ impl EditorView {
                         .label("Reload composition")
                         .on_click(cx.listener(Self::reload_react_click)),
                 )
-                .when(!self.problems.preview_warnings().is_empty(), |panel| {
-                    panel.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .mt_2()
-                            .rounded(cx.theme().radius)
-                            .border_1()
-                            .border_color(cx.theme().warning.opacity(0.5))
-                            .bg(cx.theme().warning.opacity(0.12))
-                            .p_2()
-                            .text_sm()
-                            .text_color(cx.theme().warning)
-                            .children(self.preview_warnings_summary(
-                                "react-preview-warnings-show-problems",
-                                cx,
-                            )),
-                    )
-                }),
+                .when(
+                    self.problems.has_unacknowledged_preview_warnings(),
+                    |panel| {
+                        panel.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .mt_2()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().warning.opacity(0.5))
+                                .bg(cx.theme().warning.opacity(0.12))
+                                .p_2()
+                                .text_sm()
+                                .text_color(cx.theme().warning)
+                                .children(self.preview_warnings_summary(
+                                    "react-preview-warnings-show-problems",
+                                    cx,
+                                )),
+                        )
+                    },
+                ),
         )
     }
 }

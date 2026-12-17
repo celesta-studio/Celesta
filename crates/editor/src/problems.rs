@@ -150,6 +150,36 @@ impl Problem {
     }
 }
 
+/// One of the preview's warnings, and what acknowledging it remembers it
+/// by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PreviewWarning {
+    /// What the warnings strip and the Problems tab show.
+    pub(crate) text: String,
+    /// What an acknowledgement remembers: the text without where the
+    /// warning came from (a plugin notice's layer), so the same warning
+    /// from a moved layer stays acknowledged.
+    pub(crate) key: String,
+}
+
+impl PreviewWarning {
+    /// A warning remembered by its whole text.
+    pub(crate) fn new(text: impl Into<String>) -> Self {
+        let text = text.into();
+        Self {
+            key: text.clone(),
+            text,
+        }
+    }
+
+    pub(crate) fn keyed(text: impl Into<String>, key: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            key: key.into(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ActiveProblem {
     /// When this problem was first set.
@@ -191,7 +221,13 @@ impl LogEntry {
 #[derive(Default)]
 pub(crate) struct Problems {
     active: BTreeMap<Source, ActiveProblem>,
-    preview_warnings: Vec<String>,
+    preview_warnings: Vec<PreviewWarning>,
+    /// The preview's notes, such as a plugin's info notices on a model's
+    /// terms of use: listed, never counted.
+    preview_notes: Vec<String>,
+    /// The keys of the preview warnings the user acknowledged, for as long
+    /// as the editor runs.
+    acknowledged_warnings: HashSet<String>,
     /// The scenes the shown preview frame drew an error card for.
     scene_errors: Vec<Problem>,
     history: VecDeque<LogEntry>,
@@ -288,9 +324,78 @@ impl Problems {
     }
 
     /// Replaces the preview's warnings. They are recomputed on every preview
-    /// reload, so they are counted but not logged.
-    pub(crate) fn set_preview_warnings(&mut self, warnings: Vec<String>) {
+    /// reload, so they are counted but not logged. Acknowledgements are
+    /// kept: a warning acknowledged once stays acknowledged when it comes
+    /// back.
+    pub(crate) fn set_preview_warnings(&mut self, warnings: Vec<PreviewWarning>) {
         self.preview_warnings = warnings;
+    }
+
+    /// Replaces the preview's notes, recomputed like its warnings.
+    pub(crate) fn set_preview_notes(&mut self, notes: Vec<String>) {
+        self.preview_notes = notes;
+    }
+
+    pub(crate) fn preview_notes(&self) -> &[String] {
+        &self.preview_notes
+    }
+
+    pub(crate) fn is_acknowledged(&self, warning: &PreviewWarning) -> bool {
+        self.acknowledged_warnings.contains(&warning.key)
+    }
+
+    /// The preview warnings the user has not acknowledged, in order.
+    pub(crate) fn unacknowledged_preview_warnings(&self) -> impl Iterator<Item = &PreviewWarning> {
+        self.preview_warnings
+            .iter()
+            .filter(|warning| !self.is_acknowledged(warning))
+    }
+
+    pub(crate) fn has_unacknowledged_preview_warnings(&self) -> bool {
+        self.unacknowledged_preview_warnings().next().is_some()
+    }
+
+    /// Acknowledges every preview warning shown now.
+    pub(crate) fn acknowledge_preview_warnings(&mut self) {
+        self.acknowledged_warnings.extend(
+            self.preview_warnings
+                .iter()
+                .map(|warning| warning.key.clone()),
+        );
+    }
+
+    /// Whether any current preview warning is acknowledged.
+    pub(crate) fn has_acknowledged_preview_warnings(&self) -> bool {
+        self.preview_warnings
+            .iter()
+            .any(|warning| self.is_acknowledged(warning))
+    }
+
+    pub(crate) fn forget_acknowledged_preview_warnings(&mut self) {
+        self.acknowledged_warnings.clear();
+    }
+
+    /// Moves `previous`'s acknowledgements here, for a view that reopens the
+    /// same project (Reload Plugins, a plugin allowed): its warnings stay
+    /// acknowledged. Nothing else moves; the new preview reports its own
+    /// warnings.
+    pub(crate) fn take_acknowledgements_from(&mut self, previous: &mut Problems) {
+        self.acknowledged_warnings
+            .extend(previous.acknowledged_warnings.drain());
+    }
+
+    /// The current preview warnings as a warnings box summarizes them.
+    pub(crate) fn warnings_summary(&self) -> WarningsSummary<'_> {
+        let unacknowledged: Vec<&str> = self
+            .unacknowledged_preview_warnings()
+            .map(|warning| warning.text.as_str())
+            .collect();
+        let listed = unacknowledged.len().min(SUMMARY_WARNING_LIMIT);
+        WarningsSummary {
+            hidden: unacknowledged.len() - listed,
+            acknowledged: self.preview_warnings.len() - unacknowledged.len(),
+            shown: unacknowledged[..listed].to_vec(),
+        }
     }
 
     /// Replaces the scenes the preview frame drew an error card for. A
@@ -324,7 +429,7 @@ impl Problems {
         self.active.iter().map(|(source, active)| (*source, active))
     }
 
-    pub(crate) fn preview_warnings(&self) -> &[String] {
+    pub(crate) fn preview_warnings(&self) -> &[PreviewWarning] {
         &self.preview_warnings
     }
 
@@ -364,7 +469,7 @@ impl Problems {
     }
 
     pub(crate) fn warning_count(&self) -> usize {
-        self.count(Severity::Warning) + self.preview_warnings.len()
+        self.count(Severity::Warning) + self.unacknowledged_preview_warnings().count()
     }
 
     fn count(&self, severity: Severity) -> usize {
@@ -535,21 +640,16 @@ pub(crate) const SUMMARY_WARNING_LIMIT: usize = 3;
 
 /// What a summary of the preview warnings shows. Each warning is flowed
 /// into two lines at most, so the summary can always cut something off and
-/// always points to Problems for the full text.
+/// always points to Problems for the full text. Acknowledged warnings are
+/// only counted.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct WarningsSummary<'a> {
-    /// The warnings listed.
-    pub(crate) shown: &'a [String],
-    /// How many warnings the summary leaves out.
+    /// The unacknowledged warnings listed.
+    pub(crate) shown: Vec<&'a str>,
+    /// How many unacknowledged warnings the summary leaves out.
     pub(crate) hidden: usize,
-}
-
-pub(crate) fn summarize_warnings(warnings: &[String]) -> WarningsSummary<'_> {
-    let shown = &warnings[..warnings.len().min(SUMMARY_WARNING_LIMIT)];
-    WarningsSummary {
-        shown,
-        hidden: warnings.len() - shown.len(),
-    }
+    /// How many warnings the user acknowledged.
+    pub(crate) acknowledged: usize,
 }
 
 /// `error` and the errors that caused it, outermost first, one per line.
@@ -576,8 +676,24 @@ mod tests {
         Problem::new(title, detail)
     }
 
-    fn warnings(texts: &[&str]) -> Vec<String> {
-        texts.iter().map(|text| (*text).to_owned()).collect()
+    fn warnings(texts: &[&str]) -> Vec<PreviewWarning> {
+        texts
+            .iter()
+            .map(|text| PreviewWarning::new(*text))
+            .collect()
+    }
+
+    fn with_warnings(texts: &[&str]) -> Problems {
+        let mut problems = Problems::default();
+        problems.set_preview_warnings(warnings(texts));
+        problems
+    }
+
+    fn unacknowledged(problems: &Problems) -> Vec<&str> {
+        problems
+            .unacknowledged_preview_warnings()
+            .map(|warning| warning.text.as_str())
+            .collect()
     }
 
     #[test]
@@ -609,25 +725,117 @@ mod tests {
 
     #[test]
     fn a_few_one_line_warnings_are_summarized_in_full() {
-        let warnings = warnings(&["a", "b", "c"]);
-        let summary = summarize_warnings(&warnings);
-        assert_eq!(summary.shown, &warnings[..]);
+        let problems = with_warnings(&["a", "b", "c"]);
+        let summary = problems.warnings_summary();
+        assert_eq!(summary.shown, ["a", "b", "c"]);
         assert_eq!(summary.hidden, 0);
+        assert_eq!(summary.acknowledged, 0);
     }
 
     #[test]
     fn no_warnings_summarize_to_nothing() {
-        let summary = summarize_warnings(&[]);
+        let problems = Problems::default();
+        let summary = problems.warnings_summary();
         assert!(summary.shown.is_empty());
         assert_eq!(summary.hidden, 0);
+        assert_eq!(summary.acknowledged, 0);
     }
 
     #[test]
     fn warnings_past_the_limit_are_counted() {
-        let warnings = warnings(&["a", "b", "c", "d", "e"]);
-        let summary = summarize_warnings(&warnings);
-        assert_eq!(summary.shown, &warnings[..3]);
+        let problems = with_warnings(&["a", "b", "c", "d", "e"]);
+        let summary = problems.warnings_summary();
+        assert_eq!(summary.shown, ["a", "b", "c"]);
         assert_eq!(summary.hidden, 2);
+    }
+
+    #[test]
+    fn summary_lists_unacknowledged_warnings_and_counts_the_rest() {
+        let mut problems = with_warnings(&["a"]);
+        problems.acknowledge_preview_warnings();
+        problems.set_preview_warnings(warnings(&["a", "b", "c", "d", "e"]));
+        let summary = problems.warnings_summary();
+        assert_eq!(summary.shown, ["b", "c", "d"]);
+        assert_eq!(summary.hidden, 1);
+        assert_eq!(summary.acknowledged, 1);
+    }
+
+    #[test]
+    fn acknowledging_hides_every_current_warning() {
+        let mut problems = with_warnings(&["font fallback", "missing glyph"]);
+        assert!(!problems.has_acknowledged_preview_warnings());
+        problems.acknowledge_preview_warnings();
+        assert!(unacknowledged(&problems).is_empty());
+        assert_eq!(problems.warning_count(), 0);
+        assert!(problems.has_acknowledged_preview_warnings());
+        // Still listed, for the Problems tab.
+        assert_eq!(problems.preview_warnings().len(), 2);
+        assert!(problems.is_acknowledged(&problems.preview_warnings()[0]));
+    }
+
+    #[test]
+    fn acknowledged_warnings_stay_acknowledged_across_reloads() {
+        let mut problems = with_warnings(&["a", "b"]);
+        problems.acknowledge_preview_warnings();
+        problems.set_preview_warnings(Vec::new());
+        assert!(!problems.has_acknowledged_preview_warnings());
+        problems.set_preview_warnings(warnings(&["a", "b"]));
+        assert!(unacknowledged(&problems).is_empty());
+    }
+
+    #[test]
+    fn a_new_warning_is_not_acknowledged() {
+        let mut problems = with_warnings(&["a"]);
+        problems.acknowledge_preview_warnings();
+        problems.set_preview_warnings(warnings(&["a", "b"]));
+        assert_eq!(unacknowledged(&problems), ["b"]);
+        assert_eq!(problems.warning_count(), 1);
+    }
+
+    #[test]
+    fn warnings_are_acknowledged_by_key() {
+        let mut problems = Problems::default();
+        problems.set_preview_warnings(vec![PreviewWarning::keyed(
+            "vrm (layer root.1): Credit: required",
+            "vrm: Credit: required",
+        )]);
+        problems.acknowledge_preview_warnings();
+        problems.set_preview_warnings(vec![PreviewWarning::keyed(
+            "vrm (layer root.2): Credit: required",
+            "vrm: Credit: required",
+        )]);
+        assert!(unacknowledged(&problems).is_empty());
+    }
+
+    #[test]
+    fn a_reopened_project_keeps_only_the_acknowledgements() {
+        let mut previous = with_warnings(&["a", "b"]);
+        previous.acknowledge_preview_warnings();
+        let mut reopened = Problems::default();
+        reopened.take_acknowledgements_from(&mut previous);
+        assert!(reopened.preview_warnings().is_empty());
+        reopened.set_preview_warnings(warnings(&["a", "c"]));
+        assert_eq!(unacknowledged(&reopened), ["c"]);
+    }
+
+    #[test]
+    fn forgetting_acknowledgements_lists_every_warning_again() {
+        let mut problems = with_warnings(&["a", "b"]);
+        problems.acknowledge_preview_warnings();
+        problems.forget_acknowledged_preview_warnings();
+        assert_eq!(unacknowledged(&problems), ["a", "b"]);
+        assert_eq!(problems.warning_count(), 2);
+        assert!(!problems.has_acknowledged_preview_warnings());
+    }
+
+    #[test]
+    fn notes_are_neither_warnings_nor_logged() {
+        let mut problems = Problems::default();
+        problems.set_preview_notes(vec!["vrm (layer root.1): Contact: x".to_owned()]);
+        assert_eq!(problems.warning_count(), 0);
+        assert_eq!(problems.preview_notes(), ["vrm (layer root.1): Contact: x"]);
+        assert_eq!(problems.history().count(), 0);
+        assert!(problems.warnings_summary().shown.is_empty());
     }
 
     #[test]
@@ -738,7 +946,7 @@ mod tests {
         problems.fail(Source::Export, "disk full");
         problems.fail(Source::Preview, "node exited");
         problems.fail(Source::Audio, "no output device");
-        problems.set_preview_warnings(vec!["font fallback".to_owned(), "missing glyph".to_owned()]);
+        problems.set_preview_warnings(warnings(&["font fallback", "missing glyph"]));
         problems.info(Source::TypeScript, "TypeScript set up in film", "");
         assert_eq!(problems.error_count(), 2);
         assert_eq!(problems.warning_count(), 3);
@@ -747,8 +955,8 @@ mod tests {
     #[test]
     fn preview_warnings_are_not_logged() {
         let mut problems = Problems::default();
-        problems.set_preview_warnings(vec!["font fallback".to_owned()]);
-        assert_eq!(problems.preview_warnings(), ["font fallback".to_owned()]);
+        problems.set_preview_warnings(warnings(&["font fallback"]));
+        assert_eq!(problems.preview_warnings(), warnings(&["font fallback"]));
         assert_eq!(problems.history().count(), 0);
     }
 

@@ -1,14 +1,15 @@
 use crate::add_element::{DropLookup, DropRequest, read_drop_lookup};
 use crate::helpers::prepare_preview_frame;
 use crate::layer_select::LookupResult;
-use crate::problems::error_chain;
+use crate::problems::{PreviewWarning, error_chain};
 use crate::source::{PropertyArgs, WatchStamp};
 use crate::worker::LatestWorker;
 use celesta_composition::{
     Layer, LayerContent, Scene, ShaderSource, TextColorRun, TextFontRun, Time,
 };
 use celesta_gpu_renderer::{
-    GpuRenderer, HitRegion, LayerFrame, RenderQuality, TextLayout, layer_frame, parent_space,
+    GpuRenderer, HitRegion, LayerFrame, NoticeLevel, PluginNotice, RenderQuality, TextLayout,
+    layer_frame, parent_space,
 };
 use celesta_plugin_host::RuntimePlugins;
 use celesta_react_bridge::{
@@ -336,9 +337,11 @@ pub(crate) struct PreviewResult {
     pub(crate) frame: Result<PreviewPresentation, String>,
     /// Recoverable diagnostics for this frame: unresolved `registerComponent`
     /// names (hidden from the preview), React runtime failures, font
-    /// fallbacks, missing glyphs, and plugin notices (an info notice keeps its
-    /// `note: ` prefix).
-    pub(crate) warnings: Vec<String>,
+    /// fallbacks, missing glyphs, and warning-level plugin notices.
+    pub(crate) warnings: Vec<PreviewWarning>,
+    /// Info-level plugin notices, such as a model's terms of use: shown in
+    /// Problems, not warned about.
+    pub(crate) notes: Vec<String>,
     /// The scenes that threw while this frame rendered and drew their error
     /// card instead; whole React frames only.
     pub(crate) scene_errors: Vec<SceneError>,
@@ -640,6 +643,8 @@ pub(crate) fn spawn_preview(mut renderer: GpuRenderer) -> anyhow::Result<Preview
             _ => None,
         };
         let drawn = evaluated.map(|scene| edited.as_ref().unwrap_or(scene));
+        let mut plugin_warnings = Vec::new();
+        let mut notes = Vec::new();
         let frame = drawn.clone().and_then(|scene| {
             let frame = renderer
                 .render_preview(scene)
@@ -647,7 +652,7 @@ pub(crate) fn spawn_preview(mut renderer: GpuRenderer) -> anyhow::Result<Preview
                 .map(prepare_preview_frame);
             warnings.extend(renderer.font_fallbacks().iter().map(ToString::to_string));
             warnings.extend(renderer.missing_glyphs().iter().map(ToString::to_string));
-            warnings.extend(renderer.plugin_notices().iter().map(ToString::to_string));
+            (plugin_warnings, notes) = plugin_diagnostics(renderer.plugin_notices());
             frame
         });
         // Measured after the render, which loaded its fonts.
@@ -696,7 +701,12 @@ pub(crate) fn spawn_preview(mut renderer: GpuRenderer) -> anyhow::Result<Preview
         });
         PreviewResult {
             frame,
-            warnings,
+            warnings: warnings
+                .into_iter()
+                .map(PreviewWarning::new)
+                .chain(plugin_warnings)
+                .collect(),
+            notes,
             scene_errors,
             hit_regions,
             layer_source,
@@ -839,12 +849,13 @@ pub(crate) fn resolve_preview_components(
         return Vec::new();
     }
 
+    // Each warning is one entry, its component names on lines of their own.
     let Some(react) = react else {
-        let mut warnings =
-            vec!["React Entry is not set; component clips are hidden from the preview".to_owned()];
-        append_component_names(&requests, &mut warnings);
         strip_missing_components(&mut scene.layers);
-        return warnings;
+        return vec![with_component_names(
+            "React Entry is not set; component clips are hidden from the preview",
+            &requests,
+        )];
     };
 
     let state = ensure_react_bridge(react_bridge, react);
@@ -859,14 +870,11 @@ pub(crate) fn resolve_preview_components(
                 Ok(resolutions) => {
                     let unresolved = splice_component_resolutions(scene, resolutions);
                     if !unresolved.is_empty() {
-                        warnings
-                            .push("Unresolved component(s) hidden from the preview:".to_owned());
-                        for name in unresolved {
-                            warnings.push(format!("  {name}"));
-                        }
-                        warnings.push(
-                            "Register them with registerComponent() in the React entry.".to_owned(),
-                        );
+                        warnings.push(with_names(
+                            "Unresolved component(s) hidden from the preview:",
+                            unresolved.iter().map(String::as_str),
+                            Some("Register them with registerComponent() in the React entry."),
+                        ));
                     }
                 }
                 Err(error) => {
@@ -875,8 +883,10 @@ pub(crate) fn resolve_preview_components(
                     // on every frame.
                     state.bridge = None;
                     state.failure = Some(error_chain(&error));
-                    warnings.push("React component resolution failed; component clips are hidden from the preview".to_owned());
-                    append_component_names(&requests, &mut warnings);
+                    warnings.push(with_component_names(
+                        "React component resolution failed; component clips are hidden from the preview",
+                        &requests,
+                    ));
                     strip_missing_components(&mut scene.layers);
                 }
             }
@@ -885,27 +895,78 @@ pub(crate) fn resolve_preview_components(
             if let Some(failure) = &state.failure {
                 warnings.push(format!("React preview unavailable: {failure}"));
             }
-            warnings.push("Component clips are hidden from the preview".to_owned());
-            append_component_names(&requests, &mut warnings);
+            warnings.push(with_component_names(
+                "Component clips are hidden from the preview",
+                &requests,
+            ));
             strip_missing_components(&mut scene.layers);
         }
     }
     warnings
 }
 
-pub(crate) fn append_component_names(
-    requests: &[(String, BTreeMap<String, serde_json::Value>)],
-    warnings: &mut Vec<String>,
-) {
-    let mut seen = Vec::new();
-    for (component, _) in requests {
-        if !seen.contains(component) {
-            seen.push(component.clone());
+/// The plugin notices of a frame as preview warnings and notes. A
+/// warning-level notice is remembered by its plugin, every notice its model
+/// reported, and its message, not its layer or files: acknowledging it holds
+/// for every layer that shows that model, with any motions, and another
+/// model with the same terms (whose heading names it) is warned about again.
+/// An info-level notice is a note, without the `note: ` prefix its `Display`
+/// gives an export report.
+pub(crate) fn plugin_diagnostics(notices: &[PluginNotice]) -> (Vec<PreviewWarning>, Vec<String>) {
+    let mut warnings = Vec::new();
+    let mut notes = Vec::new();
+    for notice in notices {
+        let text = format!(
+            "{} (layer {}): {}",
+            notice.plugin, notice.layer, notice.message
+        );
+        match notice.level {
+            NoticeLevel::Info => notes.push(text),
+            NoticeLevel::Warning => {
+                let model = notice.model_notices.join(" | ");
+                warnings.push(PreviewWarning::keyed(
+                    text,
+                    format!("{} [{model}]: {}", notice.plugin, notice.message),
+                ));
+            }
         }
     }
-    for name in seen {
-        warnings.push(format!("  {name}"));
+    (warnings, notes)
+}
+
+/// `heading`, then each component `requests` names, indented on a line of its
+/// own: one warning, so acknowledging it covers these components and another
+/// component brings the whole warning back.
+pub(crate) fn with_component_names(
+    heading: &str,
+    requests: &[(String, BTreeMap<String, serde_json::Value>)],
+) -> String {
+    with_names(
+        heading,
+        requests.iter().map(|(component, _)| component.as_str()),
+        None,
+    )
+}
+
+/// `heading`, each of `names` once and in order of name, indented on a line
+/// of its own, and `closing`. Sorted, so a frame that meets the same names
+/// in another order gives the same warning, still acknowledged.
+fn with_names<'a>(
+    heading: &str,
+    names: impl IntoIterator<Item = &'a str>,
+    closing: Option<&str>,
+) -> String {
+    let names: std::collections::BTreeSet<&str> = names.into_iter().collect();
+    let mut text = heading.to_owned();
+    for name in names {
+        text.push_str("\n  ");
+        text.push_str(name);
     }
+    if let Some(closing) = closing {
+        text.push('\n');
+        text.push_str(closing);
+    }
+    text
 }
 
 pub(crate) fn collect_component_requests(
@@ -1056,6 +1117,105 @@ mod tests {
             height: 1,
             pixels: vec![0; 4],
         }))
+    }
+
+    /// A notice of the model whose heading is `heading`, which reported
+    /// `message` after it.
+    fn model_notice(layer: &str, heading: &str, level: NoticeLevel, message: &str) -> PluginNotice {
+        PluginNotice {
+            layer: layer.to_owned(),
+            plugin: "vrm".to_owned(),
+            model_notices: vec![heading.to_owned(), message.to_owned()],
+            level,
+            message: message.to_owned(),
+        }
+    }
+
+    fn notice(layer: &str, level: NoticeLevel, message: &str) -> PluginNotice {
+        model_notice(layer, "VRM \"A\" by a", level, message)
+    }
+
+    #[test]
+    fn plugin_info_notices_are_notes() {
+        let (warnings, notes) =
+            plugin_diagnostics(&[notice("root.1", NoticeLevel::Info, "Contact: x")]);
+        assert!(warnings.is_empty());
+        assert_eq!(notes, ["vrm (layer root.1): Contact: x"]);
+    }
+
+    #[test]
+    fn component_names_are_one_warning_naming_each_once() {
+        let requests = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (name.to_string(), BTreeMap::new()))
+                .collect::<Vec<_>>()
+        };
+        let heading = "Component clips are hidden from the preview";
+        let warning = with_component_names(heading, &requests(&["Foo", "Bar", "Foo"]));
+        assert_eq!(warning, format!("{heading}\n  Bar\n  Foo"));
+        // The same names in another order: the same warning.
+        assert_eq!(
+            with_component_names(heading, &requests(&["Bar", "Foo"])),
+            warning
+        );
+        // Another name: another warning.
+        assert_ne!(
+            with_component_names(heading, &requests(&["Bar", "Foo", "Baz"])),
+            warning
+        );
+        assert_eq!(
+            with_names("Unresolved:", ["Foo"], Some("Register them.")),
+            "Unresolved:\n  Foo\nRegister them."
+        );
+    }
+
+    #[test]
+    fn plugin_warnings_of_two_models_have_their_own_keys() {
+        let (warnings, _) = plugin_diagnostics(&[
+            model_notice(
+                "root.1",
+                "VRM \"A\" by a",
+                NoticeLevel::Warning,
+                "Credit: required",
+            ),
+            model_notice(
+                "root.2",
+                "VRM \"B\" by b",
+                NoticeLevel::Warning,
+                "Credit: required",
+            ),
+        ]);
+        assert_ne!(warnings[0].key, warnings[1].key);
+    }
+
+    #[test]
+    fn plugin_warning_key_leaves_out_the_layer() {
+        let (warnings, notes) = plugin_diagnostics(&[
+            notice(
+                "root.1",
+                NoticeLevel::Warning,
+                "Avatar use: only the author",
+            ),
+            notice(
+                "root.2",
+                NoticeLevel::Warning,
+                "Avatar use: only the author",
+            ),
+        ]);
+        assert!(notes.is_empty());
+        assert_eq!(
+            warnings
+                .iter()
+                .map(|warning| warning.text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "vrm (layer root.1): Avatar use: only the author",
+                "vrm (layer root.2): Avatar use: only the author",
+            ]
+        );
+        assert_eq!(warnings[0].key, warnings[1].key);
+        assert!(!warnings[0].key.contains("root."));
     }
 
     fn image(preview: Option<&PreviewPresentation>) -> &Arc<RenderImage> {
