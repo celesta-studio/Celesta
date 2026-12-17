@@ -1,4 +1,4 @@
-The `vrm` plugin draws VRM 1.0 avatars (`.vrm`) in 3D, toon-shaded with MToon as UniVRM draws it, with expressions, blinking, lip sync, eyes that follow a target, motion clips (`.vrma`), and swinging hair and clothes. It is a first-party plugin in the [registry](/en/docs/plugin-registry/), with a build for each of `macos-aarch64`, `windows-x86_64`, and `linux-x86_64`, and its versions follow Celesta's:
+The `vrm` plugin draws VRM 1.0 avatars (`.vrm`) in 3D, toon-shaded with MToon as UniVRM draws it, with expressions, blinking, lip sync, eyes that follow a target, motion clips (`.vrma`), and swinging hair and clothes. It is a first-party plugin in the [registry](/en/docs/plugin-registry/), with a build for each of `macos-aarch64`, `windows-x86_64`, `windows-aarch64`, `linux-x86_64`, and `linux-aarch64`, and its versions follow Celesta's:
 
 ```sh
 celesta plugin add vrm                  # on a pre-release, name it: vrm@0.10.0-alpha.4

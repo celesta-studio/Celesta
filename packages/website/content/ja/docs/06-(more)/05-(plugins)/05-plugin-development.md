@@ -234,7 +234,7 @@ Node.js 22 以降が必要で、プログラムを持つプラグインには Ru
 プログラムはシステムごとにビルドします。リリースでは、それぞれのターゲットで、ターゲットの一覧全体を渡してビルドし、アーカイブを書き出します。
 
 ```sh
-pnpm exec celesta-plugin-build --targets linux-x86_64,macos-aarch64,windows-x86_64 \
+pnpm exec celesta-plugin-build --targets linux-aarch64,linux-x86_64,macos-aarch64,windows-aarch64,windows-x86_64 \
   --registry dist/registry --download dist/release
 ```
 

@@ -45,7 +45,7 @@ celesta plugin --help
 
 ## プロジェクトのプラグインを宣言する
 
-`celesta.config.json` の `plugins.dependencies` には、プラグインの `id` ごとにバージョンの要件を書きます。意味は Cargo と同じで、`"1.2"` は 1.2.0 以降の 1.x（`^1.2`）、`"0.2"` は 0.2.x、`"=1.2.3"` は 1.2.3 だけを許します。`plugins.targets` には、プロジェクトが動く必要のあるシステムを `macos-aarch64`、`windows-x86_64`、`linux-x86_64`、`any` から書きます。省略すると最初の 3 つです。
+`celesta.config.json` の `plugins.dependencies` には、プラグインの `id` ごとにバージョンの要件を書きます。意味は Cargo と同じで、`"1.2"` は 1.2.0 以降の 1.x（`^1.2`）、`"0.2"` は 0.2.x、`"=1.2.3"` は 1.2.3 だけを許します。`plugins.targets` には、プロジェクトが動く必要のあるシステムを `macos-aarch64`、`windows-x86_64`、`windows-aarch64`、`linux-x86_64`、`linux-aarch64`、`any` から書きます。省略すると最初の 5 つです。
 
 ```json
 {

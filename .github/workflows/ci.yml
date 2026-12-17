@@ -395,8 +395,7 @@ jobs:
             os: macos-latest
           - name: Linux x64
             os: ubuntu-latest
-          # Not required checks, unlike the three above. plugin-release.yml
-          # releases no Windows arm64 plugins yet.
+          # Not required checks, unlike the three above.
           - name: Linux arm64
             os: ubuntu-24.04-arm
           - name: Windows arm64

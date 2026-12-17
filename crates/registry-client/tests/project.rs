@@ -5,8 +5,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use celesta_plugin_host::{
-    CELESTA_VERSION, LOCK_FILE, LockProblem, Lockfile, PROJECT_CONFIG, UserSettings,
-    project_dependencies,
+    CELESTA_VERSION, LOCK_FILE, LockProblem, Lockfile, PROJECT_CONFIG, RELEASE_TARGETS,
+    UserSettings, project_dependencies,
 };
 use celesta_registry_client::{
     ClientError, Environment, PROJECTS_FILE, ProjectError, Registry, Store, Transport,
@@ -22,8 +22,8 @@ use time::OffsetDateTime;
 const ID: &str = "acme.tool";
 const MAC: &str = "macos-aarch64";
 const WIN: &str = "windows-x86_64";
-const LINUX: &str = "linux-x86_64";
-const RELEASE: [&str; 3] = [MAC, WIN, LINUX];
+/// Every target a project without `plugins.targets` builds for.
+const RELEASE: [&str; 5] = RELEASE_TARGETS;
 
 fn v(text: &str) -> Version {
     Version::parse(text).unwrap()
@@ -155,7 +155,7 @@ fn lock_then_install_on_another_machine() {
     let locked = &lock.plugins[ID];
     assert_eq!(locked.version, v("1.0.0"));
     assert_eq!(locked.registry, BASE);
-    assert_eq!(locked.targets.len(), 3);
+    assert_eq!(locked.targets.len(), RELEASE.len());
     let expected = lock.artifact(ID, &host()).unwrap().tree_hash;
     assert_eq!(expected, host_tree("1.0.0"));
     assert_eq!(first.installed(ID, "1.0.0"), Some(expected));

@@ -26,7 +26,7 @@ Plugins extend Celesta with JS component libraries (`@celesta-plugin/<id>`), out
 
 ## Registry plugins and `celesta plugin` CLI
 
-Project dependencies live in `celesta.config.json` (`{ "plugins": { "dependencies": { "code": "0.12" }, "targets"?: ["macos-aarch64", "windows-x86_64", "linux-x86_64"] } }`) and are pinned with cryptographic hashes in `celesta.lock` (commit `celesta.lock`; **never edit or delete `celesta.lock` by hand**).
+Project dependencies live in `celesta.config.json` (`{ "plugins": { "dependencies": { "code": "0.12" }, "targets"?: ["macos-aarch64", "windows-x86_64", "linux-x86_64"] } }`; without `targets`, those three plus `windows-aarch64` and `linux-aarch64`) and are pinned with cryptographic hashes in `celesta.lock` (commit `celesta.lock`; **never edit or delete `celesta.lock` by hand**).
 
 ```sh
 celesta plugin search <query>
