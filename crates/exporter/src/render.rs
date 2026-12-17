@@ -52,7 +52,7 @@ impl Exporter {
             quality::within(quality::short_items(project), (first, first + frame_count)),
             progress,
         );
-        let mut lint = SceneLint::new(frame_rate, true);
+        let mut lint = SceneLint::for_export(frame_rate, !renderer.is_software());
         for frame_index in 0..frame_count {
             ensure_not_cancelled(cancellation)?;
             if audio_failed() {
@@ -162,7 +162,7 @@ impl Exporter {
         };
 
         let mut reported_warnings = ReportedWarnings::default();
-        let mut lint = SceneLint::new(metadata.frame_rate, true);
+        let mut lint = SceneLint::for_export(metadata.frame_rate, hardware);
         thread::scope(|scope| {
             // Node evaluates (and this side parses) the next frame on its own
             // thread while this one prepares and submits the current frame;

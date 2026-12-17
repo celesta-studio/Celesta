@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { jsx } from 'react/jsx-runtime';
 import type { ReactNode } from 'react';
 import type { ChapterSource } from './chapters';
 import { googleFont, type GoogleFontOptions } from './google-font';
@@ -637,7 +638,7 @@ export function Rect({ dash, dashOffset, cap, ...authored }: RectProps): React.R
     ? authored
     : { ...authored, fill: themedFill, stroke: themedStroke };
   if (dash === undefined || dash.length === 0 || props.stroke === undefined || !((props.strokeWidth ?? 0) > 0)) {
-    return React.createElement('rect', props);
+    return jsx('rect', props);
   }
   const { width, height, fill, stroke, strokeWidth = 0, cornerRadius = 0, anchorX = 0, anchorY = 0, ...common } = props;
   // A path has no anchor, so the group's origin is the anchor point; the

@@ -24,6 +24,15 @@ function filters(props: Partial<RectProps>, frame = 0) {
   return scene(h(Rect, { width: 4, height: 4, ...props }), frame).layers[0].effects?.filters;
 }
 
+test('packed video frames still validate effects on otherwise simple rects', () => {
+  const Root = () => h(Composition, { width: 16, height: 16, fps: 30, durationInFrames: 1 },
+    h(Rect, { width: 4, height: 4, fill: '#ffffff', anchorX: 0.5, anchorY: 0.5, blur: -1 }));
+  const film = mount(Root);
+  assert.throws(() => film.renderAt({ value: 0, timescale: 30 }, null, { compact: true, packedRects: true }),
+    /blur must be a finite number between/);
+  film.dispose();
+});
+
 /** The seed of a layer's first filter, checked to be a noise. */
 function seedOf(layer: Layer): number {
   const filter = layer.effects?.filters?.[0];

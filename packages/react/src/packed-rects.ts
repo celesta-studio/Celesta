@@ -1,9 +1,18 @@
-import type { Layer, Scene } from '@celesta.studio/react';
+import type { Layer, Scene } from './scene';
 
-type Rect = [id: string, x: number, y: number, width: number, height: number, radius: number, color: string];
-type Run = [groupPath: number[], start: number, rects: Rect[]];
+export type PackedRect = [id: string, x: number, y: number, width: number, height: number, radius: number, color: string];
+export type PackedRectRun = [groupPath: number[], start: number, rects: PackedRect[]];
+export type RectChunks = Map<Layer[], [before: number, rects: PackedRect[]][]>;
 
-function simpleRect(layer: Layer): Rect | undefined {
+export function appendRect(chunks: RectChunks, layers: Layer[], rect: PackedRect): void {
+  let group = chunks.get(layers);
+  if (!group) chunks.set(layers, (group = []));
+  const last = group[group.length - 1];
+  if (last && last[0] === layers.length) last[1].push(rect);
+  else group.push([layers.length, [rect]]);
+}
+
+function simpleRect(layer: Layer): PackedRect | undefined {
   const { id, content, transform, opacity, effects, blendMode } = layer;
   if (typeof id !== 'string' || content.type !== 'rect' || content.stroke !== undefined
     || opacity !== undefined || effects !== undefined || blendMode !== undefined
@@ -25,24 +34,44 @@ function simpleRect(layer: Layer): Rect | undefined {
   return [id, x, y, width, height, cornerRadius, content.fill.color];
 }
 
-export function packRects(scene: Scene): { scene: Scene; rectRuns?: Run[] } {
-  const rectRuns: Run[] = [];
+function expandRect([id, x, y, width, height, radius, color]: PackedRect): Layer {
+  return {
+    id, transform: x !== 0 || y !== 0 ? { position: { x, y } } : {},
+    content: { type: 'rect', width, height, fill: { type: 'solid', color }, ...(radius !== 0 ? { cornerRadius: radius } : {}) },
+  } as Layer;
+}
+
+export function packRects(scene: Scene, chunks?: RectChunks): { scene: Scene; rectRuns?: PackedRectRun[] } {
+  const rectRuns: PackedRectRun[] = [];
   function pack(layers: Layer[], path: number[]): Layer[] {
     const remaining: Layer[] = [];
+    const direct = chunks?.get(layers);
+    let chunk = 0;
+    let offset = 0;
     let start = 0;
-    let rects: Rect[] = [];
-    function flush(end: number): void {
+    let rects: PackedRect[] = [];
+    let original: Layer[] = [];
+    function flush(): void {
       if (rects.length >= 32) rectRuns.push([path, start, rects]);
-      else for (let i = start; i < end; i++) remaining.push(layers[i]);
+      else for (let i = 0; i < rects.length; i++) remaining.push(original[i] ?? expandRect(rects[i]));
       rects = [];
+      original = [];
     }
-    for (let i = 0; i < layers.length; i++) {
+    for (let i = 0; i <= layers.length; i++) {
+      if (direct?.[chunk]?.[0] === i) {
+        const rows = direct[chunk++][1];
+        offset += rows.length;
+        if (rects.length === 0) rects = rows;
+        else for (const row of rows) rects.push(row);
+      }
+      if (i === layers.length) break;
       const layer = layers[i];
       const rect = simpleRect(layer);
       if (rect) {
+        if (rects.length < 32) original[rects.length] = layer;
         rects.push(rect);
       } else {
-        flush(i);
+        flush();
         // Paths index the retained layers. Decode descendants before inserting runs.
         const { content } = layer;
         if (content.type === 'group') {
@@ -51,13 +80,17 @@ export function packRects(scene: Scene): { scene: Scene; rectRuns?: Run[] } {
         } else {
           remaining.push(layer);
         }
-        start = i + 1;
+        start = offset + 1;
       }
+      offset += 1;
     }
-    flush(layers.length);
+    flush();
     return remaining.length === layers.length && remaining.every((layer, i) => layer === layers[i])
       ? layers : remaining;
   }
   const layers = pack(scene.layers, []);
-  return rectRuns.length ? { scene: { ...scene, layers }, rectRuns } : { scene };
+  return {
+    scene: layers === scene.layers ? scene : { ...scene, layers },
+    ...(rectRuns.length ? { rectRuns } : {}),
+  };
 }

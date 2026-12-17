@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { jsx } from 'react/jsx-runtime';
 
 import { Group, Rect } from '@celesta.studio/react';
 import {
@@ -501,7 +502,7 @@ export function Circle({
   if (stroke !== undefined && isDashed(props.dash)) {
     return React.createElement(Ellipse, { ...props, width: radius * 2, height: radius * 2, stroke, strokeWidth });
   }
-  return React.createElement(Rect, {
+  return jsx(Rect, {
     ...props,
     width: radius * 2,
     height: radius * 2,
