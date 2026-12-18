@@ -1,7 +1,7 @@
 `vrm` プラグインは、VRM 1.0 のアバター（`.vrm`）を 3D で描くプラグインです。UniVRM と同じ MToon のトゥーン調の陰影で描き、表情・まばたき・口パク・目線に加えて、モーション（`.vrma`）を再生し、髪や服を揺らせます。[レジストリ](/ja/docs/plugin-registry/)にある公式プラグインで、`macos-aarch64`・`windows-x86_64`・`windows-aarch64`・`linux-x86_64`・`linux-aarch64` のビルドがあります。ソースは専用のリポジトリ [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm) にあります。
 
 ```sh
-celesta plugin add vrm                  # プレリリースではバージョンを指定します：vrm@0.10.0-alpha.4
+celesta plugin add vrm
 ```
 
 デスクトップアプリは、信頼したプロジェクト（信頼を保存済みで、`celesta.config.json` があるもの）の `celesta.lock` を読み、ロックしたバージョンを実行します。ロックしたプラグインがダウンロードされていないそのようなプロジェクトを開いたときは、ダウンロードするかどうかを尋ねます。

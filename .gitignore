@@ -10,6 +10,11 @@ node_modules/
 /externals/dist
 /plugins/*/target
 /plugins/*/dist
+# plugins/vrm moved to celesta-studio/celesta-plugin-vrm. An older checkout
+# may keep its ignored sample models and node_modules there: still ignored,
+# but remove the folder (rm -rf plugins/vrm), as scripts/plugins/inputs.mts
+# takes every folder under plugins/ for a plugin.
+/plugins/vrm/
 *.celesta.json~
 
 *.mp3

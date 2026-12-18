@@ -50,16 +50,46 @@ there is the same code, as it was at 87e3beaa.
   `crates/project` (from `turbo.json`'s codegen) is checked on `code`
   instead.
 
+- `examples/delta` still declares and imports `vrm`. `typecheck-examples.mjs`
+  now takes a declared plugin that is neither first-party nor a sample from
+  the archive the example's `celesta.lock` pins: it fetches it from the
+  registry, refuses it unless its SHA-256 matches the lock, and unpacks its
+  manifest and `.d.ts` files into `.celesta/plugins/<id>/`. The check needs
+  the network for that example.
+- `.gitignore` keeps `/plugins/vrm/` ignored, so an older checkout's sample
+  models and `node_modules` there do not show up as untracked. Remove the
+  folder (`rm -rf plugins/vrm`): `scripts/plugins/inputs.mts` takes every
+  folder under `plugins/` for a plugin and stops at one with no
+  `plugin.json`.
+- `test_package_media_plugins.py` checks that no plugin with a process has a
+  module, hooks, or ambient types, which the release build job, now without
+  the runtime, could not build.
+
 Test fixtures that use `vrm` as a plugin id (the registry format, the
 editor's Plugins tab and notices, `celesta-plugin-host`) keep it: they
 describe a registry plugin, which `vrm` still is.
 
 ## Left to do
 
-- The registry allows `celesta-studio/Celesta`'s `plugin-release.yml` to
-  publish first-party plugins. It must also allow
-  `celesta-studio/celesta-plugin-vrm`'s `.github/workflows/publish.yml`
-  (`@refs/tags/v*`) to publish `vrm` before the new repository can release.
+- The new repository cannot publish `vrm` yet, and configuration alone does
+  not change that. The registry (celesta-studio/registry.celesta.studio,
+  `src/routes/publish.ts`) takes a dotless id only from the one first-party
+  repository, `PUBLISH_REPOSITORY_ID` (Celesta's), and checks
+  `PUBLISH_WORKFLOW_REFS` only after that match; a Trusted Publishing
+  registration covers dotted ids alone. The registry needs a code change,
+  such as several first-party repositories or a dotless id mapped to its
+  repository. Until it has one, nothing can publish `vrm`: 0.12.1 stays
+  installable, but neither a fix release nor 0.13 support can go out.
+- `bump-version.mts` no longer moves `vrm`'s `celesta` range
+  (`>=0.12.1, <0.13.0`). That range also leaves out 0.13's pre-releases
+  (`crates/plugin-host/src/manifest.rs`), so `vrm` stops resolving at
+  Celesta's first 0.13 alpha. Before that release, celesta-plugin-vrm needs
+  a release whose range covers it, with its `celesta-*` crates and
+  `@celesta.studio/*` packages raised to match, or Celesta skips `vrm`.
+- celesta-studio/celesta-plugin-vrm#4 merges before the pull request that
+  removes `plugins/vrm`: until then that repository's `main` is the
+  template, so the user guide's link to `demo-space.tsx` and its build steps
+  point at nothing.
 
 ## Checks
 
@@ -72,8 +102,10 @@ describe a registry plugin, which `vrm` still is.
   and `repository` tests pass but for those that run Cargo in the system
   temporary folder, which Cargo refuses in the sandbox the change was made
   in. The `build`, `npm`, and `publish-npm` tests, which need the runtime
-  built (`pnpm run build:runtime`), were not run with it built: CI runs
-  them;
-  `scripts/test_package_media_plugins.py`, `test_publish_plugins.py`, and
-  `test_package_macos.py`; the website's content test; and `cargo metadata`
-  on `plugins/Cargo.toml`.
+  built (`pnpm run build:runtime`), were not run with it built; CI runs
+  them.
+- Here: `pnpm run typecheck:examples` with the runtime built (every example,
+  `delta` with `vrm`'s declarations from the registry).
+- Here: `scripts/test_package_media_plugins.py`, `test_publish_plugins.py`,
+  and `test_package_macos.py`; the website's content test; and
+  `cargo metadata` on `plugins/Cargo.toml`.

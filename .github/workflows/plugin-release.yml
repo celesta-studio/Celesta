@@ -6,8 +6,7 @@ name: Plugin release
 # target, and the component-only ones (aivis-speech, code, coeiroink,
 # components, lottie, score, sharevox, voicevox; those but code, components,
 # and score from externals/) once, for the target `any`. The VRM plugin
-# (vrm) is published from its own repository, celesta-studio/celesta-plugin-vrm.
-# The
+# (vrm) lives in its own repository, celesta-studio/celesta-plugin-vrm. The
 # registry allows this workflow's tag runs through the PUBLISH_WORKFLOW_REFS
 # entry `celesta-studio/Celesta/.github/workflows/plugin-release.yml@refs/tags/v*`,
 # so keep this file's name. There is no workflow_dispatch: a run from a
@@ -56,8 +55,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       # The plugins' manifests take their `celesta` range from the workspace
-      # version, and every first-party plugin gives that version as its own
-      # (FOLLOWS_CELESTA in scripts/plugins/version.mts).
+      # version, and every first-party plugin built here gives that version as
+      # its own (FOLLOWS_CELESTA in scripts/plugins/version.mts).
       - name: Check release tag matches the workspace version
         id: version
         env:

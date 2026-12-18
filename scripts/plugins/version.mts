@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 /**
  * The plugin folders, relative to the repository root, that give Celesta's
- * version: every first-party plugin the registry publishes. Those with a
+ * version: every first-party plugin built here. Those with a
  * process give it in their Cargo.toml too; the component-only ones
  * (aivis-speech, code, coeiroink, components, lottie, score, sharevox,
  * voicevox) have no Cargo.toml. Those under externals/ are on their way to

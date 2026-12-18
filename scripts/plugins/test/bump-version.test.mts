@@ -119,6 +119,10 @@ describe('bump-version.mts', () => {
     expect(read('plugins/mediafoundation/plugin.json')).toBe(
       files['plugins/mediafoundation/plugin.json'].replace('0.9.0', '0.9.1'),
     );
+    // A Cargo.toml with no dependency pins: only its own version moves.
+    expect(read('plugins/ffmpeg-x264/Cargo.toml')).toBe(
+      files['plugins/ffmpeg-x264/Cargo.toml'].replace('0.9.0', '0.9.1'),
+    );
     expect(read('plugins/code/plugin.json')).toBe(files['plugins/code/plugin.json'].replace('0.9.0', '0.9.1'));
     expect(existsSync(join(root, 'plugins/code/Cargo.toml'))).toBe(false);
     for (const packageJson of npmPackageJsons.split(', ')) {

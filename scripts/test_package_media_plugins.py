@@ -128,6 +128,14 @@ class PluginArchives(unittest.TestCase):
         self.assertEqual(sorted(packaging.COMPONENTS), sorted(name for name, plugin in manifests.items() if "cargoPackage" not in plugin))
         self.assertEqual(sorted(packaging.COMPONENTS), ["aivis-speech", "code", "coeiroink", "components", "lottie", "score", "sharevox", "voicevox"])
 
+    def test_no_plugin_with_a_process_has_a_module(self):
+        # plugin-release.yml builds these without the runtime, which a
+        # module, hooks, or ambient types would need.
+        for name in packaging.PLUGINS:
+            manifest = json.loads((packaging.plugin_folder(name) / "plugin.json").read_text(encoding="utf-8"))
+            for key in ("module", "hooks", "ambientTypes"):
+                self.assertNotIn(key, manifest, f"{name}'s plugin.json has {key}; plugin-release.yml's build job would need the runtime")
+
     def test_a_component_plugin_is_one_archive_for_any_target(self):
         built = {"id": "code", "version": "0.10.0", "protocol": 1, "celesta": ">=0.10.0, <0.11.0",
                  "module": "js/index.js", "types": "js/index.d.ts"}

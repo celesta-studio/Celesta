@@ -63,7 +63,7 @@ v0.11.0 のタグから v0.12.0 までの差分です（マージされたプル
 | 48–52 秒 | MORE — VRM MOTION / UPDATE NOTICE / APP ICON / FROM REMOTION / FIRST VIDEO / AUDIO RELOAD / QUARANTINE / ARM64 CI が 8 分音符ごとに 1 行ずつ |
 | 52–60 秒 | 2 人がアバターの後ろから左右に出て 3 人になり、「EVERY UPDATE IS A DIFF.」が入る |
 
-VRM プラグインは 0.10.0 の題材で、v1.0.0 以降はこのリポジトリから分かれる予定なので、章にはしていません。アバターは舞台の出演者で、VRM の変更（`motion`、VRMA の視線、フェードのイージング）は MORE の 1 行です。
+VRM プラグインは 0.10.0 の題材で、0.12 系のうちに専用のリポジトリ（celesta-studio/celesta-plugin-vrm）へ分かれたので、章にはしていません。アバターは舞台の出演者で、VRM の変更（`motion`、VRMA の視線、フェードのイージング）は MORE の 1 行です。
 SHAREVOX・COEIROINK のようなプラグイン単体の追加も扱っていません。
 
 BGM は D マイナー（Dm9 – B♭maj7 – F – C）。4 つ打ちのキック、2・4 拍のクラップ、ハイハット、ベース、ビブラフォンのアルペジオで、PROPERTIES からグロッケンのリードが入ります。

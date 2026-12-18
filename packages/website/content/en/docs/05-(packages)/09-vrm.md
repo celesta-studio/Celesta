@@ -1,7 +1,7 @@
-The `vrm` plugin draws VRM 1.0 avatars (`.vrm`) in 3D, toon-shaded with MToon as UniVRM draws it, with expressions, blinking, lip sync, eyes that follow a target, motion clips (`.vrma`), and swinging hair and clothes. It is a first-party plugin in the [registry](/en/docs/plugin-registry/), with a build for each of `macos-aarch64`, `windows-x86_64`, `windows-aarch64`, `linux-x86_64`, and `linux-aarch64`. Its source is in its own repository, [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm):
+The `vrm` plugin draws VRM 1.0 avatars (`.vrm`) in 3D, toon-shaded with MToon as UniVRM draws it, with expressions, blinking, lip sync, eyes that follow a target, motion clips (`.vrma`), and swinging hair and clothes. It is a first-party plugin in the [registry](/en/docs/plugin-registry/), with a build for each of `macos-aarch64`, `windows-x86_64`, `windows-aarch64`, `linux-x86_64`, and `linux-aarch64`. Its source is in its own repository, [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm). Add it to a project with:
 
 ```sh
-celesta plugin add vrm                  # on a pre-release, name it: vrm@0.10.0-alpha.4
+celesta plugin add vrm
 ```
 
 The desktop app reads the `celesta.lock` of a project you trust (saved trust, with `celesta.config.json`) and runs the locked versions, and offers to download them when you open such a project whose locked plugins are not downloaded.
