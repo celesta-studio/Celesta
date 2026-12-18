@@ -178,14 +178,14 @@ impl Exporter {
             // channel is a rendezvous, so a fast worker cannot accumulate a
             // queue of decoded scenes while the renderer or another worker lags.
             let mut primary = Some(bridge);
-            let mut receivers = Vec::with_capacity(workers);
-            let mut handles = Vec::with_capacity(workers);
+            let mut receivers = Vec::new();
+            let mut handles = Vec::new();
             for worker in 0..workers {
                 let (sender, receiver) = mpsc::sync_channel(0);
                 receivers.push(receiver);
                 let primary = primary.take();
                 let submit = &submit;
-                handles.push(scope.spawn(move || {
+                let handle = thread::Builder::new().spawn_scoped(scope, move || {
                     let bridge = primary.map_or_else(spawn_worker, Ok).and_then(|bridge| {
                         let actual = bridge.metadata();
                         if (
@@ -220,7 +220,17 @@ impl Exporter {
                             NondeterministicCalls::default()
                         }
                     }
-                }));
+                });
+                match handle {
+                    Ok(handle) => handles.push(handle),
+                    Err(source) => {
+                        cancellation.runtime().stop();
+                        return Err(ExportError::Io {
+                            operation: "start a React frame worker",
+                            source,
+                        });
+                    }
+                }
             }
             let result = (|| {
                 for (offset, frames) in (0..frame_count).zip(receivers.iter().cycle()) {
