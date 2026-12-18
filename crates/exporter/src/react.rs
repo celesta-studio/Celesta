@@ -103,7 +103,8 @@ pub struct CompanionProject<'a> {
 }
 
 pub(crate) struct ReactVideoRequest<'a> {
-    pub(crate) bridge: &'a mut ReactBridge,
+    pub(crate) bridge: ReactBridge,
+    pub(crate) spawn_worker: &'a (dyn Fn() -> Result<ReactBridge, ExportError> + Sync),
     pub(crate) metadata: &'a ReactCompositionMetadata,
     /// First composition frame to render (0 unless an export range is set).
     pub(crate) start_frame: u64,

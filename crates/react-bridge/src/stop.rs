@@ -1,48 +1,69 @@
 //! Ending a bridge's runtime from another thread.
 
 use std::process::Child;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-/// Ends a [`ReactBridge`](crate::ReactBridge)'s runtime from another thread,
+/// Ends [`ReactBridge`](crate::ReactBridge) runtimes from another thread,
 /// for a deadline or a cancelled request. The runtime is killed, so a call
 /// waiting on it (a `prepare()` that never resolves, a frame) fails as the
 /// runtime exiting. Give a clone to
 /// [`SpawnOptions::stop`](crate::SpawnOptions::stop); a runtime spawned
 /// after [`Self::stop`] is killed as soon as it starts.
 #[derive(Clone, Debug, Default)]
-pub struct RuntimeStop(Arc<Mutex<StopState>>);
+pub struct RuntimeStop {
+    state: Arc<Mutex<StopState>>,
+    parent: Option<Arc<Self>>,
+}
 
 #[derive(Debug, Default)]
 struct StopState {
     stopped: bool,
-    runtime: Option<Arc<Mutex<Child>>>,
+    runtimes: Vec<Weak<Mutex<Child>>>,
 }
 
 impl RuntimeStop {
-    /// Kills the runtime, now or as soon as it is spawned. The bridge still
+    /// A group that stops when this signal stops, but can also be stopped
+    /// independently.
+    #[must_use]
+    pub fn child(&self) -> Self {
+        Self {
+            parent: Some(Arc::new(self.clone())),
+            ..Self::default()
+        }
+    }
+
+    /// Kills the runtimes, now or as soon as they are spawned. Each bridge still
     /// reaps it when dropped.
     pub fn stop(&self) {
-        let mut state = lock(&self.0);
+        let mut state = lock(&self.state);
         state.stopped = true;
-        if let Some(runtime) = &state.runtime {
-            // A runtime that was already reaped is not signalled again.
-            let _ = lock(runtime).kill();
+        for runtime in state.runtimes.drain(..).filter_map(|weak| weak.upgrade()) {
+            let _ = lock(&runtime).kill();
         }
     }
 
     /// Whether [`Self::stop`] has been called.
     pub fn is_stopped(&self) -> bool {
-        lock(&self.0).stopped
+        lock(&self.state).stopped
+            || self
+                .parent
+                .as_ref()
+                .is_some_and(|parent| parent.is_stopped())
     }
 
     /// Makes [`Self::stop`] kill `runtime`, at once when it was called
     /// already.
     pub(crate) fn watch(&self, runtime: &Arc<Mutex<Child>>) {
-        let mut state = lock(&self.0);
+        if let Some(parent) = &self.parent {
+            parent.watch(runtime);
+        }
+        let mut state = lock(&self.state);
         if state.stopped {
             let _ = lock(runtime).kill();
+        } else {
+            state.runtimes.retain(|weak| weak.strong_count() != 0);
+            state.runtimes.push(Arc::downgrade(runtime));
         }
-        state.runtime = Some(Arc::clone(runtime));
     }
 }
 

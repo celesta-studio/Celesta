@@ -1,6 +1,6 @@
 //! Shared command-line frontend for the standalone and unified commands.
 
-use std::num::NonZeroU64;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -197,6 +197,14 @@ struct Cli {
     /// Replace an existing output file.
     #[arg(long)]
     overwrite: bool,
+    /// React workers for hardware video export (default: half the CPUs, up to four).
+    #[arg(
+        long,
+        value_name = "N",
+        requires_all = ["react", "output"],
+        conflicts_with_all = ["frames", "every", "contact_sheet"]
+    )]
+    react_workers: Option<NonZeroUsize>,
     /// Export from this timecode.
     #[arg(long, value_name = "TIMECODE", value_parser = parse_timecode)]
     from: Option<Time>,
@@ -1187,6 +1195,7 @@ fn described_job(cli: &Cli, kind: &OutputKind, range: Option<ExportRange>) -> Ex
             },
             render_quality: cli.render_quality,
             driver: cli.driver,
+            react_workers: cli.react_workers,
             subtitles: cli.subtitles.clone(),
             looping: cli.looping,
             loudness: cli.loudness(),
@@ -1255,6 +1264,45 @@ mod tests {
         names_match::<PeakHandling>();
         names_match::<RenderQuality>();
         names_match::<GpuDriver>();
+    }
+
+    #[test]
+    fn react_workers_configures_only_react_video_exports() {
+        let cli = Cli::try_parse_from([
+            "celesta-exporter",
+            "--react",
+            "film.tsx",
+            "out.mp4",
+            "--react-workers",
+            "2",
+        ])
+        .unwrap();
+        let kind = output_kind(&cli, &|_| false).unwrap();
+        assert_eq!(
+            described_job(&cli, &kind, None).options.react_workers,
+            NonZeroUsize::new(2)
+        );
+        assert!(
+            Cli::try_parse_from([
+                "celesta-exporter",
+                "--react",
+                "film.tsx",
+                "out.mp4",
+                "--react-workers",
+                "0",
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "celesta-exporter",
+                "project.celesta.json",
+                "out.mp4",
+                "--react-workers",
+                "2",
+            ])
+            .is_err()
+        );
     }
 
     fn choice(args: &[&str]) -> Result<OutputKind, String> {

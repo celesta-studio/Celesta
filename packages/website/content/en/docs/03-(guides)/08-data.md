@@ -1,6 +1,6 @@
 ## Load data before rendering
 
-Each frame is rendered synchronously, so a component cannot wait for a file or a network request. Do that work in an `async prepare()` export instead. It runs once, before the first frame, in both the preview and exports. Store the results in module-level variables, then read them while rendering:
+Each frame is rendered synchronously, so a component cannot wait for a file or a network request. Do that work in an `async prepare()` export instead. It runs once per runtime, before that runtime's first frame. Hardware video exports can use [multiple runtimes](/en/docs/export/), so make sure each can prepare independently and produce the same data. Store the results in module-level variables, then read them while rendering:
 
 ```tsx title="Fetch once, use on every frame"
 let headlines: string[] = ['Hello from Celesta'];

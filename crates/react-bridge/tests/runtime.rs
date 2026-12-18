@@ -791,6 +791,50 @@ fn a_runtime_stop_ends_a_prepare_that_never_resolves() {
 }
 
 #[test]
+fn stopping_a_runtime_group_kills_all_its_bridges() {
+    let (node, cli_script, package_root) = live_react_runtime();
+    let dir = tempfile::tempdir_in(&package_root).unwrap();
+    let entry = dir.path().join("workers.tsx");
+    std::fs::write(
+        &entry,
+        "import { Composition } from '@celesta.studio/react';\n\
+         export default () => <Composition width={8} height={8} fps={1} durationInFrames={1} />;\n",
+    )
+    .unwrap();
+    let stop = RuntimeStop::default();
+    let group = stop.child();
+    let spawn = |stop| {
+        Bridge::spawn_with_options(
+            &node,
+            &cli_script,
+            &entry,
+            &PropertyInputs::default(),
+            SpawnOptions {
+                stop: Some(stop),
+                ..SpawnOptions::default()
+            },
+        )
+        .unwrap()
+    };
+    let mut first = spawn(group.clone());
+    let mut second = spawn(group.clone());
+    let mut unrelated = spawn(stop.clone());
+    group.stop();
+    assert!(group.is_stopped());
+    assert!(!stop.is_stopped());
+    let time = Time::new(0, 1);
+    for bridge in [&mut first, &mut second] {
+        assert!(bridge.scene_at(time).is_err());
+    }
+    assert!(unrelated.scene_at(time).is_ok());
+    let sibling = stop.child();
+    let mut third = spawn(sibling.clone());
+    stop.stop();
+    assert!(sibling.is_stopped());
+    assert!(third.scene_at(time).is_err());
+}
+
+#[test]
 fn frames_are_deterministic_whatever_their_order() {
     let (node, cli_script, package_root) = live_react_runtime();
     let dir = tempfile::tempdir_in(&package_root).unwrap();

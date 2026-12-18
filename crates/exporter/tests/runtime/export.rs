@@ -1,5 +1,6 @@
 //! React entries exported to video and subtitles.
 
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use celesta_codec_test::{write_audio, write_rgba_video};
@@ -12,6 +13,77 @@ use celesta_gpu_renderer::GpuRenderError;
 use celesta_project::Project;
 
 use crate::common::{read, root, sine, skip_without_gpu, stored_video, tiny_project};
+
+#[test]
+fn react_video_workers_preserve_frames_and_warnings() {
+    let runtime = ReactRuntimeOptions::new("node", crate::runtime());
+    let directory = tempfile::tempdir_in(root().join("packages/cli")).unwrap();
+    let entry = directory.path().join("workers.tsx");
+    let pids = directory.path().join("pids.txt");
+    std::fs::write(
+        &entry,
+        r##"
+import { appendFileSync } from 'node:fs';
+import { Composition, Rect, useCurrentFrame } from '@celesta.studio/react';
+export function prepare() { appendFileSync({pids}, String(process.pid) + '\n'); }
+function Scene() {
+  const frame = useCurrentFrame();
+  return <Rect width={8} height={8} x={frame * 3} opacity={Math.random()}
+    fill={frame % 2 === 0 || Date.now() >= 0 ? '#ff0000' : '#00ff00'} />;
+}
+export default () => <Composition width={64} height={64} fps={4} durationInFrames={12}>
+  <Scene />
+</Composition>;
+"##
+        .replace("{pids}", &serde_json::to_string(&pids).unwrap()),
+    )
+    .unwrap();
+    let export = |workers| {
+        let output = directory.path().join(format!("workers-{workers}.mp4"));
+        let mut hardware = false;
+        let mut warnings = Vec::new();
+        let result = crate::exporter(ExportOptions {
+            range: Some(ExportRange::new(Time::new(1, 2), Time::new(9, 4))),
+            react_workers: NonZeroUsize::new(workers),
+            ..ExportOptions::default()
+        })
+        .export_react_entry_cancellable(
+            &entry,
+            &runtime,
+            &output,
+            &ExportCancellation::default(),
+            |event| match event {
+                ExportProgress::Graphics(info) => hardware = !info.software,
+                ExportProgress::CodedWarning(warning) => warnings.push(warning.message),
+                _ => {}
+            },
+        );
+        match result {
+            Ok(()) => Some((hardware, read(&output), warnings)),
+            Err(ExportError::Render(GpuRenderError::RequestAdapter(error))) => {
+                skip_without_gpu(&error);
+                None
+            }
+            Err(error) => panic!("React export with {workers} workers failed: {error}"),
+        }
+    };
+    let Some((hardware, serial, serial_warnings)) = export(1) else {
+        return;
+    };
+    let (_, parallel, parallel_warnings) = export(2).expect("the renderer was available");
+    let runtimes = std::fs::read_to_string(pids).unwrap();
+    assert_eq!(runtimes.lines().count(), if hardware { 3 } else { 2 });
+    let frames = &stored_video(&serial).frames;
+    assert_eq!(frames.len(), 7);
+    assert!(frames.windows(2).all(|pair| pair[0] != pair[1]));
+    assert_eq!(stored_video(&parallel).frames, *frames);
+    assert_eq!(parallel_warnings, serial_warnings);
+    assert!(
+        serial_warnings
+            .iter()
+            .any(|warning| warning.contains("Date.now()"))
+    );
+}
 
 #[test]
 fn exports_a_silent_react_entry_to_webm() {
