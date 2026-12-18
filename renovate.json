@@ -4,6 +4,7 @@
     "config:recommended",
     ":maintainLockFilesWeekly"
   ],
+  "prConcurrentLimit": 5,
   "vulnerabilityAlerts": {
     "labels": [
       "security"
