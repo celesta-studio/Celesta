@@ -145,7 +145,11 @@ impl Exporter {
             .options
             .react_workers
             .map_or_else(
-                || (thread::available_parallelism().map_or(1, |cpus| cpus.get()) / 2).clamp(1, 4),
+                || {
+                    default_react_workers(
+                        thread::available_parallelism().map_or(1, |cpus| cpus.get()),
+                    )
+                },
                 |count| count.get(),
             )
             .min(usize::try_from(frame_count).unwrap_or(usize::MAX))
@@ -449,6 +453,10 @@ impl Drop for WorkerSender {
     }
 }
 
+fn default_react_workers(cpus: usize) -> usize {
+    cpus.saturating_sub(2).clamp(1, 6)
+}
+
 #[derive(Default)]
 struct ReactDemand {
     frames: usize,
@@ -472,7 +480,16 @@ impl ReactDemand {
 
 #[cfg(test)]
 mod react_worker_tests {
-    use super::{Duration, FrameWindow, ReactDemand};
+    use super::{Duration, FrameWindow, ReactDemand, default_react_workers};
+
+    #[test]
+    fn default_pool_leaves_cpus_for_rendering_and_caps_workers() {
+        assert_eq!(
+            (1..=8).map(default_react_workers).collect::<Vec<_>>(),
+            [1, 1, 1, 2, 3, 4, 5, 6]
+        );
+        assert_eq!(default_react_workers(32), 6);
+    }
 
     #[test]
     fn frame_jobs_are_limited_by_consumption_not_by_which_worker_is_ready() {
