@@ -111,6 +111,9 @@ pub(crate) struct ReactVideoRequest<'a> {
     /// Number of frames to render (the whole composition unless a range is set).
     pub(crate) frame_count: u64,
     pub(crate) project: Option<(&'a Project, &'a Path)>,
+    pub(crate) asset_root: &'a Path,
+    pub(crate) output_path: &'a Path,
+    pub(crate) staged: &'a mut Option<celesta_remote::StagedFile>,
     /// Every frame's reported `<Audio>` clips accumulate here (one entry per
     /// clip per frame; duplicates are merged afterwards — see
     /// `celesta_react_bridge::merge_react_audio_clips`).

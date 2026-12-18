@@ -197,7 +197,7 @@ struct Cli {
     /// Replace an existing output file.
     #[arg(long)]
     overwrite: bool,
-    /// React workers for hardware video export (default: half the CPUs, up to four).
+    /// React workers for hardware video export (default: scale on demand, up to half the CPUs and at most four).
     #[arg(
         long,
         value_name = "N",

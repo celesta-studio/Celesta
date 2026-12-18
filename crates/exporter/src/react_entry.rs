@@ -8,9 +8,7 @@ use crate::loudness::finish_mix;
 use crate::project::{ProjectLayers, build_audio_graph, folder_of, project_frame};
 use crate::range::{resolve_window, shifted_audio_graph};
 use crate::react::{CompanionProject, ReactRuntimeOptions, ReactVideoRequest};
-use crate::render::{
-    ensure_not_cancelled, open_video_output, validate_dimensions, validate_output,
-};
+use crate::render::{ensure_not_cancelled, validate_dimensions, validate_output};
 use crate::subtitles;
 use celesta_composition::Time;
 use celesta_evaluator::Evaluator;
@@ -232,28 +230,9 @@ impl Exporter {
         // asset_root stays the renderer's single asset_root either way (see
         // absolutize_layers/absolutize_fonts for how a project's own,
         // differently-rooted assets still resolve).
-        let mut renderer =
-            self.export_renderer(asset_root, metadata.frame_rate, cancellation, progress)?;
-        let file = staged.insert(stage_beside(output_path)?);
-        open_video_output(
-            session,
-            &mut renderer,
-            metadata.width,
-            metadata.height,
-            metadata.frame_rate,
-            file.path(),
-        )?;
-        let open_warnings = session.take_video_open_warnings();
-        if !open_warnings.is_empty() {
-            progress(ExportProgress::Output(session.output_plan()));
-        }
-        for warning in open_warnings {
-            progress(ExportProgress::Warning(warning));
-        }
         let mut react_audio = Vec::new();
         let mut react_subtitles = Vec::new();
-        let render_started = Instant::now();
-        let calls = self.render_react_video(
+        let (calls, render) = self.render_react_video(
             ReactVideoRequest {
                 bridge,
                 spawn_worker: &spawn_worker,
@@ -261,17 +240,19 @@ impl Exporter {
                 start_frame,
                 frame_count,
                 project: project_refs,
+                asset_root,
+                output_path,
+                staged,
                 audio: &mut react_audio,
                 subtitles: &mut react_subtitles,
             },
-            &mut renderer,
             session,
             cancellation,
             progress,
         )?;
         report_nondeterministic_calls(&calls, progress);
         let mut timing = ExportTiming {
-            render: render_started.elapsed(),
+            render,
             frames: session.frames_sent(),
             ..ExportTiming::default()
         };

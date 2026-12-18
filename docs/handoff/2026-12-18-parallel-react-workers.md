@@ -2,9 +2,9 @@
 
 React frame evaluation was serial even though the Rust evaluator, hardware
 renderer, GPU readback and encoder overlapped. This change parallelizes
-React frame evaluation only for hardware video exports. The default is
-half the available logical CPUs, with a minimum of one and a maximum of
-four. `--react-workers N` (or `ExportOptions::react_workers`) overrides
+React frame evaluation only for hardware video exports. The default starts
+with one worker and scales when rendering waits on React, up to half the
+available logical CPUs (at most four). `--react-workers N` (or `ExportOptions::react_workers`) overrides
 it; one worker uses the same sequential frame requests as before. No more
 workers are started than there are frames. Software rendering, stills,
 preview, and audio-only exports keep one runtime.
@@ -12,13 +12,18 @@ preview, and audio-only exports keep one runtime.
 The export reuses the metadata bridge as its first worker. Each additional
 worker loads the same entry, properties, selected composition, plugins and
 companion project, and independently runs `prepare()`. Each has its own
-bridge caches and takes every Nth frame of the export range. It can submit
-its next request before decoding its current response. A rendezvous
-channel per worker limits buffering and the renderer reads those channels
-in frame order, including the audio and subtitle descriptors. Clock and
+bridge caches and claims the next available frame only once it is ready.
+Explicitly requested workers start when the hardware adapter is selected,
+overlapping device, pipeline, and encoder initialization. Workers can submit
+their next request before decoding the current response. A bounded window
+limits all outstanding work; the renderer reorders by frame index, including
+the audio and subtitle descriptors. Clock and
 random API warnings are merged once per export. Cancellation ends all
 active bridges, including those waiting in `prepare()`; an export error
 stops just its render's pool.
+
+See [the startup regression follow-up](2026-12-18-react-worker-startup-stalls.md)
+for full-export results with demand-based scheduling.
 
 ## Validation
 
@@ -28,7 +33,7 @@ runtimes used, and exercise cancelling multiple bridges. The exporter and
 React bridge suites passed with `--features runtime-tests` under Xvfb on the
 T4 (587 tests); targeted Clippy and formatting checks passed.
 
-### Tesla T4
+### Tesla T4: initial fixed-assignment implementation
 
 Release builds on a Tesla T4 (Vulkan, driver 580.196.07) and eight Xeon
 8259CL vCPUs, exporting the [fframes-grid example](../../examples/versus/bench/celesta/fframes-grid/)

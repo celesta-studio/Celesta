@@ -20,14 +20,36 @@ fn react_video_workers_preserve_frames_and_warnings() {
     let directory = tempfile::tempdir_in(root().join("packages/cli")).unwrap();
     let entry = directory.path().join("workers.tsx");
     let pids = directory.path().join("pids.txt");
+    let ready = directory.path().join("ready");
+    let secondary = directory.path().join("secondary");
+    let expected = directory.path().join("expected");
     std::fs::write(
         &entry,
         r##"
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { Composition, Rect, useCurrentFrame } from '@celesta.studio/react';
-export function prepare() { appendFileSync({pids}, String(process.pid) + '\n'); }
+export async function prepare() {
+  appendFileSync({pids}, String(process.pid) + '\n');
+  if (readFileSync({pids}, 'utf8').trim().split('\n').length !== 3) return;
+  for (let attempt = 0; attempt < 500; attempt++) {
+    if (existsSync({ready})) {
+      writeFileSync({secondary}, '');
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  throw new Error('the primary worker did not render while the other worker was preparing');
+}
 function Scene() {
   const frame = useCurrentFrame();
+  if (frame === 4) writeFileSync({ready}, '');
+  if (frame === 8 && existsSync({expected})) {
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    for (let attempt = 0; !existsSync({secondary}); attempt++) {
+      if (attempt === 500) throw new Error('the secondary worker did not prepare');
+      Atomics.wait(pause, 0, 0, 20);
+    }
+  }
   return <Rect width={8} height={8} x={frame * 3} opacity={Math.random()}
     fill={frame % 2 === 0 || Date.now() >= 0 ? '#ff0000' : '#00ff00'} />;
 }
@@ -35,7 +57,10 @@ export default () => <Composition width={64} height={64} fps={4} durationInFrame
   <Scene />
 </Composition>;
 "##
-        .replace("{pids}", &serde_json::to_string(&pids).unwrap()),
+        .replace("{pids}", &serde_json::to_string(&pids).unwrap())
+        .replace("{ready}", &serde_json::to_string(&ready).unwrap())
+        .replace("{secondary}", &serde_json::to_string(&secondary).unwrap())
+        .replace("{expected}", &serde_json::to_string(&expected).unwrap()),
     )
     .unwrap();
     let export = |workers| {
@@ -70,6 +95,10 @@ export default () => <Composition width={64} height={64} fps={4} durationInFrame
     let Some((hardware, serial, serial_warnings)) = export(1) else {
         return;
     };
+    std::fs::remove_file(&ready).unwrap();
+    if hardware {
+        std::fs::write(expected, "").unwrap();
+    }
     let (_, parallel, parallel_warnings) = export(2).expect("the renderer was available");
     let runtimes = std::fs::read_to_string(pids).unwrap();
     assert_eq!(runtimes.lines().count(), if hardware { 3 } else { 2 });
