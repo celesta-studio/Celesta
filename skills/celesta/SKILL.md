@@ -128,7 +128,7 @@ Add to a project with `celesta plugin add <id>` when the user wants the plugin (
 | `@celesta-plugin/sharevox` | `prepareNarration`, `timingFromSharevox`, `lipSyncFromSharevox`, `SHAREVOX_DEFAULT_URL`, `NarrationError` |
 | `@celesta-plugin/coeiroink` | `prepareNarration`, `timingFromCoeiroink`, `lipSyncFromCoeiroink`, `COEIROINK_DEFAULT_URL`, `NarrationError` |
 | `@celesta-plugin/aivis-speech` | `timingFromAivisSpeech`, `lipSyncFromAivisSpeech` |
-| `@celesta-plugin/vrm` | `Vrm` (3D VRM 1.0 avatars, `.vrma` motions, humanoid bone tracks) |
+| `@celesta-plugin/celesta-studio.vrm` | `Vrm` (3D VRM 1.0 avatars, `.vrma` motions, humanoid bone tracks) |
 
 ## References
 
@@ -156,7 +156,7 @@ Load only the reference matching your current task:
 | Template inputs (`defineProjectProperties`, `props.json`, `--props`), `<ProjectTimeline />`, `registerComponent` | [project-data.md](references/project-data.md) |
 | `.celesta.json` timeline format, rational times, tracks, items, keyframes, validation rules | [project-json.md](references/project-json.md) |
 | Plugin discovery, approval, `celesta plugin` CLI, `celesta.config.json`/`celesta.lock`, media plugins (`ffmpeg`, `ffmpeg-x264`), authoring plugins | [plugins.md](references/plugins.md) |
-| 3D VRM 1.0 avatars, cameras, lighting, `.vrma` motions, humanoid bone tracks, several avatars in one 3D space with `<Scene3D>` (`@celesta-plugin/vrm`) | [vrm.md](references/vrm.md) |
+| 3D VRM 1.0 avatars, cameras, lighting, `.vrma` motions, humanoid bone tracks, several avatars in one 3D space with `<Scene3D>` (`@celesta-plugin/celesta-studio.vrm`) | [vrm.md](references/vrm.md) |
 | Headless verification: `celesta doctor`, `inspect.mjs` (`--native`, `--loop`, `--psd-layers`), PNG stills, contact sheets, safe-area guides, `--check-quality` | [verify.md](references/verify.md) |
 | CLI/MCP video, audio-only, GIF, and still export flags, hardware/x264 encoders, presets, LUFS loudness, `--json` result schema & error codes, headless CPU Vulkan | [export.md](references/export.md) |
 | GPU rendering cost model, `<Static>`, `<Instances>`, group-level effects, benchmarking slow spans | [performance.md](references/performance.md) |
