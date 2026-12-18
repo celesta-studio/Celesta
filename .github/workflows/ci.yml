@@ -130,18 +130,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows x64
-            os: windows-latest
-          - name: macOS arm64
-            os: macos-latest
-          - name: Linux x64
-            os: ubuntu-latest
-          # Not required checks, unlike the three above.
-          - name: Windows arm64
-            os: windows-11-arm
-          - name: Linux arm64
-            os: ubuntu-24.04-arm
+        # The three required checks run for every event. Windows arm64 and
+        # Linux arm64, not required checks, run on a push to main and on a
+        # manual run only, and neither restore nor save a rust-cache or mise
+        # cache (`uncached`): with theirs the repository's caches needed
+        # twice GitHub's 10 GB, which evicted the required jobs' caches and
+        # left them building cold
+        # (docs/handoff/2026-12-18-ci-cache-keys.md). They build cold
+        # instead.
+        # A matrix cannot leave an entry out by event, so the list is JSON,
+        # which `include` takes whole. No pull request runs the second
+        # fragment, and one it leaves malformed fails all five jobs on main:
+        # after changing it, or setup-ffmpeg's Windows arm64 packages, run
+        # this workflow by hand on the branch (`gh workflow run ci.yml --ref
+        # <branch>`), which runs all five systems.
+        include: >-
+          ${{ fromJSON(format('[{0}{1}]', '
+            {"name": "Windows x64", "os": "windows-latest"},
+            {"name": "macOS arm64", "os": "macos-latest"},
+            {"name": "Linux x64", "os": "ubuntu-latest"}
+          ', github.event_name != 'pull_request' && ',
+            {"name": "Windows arm64", "os": "windows-11-arm", "uncached": true},
+            {"name": "Linux arm64", "os": "ubuntu-24.04-arm", "uncached": true}
+          ' || '')) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -168,6 +179,9 @@ jobs:
       - uses: jdx/mise-action@v5.4.0
         with:
           version: 2026.12.8
+          # Off for `uncached` systems: a restore alone would keep the
+          # entry they saved before in the quota, as recently used.
+          cache: ${{ !matrix.uncached }}
           cache_save: ${{ github.ref == 'refs/heads/main' }}
 
       # A pull request that changes documentation only, the website included
@@ -216,7 +230,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         if: steps.scope.outputs.docs-only != 'true'
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # `uncached` systems get a prefix nothing is saved under, so they
+          # restore nothing: a restore alone would keep the entry they saved
+          # before in the quota, as recently used. Not `if`, which would
+          # also lose the CARGO_INCREMENTAL=0 this action sets.
+          prefix-key: ${{ matrix.uncached && 'v0-rust-uncached' || 'v0-rust' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && !matrix.uncached }}
 
       # After rust-cache, which restores ~/.cargo/bin, where it installs.
       - uses: taiki-e/install-action@v2.90.5
@@ -254,7 +273,7 @@ jobs:
           pnpm --dir packages/plugin-build test
           # The plugin scripts' own tests. Here rather than in the plugins
           # job: they check examples/plugins too, and must run on every pull
-          # request on every system.
+          # request, on each system a pull request runs.
           pnpm --dir scripts/plugins test
 
       # The website's tests, its only check, need no build. The step above
@@ -385,18 +404,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows x64
-            os: windows-latest
-          - name: macOS arm64
-            os: macos-latest
-          - name: Linux x64
-            os: ubuntu-latest
-          # Not required checks, unlike the three above.
-          - name: Linux arm64
-            os: ubuntu-24.04-arm
-          - name: Windows arm64
-            os: windows-11-arm
+        # As in the test job: the first three systems run for every event,
+        # and Windows arm64 and Linux arm64 on a push to main and on a manual
+        # run only, where they neither restore nor save a rust-cache or mise
+        # cache (`uncached`) and build cold
+        # (docs/handoff/2026-12-18-ci-cache-keys.md). setup-ffmpeg still
+        # caches Linux arm64's FFmpeg. No job here is a required check.
+        # The list is JSON for the same reason, and a change to its second
+        # fragment needs the same manual run.
+        include: >-
+          ${{ fromJSON(format('[{0}{1}]', '
+            {"name": "Windows x64", "os": "windows-latest"},
+            {"name": "macOS arm64", "os": "macos-latest"},
+            {"name": "Linux x64", "os": "ubuntu-latest"}
+          ', github.event_name != 'pull_request' && ',
+            {"name": "Linux arm64", "os": "ubuntu-24.04-arm", "uncached": true},
+            {"name": "Windows arm64", "os": "windows-11-arm", "uncached": true}
+          ' || '')) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -430,6 +454,9 @@ jobs:
       - uses: jdx/mise-action@v5.4.0
         with:
           version: 2026.12.8
+          # Off for `uncached` systems: a restore alone would keep the
+          # entry they saved before in the quota, as recently used.
+          cache: ${{ !matrix.uncached }}
           cache_save: ${{ github.ref == 'refs/heads/main' }}
 
       # Install plugin-build's dependencies so affected.mts and build.mts can
@@ -498,8 +525,13 @@ jobs:
         if: steps.affected.outputs.any == 'true'
         with:
           workspaces: plugins -> target
-          env-vars: FFMPEG_VERSION FFMPEG_FEATURES FFMPEG_IMAGE_OS FFMPEG_IMAGE_VERSION FFMPEG_DEPS_HASH
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          env-vars: FFMPEG_VERSION FFMPEG_FEATURES FFMPEG_IMAGE_OS FFMPEG_DEPS_HASH
+          # `uncached` systems get a prefix nothing is saved under, so they
+          # restore nothing: a restore alone would keep the entry they saved
+          # before in the quota, as recently used. Not `if`, which would
+          # also lose the CARGO_INCREMENTAL=0 this action sets.
+          prefix-key: ${{ matrix.uncached && 'v0-rust-uncached' || 'v0-rust' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && !matrix.uncached }}
 
       # After rust-cache, which restores ~/.cargo/bin, where it installs.
       - uses: taiki-e/install-action@v2.90.5
