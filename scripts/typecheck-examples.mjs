@@ -154,6 +154,25 @@ function unzip(data, keep) {
 }
 
 /**
+ * The bytes at `url`, tried three times a few seconds apart. A failure says
+ * it is the network, not a type error.
+ */
+async function download(url) {
+  let reason;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+      reason = `${response.status} ${response.statusText}`;
+    } catch (error) {
+      reason = error.message;
+    }
+  }
+  throw new Error(`Downloading ${url} from the registry failed three times (${reason}): a network error, not a type error`);
+}
+
+/**
  * Fetches the archive of the registry plugin `id` that `project` locks into
  * `into`/<id>@<version>, keeping its manifest and declarations, and returns
  * that folder. The archive must match the lock's SHA-256.
@@ -162,9 +181,7 @@ async function fetchRegistryPlugin(project, id, into) {
   const { version, url, sha256 } = lockedArchive(project, id);
   const folder = join(into, `${id}@${version}`);
   if (existsSync(folder)) return folder;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Fetching ${url} failed: ${response.status} ${response.statusText}`);
-  const data = Buffer.from(await response.arrayBuffer());
+  const data = await download(url);
   const digest = createHash('sha256').update(data).digest('hex');
   if (digest !== sha256) throw new Error(`${url} has SHA-256 ${digest}, not the ${sha256} celesta.lock pins`);
   for (const [name, bytes] of unzip(data, (name) => name === 'celesta-plugin.json' || name.endsWith('.d.ts'))) {
