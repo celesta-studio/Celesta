@@ -1,8 +1,10 @@
-The `vrm` plugin draws VRM 1.0 avatars (`.vrm`) in 3D, toon-shaded with MToon as UniVRM draws it, with expressions, blinking, lip sync, eyes that follow a target, motion clips (`.vrma`), and swinging hair and clothes. It is a first-party plugin in the [registry](/en/docs/plugin-registry/), with a build for each of `macos-aarch64`, `windows-x86_64`, `windows-aarch64`, `linux-x86_64`, and `linux-aarch64`. Its source is in its own repository, [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm). Add it to a project with:
+The `celesta-studio.vrm` plugin draws VRM 1.0 avatars (`.vrm`) in 3D, toon-shaded with MToon as UniVRM draws it, with expressions, blinking, lip sync, eyes that follow a target, motion clips (`.vrma`), and swinging hair and clothes. It is a first-party plugin in the [registry](/en/docs/plugin-registry/), with a build for each of `macos-aarch64`, `windows-x86_64`, `windows-aarch64`, `linux-x86_64`, and `linux-aarch64`. Its source is in its own repository, [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm). Add it to a project with:
 
 ```sh
-celesta plugin add vrm
+celesta plugin add celesta-studio.vrm
 ```
+
+Up to Celesta 0.12.1 this plugin was `vrm`, imported as `@celesta-plugin/vrm`. That id stays in the registry and a project that locks it keeps working with Celesta 0.12, but it gets no new versions. To move a project, run `celesta plugin remove vrm` and `celesta plugin add celesta-studio.vrm`, and import `Vrm` from `@celesta-plugin/celesta-studio.vrm`. The props are the same.
 
 The desktop app reads the `celesta.lock` of a project you trust (saved trust, with `celesta.config.json`) and runs the locked versions, and offers to download them when you open such a project whose locked plugins are not downloaded.
 
@@ -13,14 +15,14 @@ If generating tangents for an MToon normal map exceeds the loading limits, the a
 To build it from source instead, build it in a checkout of that repository, then install the folder it writes:
 
 ```sh
-pnpm install && pnpm build   # writes dist/vrm
+pnpm install && pnpm build   # writes dist/celesta-studio.vrm
 ```
 
-Copy `dist/vrm` into your user plugin folder, or pass `dist` to `celesta export` with `--plugin-dir`. Building needs Rust and Node.js 24 or later.
+Copy `dist/celesta-studio.vrm` into your user plugin folder, or pass `dist` to `celesta export` with `--plugin-dir`. Building needs Rust and Node.js 24 or later.
 
 ```tsx
 import { Composition } from '@celesta.studio/react';
-import { Vrm } from '@celesta-plugin/vrm';
+import { Vrm } from '@celesta-plugin/celesta-studio.vrm';
 
 export default function Root() {
   return (
@@ -76,7 +78,7 @@ A `<Vrm>` on its own is a layer: it has a camera and lights of its own, and two 
 
 ```tsx
 import { Composition, Scene3D } from '@celesta.studio/react';
-import { Vrm } from '@celesta-plugin/vrm';
+import { Vrm } from '@celesta-plugin/celesta-studio.vrm';
 
 export default function Root() {
   return (
