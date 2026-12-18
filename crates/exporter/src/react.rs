@@ -103,13 +103,17 @@ pub struct CompanionProject<'a> {
 }
 
 pub(crate) struct ReactVideoRequest<'a> {
-    pub(crate) bridge: &'a mut ReactBridge,
+    pub(crate) bridge: ReactBridge,
+    pub(crate) spawn_worker: &'a (dyn Fn() -> Result<ReactBridge, ExportError> + Sync),
     pub(crate) metadata: &'a ReactCompositionMetadata,
     /// First composition frame to render (0 unless an export range is set).
     pub(crate) start_frame: u64,
     /// Number of frames to render (the whole composition unless a range is set).
     pub(crate) frame_count: u64,
     pub(crate) project: Option<(&'a Project, &'a Path)>,
+    pub(crate) asset_root: &'a Path,
+    pub(crate) output_path: &'a Path,
+    pub(crate) staged: &'a mut Option<celesta_remote::StagedFile>,
     /// Every frame's reported `<Audio>` clips accumulate here (one entry per
     /// clip per frame; duplicates are merged afterwards — see
     /// `celesta_react_bridge::merge_react_audio_clips`).

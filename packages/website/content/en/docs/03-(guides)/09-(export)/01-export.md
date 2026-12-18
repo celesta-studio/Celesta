@@ -179,6 +179,18 @@ Use a path such as `'film.{lang}.srt'` to write one file per language. A path wi
 
 To write timed data of your own, use `formatSubtitles(cues, { fps, format: 'srt' })`.
 
+## Control React workers
+
+Hardware video exports of React compositions evaluate frames in separate Node.js
+workers and still write them in order. By default Celesta starts with one worker
+and adds workers only when frame evaluation repeatedly holds up rendering.
+The limit is half the available logical CPUs (at most four), and Celesta never
+starts more workers than frames.
+Use `--react-workers N` to set a fixed count, or `--react-workers 1` to use a
+single runtime. Each worker loads the entry and runs `prepare()` independently.
+Use the frame number or time to drive animation, not state left by an earlier
+frame. Software rendering, stills, and audio-only exports use one runtime.
+
 ## Select the graphics API
 
 Both the editor and exporter accept --driver auto (default), vulkan, dx12 (Windows), metal (macOS), or gl. Auto chooses an available adapter in wgpu’s backend order: Vulkan, Metal, DX12, then OpenGL. A specific driver must be available in the build and supported by the machine. This chooses the rendering API; encoding still goes through the media components.

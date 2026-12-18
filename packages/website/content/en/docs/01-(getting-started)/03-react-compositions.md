@@ -16,7 +16,7 @@ Change the text or colors and save. The native preview reloads the composition. 
 - The file’s **default export** returns one or more root `<Composition>` elements with its size, frame rate, and length.
 - Everything inside it is drawn in order: later layers appear on top of earlier ones.
 - Your own components are ordinary React function components. Use props, `.map()`, and conditionals as you would anywhere else.
-- An optional named export, `prepare()`, runs once before the first frame. See [Data, properties & components](/en/docs/data/).
+- An optional named export, `prepare()`, runs once per runtime before its first frame. See [Data, properties & components](/en/docs/data/).
 
 ## Register multiple compositions
 

@@ -20,7 +20,7 @@ Core structure and visual primitives from `@celesta.studio/react`, layout contai
 ## Entry file and multiple compositions
 
 ```tsx
-export async function prepare(): Promise<void> { /* optional: runs once before frame 0 */ }
+export async function prepare(): Promise<void> { /* optional: runs once per runtime before its first frame */ }
 
 export default function Root() {
   return <Composition width={1920} height={1080} fps={30} durationInFrames={300}>…</Composition>;

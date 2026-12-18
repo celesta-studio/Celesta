@@ -4,6 +4,7 @@ use crate::{GpuDriver, RenderQuality};
 use celesta_media::{ComponentRef, LoudnessTarget, SettingValue};
 use celesta_plugin_host::InstalledPlugins;
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -24,6 +25,10 @@ pub struct ExportOptions {
     pub render_quality: RenderQuality,
     /// The graphics API frames are rendered through.
     pub driver: GpuDriver,
+    /// React frame evaluators for hardware video export. `None` starts with
+    /// one and adds workers if rendering waits on React, up to half the
+    /// available CPUs (at most four). Set to one to use a single runtime.
+    pub react_workers: Option<NonZeroUsize>,
     /// A video export also writes its subtitles to each of these, as SRT or
     /// WebVTT by the extension, timed like the video: a React entry's
     /// `<Subtitles>` cues and `<Dialogue>` lines, or a project's dialogue

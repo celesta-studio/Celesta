@@ -41,6 +41,11 @@ impl NondeterministicCalls {
         (!self.is_empty()).then(|| self.to_string())
     }
 
+    /// Includes the APIs observed by another bridge in the same export.
+    pub fn merge(&mut self, other: Self) {
+        self.add(other.apis);
+    }
+
     pub(crate) fn add(&mut self, apis: impl IntoIterator<Item = String>) {
         for api in apis {
             if !self.apis.contains(&api) {

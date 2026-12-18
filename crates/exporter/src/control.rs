@@ -159,7 +159,7 @@ pub struct AudioLoudness {
 }
 
 /// Cancels an export from another thread. The export stops before its next
-/// frame or stage, and the plugin and codec processes and the React runtime
+/// frame or stage, and the plugin, codec, and React runtime processes
 /// it runs are killed, so a frame or media request in progress (a plugin
 /// that hangs, a `prepare()` that waits on a remote API, say) ends at once
 /// too. Clones share it.
@@ -167,8 +167,7 @@ pub struct AudioLoudness {
 pub struct ExportCancellation {
     pub(crate) cancelled: Arc<AtomicBool>,
     pub(crate) plugins: PluginKillSwitch,
-    /// The React runtime of the export, killed on cancel; one export runs
-    /// one at a time.
+    /// The React runtimes of the export, killed on cancel.
     pub(crate) runtime: RuntimeStop,
 }
 
@@ -188,10 +187,19 @@ impl ExportCancellation {
         self.plugins.clone()
     }
 
-    /// What kills the export's React runtime on cancel, also while it waits
-    /// on `prepare()` or a frame.
+    /// What kills the export's React runtimes on cancel, also while they
+    /// wait on `prepare()` or a frame.
     pub(crate) fn runtime(&self) -> RuntimeStop {
         self.runtime.clone()
+    }
+
+    /// Lets the rendering loop stop its own runtimes after an error
+    /// without cancelling other work using the caller's token.
+    pub(crate) fn with_runtime_group(&self) -> Self {
+        Self {
+            runtime: self.runtime.child(),
+            ..self.clone()
+        }
     }
 
     /// `error`, or [`ExportError::Cancelled`] once the export was

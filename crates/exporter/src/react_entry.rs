@@ -8,17 +8,16 @@ use crate::loudness::finish_mix;
 use crate::project::{ProjectLayers, build_audio_graph, folder_of, project_frame};
 use crate::range::{resolve_window, shifted_audio_graph};
 use crate::react::{CompanionProject, ReactRuntimeOptions, ReactVideoRequest};
-use crate::render::{
-    ensure_not_cancelled, open_video_output, validate_dimensions, validate_output,
-};
+use crate::render::{ensure_not_cancelled, validate_dimensions, validate_output};
 use crate::subtitles;
 use celesta_composition::Time;
 use celesta_evaluator::Evaluator;
 use celesta_media::{AudioMixError, MediaBackend, mix_audio_graph_unclipped_cancellable};
 use celesta_project::Project;
 use celesta_react_bridge::{
-    NONDETERMINISTIC_RENDER, ReactAudioClipDescriptor, ReactBridge, ReactChapter,
-    ReactCompositionMetadata, ReactSubtitleDescriptor, describe_rough, rough_chapters,
+    NONDETERMINISTIC_RENDER, NondeterministicCalls, ReactAudioClipDescriptor, ReactBridge,
+    ReactChapter, ReactCompositionMetadata, ReactSubtitleDescriptor, describe_rough,
+    rough_chapters,
 };
 use celesta_remote::StagedFile;
 use std::fs;
@@ -159,14 +158,12 @@ impl Exporter {
         let asset_root = &fs::canonicalize(asset_root).unwrap_or_else(|_| asset_root.to_owned());
         let project = canonical_project(project);
 
-        let mut bridge = react_runtime.spawn(
-            entry,
-            project
-                .as_ref()
-                .map(|(project, root)| (*project, root.as_path())),
-            self,
-            cancellation,
-        )?;
+        let cancellation = &cancellation.with_runtime_group();
+        let project_refs = project
+            .as_ref()
+            .map(|(project, root)| (*project, root.as_path()));
+        let spawn_worker = || react_runtime.spawn(entry, project_refs, self, cancellation);
+        let mut bridge = spawn_worker()?;
         let metadata = bridge.metadata().clone();
         report_composition(&metadata, progress);
         // The video encoder's ring is sized for the entry's frames.
@@ -233,48 +230,29 @@ impl Exporter {
         // asset_root stays the renderer's single asset_root either way (see
         // absolutize_layers/absolutize_fonts for how a project's own,
         // differently-rooted assets still resolve).
-        let mut renderer =
-            self.export_renderer(asset_root, metadata.frame_rate, cancellation, progress)?;
-        let file = staged.insert(stage_beside(output_path)?);
-        open_video_output(
-            session,
-            &mut renderer,
-            metadata.width,
-            metadata.height,
-            metadata.frame_rate,
-            file.path(),
-        )?;
-        let open_warnings = session.take_video_open_warnings();
-        if !open_warnings.is_empty() {
-            progress(ExportProgress::Output(session.output_plan()));
-        }
-        for warning in open_warnings {
-            progress(ExportProgress::Warning(warning));
-        }
         let mut react_audio = Vec::new();
         let mut react_subtitles = Vec::new();
-        let project_refs = project
-            .as_ref()
-            .map(|(project, root)| (*project, root.as_path()));
-        let render_started = Instant::now();
-        self.render_react_video(
+        let (calls, render) = self.render_react_video(
             ReactVideoRequest {
-                bridge: &mut bridge,
+                bridge,
+                spawn_worker: &spawn_worker,
                 metadata: &metadata,
                 start_frame,
                 frame_count,
                 project: project_refs,
+                asset_root,
+                output_path,
+                staged,
                 audio: &mut react_audio,
                 subtitles: &mut react_subtitles,
             },
-            &mut renderer,
             session,
             cancellation,
             progress,
         )?;
-        report_nondeterminism(&bridge, progress);
+        report_nondeterministic_calls(&calls, progress);
         let mut timing = ExportTiming {
-            render: render_started.elapsed(),
+            render,
             frames: session.frames_sent(),
             ..ExportTiming::default()
         };
@@ -651,9 +629,16 @@ pub(crate) fn report_nondeterminism(
     bridge: &ReactBridge,
     progress: &mut impl FnMut(ExportProgress),
 ) {
+    report_nondeterministic_calls(bridge.nondeterministic_calls(), progress);
+}
+
+fn report_nondeterministic_calls(
+    calls: &NondeterministicCalls,
+    progress: &mut impl FnMut(ExportProgress),
+) {
     // The text starts with the code too, as before; `codedWarnings` lists
     // it beside `rough_scenes`.
-    if let Some(warning) = bridge.nondeterministic_calls().warning() {
+    if let Some(warning) = calls.warning() {
         progress(ExportProgress::CodedWarning(CodedWarning {
             code: NONDETERMINISTIC_RENDER,
             message: warning,

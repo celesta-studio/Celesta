@@ -1,7 +1,7 @@
 use crate::control::{ExportCancellation, ExportProgress, GraphicsInfo};
-use crate::encode::{ExportSession, readback_for};
+use crate::encode::{ExportSession, TIMING_VARIABLE, readback_for};
 use crate::error::ExportError;
-use crate::exporter::Exporter;
+use crate::exporter::{Exporter, stage_beside};
 use crate::project::{ProjectLayers, project_fonts, project_frame};
 use crate::quality::{self, SceneLint};
 use crate::range::ExportWindow;
@@ -11,11 +11,15 @@ use celesta_evaluator::Evaluator;
 use celesta_gpu_renderer::{Color, GpuRenderOptions, GpuRenderer, NoticeLevel};
 use celesta_media::{MediaBackend, VideoEncoderOpened};
 use celesta_project::Project;
-use celesta_react_bridge::ReactBridge;
-use std::collections::HashSet;
+use celesta_react_bridge::{
+    FrameEvaluation, NondeterministicCalls, ReactBridge, ReactBridgeError, RuntimeStop,
+};
+use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Condvar, Mutex, mpsc};
 use std::thread;
+use std::time::{Duration, Instant};
 
 impl Exporter {
     /// Renders `window`'s frames of `project` with `renderer` and encodes
@@ -104,17 +108,20 @@ impl Exporter {
     pub(crate) fn render_react_video(
         &self,
         request: ReactVideoRequest<'_>,
-        renderer: &mut GpuRenderer,
         session: &mut ExportSession,
         cancellation: &ExportCancellation,
         progress: &mut impl FnMut(ExportProgress),
-    ) -> Result<(), ExportError> {
+    ) -> Result<(NondeterministicCalls, Duration), ExportError> {
         let ReactVideoRequest {
             bridge,
+            spawn_worker,
             metadata,
             start_frame,
             frame_count,
             project,
+            asset_root,
+            output_path,
+            staged,
             audio: react_audio,
             subtitles: react_subtitles,
         } = request;
@@ -133,10 +140,17 @@ impl Exporter {
             .unwrap_or_default();
 
         // Asks Node for a frame, after evaluating the project layers its
-        // entry embeds. The scene is collected later (see the evaluator
-        // thread below).
-        let hardware = !renderer.is_software();
-        let submit = |bridge: &mut ReactBridge, offset: u64| -> Result<(), ExportError> {
+        // entry embeds. Each worker owns its bridge's protocol and caches.
+        let max_workers = self
+            .options
+            .react_workers
+            .map_or_else(
+                || (thread::available_parallelism().map_or(1, |cpus| cpus.get()) / 2).clamp(1, 4),
+                |count| count.get(),
+            )
+            .min(usize::try_from(frame_count).unwrap_or(usize::MAX))
+            .max(1);
+        let submit = |bridge: &mut ReactBridge, offset: u64, hardware| -> Result<(), ExportError> {
             let frame_index =
                 i64::try_from(start_frame + offset).map_err(|_| ExportError::TimelineTooLong)?;
             let at_frame = |error: ExportError| error.at_frame(start_frame + offset);
@@ -161,86 +175,379 @@ impl Exporter {
                 .map_err(at_frame)
         };
 
-        let mut reported_warnings = ReportedWarnings::default();
-        let mut lint = SceneLint::for_export(metadata.frame_rate, hardware);
+        let frames = FrameWindow::default();
+        let runtime = cancellation.runtime();
         thread::scope(|scope| {
-            // Node evaluates (and this side parses) the next frame on its own
-            // thread while this one prepares and submits the current frame;
-            // both take milliseconds of CPU per frame and would otherwise
-            // run back to back. Frames arrive in order. The channel holds
-            // none, so the evaluator waits with its frame until this thread
-            // takes it and stays at most one frame ahead. Leaving early
-            // drops `frames`, which stops the evaluator at its next send.
-            let (sender, frames) = mpsc::sync_channel(0);
-            scope.spawn(move || {
-                let mut submitted = if frame_count > 0 {
-                    submit(bridge, 0)
-                } else {
-                    Ok(())
-                };
-                for offset in 0..frame_count {
-                    // Frame `offset + 1` is submitted before this one is
-                    // decoded, so Node evaluates it while this side parses;
-                    // its text measurements are answered once the parse is
-                    // done. A failed submission fails that next frame.
-                    let at_frame = |error: ExportError| error.at_frame(start_frame + offset);
-                    let scene = std::mem::replace(&mut submitted, Ok(())).and_then(|()| {
-                        let frame = bridge
-                            .receive_frame()
-                            .map_err(ExportError::React)
-                            .map_err(at_frame)?;
-                        if offset + 1 < frame_count {
-                            submitted = submit(bridge, offset + 1);
+            let shutdown = WorkerShutdown {
+                frames: &frames,
+                runtime: &runtime,
+            };
+            let (sender, receiver) = mpsc::channel::<WorkerMessage>();
+            let start_worker = |primary: Option<ReactBridge>, hardware| {
+                let sender = WorkerSender(sender.clone());
+                let frames = &frames;
+                let runtime = &runtime;
+                let submit = &submit;
+                thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        let bridge = primary.map_or_else(spawn_worker, Ok).and_then(|bridge| {
+                            let actual = bridge.metadata();
+                            if (
+                                actual.width,
+                                actual.height,
+                                actual.frame_rate,
+                                actual.duration_in_frames,
+                            ) != (
+                                metadata.width,
+                                metadata.height,
+                                metadata.frame_rate,
+                                metadata.duration_in_frames,
+                            ) || actual.composition_id != metadata.composition_id
+                                || actual.chapters != metadata.chapters
+                            {
+                                return Err(ExportError::React(ReactBridgeError::EntryFailed(
+                                    "React workers loaded different composition metadata".into(),
+                                )));
+                            }
+                            Ok(bridge)
+                        });
+                        match bridge {
+                            Ok(bridge) => evaluate_react_frames(
+                                bridge,
+                                frames,
+                                start_frame,
+                                |bridge, offset| submit(bridge, offset, hardware),
+                                &sender.0,
+                            ),
+                            Err(error) => {
+                                if !runtime.is_stopped() {
+                                    let _ = sender.0.send(WorkerMessage::Failed(error));
+                                }
+                                NondeterministicCalls::default()
+                            }
                         }
-                        let evaluation = bridge
-                            .decode_frame(frame)
-                            .map_err(ExportError::React)
-                            .map_err(at_frame)?;
-                        react_audio.extend(evaluation.audio);
-                        react_subtitles.extend(evaluation.subtitles);
-                        let mut scene = evaluation.scene;
-                        scene.fonts.extend(project_fonts.iter().cloned());
-                        Ok(scene)
-                    });
-                    let failed = scene.is_err();
-                    if sender.send(scene).is_err() || failed {
-                        break;
-                    }
+                    })
+                    .map_err(|source| ExportError::Io {
+                        operation: "start a React frame worker",
+                        source,
+                    })
+            };
+            let mut handles = Vec::new();
+            let mut workers = 1;
+            let result = (|| {
+                let mut started = Ok(());
+                let mut renderer = self.export_renderer_with_adapter(
+                    asset_root,
+                    metadata.frame_rate,
+                    cancellation,
+                    progress,
+                    |software| {
+                        if !software && self.options.react_workers.is_some() {
+                            started = (1..max_workers).try_for_each(|_| {
+                                handles.push(start_worker(None, true)?);
+                                Ok(())
+                            });
+                            workers = max_workers;
+                        }
+                    },
+                )?;
+                started?;
+                let hardware = !renderer.is_software();
+                let file = staged.insert(stage_beside(output_path)?);
+                open_video_output(
+                    session,
+                    &mut renderer,
+                    metadata.width,
+                    metadata.height,
+                    metadata.frame_rate,
+                    file.path(),
+                )?;
+                let open_warnings = session.take_video_open_warnings();
+                if !open_warnings.is_empty() {
+                    progress(ExportProgress::Output(session.output_plan()));
                 }
-            });
-            for offset in 0..frame_count {
-                ensure_not_cancelled(cancellation)?;
-                progress(ExportProgress::Rendering {
-                    frame: offset + 1,
-                    total: frame_count,
-                });
-                // Disconnected only if the evaluator panicked, which the
-                // scope re-raises once it joins.
-                let Ok(scene) = frames.recv() else {
-                    break;
-                };
-                let scene = scene?;
-                lint.observe(start_frame + offset, &scene);
-                // See render_video's matching comment: submit overlaps this
-                // frame's GPU work with evaluating and encoding other frames
-                // instead of blocking here.
-                if let Some(frame) = renderer
-                    .submit(&scene)
-                    .map_err(ExportError::Render)
-                    .map_err(|error| error.at_frame(start_frame + offset))?
-                {
+                for warning in open_warnings {
+                    progress(ExportProgress::Warning(warning));
+                }
+                let render_started = Instant::now();
+                let timing = std::env::var_os(TIMING_VARIABLE).is_some_and(|value| value == "1");
+                handles.push(start_worker(Some(bridge), hardware)?);
+                let mut reported_warnings = ReportedWarnings::default();
+                let mut lint = SceneLint::for_export(metadata.frame_rate, hardware);
+                let mut pending = BTreeMap::new();
+                let mut demand = ReactDemand::default();
+                let mut sample_started = Instant::now();
+                frames.advance(0, workers, frame_count);
+                for offset in 0..frame_count {
+                    ensure_not_cancelled(cancellation)?;
+                    progress(ExportProgress::Rendering {
+                        frame: offset + 1,
+                        total: frame_count,
+                    });
+                    let waiting = Instant::now();
+                    let evaluation = loop {
+                        if let Some(evaluation) = pending.remove(&offset) {
+                            break evaluation;
+                        }
+                        match receiver.recv().expect("the scoped workers have a sender") {
+                            WorkerMessage::Frame(index, evaluation) if index == offset => {
+                                break evaluation;
+                            }
+                            WorkerMessage::Frame(index, evaluation) => {
+                                pending.insert(index, evaluation);
+                            }
+                            WorkerMessage::Failed(error) => return Err(error),
+                            // Joining the scope resumes the worker panic.
+                            WorkerMessage::Panicked => return Ok(None),
+                        }
+                    };
+                    let waited = waiting.elapsed();
+                    let FrameEvaluation {
+                        mut scene,
+                        audio,
+                        subtitles,
+                        ..
+                    } = evaluation?;
+                    react_audio.extend(audio);
+                    react_subtitles.extend(subtitles);
+                    scene.fonts.extend(project_fonts.iter().cloned());
+                    lint.observe(start_frame + offset, &scene);
+                    if let Some(frame) = renderer
+                        .submit(&scene)
+                        .map_err(ExportError::Render)
+                        .map_err(|error| error.at_frame(start_frame + offset))?
+                    {
+                        session.encode_frame(frame)?;
+                    }
+                    report_render_warnings(&renderer, &mut reported_warnings, progress);
+                    if hardware
+                        && self.options.react_workers.is_none()
+                        && workers < max_workers
+                        && offset != 0
+                        && demand.add(waited, sample_started.elapsed())
+                        && frame_count - offset > max_workers as u64
+                    {
+                        if timing {
+                            eprintln!(
+                                "celesta: timing: React workers scaling from {workers} to {max_workers} after frame offset {offset}"
+                            );
+                        }
+                        for _ in workers..max_workers {
+                            handles.push(start_worker(None, true)?);
+                        }
+                        workers = max_workers;
+                    }
+                    sample_started = Instant::now();
+                    frames.advance(offset + 1, workers, frame_count);
+                }
+                for frame in renderer.drain().map_err(ExportError::Render)? {
                     session.encode_frame(frame)?;
                 }
-                report_render_warnings(renderer, &mut reported_warnings, progress);
+                if timing {
+                    eprintln!("celesta: timing: React workers used: {workers}");
+                }
+                Ok(Some((lint.finish(), render_started.elapsed())))
+            })();
+            drop(shutdown);
+            let finished = result?;
+            let mut calls = NondeterministicCalls::default();
+            for handle in handles {
+                calls.merge(match handle.join() {
+                    Ok(calls) => calls,
+                    Err(panic) => std::panic::resume_unwind(panic),
+                });
             }
-            for frame in renderer.drain().map_err(ExportError::Render)? {
-                session.encode_frame(frame)?;
+            for message in receiver.try_iter() {
+                if let WorkerMessage::Failed(error) = message {
+                    return Err(error);
+                }
             }
-            Ok(())
-        })?;
-        quality::report(lint.finish(), progress);
-        Ok(())
+            let (lint, elapsed) = finished.expect("the scope re-raised the worker panic");
+            quality::report(lint, progress);
+            Ok((calls, elapsed))
+        })
     }
+}
+
+struct FrameWindow {
+    offsets: Mutex<Option<Range<u64>>>,
+    available: Condvar,
+}
+
+impl Default for FrameWindow {
+    fn default() -> Self {
+        Self {
+            offsets: Mutex::new(Some(0..0)),
+            available: Condvar::new(),
+        }
+    }
+}
+
+impl FrameWindow {
+    // Bound all outstanding work (including results waiting to be reordered)
+    // to two frames per worker: one being decoded and one in flight in Node.
+    fn advance(&self, consumed: u64, workers: usize, count: u64) {
+        let mut offsets = self.offsets.lock().expect("frame window");
+        offsets.as_mut().expect("open frame window").end = consumed
+            .saturating_add((workers as u64).saturating_mul(2))
+            .min(count);
+        self.available.notify_all();
+    }
+
+    fn take(&self, wait: bool) -> Option<u64> {
+        let mut offsets = self.offsets.lock().expect("frame window");
+        if wait {
+            offsets = self
+                .available
+                .wait_while(offsets, |offsets| {
+                    offsets.as_ref().is_some_and(Range::is_empty)
+                })
+                .expect("frame window");
+        }
+        offsets.as_mut()?.next()
+    }
+
+    fn close(&self) {
+        *self.offsets.lock().expect("frame window") = None;
+        self.available.notify_all();
+    }
+}
+
+struct WorkerShutdown<'a> {
+    frames: &'a FrameWindow,
+    runtime: &'a RuntimeStop,
+}
+
+impl Drop for WorkerShutdown<'_> {
+    fn drop(&mut self) {
+        self.frames.close();
+        self.runtime.stop();
+    }
+}
+
+enum WorkerMessage {
+    Frame(u64, Result<FrameEvaluation, ExportError>),
+    Failed(ExportError),
+    Panicked,
+}
+
+struct WorkerSender(mpsc::Sender<WorkerMessage>);
+
+impl Drop for WorkerSender {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let _ = self.0.send(WorkerMessage::Panicked);
+        }
+    }
+}
+
+#[derive(Default)]
+struct ReactDemand {
+    frames: usize,
+    starved_frames: usize,
+    waiting: Duration,
+}
+
+impl ReactDemand {
+    fn add(&mut self, waited: Duration, elapsed: Duration) -> bool {
+        self.frames += 1;
+        self.starved_frames += usize::from(waited > elapsed / 4);
+        self.waiting += waited;
+        if self.frames < 4 {
+            return false;
+        }
+        let starved = self.starved_frames >= 3 && self.waiting >= Duration::from_millis(100);
+        *self = Self::default();
+        starved
+    }
+}
+
+#[cfg(test)]
+mod react_worker_tests {
+    use super::{Duration, FrameWindow, ReactDemand};
+
+    #[test]
+    fn frame_jobs_are_limited_by_consumption_not_by_which_worker_is_ready() {
+        let frames = FrameWindow::default();
+        frames.advance(0, 2, 5);
+        for offset in 0..4 {
+            assert_eq!(frames.take(false), Some(offset));
+        }
+        assert_eq!(frames.take(false), None);
+        frames.advance(1, 2, 5);
+        assert_eq!(frames.take(false), Some(4));
+        frames.close();
+        assert_eq!(frames.take(true), None);
+    }
+
+    #[test]
+    fn scale_only_when_waiting_for_react_dominates_rendering() {
+        let mut demand = ReactDemand::default();
+        let elapsed = Duration::from_millis(100);
+        for _ in 0..4 {
+            assert!(!demand.add(Duration::from_millis(20), elapsed));
+        }
+        for _ in 0..3 {
+            assert!(!demand.add(Duration::from_millis(75), elapsed));
+        }
+        assert!(demand.add(Duration::from_millis(75), elapsed));
+    }
+
+    #[test]
+    fn sustained_wait_below_half_the_interval_triggers_scaling() {
+        let mut demand = ReactDemand::default();
+        let waited = Duration::from_millis(45);
+        let elapsed = Duration::from_millis(100);
+        for _ in 0..3 {
+            assert!(!demand.add(waited, elapsed));
+        }
+        assert!(demand.add(waited, elapsed));
+    }
+
+    #[test]
+    fn one_cold_frame_does_not_trigger_scaling() {
+        let mut demand = ReactDemand::default();
+        for _ in 0..3 {
+            assert!(!demand.add(Duration::from_millis(1), Duration::from_millis(5)));
+        }
+        assert!(!demand.add(Duration::from_millis(500), Duration::from_millis(505)));
+    }
+}
+
+fn evaluate_react_frames(
+    mut bridge: ReactBridge,
+    frames: &FrameWindow,
+    start_frame: u64,
+    submit: impl Fn(&mut ReactBridge, u64) -> Result<(), ExportError>,
+    sender: &mpsc::Sender<WorkerMessage>,
+) -> NondeterministicCalls {
+    let mut next = None;
+    while let Some((offset, submitted)) = next.take().or_else(|| {
+        frames
+            .take(true)
+            .map(|offset| (offset, submit(&mut bridge, offset)))
+    }) {
+        let at_frame =
+            |error: ReactBridgeError| ExportError::React(error).at_frame(start_frame + offset);
+        let evaluation = submitted.and_then(|()| {
+            let frame = bridge.receive_frame().map_err(at_frame)?;
+            // Node evaluates this worker's next frame while Rust decodes
+            // the current response. A failed submission belongs to that next frame.
+            next = frames
+                .take(false)
+                .map(|offset| (offset, submit(&mut bridge, offset)));
+            bridge.decode_frame(frame).map_err(at_frame)
+        });
+        let failed = evaluation.is_err();
+        if sender
+            .send(WorkerMessage::Frame(offset, evaluation))
+            .is_err()
+            || failed
+        {
+            break;
+        }
+    }
+    bridge.nondeterministic_calls().clone()
 }
 
 /// Fails when `output` exists and is not to be replaced.
@@ -264,11 +571,25 @@ impl Exporter {
         cancellation: &ExportCancellation,
         progress: &mut impl FnMut(ExportProgress),
     ) -> Result<GpuRenderer, ExportError> {
+        self.export_renderer_with_adapter(asset_root, frame_rate, cancellation, progress, |_| {})
+    }
+
+    fn export_renderer_with_adapter(
+        &self,
+        asset_root: &Path,
+        frame_rate: Rational,
+        cancellation: &ExportCancellation,
+        progress: &mut impl FnMut(ExportProgress),
+        selected: impl FnOnce(bool),
+    ) -> Result<GpuRenderer, ExportError> {
         let driver = self.options.driver;
-        let renderer = GpuRenderer::new(GpuRenderOptions {
-            driver,
-            ..GpuRenderOptions::default()
-        })
+        let renderer = GpuRenderer::new_with_adapter(
+            GpuRenderOptions {
+                driver,
+                ..GpuRenderOptions::default()
+            },
+            selected,
+        )
         .map_err(ExportError::Render)?
         .with_render_quality(self.options.render_quality)
         .with_asset_root(asset_root)

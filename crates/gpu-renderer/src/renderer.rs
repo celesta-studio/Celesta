@@ -209,6 +209,15 @@ impl GpuRenderer {
         pollster::block_on(Self::request(options))
     }
 
+    /// Calls `selected` with whether the selected adapter is software, before
+    /// requesting the device and building the render pipelines.
+    pub fn new_with_adapter(
+        options: GpuRenderOptions,
+        selected: impl FnOnce(bool),
+    ) -> Result<Self, GpuRenderError> {
+        pollster::block_on(Self::request_with_adapter(options, selected))
+    }
+
     pub fn new_for_surface(
         options: GpuRenderOptions,
         instance: &wgpu::Instance,
@@ -218,6 +227,13 @@ impl GpuRenderer {
     }
 
     pub async fn request(options: GpuRenderOptions) -> Result<Self, GpuRenderError> {
+        Self::request_with_adapter(options, |_| {}).await
+    }
+
+    async fn request_with_adapter(
+        options: GpuRenderOptions,
+        selected: impl FnOnce(bool),
+    ) -> Result<Self, GpuRenderError> {
         if !options.driver.is_built_in() {
             return Err(GpuRenderError::DriverUnavailable(options.driver));
         }
@@ -225,7 +241,7 @@ impl GpuRenderer {
         descriptor.backends = options.driver.backends();
         descriptor.backend_options.dx12.shader_compiler = dx12_shader_compiler();
         let instance = wgpu::Instance::new(descriptor);
-        Self::request_compatible(options, &instance, None).await
+        Self::request_compatible(options, &instance, None, selected).await
     }
 
     /// `options.driver` is ignored: the adapter comes from `instance`, which
@@ -235,13 +251,14 @@ impl GpuRenderer {
         instance: &wgpu::Instance,
         surface: &wgpu::Surface<'_>,
     ) -> Result<Self, GpuRenderError> {
-        Self::request_compatible(options, instance, Some(surface)).await
+        Self::request_compatible(options, instance, Some(surface), |_| {}).await
     }
 
-    pub(crate) async fn request_compatible(
+    async fn request_compatible(
         options: GpuRenderOptions,
         instance: &wgpu::Instance,
         compatible_surface: Option<&wgpu::Surface<'_>>,
+        selected: impl FnOnce(bool),
     ) -> Result<Self, GpuRenderError> {
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -251,6 +268,7 @@ impl GpuRenderer {
             .await
             .map_err(GpuRenderError::RequestAdapter)?;
         let adapter_info = adapter.get_info();
+        selected(adapter_info.device_type == wgpu::DeviceType::Cpu);
         let occlusion = draws_occluded_runs(&adapter_info);
         let descriptor = wgpu::DeviceDescriptor {
             label: Some("Celesta GPU Renderer"),
