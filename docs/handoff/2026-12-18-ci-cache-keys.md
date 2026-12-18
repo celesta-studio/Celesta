@@ -3,9 +3,10 @@
 ## Scope
 
 Find why a pull request's CI takes about 30 minutes and remove the causes
-that need no policy decision, then free cache quota as the owner chose: the
-arm64 jobs run on main only and save no cache. The caches still need more
-than the quota (below).
+that need no policy decision, then free cache quota as the owner chose:
+Windows arm64 and Linux arm64 run on a push to main and on a manual run
+only, without a rust-cache or mise cache. The caches still need more than
+the quota (below).
 
 ## Measurements
 
@@ -52,17 +53,28 @@ Runs 50218508670, 50193312731, 50092751754 (pull requests) and 50091463998
   on a manual run only. Neither is a required check. Their matrix is a JSON
   list that leaves the two out on `pull_request`, since a matrix job cannot
   skip an entry by event without starting its runner.
-- Those two entries are `uncached`: rust-cache and mise save nothing for
-  them, so they build cold. That frees about 6.6 GB (Plugins 2.5 and 1.4,
-  Test 1.0 and 1.3, mise 0.13 each) and takes four jobs off each pull
-  request. `setup-ffmpeg` still saves Linux arm64's FFmpeg (0.13 GB), so
+- Those two entries are `uncached`: rust-cache and mise neither restore nor
+  save for them, so they build cold. mise-action gets `cache: false`, and
+  rust-cache a `prefix-key` nothing is saved under; `save-if: false` alone
+  would still restore the entries main saved before, and each restore keeps
+  an entry in the quota as recently used (the Windows arm64 keys do not
+  change in this pull request). rust-cache still runs, for the
+  `CARGO_INCREMENTAL=0` it sets. That frees about 6.6 GB (Plugins 2.5 and
+  1.4, Test 1.0 and 1.3, mise 0.13 each) once the old entries are evicted,
+  and takes four jobs off each pull request. No Plugins job is a required
+  check; the ruleset requires the three Test jobs.
+  `setup-ffmpeg` still saves Linux arm64's FFmpeg (0.13 GB), so
   the runs on main skip its 10-minute build. plugin-release.yml's Linux
   builds run in an `ubuntu:22.04` container, whose FFmpeg cache has its own
   key.
 
 The action's hash is in the key, so every FFmpeg cache is rebuilt once after
-this merges. The arm64 caches main already saved stay until GitHub evicts
-them, which it does first, as nothing reads them.
+this merges. The Windows arm64 and Linux arm64 rust-cache and mise entries
+main already saved (about 3.9 GB on 2026-12-18; Linux arm64's Rust entries
+were evicted already) stay until GitHub evicts them, which it does first
+once this merges, as nothing restores them any more. `gh cache delete <key>`
+on the `v0-rust-*-arm64-*` and `mise-v1-{windows,linux}-arm64-*` keys frees
+them at once; that was not done here.
 
 ## Not changed
 
@@ -74,8 +86,14 @@ often. The remaining candidates:
 - Stop saving the Package job's release caches on every push to main: about
   2.8 GB, and a slower release build.
 
-A breakage on arm64 alone now shows on main after the merge, not on the pull
-request. The Windows GPU renderer tests were not looked into.
+A breakage on Windows arm64 or Linux arm64 alone now shows on main after the
+merge, not on the pull request. To check before merging, run the workflow by
+hand on the branch, which runs all five systems:
+`gh workflow run ci.yml --ref <branch>`. A manual run also builds the
+unsigned packages and the exporter image, and releases nothing. Do that after a change to the
+matrix's second JSON fragment or to `setup-ffmpeg`'s Windows arm64 packages,
+which no pull request run exercises. The Windows GPU renderer tests were not
+looked into.
 
 ## Checks
 
