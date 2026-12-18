@@ -23,8 +23,9 @@ there is the same code, as it was at 87e3beaa.
   names it keep working with Celesta 0.12, but it gets no new versions. A
   project moves with `celesta plugin remove vrm`, `celesta plugin add
   celesta-studio.vrm`, and the new import; the props are the same. The VRM
-  page (`en`, `ja`), the Celesta skill, and the MCP docs list name the new
-  id. `examples/delta` keeps `vrm` 0.12.0, which its film was made with.
+  page (`en`, `ja`) and the Celesta skill name the new id. The MCP server's
+  `read_docs` no longer has a `vrm` topic: the plugin ships its own skill,
+  which `read_docs` serves once the plugin is installed. `examples/delta` keeps `vrm` 0.12.0, which its film was made with.
 - `Cargo.toml` is a workspace of its own. `celesta-plugin` and
   `celesta-composition` come from crates.io (0.12.1), and so do the tests'
   `celesta-plugin-host` and `celesta-gpu-renderer`.
