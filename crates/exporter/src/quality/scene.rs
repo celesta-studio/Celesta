@@ -208,13 +208,18 @@ impl SceneLint {
 
     /// Reads composition frame `frame`'s scene.
     pub fn observe(&mut self, frame: u64, scene: &Scene) {
-        let mut walk = Walk::for_frame(scene, self.contrast, self.indexed);
-        walk.layers(&scene.layers, Affine::IDENTITY, 1.0, Certainty::EXACT);
-        if frame == 0 && !walk.content {
+        self.record_frame(
+            frame,
+            SceneFindings::read(scene, self.contrast, self.indexed),
+        );
+    }
+
+    pub(crate) fn record_frame(&mut self, frame: u64, findings: SceneFindings) {
+        if frame == 0 && !findings.content {
             let mut issue = QualityIssue::new(
                 QualityCode::BlankFirstFrame,
                 Measured::Layers,
-                if walk.flat_rects {
+                if findings.flat_rects {
                     "frame 0 shows only solid rectangles: it is the thumbnail and the video's first frame, so put the title or the subject on it from the start".to_owned()
                 } else {
                     "frame 0 draws nothing but the background: it is the thumbnail and the video's first frame, so put the title or the subject on it from the start".to_owned()
@@ -225,7 +230,7 @@ impl SceneLint {
         }
         // A text fading or scaling in or out is measured once it holds
         // still: a frame counts once the next one shows it did not move.
-        for text in walk.texts {
+        for text in findings.texts {
             let record = self
                 .texts
                 .entry(text.id.clone())
@@ -586,6 +591,29 @@ impl TextFinding {
     /// Whether the text's opacity or size changed from `other`'s.
     fn differs(&self, other: &Self) -> bool {
         (self.opacity - other.opacity).abs() > 1e-3 || (self.scale - other.scale).abs() > 1e-3
+    }
+}
+
+/// Frame-local findings in drawing order, before settling any text across frames.
+pub(crate) struct SceneFindings {
+    texts: Vec<TextFinding>,
+    content: bool,
+    flat_rects: bool,
+}
+
+impl SceneFindings {
+    pub(crate) fn for_gpu_export(scene: &Scene) -> Self {
+        Self::read(scene, true, true)
+    }
+
+    fn read(scene: &Scene, contrast: bool, indexed: bool) -> Self {
+        let mut walk = Walk::for_frame(scene, contrast, indexed);
+        walk.layers(&scene.layers, Affine::IDENTITY, 1.0, Certainty::EXACT);
+        Self {
+            texts: walk.texts,
+            content: walk.content,
+            flat_rects: walk.flat_rects,
+        }
     }
 }
 
@@ -1219,6 +1247,51 @@ mod tests {
             oracle
                 .iter()
                 .any(|issue| issue.layer.as_deref() == Some("after"))
+        );
+    }
+
+    #[test]
+    fn frame_findings_preserve_temporal_and_drawing_order() {
+        let frame_rate = Rational::new(30, 1);
+        let frames = [
+            scene(json!([rect("bg", "#000000")])),
+            scene(json!([
+                rect("bg", "#000000"),
+                text("fade", "#000000", 20.0, 0.5)
+            ])),
+            scene(json!([
+                rect("bg", "#000000"),
+                text("fade", "#000000", 20.0, 1.0)
+            ])),
+            scene(json!([
+                rect("bg", "#000000"),
+                text("fade", "#000000", 20.0, 1.0),
+                text("repeat", "#333333", 20.0, 1.0),
+                text("repeat", "#555555", 20.0, 1.0),
+            ])),
+            scene(json!([
+                rect("bg", "#000000"),
+                text("fade", "#000000", 20.0, 1.0)
+            ])),
+        ];
+        let mut serial = SceneLint::for_export(frame_rate, true);
+        for (frame, scene) in frames.iter().enumerate() {
+            serial.observe(frame as u64, scene);
+        }
+        let ready = [0, 3, 1, 4, 2]
+            .map(|frame| (frame as u64, SceneFindings::for_gpu_export(&frames[frame])));
+        let mut ordered = SceneLint::for_export(frame_rate, true);
+        for (frame, findings) in BTreeMap::from(ready) {
+            ordered.record_frame(frame, findings);
+        }
+        let expected = serial.finish();
+        assert_eq!(expected.len(), 3);
+        assert_eq!(expected[0].code, QualityCode::BlankFirstFrame);
+        assert_eq!(expected[1].frames, [FrameSpan::new(3, 5, frame_rate)]);
+        assert_eq!(expected[2].frames, [FrameSpan::new(3, 4, frame_rate)]);
+        assert_eq!(
+            serde_json::to_value(ordered.finish()).unwrap(),
+            serde_json::to_value(expected).unwrap(),
         );
     }
 
