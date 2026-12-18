@@ -82,10 +82,11 @@ Celesta.app/
       NODE-LICENSE
 ```
 
-Node.js 26.12.1 is downloaded from nodejs.org and verified against the official
-SHA256 checksums. Use `--node-version` to select a different version. Only the
-Node executable and license are extracted; npm is not included. JavaScript
-dependencies are copied from the locked installation without pnpm symlinks.
+Node.js, at the version `--node-version` defaults to, is downloaded from
+nodejs.org and verified against the official SHA256 checksums. Use
+`--node-version` to select a different version. Only the Node executable and
+license are extracted; npm is not included. JavaScript dependencies are copied
+from the locked installation without pnpm symlinks.
 Native esbuild lives in Helpers so all executable code can be signed explicitly.
 
 macOS uses dynamically linked FFmpeg libraries, which only the codec plugin

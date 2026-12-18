@@ -66,7 +66,7 @@ def stage_ffmpeg(install):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", help="Require the workspace version to match this release")
-    parser.add_argument("--node-version", default="26.13.0")
+    parser.add_argument("--node-version", default="26.15.1")
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         parser.error("Build this archive on Linux x86_64")
