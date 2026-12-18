@@ -1,6 +1,6 @@
-# 3D VRM avatars (`@celesta-plugin/celesta-studio.vrm`)
+# 3D VRM avatars (`@celesta-plugin/vrm`)
 
-Renders VRM 1.0 avatars (`.vrm`) as MToon-shaded 3D layers with `.vrma` animations, procedural bone tracks, lip sync, blinking, and deterministic 60 Hz spring-bone physics. Declare with `celesta plugin add celesta-studio.vrm`. Up to Celesta 0.12.1 it was `vrm` (`@celesta-plugin/vrm`), which gets no new versions; a project on it moves with `celesta plugin remove vrm`, `celesta plugin add celesta-studio.vrm`, and the new import (same props). Its source is [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm) (`pnpm install && pnpm build` there writes `dist/celesta-studio.vrm`; pass `--plugin-dir dist`).
+Renders VRM 1.0 avatars (`.vrm`) as MToon-shaded 3D layers with `.vrma` animations, procedural bone tracks, lip sync, blinking, and deterministic 60 Hz spring-bone physics. Declare with `celesta plugin add vrm`. Its source is [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm) (`pnpm install && pnpm build` there writes `dist/vrm`; pass `--plugin-dir dist`).
 
 ## Contents
 
@@ -13,7 +13,7 @@ Renders VRM 1.0 avatars (`.vrm`) as MToon-shaded 3D layers with `.vrma` animatio
 ## Basic Vrm component and framing
 
 ```tsx
-import { Vrm } from '@celesta-plugin/celesta-studio.vrm';
+import { Vrm } from '@celesta-plugin/vrm';
 
 <Vrm src="./avatar.vrm" width={1920} height={1080} camera="bust" lookAt="camera"
   expressions={{ happy: 0.4 }} lipSync={voiceTrack} />
@@ -77,7 +77,7 @@ A `<Vrm>` alone is a flat layer with its own camera; two of them only stack. To 
 
 ```tsx
 import { Scene3D } from '@celesta.studio/react';
-import { Vrm } from '@celesta-plugin/celesta-studio.vrm';
+import { Vrm } from '@celesta-plugin/vrm';
 
 <Scene3D width={1920} height={1080} camera={{ position: [0, 1.2, 4.5], target: [0, 0.9, 0] }}>
   <Vrm src="./host.vrm" lookAt="camera" />

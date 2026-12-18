@@ -7,22 +7,10 @@ there is the same code, as it was at 87e3beaa.
 
 ## The new repository
 
-- The plugin's id there is `celesta-studio.vrm`, imported as
-  `@celesta-plugin/celesta-studio.vrm`, under the `celesta-studio` publisher
-  as `celesta-studio.mmd` is. The registry takes a dotless id such as `vrm`
-  only from this repository (registry.celesta.studio's
-  `src/routes/publish.ts`, `PUBLISH_REPOSITORY_ID`), so another repository
-  could not publish `vrm`; a dotted id needs a Trusted Publishing
-  registration of that repository and its `publish.yml` instead. It keeps
-  its version (0.12.1) and `celesta` range (`>=0.12.1, <0.13.0`); the
-  registry has no version of the new id, so its first release can be
-  0.12.1.
-- `vrm` 0.12.1 stays in the registry, and projects whose `celesta.lock`
-  names it keep working with Celesta 0.12, but it gets no new versions. A
-  project moves with `celesta plugin remove vrm`, `celesta plugin add
-  celesta-studio.vrm`, and the new import; the props are the same. The VRM
-  page (`en`, `ja`), the Celesta skill, and the MCP docs list name the new
-  id. `examples/delta` keeps `vrm` 0.12.0, which its film was made with.
+- The plugin keeps its id (`vrm`), its version (0.12.1), and its `celesta`
+  range (`>=0.12.1, <0.13.0`), so projects whose `celesta.lock` names it
+  need no change. Its next release is a version of its own (0.12.2 or
+  later): 0.12.1 is already in the registry.
 - `Cargo.toml` is a workspace of its own. `celesta-plugin` and
   `celesta-composition` come from crates.io (0.12.1), and so do the tests'
   `celesta-plugin-host` and `celesta-gpu-renderer`.
@@ -83,16 +71,21 @@ describe a registry plugin, which `vrm` still is.
 
 ## Left to do
 
-- Register `celesta-studio.vrm` on the registry's website to
-  celesta-studio/celesta-plugin-vrm and its `.github/workflows/publish.yml`
-  (Trusted Publishing) before its first tag.
-- `bump-version.mts` no longer moves the plugin's `celesta` range
+- The new repository cannot publish `vrm` yet, and configuration alone does
+  not change that. The registry (celesta-studio/registry.celesta.studio,
+  `src/routes/publish.ts`) takes a dotless id only from the one first-party
+  repository, `PUBLISH_REPOSITORY_ID` (Celesta's), and checks
+  `PUBLISH_WORKFLOW_REFS` only after that match; a Trusted Publishing
+  registration covers dotted ids alone. The registry needs a code change,
+  such as several first-party repositories or a dotless id mapped to its
+  repository. Until it has one, nothing can publish `vrm`: 0.12.1 stays
+  installable, but neither a fix release nor 0.13 support can go out.
+- `bump-version.mts` no longer moves `vrm`'s `celesta` range
   (`>=0.12.1, <0.13.0`). That range also leaves out 0.13's pre-releases
-  (`crates/plugin-host/src/manifest.rs`), so the plugin stops resolving at
+  (`crates/plugin-host/src/manifest.rs`), so `vrm` stops resolving at
   Celesta's first 0.13 alpha. Before that release, celesta-plugin-vrm needs
   a release whose range covers it, with its `celesta-*` crates and
-  `@celesta.studio/*` packages raised to match. `vrm` itself stays at
-  0.12.
+  `@celesta.studio/*` packages raised to match, or Celesta skips `vrm`.
 - celesta-studio/celesta-plugin-vrm#4 merges before the pull request that
   removes `plugins/vrm`: until then that repository's `main` is the
   template, so the user guide's link to `demo-space.tsx` and its build steps
@@ -103,7 +96,7 @@ describe a registry plugin, which `vrm` still is.
 - In the new repository: `cargo test` (370 unit tests, and the process,
   render, MToon, and sample tests), `cargo fmt --check`,
   `cargo clippy --all-targets --locked -- -D warnings`, `pnpm test`
-  (24 tests), `pnpm build` (writes `dist/celesta-studio.vrm`), and
+  (24 tests), `pnpm build` (writes `dist/vrm` with the manifest above), and
   `actionlint`.
 - Here: `pnpm --dir scripts/plugins test`, whose `bump-version`, `inputs`,
   and `repository` tests pass but for those that run Cargo in the system

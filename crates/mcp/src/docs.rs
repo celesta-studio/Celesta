@@ -119,7 +119,7 @@ pub static TOPICS: &[Topic] = &[
     ),
     reference!(
         "vrm",
-        "3D VRM 1.0 avatars, cameras, lights, .vrma motions, humanoid bone tracks (@celesta-plugin/celesta-studio.vrm)"
+        "3D VRM 1.0 avatars, cameras, lights, .vrma motions, humanoid bone tracks (@celesta-plugin/vrm)"
     ),
     reference!(
         "verify",

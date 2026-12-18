@@ -1,6 +1,6 @@
 # Content and media plugins
 
-Plugins extend Celesta with JS component libraries (`@celesta-plugin/<id>`), out-of-process 2D/3D renderers (`<PluginLayer>`), and media decoders/encoders/muxers. (For `@celesta-plugin/celesta-studio.vrm`, see [vrm.md](vrm.md).)
+Plugins extend Celesta with JS component libraries (`@celesta-plugin/<id>`), out-of-process 2D/3D renderers (`<PluginLayer>`), and media decoders/encoders/muxers. (For `@celesta-plugin/vrm`, see [vrm.md](vrm.md).)
 
 ## Contents
 
