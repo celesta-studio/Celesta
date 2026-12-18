@@ -1,6 +1,6 @@
 {
   "name": "@celesta-plugin/score",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "Sound effects and simple music written as data and synthesized deterministically for Celesta compositions.",
   "homepage": "https://celesta.natsuneko.cat/en/docs/score/",
   "bugs": "https://github.com/celesta-studio/Celesta/issues",

@@ -1,7 +1,7 @@
 {
   "id": "components",
   "name": "Components",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "license": "MIT OR Apache-2.0",
   "module": "js/src/index.ts",
   "licenses": ["../../LICENSE-MIT", "../../LICENSE-APACHE"]
