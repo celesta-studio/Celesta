@@ -7,8 +7,8 @@ the chapters together. All motion is frame-pure, including the star positions;
 frames can be requested in any order.
 
 No downloads, remote fonts, media decoders or content plugins are needed.
-The only asset is the repository's bundled Bebas Neue font, shared with
-NEBULA. Keep `examples/versus/bench/assets/fonts/BebasNeue-Regular.ttf` beside
+The only asset is the repository's bundled Bebas Neue font. Keep
+`examples/assets/fonts/BebasNeue-Regular.ttf` beside
 the example when moving it outside this repository. There is no audio track.
 
 | Frames | Chapter | Rendering work |

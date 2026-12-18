@@ -190,10 +190,6 @@ export const en = {
         description: 'Nine chapters of React, motion, layout, typography, and voice.',
         limitation: 'This composition needs PSD rendering, a locally prepared voice recording, and animated audio. Open the original in the desktop app.',
       },
-      'versus': {
-        description: 'One scene, three engines: a comparison using recorded benchmark results.',
-        limitation: 'This composition needs the three generated benchmark videos. Run the benchmarks, then open the original in the desktop app.',
-      },
     },
   },
   docsCta: {

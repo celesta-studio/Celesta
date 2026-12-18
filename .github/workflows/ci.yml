@@ -30,9 +30,7 @@ jobs:
   # needs no build, so it reports within a minute instead of after the test
   # job's build, and the test job installs no rustfmt, which would change
   # the toolchain rust-cache keys on. `--all` covers the root workspace
-  # only: the fframes benchmark, a workspace of its own, is checked here by
-  # its manifest (rustfmt reads no dependencies, so nothing is fetched), and
-  # the VRM plugin in its own job.
+  # only: the VRM plugin is checked in its own job.
   format:
     name: Format
     runs-on: ubuntu-latest
@@ -48,7 +46,6 @@ jobs:
       - name: Check formatting
         run: |
           cargo fmt --all --check
-          cargo fmt --manifest-path examples/versus/bench/fframes/Cargo.toml --check
 
   # GitHub refuses to start a workflow whose actions, its local composite
   # actions' included, lack a pin in its list in actions.lock, and checks

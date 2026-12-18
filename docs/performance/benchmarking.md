@@ -22,9 +22,8 @@ every scene before it starts timing, so only rendering is measured.
 | Workload | What it draws |
 | --- | --- |
 | `supernova` | SUPERNOVA from `examples/supernova`: 36 seconds of generated visuals, 12,000 instanced stars, 240 thin gradient rings, blur-only bokeh, filter-only glass, nested masks and perspective, custom WGSL lensing and typography. Runs start at frames 90, 300, 510, 730 and 960; needs `--frames 5` or more. No network or media plugins required. |
-| `nebula` | NEBULA from [`examples/versus/bench`](../../examples/versus/bench/SCENE.md), the real React composition (`celesta/nebula.tsx`), evaluated by the React bridge: about 1,660 layers per frame |
 | `spectra` | SPECTRA from [`examples/spectra`](../../examples/spectra/README.md), a React reel of five chapters that uses blur, shadows, glows, blend modes, clips, paths, text, code, images and a camera. Its measured frames are split into five runs of consecutive frames, one in each chapter's settled part or crossfade: the first follows the warmup frames from frame 60, the others start at frames 140, 300, 410 and 600 whatever the warmup. It needs `--frames 5` or more |
-| `rings` | NEBULA's 24 rotating stroked ellipses alone ([path-rasterization.md](path-rasterization.md)) |
+| `rings` | 24 rotating stroked ellipses, from the former NEBULA benchmark scene ([path-rasterization.md](path-rasterization.md)) |
 | `blur` | six large blurred, screen-blended blobs plus cards with shadows and glows |
 | `ribbons` | about 3,000 thin rotated rects that change every frame (`examples/afterimage`) |
 | `text` | scaling text lines, a phrase-wrapped Japanese paragraph with a stroke, and a ticking counter |
@@ -33,9 +32,9 @@ every scene before it starts timing, so only rendering is measured.
 | `shaders` | the `images` image graded by a full-screen custom shader, under six text lines that each ripple through a padded custom shader ([custom-shaders.md](custom-shaders.md)) |
 
 The synthetic workloads are laid out at 1920x1080 and scaled to `--size`;
-`nebula`, `spectra` and `supernova` are wrapped in a scaling group, with their blur,
-shadow, and glow radii scaled to match. `--size` must be 16:9. `nebula`,
-`spectra` and `supernova` need Node.js and a built `packages/react`, and
+`spectra` and `supernova` are wrapped in a scaling group, with their blur,
+shadow, and glow radii scaled to match. `--size` must be 16:9. `spectra`
+and `supernova` need Node.js and a built `packages/react`, and
 `spectra` the `code` plugin: `scripts/bench.py compare` builds both at both
 revisions and points each binary at its own revision's plugin, but before
 running `celesta-bench` directly, build them yourself:
@@ -50,7 +49,7 @@ export CELESTA_PLUGIN_PATH="$PWD/plugins/dist"
 
 ```sh
 cargo run --release -p celesta-bench -- list
-cargo run --release -p celesta-bench -- run --frames 120 --size 1920x1080 nebula blur
+cargo run --release -p celesta-bench -- run --frames 120 --size 1920x1080 supernova blur
 cargo run --release -p celesta-bench -- run --frames 10 --dump out/ # also save each last frame as PNG
 ```
 
@@ -151,7 +150,7 @@ the pull request; the check is a signal, not a gate.
 
 ```sh
 python3 scripts/bench.py compare                        # all workloads, base = merge base with origin/main
-python3 scripts/bench.py compare nebula blur --rounds 7 # some workloads, more rounds
+python3 scripts/bench.py compare supernova blur --rounds 7 # some workloads, more rounds
 python3 scripts/bench.py compare --base v0.4.0 --head my-branch --csv out.csv
 ```
 
@@ -229,8 +228,8 @@ use `protocol-bench`:
 
 ```sh
 cargo build --release -p celesta-react-bridge --examples
-target/release/examples/protocol-bench examples/versus/bench/celesta/nebula.tsx 300 60
-target/release/examples/protocol-bench --pipelined examples/versus/bench/celesta/nebula.tsx 300 60
+target/release/examples/protocol-bench examples/spectra/film.tsx 300 60
+target/release/examples/protocol-bench --pipelined examples/spectra/film.tsx 300 60
 ```
 
 The arguments are `[--pipelined] <entry> [frames] [start]` (defaults: 240

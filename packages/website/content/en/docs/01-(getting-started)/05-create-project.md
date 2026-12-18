@@ -105,9 +105,9 @@ Import the generated JSON in your composition as usual. Direct Node scripts use 
 The React examples under `examples/` belong to the pnpm workspace. Run `pnpm install` from the repository root, then add dependencies to the example that needs them:
 
 ```sh title="Add a dependency to an example and preview it"
-pnpm --dir examples/versus add ag-psd
-cargo run -p celesta-editor --release -- examples/versus/film.tsx
-cargo run -p celesta-exporter --release -- --react examples/versus/film.tsx output.mov
+pnpm --dir examples/spectra add ag-psd
+cargo run -p celesta-editor --release -- examples/spectra/film.tsx
+cargo run -p celesta-exporter --release -- --react examples/spectra/film.tsx output.mov
 ```
 
 Example manifests use `workspace:*` for local Celesta packages so Node tools can resolve their imports too. Complete the [source-build setup](/en/docs/build-from-source/) before running Cargo commands.

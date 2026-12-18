@@ -161,7 +161,7 @@ function Film() {
 
 export default function Root() {
   return <Composition id="supernova" width={W} height={H} fps={FPS} durationInFrames={DURATION}>
-    <Assets><Font src="../versus/bench/assets/fonts/BebasNeue-Regular.ttf" /></Assets>
+    <Assets><Font src="../assets/fonts/BebasNeue-Regular.ttf" /></Assets>
     <Film />
   </Composition>;
 }

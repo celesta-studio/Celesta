@@ -19,7 +19,7 @@ vignette, sit over all of them.
 | SIGNAL | 900 rotating particles, 48 gradient bars, three line charts drawing on, a donut of path arcs with a shadow, count-up metric cards, and a logo that focuses out of a `blur` |
 
 Every value derives from the frame, so any frame renders on its own. Fonts
-are the NEBULA benchmark's (`../versus/bench/assets/fonts`), the portraits
+come from `../assets/fonts`, the portraits
 come from `../assets/dialogue-demo/portraits`, and the Japanese text uses the
 system's fallback font, as the `text` workload does.
 

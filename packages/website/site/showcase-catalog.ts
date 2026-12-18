@@ -8,7 +8,6 @@ export const showcase = [
   { slug: '36-days', title: '36 Days', duration: '44 sec · 30 FPS', poster: true, frame: 150 },
   { slug: 'prism', title: 'Prism', duration: '48 sec · 30 FPS', poster: true, desktop: true },
   { slug: 'feature-tour', title: 'Feature Tour', duration: '52 sec · 30 FPS', poster: true, desktop: true },
-  { slug: 'versus', title: 'Versus', duration: '82 sec · 30 FPS', desktop: true },
 ] as const;
 
 /** Additional repository images copied to `/showcase/<dest>` for landing page use-case cards. */
@@ -17,4 +16,4 @@ export const showcaseExtraImages = [
 ] as const;
 
 /** Repository directories the showcase reads at `/showcase-assets/<directory>/<file>`; the playground build copies them. */
-export const showcaseAssetDirectories = ['examples/afterimage/assets/fonts', 'examples/versus/bench/assets/fonts', 'examples/versus/bench/assets/licenses', 'examples/assets/dialogue-demo/portraits'];
+export const showcaseAssetDirectories = ['examples/afterimage/assets/fonts', 'examples/assets/fonts', 'examples/assets/licenses', 'examples/assets/dialogue-demo/portraits'];

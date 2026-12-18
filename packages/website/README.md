@@ -290,8 +290,8 @@ added with **Add media** is referred to by file name. Browser text, video seekin
 differ from the native renderer; use the desktop exporter for pixel-exact output.
 
 Reel, Apex, Afterimage, Signal, Spectra, and 36 Days run in the browser. Prism and Feature Tour
-need native PSD and voice preparation, and Versus needs generated benchmark videos; their pages
-link to the source and setup instructions instead. Add a work to `site/showcase-catalog.ts`, add
+need native PSD and voice preparation; their pages link to the source and setup instructions
+instead. Add a work to `site/showcase-catalog.ts`, add
 its description to both copy files, and add `pages/showcase/<slug>.tsx` and `.meta.ts`
 (`tests/content.test.ts` checks that every work has both). Keep `showcaseAssetDirectories` in
 sync when an example needs new fonts or images.
