@@ -103,7 +103,7 @@ give the build the whole list, so each target's manifest names every
 program and each archive carries the same manifest:
 
 ```sh
-pnpm exec celesta-plugin-build --targets linux-x86_64,macos-aarch64,windows-x86_64 \
+pnpm exec celesta-plugin-build --targets linux-aarch64,linux-x86_64,macos-aarch64,windows-aarch64,windows-x86_64 \
   --registry dist/registry --download dist/release
 ```
 

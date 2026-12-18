@@ -14,8 +14,15 @@ use std::path::{Path, PathBuf};
 pub const PROJECT_CONFIG: &str = "celesta.config.json";
 
 /// The targets a project builds for when `plugins.targets` is absent: the
-/// platforms Celesta is released for.
-pub const RELEASE_TARGETS: [&str; 3] = ["macos-aarch64", "windows-x86_64", "linux-x86_64"];
+/// platforms Celesta's first-party plugins are released for
+/// (`PLUGIN_TARGETS` in `.github/workflows/plugin-release.yml`).
+pub const RELEASE_TARGETS: [&str; 5] = [
+    "macos-aarch64",
+    "windows-x86_64",
+    "windows-aarch64",
+    "linux-x86_64",
+    "linux-aarch64",
+];
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]

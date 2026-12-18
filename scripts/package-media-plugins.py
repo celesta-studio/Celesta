@@ -113,16 +113,19 @@ def registry_manifest(text, source, targets):
     return json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
 
 
-def windows_runtime():
+def windows_runtime(target):
+    """The folder of the MSVC CRT DLLs for the architecture of `target`, the
+    Rust host the program is built for (not Python's, which may be emulated)."""
+    arch, component = (("arm64", "ARM64") if target.startswith("aarch64-") else ("x64", "x86.x64"))
     vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
     installation = Path(run(vswhere, "-utf8", "-latest", "-products", "*", "-requires",
-                            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath", capture=True))
+                            f"Microsoft.VisualStudio.Component.VC.Tools.{component}", "-property", "installationPath", capture=True))
     redists = sorted((installation / "VC/Redist/MSVC").glob("[0-9]*"), reverse=True)
     for redist in redists:
-        for directory in (redist / "x64").glob("Microsoft.VC*.CRT"):
+        for directory in (redist / arch).glob("Microsoft.VC*.CRT"):
             if (directory / "vcruntime140.dll").is_file():
                 return directory
-    raise RuntimeError("MSVC x64 CRT redistributables were not found")
+    raise RuntimeError(f"MSVC {arch} CRT redistributables were not found")
 
 
 def windows_notices(plugin, prefix):
@@ -267,7 +270,7 @@ def package_plugin(plugin_id, output, target, system, arch, args):
                 run("codesign", *signing, binary)
                 run("codesign", "--verify", "--strict", binary)
         elif system == "windows":
-            for dll in windows_runtime().glob("*.dll"):
+            for dll in windows_runtime(target).glob("*.dll"):
                 shutil.copy2(dll, program.parent / dll.name)
             if spec["vcpkg"] is not None:
                 windows_notices(plugin, spec["vcpkg"])
@@ -369,7 +372,7 @@ def main():
     system = {"darwin": "macos", "win32": "windows", "linux": "linux"}.get(sys.platform)
     if system is None:
         parser.error("Unsupported platform")
-    arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "AMD64": "x64"}.get(platform.machine())
+    arch = {"arm64": "arm64", "aarch64": "arm64", "ARM64": "arm64", "x86_64": "x64", "AMD64": "x64"}.get(platform.machine())
     if arch is None:
         parser.error("Unsupported architecture")
     if args.plugins is None:

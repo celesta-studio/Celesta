@@ -27,7 +27,7 @@ env:
   # Every target a first-party plugin is published for, as manifests name
   # them: the build job's matrix, one runner each. A plugin whose plugin.json
   # lists `os` is published for those systems' targets alone.
-  PLUGIN_TARGETS: linux-x86_64 macos-aarch64 windows-x86_64
+  PLUGIN_TARGETS: linux-aarch64 linux-x86_64 macos-aarch64 windows-aarch64 windows-x86_64
   REGISTRY_URL: https://registry.celesta.studio
 
 jobs:
@@ -98,11 +98,21 @@ jobs:
             # image is retired. packaging/plugins/README.md states it.
             container: ubuntu:22.04
             timeout: 150
+          # The same container on the arm64 runner, for the same baseline.
+          - target: linux-aarch64
+            os: ubuntu-24.04-arm
+            container: ubuntu:22.04
+            timeout: 150
           - target: macos-aarch64
             os: macos-latest
             timeout: 120
           - target: windows-x86_64
             os: windows-latest
+            timeout: 180
+          # setup-ffmpeg downloads the Celesta.FFmpeg.Windows.Arm64 packages
+          # on this runner (RUNNER_ARCH ARM64).
+          - target: windows-aarch64
+            os: windows-11-arm
             timeout: 180
     runs-on: ${{ matrix.os }}
     # Empty, so the job runs on the runner itself, for the other targets.
