@@ -7,9 +7,7 @@
     "**/src/generated/**",
     "**/worker-configuration.d.ts",
     // Moving to repositories of their own.
-    "externals/**",
-    // Written against other frameworks' APIs, for comparison.
-    "examples/versus/bench/**"
+    "externals/**"
   ],
   "rules": {
     // Components written without JSX pass `children` in createElement's props.

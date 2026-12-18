@@ -50,8 +50,8 @@ export default function Root() {
   return (
     <Composition width={W} height={H} fps={FPS} durationInFrames={DURATION}>
       <Assets>
-        <Font src="../versus/bench/assets/fonts/BebasNeue-Regular.ttf" />
-        <Font src="../versus/bench/assets/fonts/IBMPlexMono-Regular.ttf" />
+        <Font src="../assets/fonts/BebasNeue-Regular.ttf" />
+        <Font src="../assets/fonts/IBMPlexMono-Regular.ttf" />
       </Assets>
       <Background />
       <Series>

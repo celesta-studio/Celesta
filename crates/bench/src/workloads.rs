@@ -1,7 +1,6 @@
-//! The scenes each workload renders. `nebula` is the real NEBULA
-//! composition from `examples/versus/bench`, and `spectra` the SPECTRA reel
-//! from `examples/spectra`, both evaluated by the React bridge (Node.js and
-//! a built `packages/cli` are required). The others are
+//! The scenes each workload renders. `supernova` and `spectra` are the
+//! SUPERNOVA and SPECTRA films from `examples/`, evaluated by the React
+//! bridge (Node.js and a built `packages/cli` are required). The others are
 //! synthetic scenes, one per kind of work the GPU renderer does, laid out on
 //! a 1920x1080 canvas. Every frame moves something, so caches only help
 //! where they would in an export. All are scaled to the requested size, so
@@ -47,12 +46,6 @@ pub const WORKLOADS: &[Workload] = &[
         needs_image: false,
         description: "SUPERNOVA from examples/supernova (React; sustained particles, paths, filters and masks)",
         source: Source::React("examples/supernova/film.tsx", &[90, 300, 510, 730, 960]),
-    },
-    Workload {
-        name: "nebula",
-        needs_image: false,
-        description: "NEBULA from examples/versus/bench (React; about 1,660 layers)",
-        source: Source::React("examples/versus/bench/celesta/nebula.tsx", &[0]),
     },
     Workload {
         name: "spectra",

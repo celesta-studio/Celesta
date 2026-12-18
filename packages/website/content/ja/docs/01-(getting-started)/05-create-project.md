@@ -105,9 +105,9 @@ node prepare-assets.mjs
 `examples/` 内の React サンプルは pnpm ワークスペースに属します。リポジトリのルートで `pnpm install` を実行し、必要なサンプルに依存関係を追加します。
 
 ```sh title="サンプルに依存関係を追加してプレビュー"
-pnpm --dir examples/versus add ag-psd
-cargo run -p celesta-editor --release -- examples/versus/film.tsx
-cargo run -p celesta-exporter --release -- --react examples/versus/film.tsx output.mov
+pnpm --dir examples/spectra add ag-psd
+cargo run -p celesta-editor --release -- examples/spectra/film.tsx
+cargo run -p celesta-exporter --release -- --react examples/spectra/film.tsx output.mov
 ```
 
 サンプルのマニフェストはローカルの Celesta パッケージに `workspace:*` を使い、Node のツールからもインポートを解決できます。Cargo コマンドを実行する前に[ソースビルドの準備](/ja/docs/build-from-source/)を済ませてください。

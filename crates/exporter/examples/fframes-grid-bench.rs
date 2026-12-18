@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = PathBuf::from(dir);
     std::fs::create_dir_all(&dir)?;
     let scene = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/versus/bench/celesta/fframes-grid/grid.tsx")
+        .join("../../examples/fframes-grid/grid.tsx")
         .canonicalize()?;
     if !scene.with_file_name("DMSans-Regular.ttf").is_file() {
         return Err(

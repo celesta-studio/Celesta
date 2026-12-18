@@ -1,13 +1,13 @@
 # fframes vs-remotion grid in Celesta
 
 This ports the [fframes vs-remotion scene](https://github.com/dmtrKovalenko/fframes/tree/de31c7c93977161632dc8ce595e6535da1c909ee/render-bench/vs-remotion)
-under its MIT license (see [LICENSE](LICENSE)). It is separate from the NEBULA
-benchmark. Copy that revision's `media/DMSans-Regular.ttf` next to `grid.tsx`;
-the font is not redistributed here.
+under its MIT license (see [LICENSE](LICENSE)). Copy that revision's
+`media/DMSans-Regular.ttf` next to `grid.tsx`; the font is not redistributed
+here.
 
 From the repository root on Linux, build the React runtime and both native
 FFmpeg plugin variants. Use the separate FFmpeg prefixes from the
-[build guide](../../../../../packages/website/content/en/docs/06-(more)/03-build-from-source.md).
+[build guide](../../packages/website/content/en/docs/06-(more)/03-build-from-source.md).
 With `ffprobe` on PATH and a working NVIDIA Vulkan/NVENC driver:
 
 ```sh
@@ -50,5 +50,5 @@ were the dominant costs and overlapped. GPU completion and buffer mapping
 took about 3.2 s on the readback worker; copying the mapped pixels and
 submitting frames to the encoder each took about 0.1 s. These are overlapping
 stage totals, not an additive breakdown or isolated codec timings. See the
-[handoff note](../../../../../docs/handoff/2026-12-11-linux-hw-encode.md)
+[handoff note](../../docs/handoff/2026-12-11-linux-hw-encode.md)
 for the stage table and diagnostic run. No performance changes were made.
