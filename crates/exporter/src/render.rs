@@ -1,5 +1,5 @@
 use crate::control::{ExportCancellation, ExportProgress, GraphicsInfo};
-use crate::encode::{ExportSession, readback_for};
+use crate::encode::{ExportSession, TIMING_VARIABLE, readback_for};
 use crate::error::ExportError;
 use crate::exporter::{Exporter, stage_beside};
 use crate::project::{ProjectLayers, project_fonts, project_frame};
@@ -270,6 +270,7 @@ impl Exporter {
                     progress(ExportProgress::Warning(warning));
                 }
                 let render_started = Instant::now();
+                let timing = std::env::var_os(TIMING_VARIABLE).is_some_and(|value| value == "1");
                 handles.push(start_worker(Some(bridge), hardware)?);
                 let mut reported_warnings = ReportedWarnings::default();
                 let mut lint = SceneLint::for_export(metadata.frame_rate, hardware);
@@ -326,6 +327,11 @@ impl Exporter {
                         && demand.add(waited, sample_started.elapsed())
                         && frame_count - offset > max_workers as u64
                     {
+                        if timing {
+                            eprintln!(
+                                "celesta: timing: React workers scaling from {workers} to {max_workers} after frame offset {offset}"
+                            );
+                        }
                         for _ in workers..max_workers {
                             handles.push(start_worker(None, true)?);
                         }
@@ -336,6 +342,9 @@ impl Exporter {
                 }
                 for frame in renderer.drain().map_err(ExportError::Render)? {
                     session.encode_frame(frame)?;
+                }
+                if timing {
+                    eprintln!("celesta: timing: React workers used: {workers}");
                 }
                 Ok(Some((lint.finish(), render_started.elapsed())))
             })();
@@ -435,19 +444,19 @@ impl Drop for WorkerSender {
 #[derive(Default)]
 struct ReactDemand {
     frames: usize,
+    starved_frames: usize,
     waiting: Duration,
-    elapsed: Duration,
 }
 
 impl ReactDemand {
     fn add(&mut self, waited: Duration, elapsed: Duration) -> bool {
         self.frames += 1;
+        self.starved_frames += usize::from(waited > elapsed / 2);
         self.waiting += waited;
-        self.elapsed += elapsed;
         if self.frames < 4 {
             return false;
         }
-        let starved = self.waiting >= Duration::from_millis(100) && self.waiting > self.elapsed / 2;
+        let starved = self.starved_frames >= 3 && self.waiting >= Duration::from_millis(100);
         *self = Self::default();
         starved
     }
@@ -482,6 +491,15 @@ mod react_worker_tests {
             assert!(!demand.add(Duration::from_millis(75), elapsed));
         }
         assert!(demand.add(Duration::from_millis(75), elapsed));
+    }
+
+    #[test]
+    fn one_cold_frame_does_not_trigger_scaling() {
+        let mut demand = ReactDemand::default();
+        for _ in 0..3 {
+            assert!(!demand.add(Duration::from_millis(1), Duration::from_millis(5)));
+        }
+        assert!(!demand.add(Duration::from_millis(500), Duration::from_millis(505)));
     }
 }
 

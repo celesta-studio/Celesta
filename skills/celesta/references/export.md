@@ -48,7 +48,7 @@ Celesta-export --json --react card.tsx --props-file variants/spring.json spring.
 | `--frame <n>`, `--frames <a,b>`, `--every <n>` | Select still frames (`--contact-sheet`, `--columns <n>`, `--tile-width <px>`, `--debug-guides`, `--quality <1-100>`). |
 | `--check-quality` | Render all frames to check flashing, contrast, short shots, and blank frame 0 without writing files. |
 | `--render-quality <final\|draft>` | `final` (default) or faster `draft` text scaling. |
-| `--react-workers <n>` | Fixed Node.js worker count for React hardware video exports. Default: start with one and scale when rendering waits for React, up to half the available logical CPUs (capped at four). Use `1` for a single runtime. Each worker runs `prepare()` independently. |
+| `--react-workers <n>` | Fixed Node.js worker count for React hardware video exports. Default: start with one and scale only when rendering repeatedly waits for React, up to half the available logical CPUs (capped at four). Use `1` for a single runtime. Each worker runs `prepare()` independently. |
 | `--driver <auto\|metal\|vulkan\|dx12>` | Explicit wgpu graphics backend. |
 | `--overwrite` | Permit replacing existing output files. |
 | `--json`, `--json-progress`, `--stdin-cancel`, `--info`, `--no-ui` | Machine-readable output, streaming progress events, stdin cancellation, metadata-only probe, or plain stderr progress. |

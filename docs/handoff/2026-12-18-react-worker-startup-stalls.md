@@ -7,13 +7,17 @@ React, limited throughput.
 
 Explicit worker counts now start additional runtimes as soon as a hardware
 adapter is selected, ahead of device, pipeline, and encoder setup. The default
-starts with one and scales if waiting for frames takes more than half of a
-four-frame sample and at least 100 ms, excluding the first frame. Each ready
+starts with one and scales when at least three of four frames spend more
+than half their own render interval waiting on React, with at least 100 ms
+of total wait. The first frame is excluded. Each ready
 worker claims the next offset; the renderer folds results in frame order,
 with a total window of twice the worker count. Workers still run their own
 `prepare()`. Scene lint still runs on the consumer.
 
-## Full release exports on Tesla T4
+See [the sustained starvation follow-up](2026-12-18-react-worker-sustained-starvation.md)
+for the Windows cold-frame regression and newer T4 results.
+
+## Full release exports on Tesla T4 before the sustained-starvation change
 
 Linux/Vulkan and NVENC, serial benchmark runs. Delta used the same warm score
 cache, H.264 + AAC (two runs per configuration); grid used 8 Mbps and a 30-frame

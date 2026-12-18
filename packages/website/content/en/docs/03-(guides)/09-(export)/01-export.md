@@ -183,8 +183,9 @@ To write timed data of your own, use `formatSubtitles(cues, { fps, format: 'srt'
 
 Hardware video exports of React compositions evaluate frames in separate Node.js
 workers and still write them in order. By default Celesta starts with one worker
-and adds workers if frame evaluation is holding up rendering, up to half the
-available logical CPUs (at most four). It never starts more workers than frames.
+and adds workers only when frame evaluation repeatedly holds up rendering.
+The limit is half the available logical CPUs (at most four), and Celesta never
+starts more workers than frames.
 Use `--react-workers N` to set a fixed count, or `--react-workers 1` to use a
 single runtime. Each worker loads the entry and runs `prepare()` independently.
 Use the frame number or time to drive animation, not state left by an earlier
