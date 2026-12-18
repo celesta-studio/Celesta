@@ -11,15 +11,20 @@
 // on its way to its own repository) with scripts/plugins/build.mts
 // first, so the check needs no registry download. So does one the example
 // imports without declaring it (examples/score, which runs from a
-// `--plugin-dir` until the plugin is published).
+// `--plugin-dir` until the plugin is published). A declared plugin that
+// lives in its own repository (`vrm`) has its declarations taken from the
+// archive the example's celesta.lock pins, fetched from the registry and
+// checked against the lock's SHA-256.
 //
 //   node scripts/typecheck-examples.mjs [name...]
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const examples = join(root, 'examples');
@@ -82,14 +87,91 @@ function isSample(id) {
 /**
  * The first-party plugins `project` declares or imports, by id. A declared
  * sample plugin (one a project locks from its own `plugins/` folder, which
- * holds a build of examples/plugins/<id>) is left to `sampleImports`; a
- * declared id that is neither
- * is kept so the check below reports it.
+ * holds a build of examples/plugins/<id>) is left to `sampleImports`, and
+ * any other declared one to `registryPlugins`.
  */
 function firstPartyPlugins(project) {
-  const declared = declaredPlugins(project).filter((id) => isFirstParty(id) || !isSample(id));
+  const declared = declaredPlugins(project).filter(isFirstParty);
   const imported = [...importedPlugins(project)].filter((id) => !declared.includes(id) && isFirstParty(id));
   return [...new Set([...declared, ...imported])].sort();
+}
+
+/** The plugins `project` declares that are neither first-party nor samples: ones from their own repositories. */
+function registryPlugins(project) {
+  return declaredPlugins(project)
+    .filter((id) => !isFirstParty(id) && !isSample(id))
+    .sort();
+}
+
+/**
+ * `project`'s celesta.lock entry for `id` as { version, url, sha256 }: its
+ * `any` archive if it has one, else the first target's.
+ */
+function lockedArchive(project, id) {
+  const path = join(project, 'celesta.lock');
+  const entry = existsSync(path) ? readJson(path).plugins?.[id] : undefined;
+  const targets = Object.keys(entry?.targets ?? {}).sort();
+  if (!entry?.registry || !entry.version || targets.length === 0) {
+    throw new Error(
+      `${project} declares the plugin ${id}, which is neither a first-party plugin under plugins/ or externals/ nor a sample under examples/plugins/, and its celesta.lock pins no archive of it`,
+    );
+  }
+  const target = targets.includes('any') ? 'any' : targets[0];
+  return {
+    version: entry.version,
+    url: `${entry.registry.replace(/\/$/, '')}/archives/${id}/${entry.version}/${target}.zip`,
+    sha256: entry.targets[target].sha256.replace(/^sha256:/, ''),
+  };
+}
+
+/**
+ * The files of the ZIP archive `data` whose names `keep` accepts, by name.
+ * Stored and deflated entries only, as the registry's archives hold.
+ */
+function unzip(data, keep) {
+  let end = data.length - 22;
+  while (end >= 0 && data.readUInt32LE(end) !== 0x06054b50) end--;
+  if (end < 0) throw new Error('not a ZIP archive');
+  const files = new Map();
+  let at = data.readUInt32LE(end + 16);
+  for (let left = data.readUInt16LE(end + 10); left > 0; left--) {
+    if (data.readUInt32LE(at) !== 0x02014b50) throw new Error('a broken ZIP central directory');
+    const method = data.readUInt16LE(at + 10);
+    const size = data.readUInt32LE(at + 20);
+    const nameLength = data.readUInt16LE(at + 28);
+    const local = data.readUInt32LE(at + 42);
+    const name = data.toString('utf8', at + 46, at + 46 + nameLength);
+    at += 46 + nameLength + data.readUInt16LE(at + 30) + data.readUInt16LE(at + 32);
+    if (name.endsWith('/') || !keep(name)) continue;
+    if (name.startsWith('/') || name.split(/[\\/]/).includes('..')) throw new Error(`a ZIP entry outside its folder: ${name}`);
+    const start = local + 30 + data.readUInt16LE(local + 26) + data.readUInt16LE(local + 28);
+    const raw = data.subarray(start, start + size);
+    if (method === 0) files.set(name, raw);
+    else if (method === 8) files.set(name, inflateRawSync(raw));
+    else throw new Error(`${name} is compressed with method ${method}`);
+  }
+  return files;
+}
+
+/**
+ * Fetches the archive of the registry plugin `id` that `project` locks into
+ * `into`/<id>@<version>, keeping its manifest and declarations, and returns
+ * that folder. The archive must match the lock's SHA-256.
+ */
+async function fetchRegistryPlugin(project, id, into) {
+  const { version, url, sha256 } = lockedArchive(project, id);
+  const folder = join(into, `${id}@${version}`);
+  if (existsSync(folder)) return folder;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Fetching ${url} failed: ${response.status} ${response.statusText}`);
+  const data = Buffer.from(await response.arrayBuffer());
+  const digest = createHash('sha256').update(data).digest('hex');
+  if (digest !== sha256) throw new Error(`${url} has SHA-256 ${digest}, not the ${sha256} celesta.lock pins`);
+  for (const [name, bytes] of unzip(data, (name) => name === 'celesta-plugin.json' || name.endsWith('.d.ts'))) {
+    mkdirSync(dirname(join(folder, name)), { recursive: true });
+    writeFileSync(join(folder, name), bytes);
+  }
+  return folder;
 }
 
 /** The `.ts` and `.tsx` files under `dir`, without node_modules and `.celesta`. */
@@ -109,16 +191,10 @@ function sampleImports(project, declared) {
 
 // Every first-party plugin the examples declare, built once.
 const plugins = [...new Set(targets.flatMap((name) => firstPartyPlugins(join(examples, name))))].sort();
-for (const id of plugins) {
-  if (!isFirstParty(id)) {
-    console.error(
-      `An example declares the plugin ${id}, which is neither a first-party plugin under plugins/ or externals/ nor a sample under examples/plugins/`,
-    );
-    process.exit(1);
-  }
-}
-const built = plugins.length ? mkdtempSync(join(tmpdir(), 'celesta-example-plugins-')) : undefined;
-if (built) {
+const needsFolder = targets.some((name) => registryPlugins(join(examples, name)).length > 0);
+const built = plugins.length || needsFolder ? mkdtempSync(join(tmpdir(), 'celesta-example-plugins-')) : undefined;
+if (built) process.on('exit', () => rmSync(built, { recursive: true, force: true }));
+if (plugins.length) {
   const { status } = spawnSync(
     process.execPath,
     [join(root, 'scripts', 'plugins', 'build.mts'), ...plugins.map((id) => firstPartyFolder(id)), '--out', built],
@@ -128,7 +204,6 @@ if (built) {
     console.error(`Building the plugins ${plugins.join(', ')} failed.`);
     process.exit(1);
   }
-  process.on('exit', () => rmSync(built, { recursive: true, force: true }));
 }
 
 let failed = 0;
@@ -144,9 +219,19 @@ for (const name of targets) {
   rmSync(support, { recursive: true, force: true });
   cpSync(template, support, { recursive: true });
   writeFileSync(join(support, '.gitignore'), '# Generated by Celesta and refreshed when Celesta updates.\n*\n');
+  // A first-party plugin's build, or a registry plugin's locked archive.
+  const folders = new Map(firstPartyPlugins(project).map((id) => [id, join(built, id)]));
+  for (const id of registryPlugins(project)) {
+    try {
+      folders.set(id, await fetchRegistryPlugin(project, id, join(built, 'registry')));
+    } catch (error) {
+      console.error(error.message);
+      process.exit(1);
+    }
+  }
   // The declarations alone, as crates/react-bridge/src/project_types.rs copies them.
-  for (const id of firstPartyPlugins(project)) {
-    cpSync(join(built, id, 'js'), join(support, 'plugins', id), {
+  for (const [id, folder] of folders) {
+    cpSync(join(folder, 'js'), join(support, 'plugins', id), {
       recursive: true,
       filter: (source) => !source.endsWith('.js'),
     });
@@ -154,7 +239,7 @@ for (const name of targets) {
   // A sample plugin from examples/plugins that the example imports is
   // checked from its module's source, which needs no build (its program
   // does, for a render, but not for its types).
-  for (const id of sampleImports(project, firstPartyPlugins(project))) {
+  for (const id of sampleImports(project, [...folders.keys()])) {
     cpSync(join(samples, id, 'js'), join(support, 'plugins', id), { recursive: true });
   }
   // Ambient declarations (`ambientTypes`) of the plugins the example declares
@@ -162,7 +247,7 @@ for (const name of targets) {
   // first-party plugin's from its build, a sample's from its source folder.
   const references = [];
   const ambient = [
-    ...firstPartyPlugins(project).map((id) => [id, join(built, id), readJson(join(built, id, 'celesta-plugin.json')).ambientTypes]),
+    ...[...folders].map(([id, folder]) => [id, folder, readJson(join(folder, 'celesta-plugin.json')).ambientTypes]),
     ...[...new Set([...declaredPlugins(project).filter(isSample), ...sampleImports(project, [])])].map((id) => [
       id,
       join(samples, id),
