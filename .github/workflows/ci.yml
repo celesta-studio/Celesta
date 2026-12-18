@@ -133,18 +133,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows x64
-            os: windows-latest
-          - name: macOS arm64
-            os: macos-latest
-          - name: Linux x64
-            os: ubuntu-latest
-          # Not required checks, unlike the three above.
-          - name: Windows arm64
-            os: windows-11-arm
-          - name: Linux arm64
-            os: ubuntu-24.04-arm
+        # The three required checks run for every event. The two arm64
+        # systems, not required checks, run on a push to main and on a manual
+        # run only, and save no cache (`uncached`): with theirs the
+        # repository's caches needed twice GitHub's 10 GB, which evicted the
+        # required jobs' caches and left them building cold
+        # (docs/handoff/2026-12-18-ci-cache-keys.md). They build cold
+        # instead.
+        # A matrix cannot leave an entry out by event, so the list is JSON,
+        # which `include` takes whole.
+        include: >-
+          ${{ fromJSON(format('[{0}{1}]', '
+            {"name": "Windows x64", "os": "windows-latest"},
+            {"name": "macOS arm64", "os": "macos-latest"},
+            {"name": "Linux x64", "os": "ubuntu-latest"}
+          ', github.event_name != 'pull_request' && ',
+            {"name": "Windows arm64", "os": "windows-11-arm", "uncached": true},
+            {"name": "Linux arm64", "os": "ubuntu-24.04-arm", "uncached": true}
+          ' || '')) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -171,7 +177,7 @@ jobs:
       - uses: jdx/mise-action@v5.4.0
         with:
           version: 2026.12.8
-          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          cache_save: ${{ github.ref == 'refs/heads/main' && !matrix.uncached }}
 
       # A pull request that changes documentation only, the website included
       # (scripts/changes.mts), runs the website's tests on Linux alone. Every
@@ -219,7 +225,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         if: steps.scope.outputs.docs-only != 'true'
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && !matrix.uncached }}
 
       # After rust-cache, which restores ~/.cargo/bin, where it installs.
       - uses: taiki-e/install-action@v2.90.5
@@ -388,18 +394,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows x64
-            os: windows-latest
-          - name: macOS arm64
-            os: macos-latest
-          - name: Linux x64
-            os: ubuntu-latest
-          # Not required checks, unlike the three above.
-          - name: Linux arm64
-            os: ubuntu-24.04-arm
-          - name: Windows arm64
-            os: windows-11-arm
+        # The three required checks run for every event. The two arm64
+        # systems, not required checks, run on a push to main and on a manual
+        # run only, and save no cache (`uncached`): with theirs the
+        # repository's caches needed twice GitHub's 10 GB, which evicted the
+        # required jobs' caches and left them building cold
+        # (docs/handoff/2026-12-18-ci-cache-keys.md). They build cold
+        # instead.
+        # A matrix cannot leave an entry out by event, so the list is JSON,
+        # which `include` takes whole.
+        include: >-
+          ${{ fromJSON(format('[{0}{1}]', '
+            {"name": "Windows x64", "os": "windows-latest"},
+            {"name": "macOS arm64", "os": "macos-latest"},
+            {"name": "Linux x64", "os": "ubuntu-latest"}
+          ', github.event_name != 'pull_request' && ',
+            {"name": "Linux arm64", "os": "ubuntu-24.04-arm", "uncached": true},
+            {"name": "Windows arm64", "os": "windows-11-arm", "uncached": true}
+          ' || '')) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -433,7 +445,7 @@ jobs:
       - uses: jdx/mise-action@v5.4.0
         with:
           version: 2026.12.8
-          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          cache_save: ${{ github.ref == 'refs/heads/main' && !matrix.uncached }}
 
       # Install plugin-build's dependencies so affected.mts and build.mts can
       # run before (or without) installing the full JS workspace.
@@ -501,8 +513,8 @@ jobs:
         if: steps.affected.outputs.any == 'true'
         with:
           workspaces: plugins -> target
-          env-vars: FFMPEG_VERSION FFMPEG_FEATURES FFMPEG_IMAGE_OS FFMPEG_IMAGE_VERSION FFMPEG_DEPS_HASH
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          env-vars: FFMPEG_VERSION FFMPEG_FEATURES FFMPEG_IMAGE_OS FFMPEG_DEPS_HASH
+          save-if: ${{ github.ref == 'refs/heads/main' && !matrix.uncached }}
 
       # After rust-cache, which restores ~/.cargo/bin, where it installs.
       - uses: taiki-e/install-action@v2.90.5

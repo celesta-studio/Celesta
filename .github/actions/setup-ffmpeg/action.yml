@@ -147,8 +147,12 @@ runs:
         if [[ -z "$image_os" && -r /etc/os-release ]]; then
           image_os="$(. /etc/os-release && echo "$ID$VERSION_ID")"
         fi
+        # The image's release (ubuntu26, macos26), not its weekly ImageVersion:
+        # GitHub rolls a new image out over days, so a pull request often ran
+        # on another version than the one main saved for, and built FFmpeg
+        # (about 10 minutes) and the plugins' Rust (rust-cache `env-vars`)
+        # cold. The codec libraries FFmpeg links are fingerprinted below.
         echo "FFMPEG_IMAGE_OS=${image_os:-$RUNNER_OS}" >> "$GITHUB_ENV"
-        echo "FFMPEG_IMAGE_VERSION=${ImageVersion:-unknown}" >> "$GITHUB_ENV"
         case "$RUNNER_OS" in
           macOS) dependencies="$(brew list --versions x264 libvpx opus lame)" ;;
           Linux) dependencies="$(dpkg-query -W libx264-dev libvpx-dev libopus-dev libmp3lame-dev libva-dev zlib1g-dev)" ;;
@@ -162,7 +166,7 @@ runs:
       uses: actions/cache/restore@v6.1.0
       with:
         path: ${{ env.FFMPEG_PREFIX }}
-        key: ffmpeg-variants-${{ runner.os }}-${{ runner.arch }}-${{ env.FFMPEG_IMAGE_OS }}-${{ env.FFMPEG_IMAGE_VERSION }}-${{ env.FFMPEG_DEPS_HASH }}-${{ env.FFMPEG_VERSION }}-${{ hashFiles('scripts/build-ffmpeg-linux.sh', '.github/actions/setup-ffmpeg/action.yml') }}
+        key: ffmpeg-variants-${{ runner.os }}-${{ runner.arch }}-${{ env.FFMPEG_IMAGE_OS }}-${{ env.FFMPEG_DEPS_HASH }}-${{ env.FFMPEG_VERSION }}-${{ hashFiles('scripts/build-ffmpeg-linux.sh', '.github/actions/setup-ffmpeg/action.yml') }}
 
     - name: Build Unix FFmpeg libraries
       if: runner.os != 'Windows' && steps.cache.outputs.cache-hit != 'true'
@@ -181,7 +185,7 @@ runs:
       uses: actions/cache/save@v6.1.0
       with:
         path: ${{ env.FFMPEG_PREFIX }}
-        key: ffmpeg-variants-${{ runner.os }}-${{ runner.arch }}-${{ env.FFMPEG_IMAGE_OS }}-${{ env.FFMPEG_IMAGE_VERSION }}-${{ env.FFMPEG_DEPS_HASH }}-${{ env.FFMPEG_VERSION }}-${{ hashFiles('scripts/build-ffmpeg-linux.sh', '.github/actions/setup-ffmpeg/action.yml') }}
+        key: ffmpeg-variants-${{ runner.os }}-${{ runner.arch }}-${{ env.FFMPEG_IMAGE_OS }}-${{ env.FFMPEG_DEPS_HASH }}-${{ env.FFMPEG_VERSION }}-${{ hashFiles('scripts/build-ffmpeg-linux.sh', '.github/actions/setup-ffmpeg/action.yml') }}
 
     - name: Select Unix FFmpeg libraries
       if: runner.os != 'Windows'
