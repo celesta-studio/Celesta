@@ -172,7 +172,7 @@ only the public APIs of the core and the other `@celesta.studio/*` packages, nev
 The first-party registry plugins are imported as `@celesta-plugin/<id>`.
 Those kept here live in `plugins/<id>`, with their module in
 `plugins/<id>/js` named `@celesta-plugin/<id>` (`code`, `components`,
-`score`). The VRM plugin, `celesta-studio.vrm` (until 0.12.1 the
+`score`). The VRM plugin, `celesta-studio.vrm` (before its move the
 first-party `vrm`), lives in a repository of its own,
 [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm),
 built with `@celesta.studio/plugin-build` and published by that repository's

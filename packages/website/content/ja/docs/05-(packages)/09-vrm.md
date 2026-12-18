@@ -1,10 +1,10 @@
-`celesta-studio.vrm` プラグインは、VRM 1.0 のアバター（`.vrm`）を 3D で描くプラグインです。UniVRM と同じ MToon のトゥーン調の陰影で描き、表情・まばたき・口パク・目線に加えて、モーション（`.vrma`）を再生し、髪や服を揺らせます。[レジストリ](/ja/docs/plugin-registry/)にある公式プラグインで、`macos-aarch64`・`windows-x86_64`・`windows-aarch64`・`linux-x86_64`・`linux-aarch64` のビルドがあります。ソースは専用のリポジトリ [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm) にあります。
+`celesta-studio.vrm` プラグインは、VRM 1.0 のアバター（`.vrm`）を 3D で描くプラグインです。UniVRM と同じ MToon のトゥーン調の陰影で描き、表情・まばたき・口パク・目線に加えて、モーション（`.vrma`）を再生し、髪や服を揺らせます。[レジストリ](/ja/docs/plugin-registry/)にある公式プラグインで、`celesta-studio` が Celesta とは別のバージョンで公開しています。`macos-aarch64`・`windows-x86_64`・`windows-aarch64`・`linux-x86_64`・`linux-aarch64` のビルドがあります。ソースは専用のリポジトリ [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm) にあります。
 
 ```sh
 celesta plugin add celesta-studio.vrm
 ```
 
-Celesta 0.12.1 までは、このプラグインの ID は `vrm`（`@celesta-plugin/vrm` で読み込むもの）でした。`vrm` はレジストリに残り、ロックしているプロジェクトは Celesta 0.12 でそのまま動きますが、新しいバージョンは出ません。移行するには `celesta plugin remove vrm` と `celesta plugin add celesta-studio.vrm` を実行し、`Vrm` の読み込み元を `@celesta-plugin/celesta-studio.vrm` に変えます。props は同じです。
+専用のリポジトリへ移る前、このプラグインの ID は `vrm`（`@celesta-plugin/vrm` からインポートしていたもの）でした。`vrm` はレジストリに残り、ロックしているプロジェクトは Celesta 0.12 でそのまま動きますが、新しいバージョンは出ません。`celesta-studio.vrm` には Celesta 0.12.1 以降が必要なので、Celesta 0.12.0 のプロジェクトは先に Celesta を更新します。移行するには `celesta plugin remove vrm` と `celesta plugin add celesta-studio.vrm` を実行し、`Vrm` のインポート元を `@celesta-plugin/celesta-studio.vrm` に変えます。props は同じです。
 
 デスクトップアプリは、信頼したプロジェクト（信頼を保存済みで、`celesta.config.json` があるもの）の `celesta.lock` を読み、ロックしたバージョンを実行します。ロックしたプラグインがダウンロードされていないそのようなプロジェクトを開いたときは、ダウンロードするかどうかを尋ねます。
 

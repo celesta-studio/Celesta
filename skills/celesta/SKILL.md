@@ -130,6 +130,8 @@ Add to a project with `celesta plugin add <id>` when the user wants the plugin (
 | `@celesta-plugin/aivis-speech` | `timingFromAivisSpeech`, `lipSyncFromAivisSpeech` |
 | `@celesta-plugin/celesta-studio.vrm` | `Vrm` (3D VRM 1.0 avatars, `.vrma` motions, humanoid bone tracks) |
 
+`celesta-studio.vrm` is not first-party in the registry's sense (a dotless id): `celesta-studio` publishes it from its own repository, with versions of its own.
+
 ## References
 
 Load only the reference matching your current task:

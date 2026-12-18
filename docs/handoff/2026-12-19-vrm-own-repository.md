@@ -14,10 +14,11 @@ there is the same code, as it was at 87e3beaa.
   `src/routes/publish.ts`, `PUBLISH_REPOSITORY_ID`), so another repository
   could not publish `vrm`; a dotted id needs a Trusted Publishing
   registration of that repository and its `publish.yml` instead, which
-  `celesta-studio.vrm` has. It keeps
-  its version (0.12.1) and `celesta` range (`>=0.12.1, <0.13.0`); the
-  registry has no version of the new id, so its first release can be
-  0.12.1.
+  `celesta-studio.vrm` has. Released apart from Celesta under a new id, its
+  versions start again at 0.1.0 (celesta-studio/celesta-plugin-vrm#11,
+  tag `v0.1.0`); its `celesta` range (`>=0.12.1, <0.13.0`) says which
+  Celesta versions it works with, so a project on Celesta 0.12.0 updates
+  Celesta before it moves.
 - `vrm` 0.12.1 stays in the registry, and projects whose `celesta.lock`
   names it keep working with Celesta 0.12, but it gets no new versions. A
   project moves with `celesta plugin remove vrm`, `celesta plugin add
@@ -91,10 +92,13 @@ describe a registry plugin, which `vrm` still is.
   a release whose range covers it, with its `celesta-*` crates and
   `@celesta.studio/*` packages raised to match. `vrm` itself stays at
   0.12.
-- celesta-studio/celesta-plugin-vrm#4 merges before the pull request that
-  removes `plugins/vrm`: until then that repository's `main` is the
-  template, so the user guide's link to `demo-space.tsx` and its build steps
-  point at nothing.
+- Publish `celesta-studio.vrm` before this note's rename reaches `main`:
+  merge celesta-studio/celesta-plugin-vrm#11 and push `v0.1.0` there. The
+  `celesta` skill is installed from `main`, so until then it would tell
+  agents to run a `celesta plugin add celesta-studio.vrm` that fails.
+- Deprecate `vrm` in the registry with `celesta-studio.vrm` as its
+  replacement, as `docs/handoff/2026-11-14-plugin-registry-design.md`
+  recommends for a renamed plugin, so projects still on `vrm` are told.
 
 ## Checks
 

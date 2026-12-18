@@ -1,6 +1,6 @@
 # 3D VRM avatars (`@celesta-plugin/celesta-studio.vrm`)
 
-Renders VRM 1.0 avatars (`.vrm`) as MToon-shaded 3D layers with `.vrma` animations, procedural bone tracks, lip sync, blinking, and deterministic 60 Hz spring-bone physics. Declare with `celesta plugin add celesta-studio.vrm`. Up to Celesta 0.12.1 it was `vrm` (`@celesta-plugin/vrm`), which gets no new versions; a project on it moves with `celesta plugin remove vrm`, `celesta plugin add celesta-studio.vrm`, and the new import (same props). Its source is [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm) (`pnpm install && pnpm build` there writes `dist/celesta-studio.vrm`; pass `--plugin-dir dist`).
+Renders VRM 1.0 avatars (`.vrm`) as MToon-shaded 3D layers with `.vrma` animations, procedural bone tracks, lip sync, blinking, and deterministic 60 Hz spring-bone physics. Declare with `celesta plugin add celesta-studio.vrm`. Before it moved to its own repository it was `vrm` (`@celesta-plugin/vrm`), which gets no new versions. `celesta-studio.vrm` needs Celesta 0.12.1 or later; a project on `vrm` moves with `celesta plugin remove vrm`, `celesta plugin add celesta-studio.vrm`, and the new import (same props). Its source is [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm) (`pnpm install && pnpm build` there writes `dist/celesta-studio.vrm`; pass `--plugin-dir dist`).
 
 ## Contents
 
