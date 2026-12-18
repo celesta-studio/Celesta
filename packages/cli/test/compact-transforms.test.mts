@@ -67,9 +67,9 @@ function renderFrame(request: FrameRequest, source: string): FrameMessage {
   }
 }
 
-test('packed video walk matches packing the full compact scene, including masks and statics', () => {
+test('packed video walk matches packing the full compact scene, including masks, statics, Sequence, and FreezeFrame', () => {
   const source = `
-    import { Composition, Group, Rect, Static } from '@celesta.studio/react';
+    import { Composition, FreezeFrame, Group, Rect, Sequence, Static } from '@celesta.studio/react';
     import { createElement } from 'react';
     const rects = (count, prefix) => Array.from({ length: count }, (_, i) =>
       <Rect key={i} id={prefix + i} x={i} y={-i} anchorX={0.5} anchorY={0.5}
@@ -77,7 +77,7 @@ test('packed video walk matches packing the full compact scene, including masks 
     const raw = createElement('rawLayers', { layers: [{ id: 'raw', transform: {},
       content: { type: 'rect', width: 9, height: 10, fill: { type: 'solid', color: '#ffccaa' } } }] });
     export default function Film() {
-      return <Composition width={64} height={64} fps={30} durationInFrames={1}>
+      return <Composition width={64} height={64} fps={30} durationInFrames={10}>
         {rects(32, 'root')}
         <Group mask={rects(32, 'mask')}>
           {rects(16, 'first')}
@@ -87,6 +87,12 @@ test('packed video walk matches packing the full compact scene, including masks 
           {rects(2, 'short')}
           <Group>{rects(32, 'nested')}</Group>
         </Group>
+        <Sequence from={0} durationInFrames={10}>
+          {rects(32, 'seq')}
+        </Sequence>
+        <FreezeFrame id="ff" frame={0}>
+          {rects(32, 'ff')}
+        </FreezeFrame>
         <Static>{rects(32, 'static')}</Static>
       </Composition>;
     }
@@ -96,7 +102,7 @@ test('packed video walk matches packing the full compact scene, including masks 
   const packed = renderFrame({ ...request, packedRects: true }, source);
   assert.deepEqual(packed, { ...frame, ...packRects(frame.scene) });
   assert.deepEqual(packed.rectRuns?.map(([path, start, rows]) => [path, start, rows.length]), [
-    [[], 0, 32], [[0], 0, 32], [[0, 3], 0, 32],
+    [[], 0, 32], [[0], 0, 32], [[0, 3], 0, 32], [[1], 0, 32], [[2], 0, 32],
   ]);
 });
 

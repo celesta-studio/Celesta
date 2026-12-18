@@ -1139,25 +1139,14 @@ function childSequenceContext(node: HostNode, context: WalkContext): WalkContext
   }
   const time = secondsToTime(localSec - startLocalSec);
   return {
+    ...context,
     time,
-    lang: context.lang,
-    fontFallback: context.fontFallback,
-    fps,
     originSec,
     rangeStartSec,
     rangeEndSec,
-    compositionEndSec: context.compositionEndSec,
     openEnd,
     windowEndSec,
-    frozen: context.frozen,
-    idPrefix: context.idPrefix,
     mediaTime: context.mediaTime === context.time ? time : sequenceMediaTime(context.mediaTime, startLocalSec),
-    frameState: context.frameState,
-    compact: context.compact,
-    statics: context.statics,
-    insideStatic: context.insideStatic,
-    layerNodes: context.layerNodes,
-    subtitles: context.subtitles,
   };
 }
 
@@ -1175,25 +1164,17 @@ function childFreezeContext(node: HostNode, context: WalkContext, layerId: strin
   const frozenSec = secondsFromTime(time);
   const openEnd = frozenSec >= context.compositionEndSec;
   return {
+    ...context,
     time,
-    lang: context.lang,
-    fontFallback: context.fontFallback,
-    fps: context.fps,
     originSec: 0,
     rangeStartSec: 0,
     rangeEndSec: openEnd ? frozenSec + 1 / context.fps : context.compositionEndSec,
-    compositionEndSec: context.compositionEndSec,
     openEnd,
     windowEndSec: context.compositionEndSec,
     frozen: true,
     idPrefix: `${layerId}/`,
     // A freeze's moment is its own frame, not one near the frame drawn.
     mediaTime: time,
-    frameState: context.frameState,
-    compact: context.compact,
-    statics: context.statics,
-    insideStatic: context.insideStatic,
-    layerNodes: context.layerNodes,
     // A frozen picture shows no subtitles of its own, as it plays no audio.
     subtitles: null,
   };
