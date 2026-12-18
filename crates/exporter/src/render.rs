@@ -451,7 +451,7 @@ struct ReactDemand {
 impl ReactDemand {
     fn add(&mut self, waited: Duration, elapsed: Duration) -> bool {
         self.frames += 1;
-        self.starved_frames += usize::from(waited > elapsed / 2);
+        self.starved_frames += usize::from(waited > elapsed / 4);
         self.waiting += waited;
         if self.frames < 4 {
             return false;
@@ -491,6 +491,17 @@ mod react_worker_tests {
             assert!(!demand.add(Duration::from_millis(75), elapsed));
         }
         assert!(demand.add(Duration::from_millis(75), elapsed));
+    }
+
+    #[test]
+    fn sustained_wait_below_half_the_interval_triggers_scaling() {
+        let mut demand = ReactDemand::default();
+        let waited = Duration::from_millis(45);
+        let elapsed = Duration::from_millis(100);
+        for _ in 0..3 {
+            assert!(!demand.add(waited, elapsed));
+        }
+        assert!(demand.add(waited, elapsed));
     }
 
     #[test]

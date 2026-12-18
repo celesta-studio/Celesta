@@ -8,7 +8,7 @@ React, limited throughput.
 Explicit worker counts now start additional runtimes as soon as a hardware
 adapter is selected, ahead of device, pipeline, and encoder setup. The default
 starts with one and scales when at least three of four frames spend more
-than half their own render interval waiting on React, with at least 100 ms
+than a quarter of their own render interval waiting on React, with at least 100 ms
 of total wait. The first frame is excluded. Each ready
 worker claims the next offset; the renderer folds results in frame order,
 with a total window of twice the worker count. Workers still run their own
