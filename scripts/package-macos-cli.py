@@ -101,7 +101,7 @@ def check_minimum_macos(minimum):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", default="0.0.0")
-    parser.add_argument("--node-version", default="26.15.0")
+    parser.add_argument("--node-version", default="26.15.1")
     parser.add_argument("--sign-identity", help="Developer ID Application certificate identity")
     parser.add_argument("--notary-profile", help="Existing notarytool Keychain profile; uploads to Apple")
     parser.add_argument("--skip-build", action="store_true", help="Reuse the current native release binaries and React dist")

@@ -13,11 +13,13 @@
   "dependencyDashboardOSVVulnerabilitySummary": "unresolved",
   "customManagers": [
     {
-      "description": "Node.js bundled into the Windows and macOS packages, and the Windows download cache keyed on it",
+      "description": "Node.js bundled into the Windows, macOS, and Linux packages, and the Windows download cache keyed on it",
       "customType": "regex",
       "managerFilePatterns": [
         "/^scripts/package-windows\\.ps1$/",
         "/^scripts/package-macos\\.py$/",
+        "/^scripts/package-macos-cli\\.py$/",
+        "/^scripts/package-linux\\.py$/",
         "/^\\.github/workflows/package-build\\.yml$/"
       ],
       "matchStrings": [
@@ -126,7 +128,7 @@
       "separateMajorMinor": false
     },
     {
-      "description": "mise, the Linux Dockerfile, and the Node.js bundled into the Windows and macOS packages.",
+      "description": "mise, the Linux Dockerfile, and the Node.js bundled into the Windows, macOS, and Linux packages.",
       "matchDepNames": [
         "node"
       ],
