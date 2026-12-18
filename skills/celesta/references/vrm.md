@@ -1,6 +1,6 @@
 # 3D VRM avatars (`@celesta-plugin/vrm`)
 
-Renders VRM 1.0 avatars (`.vrm`) as MToon-shaded 3D layers with `.vrma` animations, procedural bone tracks, lip sync, blinking, and deterministic 60 Hz spring-bone physics. Declare with `celesta plugin add vrm` (in a Celesta source checkout, build with `node scripts/plugins/build.mts plugins/vrm` and pass `--plugin-dir plugins/dist`).
+Renders VRM 1.0 avatars (`.vrm`) as MToon-shaded 3D layers with `.vrma` animations, procedural bone tracks, lip sync, blinking, and deterministic 60 Hz spring-bone physics. Declare with `celesta plugin add vrm`. Its source is [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm) (`pnpm install && pnpm build` there writes `dist/vrm`; pass `--plugin-dir dist`).
 
 ## Contents
 

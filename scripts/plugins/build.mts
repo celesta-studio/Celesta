@@ -53,7 +53,7 @@
 // repository root so the runtime supplies the declarations of `react` and
 // `@celesta.studio/*`, `tsc`, and `esbuild`. A plugin directory goes to
 // <out>/<id>, where <out> is by default the dist/ folder beside the plugin's
-// folder (plugins/vrm goes to plugins/dist/vrm, examples/plugins/flag to
+// folder (plugins/ffmpeg goes to plugins/dist/ffmpeg, examples/plugins/flag to
 // examples/plugins/dist/flag); put <out> on CELESTA_PLUGIN_PATH or pass it as
 // the exporter's --plugin-dir.
 //

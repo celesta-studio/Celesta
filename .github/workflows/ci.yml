@@ -30,7 +30,7 @@ jobs:
   # needs no build, so it reports within a minute instead of after the test
   # job's build, and the test job installs no rustfmt, which would change
   # the toolchain rust-cache keys on. `--all` covers the root workspace
-  # only: the VRM plugin is checked in its own job.
+  # only: the plugins workspace is checked in the plugins job.
   format:
     name: Format
     runs-on: ubuntu-latest
@@ -388,8 +388,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # The first-party plugins (the VRM plugin and the FFmpeg and AVFoundation
-  # codecs, the last macOS-only) are members
+  # The first-party plugins with a process (the FFmpeg, AVFoundation, and
+  # Media Foundation codecs, the last two on their own systems) are members
   # of the plugins workspace (plugins/Cargo.toml), which the root workspace
   # excludes, so the test job never builds them. Each job first finds the
   # plugins a change affects, from the Cargo and pnpm dependency graphs, and
@@ -449,8 +449,8 @@ jobs:
           toolchain: 1.100.1
           components: clippy, rustfmt
 
-      # Node.js and pnpm as mise.lock pins them, for the scripts, <Vrm>, and
-      # the build.
+      # Node.js and pnpm as mise.lock pins them, for the scripts, the plugins'
+      # modules, and the build.
       - uses: jdx/mise-action@v5.4.0
         with:
           version: 2026.12.8
@@ -539,7 +539,7 @@ jobs:
         with:
           tool: nextest@0.9.152
 
-      # <Vrm> imports @celesta.studio/react and @celesta.studio/character, and the build
+      # A plugin's module imports @celesta.studio/*, and the build
       # checks a module's declarations against the runtime's project types,
       # so only a plugin with a JS package needs them. As in the test job,
       # codegen runs first to add --locked.
@@ -549,8 +549,8 @@ jobs:
           pnpm --dir packages/react run codegen --locked
           pnpm run build:runtime
 
-      # Before the Rust steps, which take longer. VRM's type check covers
-      # demo.tsx too. JS holds one --filter per plugin, so it stays unquoted.
+      # Before the Rust steps, which take longer. JS holds one --filter per
+      # plugin, so it stays unquoted.
       - name: Test the components
         if: steps.affected.outputs.js != ''
         env:
@@ -591,9 +591,7 @@ jobs:
           done <<< "$CARGO_WORKSPACES"
 
       # Linux has lavapipe; missing it must fail rather than skip GPU tests.
-      # nextest, as in the test job; the VRM plugin's harness = false process
-      # target takes libtest's command line through libtest-mimic, so nextest
-      # lists it too. The ci profile (plugins/.config/nextest.toml) writes a
+      # nextest, as in the test job. The ci profile (plugins/.config/nextest.toml) writes a
       # JUnit report that keeps passing tests' output, which run-cargo.mts
       # renames to junit-<package>.xml, where the next step finds
       # self-skipped tests.
@@ -608,10 +606,10 @@ jobs:
             node scripts/plugins/run-cargo.mts "$workspace" nextest $packages --locked --no-fail-fast --profile ci < /dev/null
           done <<< "$CARGO_WORKSPACES"
 
-      # A test that cannot run here (on macOS or Windows, or without
-      # CELESTA_VRM_SAMPLES_DIR) passes after printing "skipping ..." or
-      # "skipped: ...", so list those as warnings and in the job summary
-      # rather than leave them hidden among the passes. A workspace whose
+      # A test that cannot run here (on macOS or Windows, say) passes after
+      # printing "skipping ..." or "skipped: ...", so list those as warnings
+      # and in the job summary rather than leave them hidden among the
+      # passes. A workspace whose
       # tests wrote no report passes its unexpanded glob, which the script
       # names as missing.
       - name: Report skipped tests

@@ -198,7 +198,7 @@ def validate_dependencies(binary, contents, listing):
 def bundled_packages(metadata, names=None):
     """The plugins workspace packages shipped by the requested plugins.
 
-    That workspace also holds plugins the package does not bundle (VRM), so
+    That workspace also holds plugins the package does not bundle (ffmpeg-x264), so
     only the bundled plugins and what their normal and build dependencies
     reach in `cargo metadata`'s resolve graph are listed; a dependency a
     plugin has only for its tests is not shipped.

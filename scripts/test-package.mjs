@@ -98,7 +98,6 @@ export default function Root() {
     assert.ok(!existsSync(join(packageDirectory, mac ? `Contents/Resources/PlugIns/${id}` : `plugins/${id}`)), `${id} must be a separate download`);
     assert.ok(!rustPackages.includes(`celesta-codec-${id}`), `${id} must not enter the app's Rust inventory`);
   }
-  assert.ok(!rustPackages.includes('celesta-plugin-vrm'), 'licenses/rust-packages.json must not name the unbundled VRM plugin');
   const output = join(directory, 'test.mov');
   run(exporter, ['--react', entry, output]);
   const mov = readFileSync(output);

@@ -1,4 +1,4 @@
-`vrm` プラグインは、VRM 1.0 のアバター（`.vrm`）を 3D で描くプラグインです。UniVRM と同じ MToon のトゥーン調の陰影で描き、表情・まばたき・口パク・目線に加えて、モーション（`.vrma`）を再生し、髪や服を揺らせます。[レジストリ](/ja/docs/plugin-registry/)にある公式プラグインで、`macos-aarch64`・`windows-x86_64`・`windows-aarch64`・`linux-x86_64`・`linux-aarch64` のビルドがあり、バージョンは Celesta と同じです。
+`vrm` プラグインは、VRM 1.0 のアバター（`.vrm`）を 3D で描くプラグインです。UniVRM と同じ MToon のトゥーン調の陰影で描き、表情・まばたき・口パク・目線に加えて、モーション（`.vrma`）を再生し、髪や服を揺らせます。[レジストリ](/ja/docs/plugin-registry/)にある公式プラグインで、`macos-aarch64`・`windows-x86_64`・`windows-aarch64`・`linux-x86_64`・`linux-aarch64` のビルドがあります。ソースは専用のリポジトリ [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm) にあります。
 
 ```sh
 celesta plugin add vrm                  # プレリリースではバージョンを指定します：vrm@0.10.0-alpha.4
@@ -10,14 +10,13 @@ celesta plugin add vrm                  # プレリリースではバージョ�
 
 MToon の法線マップ用の接線を計算する処理が読み込み時の上限を超えても、アバターは開けます。Celesta は既定の接線を使ったメッシュのプリミティブを警告で示します。その部分は法線マップによる陰影の見え方が変わることがあります。
 
-リポジトリの `plugins/vrm` からビルドする場合は、ビルドしてから、書き出されたフォルダをインストールします。
+ソースからビルドする場合は、そのリポジトリのチェックアウトでビルドしてから、書き出されたフォルダをインストールします。
 
 ```sh
-pnpm install && pnpm run build:runtime       # 最初に一度、リポジトリのルートで
-node scripts/plugins/build.mts plugins/vrm   # plugins/dist/vrm に書き出します
+pnpm install && pnpm build   # dist/vrm に書き出します
 ```
 
-`plugins/dist/vrm` をユーザーのプラグインフォルダにコピーするか、書き出しのときに `--plugin-dir` で `plugins/dist` を指定します。ビルドには、Celesta 本体のビルドと同じく Rust と Node.js が必要です。ソースからビルドしたエクスポーターで動画を書き出すときは、`node scripts/plugins/build.mts plugins/vrm plugins/ffmpeg plugins/ffmpeg-x264` でメディアプラグインも同じフォルダにビルドしてください。こうすると `--plugin-dir plugins/dist` で両方をエクスポーターに渡せます。メディアプラグインのビルドには FFmpeg の開発ライブラリが必要です。
+`dist/vrm` をユーザーのプラグインフォルダにコピーするか、`celesta export` で `--plugin-dir` に `dist` を指定します。ビルドには Rust と Node.js 24 以降が必要です。
 
 ```tsx
 import { Composition } from '@celesta.studio/react';
@@ -119,7 +118,7 @@ export default function Root() {
 - **影**：空間に `shadows` を指定すると、VRM のマテリアルのうちアルファブレンドでないものがシャドウマップに影を落とし（レンズやチークのようなアルファブレンドのマテリアルは影を落としません）、MToon のマテリアルがそれを受けます。ほかのメンバー（またはアバター自身）がメインライトを遮っている面は、shade の色で描かれます。マップの範囲は、影を落とすものに合わせて Celesta が決めます。影を受けるだけの大きな床や背景があっても、影は粗くなりません。カットアウトのマテリアルは、見えている部分だけでなくポリゴン全体の形で影を落とします。`shadows` を指定しない場合と、単体の `<Vrm>` では、これまでどおり影は付きません。
 - 空間に置けるメンバーは 16 個までで、3D のプラグインコンテンツに限ります。ほかのレイヤーを中に置くとエラーになります。
 
-[`plugins/vrm/demo-space.tsx`](https://github.com/celesta-studio/Celesta/blob/main/plugins/vrm/demo-space.tsx) は、2 体のアバターのうち 1 体がもう 1 体のまわりを歩くデモです。
+[`demo-space.tsx`](https://github.com/celesta-studio/celesta-plugin-vrm/blob/main/demo-space.tsx) は、2 体のアバターのうち 1 体がもう 1 体のまわりを歩くデモです。
 
 ## モーション・コンストレイント・揺れもの
 

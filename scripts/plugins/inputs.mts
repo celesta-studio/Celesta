@@ -52,7 +52,7 @@ export const SHARED_INPUTS: string[] = [
 /** A plugin and what it is built and tested from. */
 export interface PluginInputs {
   id: string;
-  /** The plugin's folder (`plugins/vrm`). */
+  /** The plugin's folder (`plugins/ffmpeg`). */
   directory: string;
   /** The folder of its Cargo workspace's root, or `null` without `cargoPackage`. */
   workspace: string | null;
@@ -239,7 +239,7 @@ function pluginInputs(
   checkPluginSource(plugin, sourceName);
   const directory = repositoryPath(root, source);
   // The package the module belongs to: the nearest package.json above it
-  // (js/package.json for plugins/vrm's js/src/index.ts, or the workspace
+  // (js/package.json for a plugin's js/src/index.ts, or the workspace
   // package a first-party plugin is made from, such as plugins/code/js).
   const packageJson =
     plugin.module === undefined

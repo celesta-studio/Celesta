@@ -2,10 +2,12 @@ name: Plugin release
 
 # Builds the first-party plugins for each target and publishes them to
 # registry.celesta.studio, on the same release tags as package.yml: those with
-# a process (ffmpeg, ffmpeg-x264, avfoundation, mediafoundation, vrm) once per
+# a process (ffmpeg, ffmpeg-x264, avfoundation, mediafoundation) once per
 # target, and the component-only ones (aivis-speech, code, coeiroink,
 # components, lottie, score, sharevox, voicevox; those but code, components,
-# and score from externals/) once, for the target `any`. The
+# and score from externals/) once, for the target `any`. The VRM plugin
+# (vrm) is published from its own repository, celesta-studio/celesta-plugin-vrm.
+# The
 # registry allows this workflow's tag runs through the PUBLISH_WORKFLOW_REFS
 # entry `celesta-studio/Celesta/.github/workflows/plugin-release.yml@refs/tags/v*`,
 # so keep this file's name. There is no workflow_dispatch: a run from a
@@ -162,14 +164,11 @@ jobs:
           version: 2026.12.8
           cache_save: false
 
-      # vrm's module: build.mts checks a module's declarations against the
-      # runtime's project types and bundles it with the runtime's esbuild.
-      # Codegen first, as in ci.yml, to add --locked.
-      - name: Build Celesta packages
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm --dir packages/react run codegen --locked
-          pnpm run build:runtime
+      # build.mts runs on @celesta.studio/plugin-build's sources. No plugin
+      # with a process has a module, so the runtime is not built, as in
+      # package-build.yml's x264 archive.
+      - name: Install plugin-build dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter "@celesta.studio/plugin-build..."
 
       # As package-build.yml: a throwaway keychain, made the default so
       # codesign finds the Developer ID identity and notarytool finds the

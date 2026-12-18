@@ -546,7 +546,6 @@ describe("the repository's plugins", () => {
       '@celesta-plugin/code',
       '@celesta-plugin/components',
       '@celesta-plugin/score',
-      '@celesta-plugin/vrm',
       '@celesta.studio/aivis-speech',
       '@celesta.studio/coeiroink',
       '@celesta.studio/lottie',
@@ -570,15 +569,21 @@ describe("the repository's plugins", () => {
       'score',
       'sharevox',
       'voicevox',
-      'vrm',
     ]);
-    const [aivis, avfoundation, code, coeiroink, components, ffmpeg, gpl, lottie, mediafoundation, score, sharevox, voicevox, vrm] = plugins;
+    const [aivis, avfoundation, code, coeiroink, components, ffmpeg, gpl, lottie, mediafoundation, score, sharevox, voicevox] = plugins;
 
     // The component-only plugins are made from the workspace packages their
     // modules are in.
     expect(code).toMatchObject({ directory: 'plugins/code', workspace: null, cargoPackage: null, jsPackage: '@celesta-plugin/code' });
     expect(code.inputs).toEqual(
-      expect.arrayContaining(['plugins/code', 'plugins/code/js', 'packages/react', 'plugins/code/LICENSE-twinkleplop']),
+      expect.arrayContaining([
+        'plugins/code',
+        'plugins/code/js',
+        'packages/react',
+        // From turbo.json: the codegen that @celesta.studio/react runs.
+        'crates/project',
+        'plugins/code/LICENSE-twinkleplop',
+      ]),
     );
     expect(score).toMatchObject({ jsPackage: '@celesta-plugin/score' });
     expect(score.inputs).toEqual(expect.arrayContaining(['plugins/score', 'plugins/score/js', 'packages/react']));
@@ -595,31 +600,6 @@ describe("the repository's plugins", () => {
     for (const input of ['crates/media', 'plugins/ffmpeg']) expect(code.inputs).not.toContain(input);
     // components' module imports the layout and shapes packages, so it is tested when they change too.
     expect(components.inputs).toEqual(expect.arrayContaining(['plugins/components/js', 'packages/layout', 'packages/shapes']));
-
-    expect(vrm).toMatchObject({
-      directory: 'plugins/vrm',
-      workspace: 'plugins',
-      cargoPackage: 'celesta-plugin-vrm',
-      jsPackage: '@celesta-plugin/vrm',
-    });
-    expect(vrm.inputs).toEqual(
-      expect.arrayContaining([
-        'plugins/vrm',
-        'crates/plugin',
-        'crates/composition',
-        'crates/gpu-renderer',
-        'crates/plugin-host',
-        // From turbo.json: the codegen that @celesta.studio/react runs.
-        'crates/project',
-        'packages/cli',
-        'packages/react',
-        'packages/character',
-        // From turbo.json: what @celesta.studio/cli's build reads outside its folder.
-        'scripts/resolve-package-manifest.mjs',
-        'templates',
-      ]),
-    );
-    for (const input of ['crates/exporter', 'crates/editor', 'plugins/ffmpeg']) expect(vrm.inputs).not.toContain(input);
 
     expect(ffmpeg).toMatchObject({
       directory: 'plugins/ffmpeg',

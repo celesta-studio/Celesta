@@ -1,4 +1,4 @@
-The `vrm` plugin draws VRM 1.0 avatars (`.vrm`) in 3D, toon-shaded with MToon as UniVRM draws it, with expressions, blinking, lip sync, eyes that follow a target, motion clips (`.vrma`), and swinging hair and clothes. It is a first-party plugin in the [registry](/en/docs/plugin-registry/), with a build for each of `macos-aarch64`, `windows-x86_64`, `windows-aarch64`, `linux-x86_64`, and `linux-aarch64`, and its versions follow Celesta's:
+The `vrm` plugin draws VRM 1.0 avatars (`.vrm`) in 3D, toon-shaded with MToon as UniVRM draws it, with expressions, blinking, lip sync, eyes that follow a target, motion clips (`.vrma`), and swinging hair and clothes. It is a first-party plugin in the [registry](/en/docs/plugin-registry/), with a build for each of `macos-aarch64`, `windows-x86_64`, `windows-aarch64`, `linux-x86_64`, and `linux-aarch64`. Its source is in its own repository, [celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm):
 
 ```sh
 celesta plugin add vrm                  # on a pre-release, name it: vrm@0.10.0-alpha.4
@@ -10,14 +10,13 @@ The same goes for the first-party component plugins `aivis-speech`, `code`, `coe
 
 If generating tangents for an MToon normal map exceeds the loading limits, the avatar still opens. Celesta warns which mesh primitive uses default tangents instead; its normal-map shading may look different.
 
-To build it from the repository's `plugins/vrm` instead, build it, then install the folder it writes:
+To build it from source instead, build it in a checkout of that repository, then install the folder it writes:
 
 ```sh
-pnpm install && pnpm run build:runtime       # once, at the repository root
-node scripts/plugins/build.mts plugins/vrm   # writes plugins/dist/vrm
+pnpm install && pnpm build   # writes dist/vrm
 ```
 
-Copy `plugins/dist/vrm` into your user plugin folder, or pass `plugins/dist` to the exporter with `--plugin-dir`. Building needs Rust and Node.js, as building Celesta does. To export video with a source build of the exporter, build the media plugin into the same folder too, `node scripts/plugins/build.mts plugins/vrm plugins/ffmpeg plugins/ffmpeg-x264`, so that `--plugin-dir plugins/dist` gives the exporter both; the media plugin needs the FFmpeg development libraries.
+Copy `dist/vrm` into your user plugin folder, or pass `dist` to `celesta export` with `--plugin-dir`. Building needs Rust and Node.js 24 or later.
 
 ```tsx
 import { Composition } from '@celesta.studio/react';
@@ -119,7 +118,7 @@ Inside a space, `<Vrm>` takes a placement in place of the layer props:
 - **Shadows:** with `shadows` on the space, every VRM material that is not blended casts into the shadow map (a blended one, such as a lens or a blush, casts nothing), and MToon materials receive it: where another member (or the avatar itself) stands between a surface and the main light, the surface shows its shade color. Celesta fits the map around what casts, so a large floor or backdrop that only receives does not blur the shadows. A cut-out material casts as its whole polygons, not only its visible part. Without `shadows`, and for a `<Vrm>` on its own, nothing is shadowed, as before.
 - A space holds up to 16 members, and only 3D plugin content: other layers inside it are an error.
 
-[`plugins/vrm/demo-space.tsx`](https://github.com/celesta-studio/Celesta/blob/main/plugins/vrm/demo-space.tsx) is a demo of two avatars, one walking a circle around the other.
+[`demo-space.tsx`](https://github.com/celesta-studio/celesta-plugin-vrm/blob/main/demo-space.tsx) is a demo of two avatars, one walking a circle around the other.
 
 ## Motion, constraints, and spring bones
 
