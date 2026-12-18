@@ -1,6 +1,7 @@
 When updating a pull request branch with changes from its base branch, rebase the pull request branch onto the base branch.
 
 * Read [`HANDOFF.md`](HANDOFF.md) for the architecture, runtime constraints, and validation commands. Record a task's specification, implementation details, and checks in a new `docs/handoff/<date>-<task>.md` note rather than in `HANDOFF.md`.
+* When a commit changes only notes under `docs/handoff/`, put `[ci skip]` in its commit message so that GitHub Actions does not run for it. If that commit is the newest one in a pull request, the required checks are not reported for it, and an organization admin has to merge with the ruleset bypass.
 * For rendering-related changes, attach screenshots of the same scene taken before and after the rendering change.
 * When a new feature supersedes the content of an existing example, update the corresponding example scene in the same pull request.
 * When user-facing behavior or a composition API changes, update the user guide in both `packages/website/content/en/` and `packages/website/content/ja/`, and the Celesta Agent Skill in `skills/celesta/` where it covers that API.
