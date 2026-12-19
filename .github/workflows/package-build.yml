@@ -67,6 +67,7 @@ jobs:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
 
       # Only main saves; a tag or a manual run on a branch restores main's.
+      # Two steps, not actions/cache, which has no condition for saving.
       - name: Restore bundled Node.js runtime
         id: node-runtime
         uses: actions/cache/restore@v6.1.0
