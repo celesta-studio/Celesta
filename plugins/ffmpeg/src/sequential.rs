@@ -3,7 +3,9 @@ use crate::converted::ConvertedFrames;
 use crate::decoder::SequentialVideoSession;
 use crate::ffmpeg_error;
 use celesta_composition::Time;
-use celesta_media::{MediaError, VideoFrame, VideoStream, frame_byte_len, timestamps_match};
+use celesta_media::{
+    DecodedPixelFormat, MediaError, VideoFrame, VideoStream, frame_byte_len, timestamps_match,
+};
 use ez_ffmpeg::Input;
 use ez_ffmpeg::frame_export::{FrameExtractor, FrameIter, PixelLayout};
 use std::path::Path;
@@ -34,15 +36,17 @@ impl FrameRun {
         video: &VideoStream,
         source_time_seconds: f64,
         max_frames: Option<u64>,
-        accepted: &[celesta_media::DecodedPixelFormat],
+        accepted: &[DecodedPixelFormat],
     ) -> Result<Self, MediaError> {
+        let needs_conversion = conversion(&video.color).is_some();
         if video.width.is_multiple_of(2)
             && video.height.is_multiple_of(2)
-            && conversion(&video.color).is_none()
-            && accepted
-                .iter()
-                .any(|format| *format != celesta_media::DecodedPixelFormat::Rgba8)
-            && crate::native::supports_source(path, video.index)
+            && (accepted.contains(&DecodedPixelFormat::P010)
+                || (!needs_conversion
+                    && accepted
+                        .iter()
+                        .any(|format| *format != DecodedPixelFormat::Rgba8)))
+            && crate::native::supports_source(path, video.index, needs_conversion)
         {
             return Ok(Self::Native(Box::new(NativeRun {
                 frames: crate::native::NativeFrames::spawn(
@@ -51,6 +55,7 @@ impl FrameRun {
                     source_time_seconds,
                     max_frames,
                     accepted,
+                    video.color.clone(),
                 )?,
                 path: path.to_owned(),
                 video: video.clone(),
@@ -75,6 +80,7 @@ impl FrameRun {
                 source_time_seconds,
                 max_frames,
                 conversion,
+                video.color.matrix.as_deref(),
             )
             .map(Self::Converted),
             None => {

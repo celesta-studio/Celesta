@@ -392,12 +392,13 @@ impl AudioDecoder for MediaBackend {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use crate::DecodedPixelFormat::{Nv12, Rgba8, Yuv420p};
+    use crate::DecodedPixelFormat::{Nv12, P010, Rgba8, Yuv420p};
     use std::ffi::OsStr;
 
     #[test]
     fn decode_yuv_only_zero_overrides_the_offered_formats() {
         for (formats, enabled) in [
+            (&[P010, Nv12][..], &[P010, Nv12, Rgba8][..]),
             (&[Nv12, Yuv420p, Rgba8][..], &[Nv12, Yuv420p, Rgba8][..]),
             (&[Yuv420p][..], &[Yuv420p, Rgba8][..]),
             (&[Rgba8][..], &[Rgba8][..]),

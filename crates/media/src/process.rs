@@ -83,6 +83,7 @@ pub struct MediaProcess {
     child: PluginChild,
     /// The slot decoded frames arrive in, when the plugin accepted it.
     frames: Option<SharedSegment>,
+    understands_p010: bool,
     /// The slots video frames to encode go through, when the plugin
     /// accepted them.
     ring: Option<FrameRing>,
@@ -309,6 +310,7 @@ impl MediaProcess {
         Ok(Self {
             child,
             frames,
+            understands_p010: hello.header["p010DecodeFormat"] == true,
             ring,
             ring_declined: false,
             ring_open: false,
@@ -670,6 +672,23 @@ impl Decoder for MediaProcess {
         }
         let path = absolute(request.path);
         self.idle("decodeVideo")?;
+        // Older protocol-2 plugins reject an unknown format in the offer.
+        let legacy_formats;
+        let request = if !self.understands_p010 && request.accepts(crate::DecodedPixelFormat::P010)
+        {
+            legacy_formats = request
+                .accepted_pixel_formats
+                .iter()
+                .copied()
+                .filter(|format| *format != crate::DecodedPixelFormat::P010)
+                .collect::<Vec<_>>();
+            VideoRequest {
+                accepted_pixel_formats: &legacy_formats,
+                ..*request
+            }
+        } else {
+            *request
+        };
         let session = request
             .sequential
             .filter(|_| self.prefetch_enabled)
@@ -702,7 +721,7 @@ impl Decoder for MediaProcess {
             decoder,
             &VideoRequest {
                 path: &path,
-                ..*request
+                ..request
             },
         )?;
         let frame = named(
@@ -726,7 +745,7 @@ impl Decoder for MediaProcess {
                 &VideoRequest {
                     path: &path,
                     time,
-                    ..*request
+                    ..request
                 },
             )?;
             // A failed send leaves the decoded frame valid; the process's
@@ -971,6 +990,82 @@ mod tests {
             // Released at once, so the next frame reuses slot 0.
             ring.release(index);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_protocol_two_plugin_without_the_p010_flag_receives_only_legacy_formats() {
+        use crate::DecodedPixelFormat as F;
+        use celesta_plugin::MEDIA_PROTOCOL_VERSION;
+        use celesta_plugin::protocol::{read_message, write_message};
+        use serde_json::json;
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut answers = std::fs::File::create(directory.path().join("answers.bin")).unwrap();
+        write_message(
+            &mut answers,
+            &Message::new(json!({
+                "type": "hello", "protocol": MEDIA_PROTOCOL_VERSION, "roles": ["media"],
+            })),
+        )
+        .unwrap();
+        write_message(
+            &mut answers,
+            &Message {
+                header: json!({"type": "videoFrame", "width": 2, "height": 1}),
+                payload: vec![0; 8],
+            },
+        )
+        .unwrap();
+        let script = directory.path().join("plugin.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\ncat answers.bin\nexec cat > requests.bin\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut process = MediaProcess::start_with(
+            &script,
+            directory.path(),
+            &PluginKillSwitch::default(),
+            FrameTransport::Pipe,
+            ProviderUse::Decode,
+        )
+        .unwrap();
+        let frame = process
+            .decode_video(
+                "ffmpeg",
+                &VideoRequest {
+                    path: Path::new("clip.mp4"),
+                    time: 0.,
+                    sequential: None,
+                    accepted_pixel_formats: &[F::P010, F::Nv12, F::Rgba8],
+                },
+            )
+            .unwrap();
+        assert_eq!(frame.pixel_format, F::Rgba8);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let capture = || {
+            let mut requests = std::fs::File::open(directory.path().join("requests.bin")).ok()?;
+            read_message(&mut requests).ok()??;
+            read_message(&mut requests).ok()?
+        };
+        let request = loop {
+            if let Some(request) = capture() {
+                break request;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "plugin did not capture the decode request"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(request.kind(), "decodeVideo");
+        assert_eq!(
+            request.header["acceptedPixelFormats"],
+            json!(["nv12", "rgba8"])
+        );
     }
 
     #[cfg(unix)]

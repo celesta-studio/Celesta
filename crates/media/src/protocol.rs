@@ -49,7 +49,7 @@ pub fn serve_on(
         ROLES,
         reader,
         writer,
-        |hello| accept_frames(hello, &frames),
+        |hello| hello_fields(hello, &frames),
         |request| answer(provider, request, &mut frames.borrow_mut()),
     )
 }
@@ -67,7 +67,7 @@ pub fn serve(
         plugin,
         version,
         ROLES,
-        |hello| accept_frames(hello, &frames),
+        |hello| hello_fields(hello, &frames),
         |request| answer(provider, request, &mut frames.borrow_mut()),
     )
 }
@@ -105,6 +105,12 @@ pub(crate) fn shared_frames_offer(handle: u64, memory: &SharedMemory) -> Map<Str
 /// Whether a `hello` answer accepted the shared memory its request offered.
 pub(crate) fn accepted_shared_frames(hello: &Message) -> bool {
     hello.header["frames"] == "sharedMemory"
+}
+
+fn hello_fields(hello: &Message, frames: &RefCell<Option<SharedSegment>>) -> Map<String, Value> {
+    let mut fields = accept_frames(hello, frames);
+    fields.insert("p010DecodeFormat".into(), json!(true));
+    fields
 }
 
 /// Maps the shared memory `hello` offers into `frames`, and says so in the
@@ -712,7 +718,7 @@ pub(crate) fn decode_video_frame_offered(
     }
     if answer.payload.len() != expected {
         return Err(malformed(format!(
-            "a {width}x{height} RGBA frame of {} bytes, not {expected}",
+            "a {width}x{height} {pixel_format:?} frame of {} bytes, not {expected}",
             answer.payload.len()
         )));
     }
@@ -1373,6 +1379,7 @@ mod tests {
             chroma_location: Default::default(),
             matrix: DecodedMatrix::Bt709,
             range: DecodedRange::Limited,
+            ..Default::default()
         };
         let answer = |format, bytes| Message {
             header: json!({"type":"videoFrame", "width":2, "height":2,
@@ -1437,7 +1444,9 @@ mod tests {
                 _: &str,
                 request: &VideoRequest<'_>,
             ) -> Result<VideoFrame, MediaError> {
-                if request.accepts(F::Yuv420p) {
+                if request.accepts(F::P010) {
+                    VideoFrame::new(2, 2, F::P010, Some(p010_color()), vec![64; 12])
+                } else if request.accepts(F::Yuv420p) {
                     VideoFrame::new(
                         2,
                         2,
@@ -1446,6 +1455,7 @@ mod tests {
                             chroma_location: Default::default(),
                             matrix: DecodedMatrix::Bt709,
                             range: DecodedRange::Limited,
+                            ..Default::default()
                         }),
                         vec![128; 6],
                     )
@@ -1463,6 +1473,20 @@ mod tests {
                 self.0.decode_audio(d, p, r, c)
             }
         }
+        fn p010_color() -> DecodedColor {
+            DecodedColor {
+                matrix: DecodedMatrix::Bt2020,
+                primaries: crate::DecodedPrimaries::Bt2020,
+                transfer: crate::DecodedTransfer::Pq,
+                peak_luminance: Some(1500),
+                ..Default::default()
+            }
+        }
+        assert_eq!(
+            serde_json::to_value(p010_color()).unwrap(),
+            json!({"matrix":"bt2020", "range":"limited", "chromaLocation":"left",
+            "primaries":"bt2020", "transfer":"pq", "peakLuminance":1500})
+        );
         for shared in [false, true] {
             let memory = SharedMemory::create(celesta_plugin::shared::SLOT_HEADER + 64).unwrap();
             let hello = if shared {
@@ -1502,6 +1526,28 @@ mod tests {
                 &[Message::new(json!({"type":"hello","protocol":2})), old],
             );
             assert_eq!(answers[1].header["pixelFormat"], "rgba8");
+
+            let hello = if shared {
+                offering_hello(&segment.memory)
+            } else {
+                Message::new(json!({"type":"hello","protocol":2}))
+            };
+            let mut request = video_request();
+            request.header["acceptedPixelFormats"] = json!(["p010", "rgba8"]);
+            let answers = serve_all(&mut Yuv(Fake::default()), &[hello, request]);
+            assert_eq!(answers[0].header["p010DecodeFormat"], true);
+            assert_eq!(answers[1].header["pixelFormat"], "p010");
+            assert_eq!(!answers[1].header["slot"].is_null(), shared);
+            assert!(decode_video_frame_offered(answers[1].clone(), None, &[F::Nv12]).is_err());
+            segment.generation = 0;
+            let frame = decode_video_frame_offered(
+                answers[1].clone(),
+                shared.then_some(&mut segment),
+                &[F::P010],
+            )
+            .unwrap();
+            assert_eq!(frame.color, Some(p010_color()));
+            assert_eq!(*frame.pixels, [64; 12]);
         }
     }
 

@@ -1,8 +1,8 @@
 use celesta_codec_ffmpeg::{DECODER_ID, FfmpegBackend};
 use celesta_composition::Rational;
 use celesta_media::{
-    DecodedPixelFormat as F, Decoder, FrameTransport, MediaProcess, Sequential, VideoFrame,
-    VideoFrameDecoder, VideoRequest,
+    DecodedMatrix, DecodedPixelFormat as F, DecodedPrimaries, DecodedTransfer, Decoder,
+    FrameTransport, MediaProcess, Sequential, VideoFrame, VideoFrameDecoder, VideoRequest,
 };
 use std::path::{Path, PathBuf};
 
@@ -66,11 +66,109 @@ fn diff(name: &str, actual: &VideoFrame, reference: &VideoFrame) {
         }
     }
     println!(
-        "{name}: format={:?} max={maximum} mean={:.6} differing={differing}",
+        "{name}: format={:?} max={maximum} mean={:.6} differing={differing}/{} pixels",
         actual.pixel_format,
-        total as f64 / (rgba.width as f64 * rgba.height as f64 * 3.)
+        total as f64 / (rgba.width as f64 * rgba.height as f64 * 3.),
+        rgba.width * rgba.height,
     );
     assert!(maximum <= 4, "{name}: max RGB difference {maximum}");
+}
+
+#[test]
+fn p010_sdr_and_hdr_match_legacy_decode_over_both_transports() {
+    for (name, matrix, primaries, transfer) in [
+        (
+            "p010-sdr.mp4",
+            DecodedMatrix::Bt709,
+            DecodedPrimaries::Bt709,
+            DecodedTransfer::Sdr,
+        ),
+        (
+            "p010-pq.mp4",
+            DecodedMatrix::Bt2020,
+            DecodedPrimaries::Bt2020,
+            DecodedTransfer::Pq,
+        ),
+        (
+            "p010-hlg.mp4",
+            DecodedMatrix::Bt2020,
+            DecodedPrimaries::Bt2020,
+            DecodedTransfer::Hlg,
+        ),
+    ] {
+        let path = fixture(name);
+        for transport in [FrameTransport::SharedMemory, FrameTransport::Pipe] {
+            let exe = Path::new(env!("CARGO_BIN_EXE_celesta-codec-ffmpeg"));
+            let mut process = MediaProcess::start_with(
+                exe,
+                exe.parent().unwrap(),
+                &Default::default(),
+                transport,
+                celesta_media::ProviderUse::Decode,
+            )
+            .unwrap();
+            assert_eq!(
+                process.shares_frames(),
+                transport == FrameTransport::SharedMemory
+            );
+            let mut decode = |accepted_pixel_formats| {
+                process
+                    .decode_video(
+                        DECODER_ID,
+                        &VideoRequest {
+                            path: &path,
+                            time: 0.,
+                            sequential: None,
+                            accepted_pixel_formats,
+                        },
+                    )
+                    .unwrap()
+            };
+            let native = decode(&[F::P010, F::Nv12, F::Yuv420p]);
+            let legacy = decode(&[F::Nv12, F::Yuv420p]);
+            assert_eq!(native.pixel_format, F::P010, "{name}");
+            assert_eq!(legacy.pixel_format, F::Rgba8, "{name}");
+            let color = native.color.unwrap();
+            assert_eq!(
+                (color.matrix, color.primaries, color.transfer),
+                (matrix, primaries, transfer)
+            );
+            assert_eq!(
+                native.pixels.len(),
+                (native.width * native.height * 3) as usize
+            );
+            diff(&format!("{name} {transport:?}"), &native, &legacy);
+        }
+    }
+}
+
+#[test]
+fn container_pq_tags_survive_p010_negotiation() {
+    let mut backend = FfmpegBackend::new();
+    for (name, expected) in [
+        ("p010-container-pq.mp4", F::P010),
+        ("yuv-container-pq.mp4", F::Rgba8),
+    ] {
+        let path = fixture(name);
+        let color = &backend.probe(&path).unwrap().video.as_ref().unwrap().color;
+        assert_eq!(color.primaries.as_deref(), Some("bt2020"));
+        assert_eq!(color.transfer.as_deref(), Some("smpte2084"));
+        assert_eq!(color.matrix.as_deref(), Some("bt2020nc"));
+        backend.set_accepted_pixel_formats(&[F::P010, F::Yuv420p]);
+        let native = backend.decode_frame(&path, 0.).unwrap();
+        assert_eq!(native.pixel_format, expected, "{name}");
+        backend.set_accepted_pixel_formats(&[F::Rgba8]);
+        let legacy = backend.decode_frame(&path, 0.).unwrap();
+        assert_eq!(legacy.pixel_format, F::Rgba8);
+        if let Some(color) = native.color {
+            assert_eq!(color.matrix, DecodedMatrix::Bt2020);
+            assert_eq!(color.primaries, DecodedPrimaries::Bt2020);
+            assert_eq!(color.transfer, DecodedTransfer::Pq);
+            diff(name, &native, &legacy);
+        } else {
+            assert_eq!(native.pixels, legacy.pixels);
+        }
+    }
 }
 
 #[test]

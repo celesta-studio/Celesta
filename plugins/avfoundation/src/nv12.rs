@@ -17,6 +17,7 @@ pub(crate) fn color(tags: &VideoColor, range: DecodedRange) -> Option<DecodedCol
         matrix,
         range,
         chroma_location: Default::default(),
+        ..Default::default()
     })
 }
 

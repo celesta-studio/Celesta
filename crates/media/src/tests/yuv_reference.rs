@@ -14,6 +14,7 @@ pub fn rgba(frame: &VideoFrame) -> Result<VideoFrame, MediaError> {
     let (kr, kb) = match color.matrix {
         DecodedMatrix::Bt601 => (0.299_f64, 0.114_f64),
         DecodedMatrix::Bt709 => (0.2126_f64, 0.0722_f64),
+        DecodedMatrix::Bt2020 => (0.2627_f64, 0.0593_f64),
     };
     let mut pixels = Vec::with_capacity(luma_bytes * 4);
     for row in 0..height {
@@ -46,7 +47,7 @@ pub fn rgba(frame: &VideoFrame) -> Result<VideoFrame, MediaError> {
                     }
                     (chroma[0], chroma[1])
                 }
-                DecodedPixelFormat::Rgba8 => unreachable!(),
+                DecodedPixelFormat::Rgba8 | DecodedPixelFormat::P010 => unreachable!(),
             };
             let mut y = f64::from(frame.pixels[row * width + column]);
             let mut u = cb - 128.0;
@@ -136,6 +137,7 @@ mod tests {
                             matrix,
                             range,
                             chroma_location: Default::default(),
+                            ..Default::default()
                         }),
                         vec![0, 32, 235, 255, 128, 128],
                     )
@@ -185,6 +187,7 @@ mod tests {
                         matrix,
                         range,
                         chroma_location: Default::default(),
+                        ..Default::default()
                     }),
                     vec![100, 100, 100, 100, 90, 200],
                 )

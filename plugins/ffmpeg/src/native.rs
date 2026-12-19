@@ -1,8 +1,9 @@
-use crate::color::{conversion, video_color};
+use crate::color::{Transfer, conversion, video_color};
 use crate::ffmpeg_error;
 use crate::sequential::{ffmpeg_path, seconds_to_us};
 use celesta_media::{
-    DecodedColor, DecodedMatrix, DecodedPixelFormat, DecodedRange, MediaError, VideoFrame,
+    DecodedColor, DecodedMatrix, DecodedPixelFormat, DecodedPrimaries, DecodedRange,
+    DecodedTransfer, MediaError, VideoColor, VideoFrame,
 };
 use ez_ffmpeg::core::context::output::VSyncMethod;
 use ez_ffmpeg::core::scheduler::ffmpeg_scheduler::{FfmpegScheduler, Running};
@@ -20,7 +21,7 @@ use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
-pub(crate) fn supports_source(path: &Path, index: u32) -> bool {
+pub(crate) fn supports_source(path: &Path, index: u32, require_p010: bool) -> bool {
     let Ok(path) = CString::new(ffmpeg_path(path)) else {
         return false;
     };
@@ -60,7 +61,15 @@ pub(crate) fn supports_source(path: &Path, index: u32) -> bool {
                             std::ptr::read_unaligned((*side).data.add(index * 4).cast::<i32>())
                                 == value
                         }));
-            upright && (alpha.is_null() || CStr::from_ptr((*alpha).value).to_bytes() == b"0")
+            upright
+                && (!require_p010
+                    || [
+                        AVPixelFormat::AV_PIX_FMT_P010LE,
+                        AVPixelFormat::AV_PIX_FMT_YUV420P10LE,
+                    ]
+                    .into_iter()
+                    .any(|format| codec.format == format as i32))
+                && (alpha.is_null() || CStr::from_ptr((*alpha).value).to_bytes() == b"0")
         };
         avformat_close_input(&mut context);
         supported
@@ -84,6 +93,7 @@ impl NativeFrames {
         start: f64,
         max_frames: Option<u64>,
         accepted: &[DecodedPixelFormat],
+        stream_color: VideoColor,
     ) -> Result<Self, MediaError> {
         let (tx, rx) = sync_channel(1);
         let sink = FramePipelineBuilder::new(AVMediaType::AVMEDIA_TYPE_VIDEO)
@@ -92,6 +102,7 @@ impl NativeFrames {
                 Box::new(NativeSink {
                     tx,
                     accepted: accepted.to_vec(),
+                    stream_color,
                     remaining: max_frames,
                 }),
             )
@@ -145,6 +156,7 @@ impl Drop for NativeFrames {
 struct NativeSink {
     tx: SyncSender<NativeFrame>,
     accepted: Vec<DecodedPixelFormat>,
+    stream_color: VideoColor,
     remaining: Option<u64>,
 }
 
@@ -167,7 +179,7 @@ impl FrameFilter for NativeSink {
         let source = unsafe { &*frame.as_ptr() };
         let native = NativeFrame {
             pts_us: crate::converted::pts_us(source),
-            frame: pack(source, &self.accepted)?,
+            frame: pack(source, &self.accepted, &self.stream_color)?,
         };
         if self.tx.send(native).is_ok()
             && let Some(remaining) = &mut self.remaining
@@ -181,6 +193,7 @@ impl FrameFilter for NativeSink {
 fn pack(
     frame: &AVFrame,
     accepted: &[DecodedPixelFormat],
+    stream_color: &VideoColor,
 ) -> Result<Option<VideoFrame>, FrameFilterError> {
     if frame.width <= 0 || frame.height <= 0 || frame.width % 2 != 0 || frame.height % 2 != 0 {
         return Ok(None);
@@ -191,24 +204,30 @@ fn pack(
         DecodedPixelFormat::Yuv420p
     } else if frame.format == AVPixelFormat::AV_PIX_FMT_NV12 as i32 {
         DecodedPixelFormat::Nv12
+    } else if frame.format == AVPixelFormat::AV_PIX_FMT_P010LE as i32
+        || frame.format == AVPixelFormat::AV_PIX_FMT_YUV420P10LE as i32
+    {
+        DecodedPixelFormat::P010
     } else {
         return Ok(None);
     };
-    if !accepted.contains(&format)
-        || conversion(&video_color(
-            frame.color_primaries as i32,
-            frame.color_trc as i32,
-            frame.colorspace as i32,
-        ))
-        .is_some()
-    {
+    let mut color = video_color(
+        frame.color_primaries as i32,
+        frame.color_trc as i32,
+        frame.colorspace as i32,
+    );
+    color.primaries = color.primaries.or_else(|| stream_color.primaries.clone());
+    color.transfer = color.transfer.or_else(|| stream_color.transfer.clone());
+    color.matrix = color.matrix.or_else(|| stream_color.matrix.clone());
+    let conversion = conversion(&color);
+    if !accepted.contains(&format) || (format != DecodedPixelFormat::P010 && conversion.is_some()) {
         return Ok(None);
     }
-    let matrix = match frame.colorspace {
-        AVColorSpace::AVCOL_SPC_BT709 => DecodedMatrix::Bt709,
-        AVColorSpace::AVCOL_SPC_UNSPECIFIED
-        | AVColorSpace::AVCOL_SPC_BT470BG
-        | AVColorSpace::AVCOL_SPC_SMPTE170M => DecodedMatrix::Bt601,
+    let matrix = match color.matrix.as_deref() {
+        Some("bt709") => DecodedMatrix::Bt709,
+        Some("bt470bg" | "smpte170m") => DecodedMatrix::Bt601,
+        None if frame.colorspace == AVColorSpace::AVCOL_SPC_UNSPECIFIED => DecodedMatrix::Bt601,
+        Some("bt2020nc") if format == DecodedPixelFormat::P010 => DecodedMatrix::Bt2020,
         _ => return Ok(None),
     };
     if !matches!(
@@ -235,37 +254,144 @@ fn pack(
             .map_err(|e| e.to_string())?,
     );
     let (w, h) = (width as usize, height as usize);
-    let planes: &[(usize, usize, usize)] = if format == DecodedPixelFormat::Nv12 {
-        &[(0, w, h), (1, w, h / 2)]
-    } else {
-        &[(0, w, h), (1, w / 2, h / 2), (2, w / 2, h / 2)]
-    };
-    for &(plane, row, rows) in planes {
-        if frame.data[plane].is_null() || frame.linesize[plane].unsigned_abs() < row as u32 {
-            return Err("native frame has no usable pixel plane".into());
+    if frame.format == AVPixelFormat::AV_PIX_FMT_YUV420P10LE as i32 {
+        let word = |sample: &[u8; 2]| (u16::from_le_bytes(*sample) << 6).to_le_bytes();
+        for line in plane_rows(frame, 0, w * 2, h)? {
+            pixels.extend(line.as_chunks::<2>().0.iter().flat_map(word));
         }
-        for y in 0..rows {
-            // SAFETY: FFmpeg owns the plane for this call. Signed stride handles bottom-up rows.
-            let line = unsafe {
-                std::slice::from_raw_parts(
-                    frame.data[plane].offset(y as isize * frame.linesize[plane] as isize),
-                    row,
-                )
-            };
-            pixels.extend_from_slice(line);
+        for (u, v) in plane_rows(frame, 1, w, h / 2)?.zip(plane_rows(frame, 2, w, h / 2)?) {
+            for (u, v) in u.as_chunks::<2>().0.iter().zip(v.as_chunks::<2>().0) {
+                pixels.extend_from_slice(&word(u));
+                pixels.extend_from_slice(&word(v));
+            }
+        }
+    } else {
+        let planes: &[(usize, usize, usize)] = match format {
+            DecodedPixelFormat::P010 => &[(0, w * 2, h), (1, w * 2, h / 2)],
+            DecodedPixelFormat::Nv12 => &[(0, w, h), (1, w, h / 2)],
+            _ => &[(0, w, h), (1, w / 2, h / 2), (2, w / 2, h / 2)],
+        };
+        for &(plane, row, rows) in planes {
+            for line in plane_rows(frame, plane, row, rows)? {
+                pixels.extend_from_slice(line);
+            }
         }
     }
-    VideoFrame::new(
-        width,
-        height,
-        format,
-        Some(DecodedColor {
-            matrix,
-            range,
-            chroma_location: Default::default(),
-        }),
-        pixels,
-    )
-    .map(Some)
-    .map_err(|error| error.to_string().into())
+    let mut color = DecodedColor {
+        matrix,
+        range,
+        ..Default::default()
+    };
+    if let Some(conversion) = conversion {
+        color.primaries = if conversion.bt2020 {
+            DecodedPrimaries::Bt2020
+        } else {
+            DecodedPrimaries::Bt709
+        };
+        color.transfer = match conversion.transfer {
+            Transfer::Srgb => DecodedTransfer::Srgb,
+            Transfer::Pq => DecodedTransfer::Pq,
+            Transfer::Hlg => DecodedTransfer::Hlg,
+        };
+        if matches!(color.transfer, DecodedTransfer::Pq | DecodedTransfer::Hlg) {
+            // SAFETY: the owning FFmpeg frame outlives this call.
+            color.peak_luminance = Some(unsafe { crate::converted::peak_luminance(frame) });
+        }
+    }
+    VideoFrame::new(width, height, format, Some(color), pixels)
+        .map(Some)
+        .map_err(|error| error.to_string().into())
+}
+
+fn plane_rows(
+    frame: &AVFrame,
+    plane: usize,
+    row: usize,
+    rows: usize,
+) -> Result<impl Iterator<Item = &[u8]>, FrameFilterError> {
+    let data = frame.data[plane];
+    let stride = frame.linesize[plane];
+    if data.is_null() || (stride.unsigned_abs() as usize) < row {
+        return Err("native frame has no usable pixel plane".into());
+    }
+    Ok((0..rows).map(move |y| {
+        // SAFETY: FFmpeg owns this plane for the lifetime of the frame.
+        // Signed stride handles bottom-up rows.
+        unsafe { std::slice::from_raw_parts(data.offset(y as isize * stride as isize), row) }
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ffmpeg_sys_next::{AVColorPrimaries, AVColorTransferCharacteristic};
+
+    #[test]
+    fn packs_planar_and_semiplanar_10_bit_rows_identically() {
+        let expected = [64_u16, 940, 300, 700, 512, 900];
+        for (format, planes) in [
+            (
+                AVPixelFormat::AV_PIX_FMT_YUV420P10LE,
+                &[&expected[..4], &expected[4..5], &expected[5..]][..],
+            ),
+            (
+                AVPixelFormat::AV_PIX_FMT_P010LE,
+                &[&expected[..4], &expected[4..]][..],
+            ),
+        ] {
+            let owned = crate::ffi::Frame::video(format, 2, 2).unwrap();
+            // SAFETY: the frame owns allocated buffers for two luma rows
+            // and one chroma row at the selected layout.
+            let frame = unsafe {
+                let frame = &mut *owned.as_ptr();
+                frame.colorspace = AVColorSpace::AVCOL_SPC_BT2020_NCL;
+                frame.color_primaries = AVColorPrimaries::AVCOL_PRI_BT2020;
+                frame.color_trc = AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084;
+                for (plane, samples) in planes.iter().enumerate() {
+                    let row_samples = if plane == 0 { 2 } else { samples.len() };
+                    for (i, &code) in samples.iter().enumerate() {
+                        let bytes = if format == AVPixelFormat::AV_PIX_FMT_P010LE {
+                            code << 6
+                        } else {
+                            code
+                        }
+                        .to_le_bytes();
+                        let offset =
+                            i / row_samples * frame.linesize[plane] as usize + i % row_samples * 2;
+                        std::ptr::copy_nonoverlapping(
+                            bytes.as_ptr(),
+                            frame.data[plane].add(offset),
+                            2,
+                        );
+                    }
+                }
+                frame
+            };
+            let stream_color = VideoColor::default();
+            assert!(
+                pack(frame, &[DecodedPixelFormat::Nv12], &stream_color)
+                    .unwrap()
+                    .is_none()
+            );
+            let packed = pack(frame, &[DecodedPixelFormat::P010], &stream_color)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                *packed.pixels,
+                expected.map(|code| (code << 6).to_le_bytes()).concat()
+            );
+            assert_eq!(
+                packed.color,
+                Some(DecodedColor {
+                    matrix: DecodedMatrix::Bt2020,
+                    primaries: DecodedPrimaries::Bt2020,
+                    transfer: DecodedTransfer::Pq,
+                    peak_luminance: Some(1000),
+                    ..Default::default()
+                })
+            );
+            frame.linesize[1] = 1;
+            assert!(pack(frame, &[DecodedPixelFormat::P010], &stream_color).is_err());
+        }
+    }
 }

@@ -54,6 +54,10 @@ pub enum DecodedPixelFormat {
     Nv12,
     #[serde(rename = "yuv420p")]
     Yuv420p,
+    /// Tight, top-down 4:2:0 planes (Y, then interleaved UV). Each sample
+    /// stores the 10-bit code in the high bits of a little-endian u16.
+    #[serde(rename = "p010")]
+    P010,
 }
 
 impl DecodedPixelFormat {
@@ -66,11 +70,12 @@ impl DecodedPixelFormat {
         let luma = w.checked_mul(h).ok_or_else(invalid)?;
         let bytes = match self {
             Self::Rgba8 => luma.checked_mul(4),
-            Self::Nv12 | Self::Yuv420p => w
+            Self::Nv12 | Self::Yuv420p | Self::P010 => w
                 .div_ceil(2)
                 .checked_mul(h.div_ceil(2))
                 .and_then(|n| n.checked_mul(2))
-                .and_then(|n| n.checked_add(luma)),
+                .and_then(|n| n.checked_add(luma))
+                .and_then(|n| n.checked_mul(if self == Self::P010 { 2 } else { 1 })),
         }
         .ok_or_else(invalid)?;
         if bytes > isize::MAX as usize {
@@ -80,17 +85,21 @@ impl DecodedPixelFormat {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DecodedMatrix {
     #[serde(rename = "bt601")]
     Bt601,
+    #[default]
     #[serde(rename = "bt709")]
     Bt709,
+    #[serde(rename = "bt2020")]
+    Bt2020,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DecodedRange {
+    #[default]
     Limited,
     Full,
 }
@@ -102,15 +111,52 @@ pub enum DecodedChromaLocation {
     Left,
 }
 
-/// I420 replicates each chroma sample over its 2x2 luma block. NV12 uses
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DecodedPrimaries {
+    #[default]
+    Bt709,
+    Bt2020,
+}
+
+impl DecodedPrimaries {
+    fn is_bt709(&self) -> bool {
+        *self == Self::Bt709
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DecodedTransfer {
+    #[default]
+    Sdr,
+    Srgb,
+    Pq,
+    Hlg,
+}
+
+impl DecodedTransfer {
+    fn is_sdr(&self) -> bool {
+        *self == Self::Sdr
+    }
+}
+
+/// I420 replicates each chroma sample over its 2x2 luma block. NV12 and P010 use
 /// vertical bicubic reconstruction (B=0, C=0.6), matching FFmpeg's SDR path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DecodedColor {
     pub matrix: DecodedMatrix,
     pub range: DecodedRange,
     #[serde(default)]
     pub chroma_location: DecodedChromaLocation,
+    #[serde(default, skip_serializing_if = "DecodedPrimaries::is_bt709")]
+    pub primaries: DecodedPrimaries,
+    #[serde(default, skip_serializing_if = "DecodedTransfer::is_sdr")]
+    pub transfer: DecodedTransfer,
+    /// Content peak in nits; PQ and HLG assume 1000 when unspecified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_luminance: Option<u32>,
 }
 
 impl VideoFrame {
@@ -163,14 +209,26 @@ impl VideoFrame {
         let (kr, kb) = match color.matrix {
             DecodedMatrix::Bt601 => (0.299, 0.114),
             DecodedMatrix::Bt709 => (0.2126, 0.0722),
+            DecodedMatrix::Bt2020 => (0.2627, 0.0593),
         };
         let full = color.range == DecodedRange::Full;
+        let p010 = self.pixel_format == DecodedPixelFormat::P010;
+        let tone_map = crate::P010Color::new(color);
+        let sample = |index: usize| {
+            if p010 {
+                f64::from(
+                    u16::from_le_bytes([self.pixels[2 * index], self.pixels[2 * index + 1]]) >> 6,
+                )
+            } else {
+                f64::from(self.pixels[index])
+            }
+        };
         let mut pixels = vec![0; DecodedPixelFormat::Rgba8.frame_bytes(self.width, self.height)?];
         for y in 0..h {
             for x in 0..w {
                 let c = (y / 2) * cw + x / 2;
                 let (u, v) = match self.pixel_format {
-                    DecodedPixelFormat::Nv12 => {
+                    DecodedPixelFormat::Nv12 | DecodedPixelFormat::P010 => {
                         let position = y as f64 * 0.5 - 0.25;
                         let taps = 5.min(ch.saturating_sub(2)).max(1);
                         let first = (position - (taps as f64 - 2.) * 0.5).trunc() as isize;
@@ -192,8 +250,8 @@ impl VideoFrame {
                             let weight = kernel((position - row as f64).abs()) / sum;
                             let row = row.clamp(0, ch as isize - 1) as usize;
                             let offset = w * h + 2 * (row * cw + x / 2);
-                            chroma[0] += weight * self.pixels[offset] as f64;
-                            chroma[1] += weight * self.pixels[offset + 1] as f64;
+                            chroma[0] += weight * sample(offset);
+                            chroma[1] += weight * sample(offset + 1);
                         }
                         (chroma[0], chroma[1])
                     }
@@ -202,14 +260,23 @@ impl VideoFrame {
                         self.pixels[w * h + cw * ch + c] as f64,
                     ),
                 };
-                let luma = if full {
-                    self.pixels[y * w + x] as f64
+                let y_code = sample(y * w + x);
+                let (luma, u, v) = if p010 {
+                    let (y, uv_scale) = if full {
+                        (y_code / 1023., 1023.)
+                    } else {
+                        ((y_code - 64.) / 876., 896.)
+                    };
+                    (y, (u - 512.) / uv_scale, (v - 512.) / uv_scale)
                 } else {
-                    (self.pixels[y * w + x] as f64 - 16.) * 255. / 219.
+                    let y = if full {
+                        y_code
+                    } else {
+                        (y_code - 16.) * 255. / 219.
+                    };
+                    let scale = if full { 1. } else { 255. / 224. };
+                    (y, (u - 128.) * scale, (v - 128.) * scale)
                 };
-                let scale = if full { 1. } else { 255. / 224. };
-                let u = (u - 128.) * scale;
-                let v = (v - 128.) * scale;
                 let rgb = [
                     luma + 2. * (1. - kr) * v,
                     luma - 2. * kb * (1. - kb) / (1. - kr - kb) * u
@@ -217,6 +284,11 @@ impl VideoFrame {
                     luma + 2. * (1. - kb) * u,
                 ];
                 let offset = (y * w + x) * 4;
+                let rgb = if p010 {
+                    tone_map.map(rgb).map(|channel| channel * 255.)
+                } else {
+                    rgb
+                };
                 for (channel, value) in rgb.into_iter().enumerate() {
                     let value = value.round();
                     pixels[offset + channel] = value.clamp(0., 255.) as u8;
@@ -255,6 +327,7 @@ mod frame_tests {
             chroma_location: Default::default(),
             matrix: DecodedMatrix::Bt601,
             range: DecodedRange::Limited,
+            ..Default::default()
         });
         for format in [DecodedPixelFormat::Yuv420p, DecodedPixelFormat::Nv12] {
             assert_eq!(format.frame_bytes(3, 3).unwrap(), 17);
@@ -276,6 +349,49 @@ mod frame_tests {
     }
 
     #[test]
+    fn p010_layout_and_color_conversion() {
+        let format = DecodedPixelFormat::P010;
+        assert_eq!(format.frame_bytes(3, 3).unwrap(), 34);
+        assert!(format.frame_bytes(0, 1).is_err());
+        assert!(format.frame_bytes(u32::MAX, u32::MAX).is_err());
+        assert!(VideoFrame::new(1, 1, format, None, vec![0; 6]).is_err());
+        assert!(VideoFrame::new(1, 1, format, Some(DecodedColor::default()), vec![0; 5]).is_err());
+
+        let pixels = || {
+            [502_u16, 460, 590]
+                .map(|code| ((code << 6) | 63).to_le_bytes())
+                .concat()
+        };
+        let color = DecodedColor::default();
+        let wide = DecodedColor {
+            matrix: DecodedMatrix::Bt2020,
+            primaries: DecodedPrimaries::Bt2020,
+            ..color
+        };
+        for (color, expected) in [
+            (color, [162, 120, 100, 255]),
+            (wide, [183, 111, 96, 255]),
+            (
+                DecodedColor {
+                    transfer: DecodedTransfer::Pq,
+                    ..wide
+                },
+                [255, 70, 59, 255],
+            ),
+            (
+                DecodedColor {
+                    transfer: DecodedTransfer::Hlg,
+                    ..wide
+                },
+                [149, 86, 76, 255],
+            ),
+        ] {
+            let frame = VideoFrame::new(1, 1, format, Some(color), pixels()).unwrap();
+            assert_eq!(*frame.to_rgba().unwrap().pixels, expected);
+        }
+    }
+
+    #[test]
     fn interleaved_and_planar_chroma_materialize_identically() {
         for matrix in [DecodedMatrix::Bt601, DecodedMatrix::Bt709] {
             for range in [DecodedRange::Limited, DecodedRange::Full] {
@@ -283,6 +399,7 @@ mod frame_tests {
                     matrix,
                     range,
                     chroma_location: Default::default(),
+                    ..Default::default()
                 });
                 let luma = [16, 235, 81, 145, 128, 64, 192, 32];
                 let mut i420 = luma.to_vec();

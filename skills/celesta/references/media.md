@@ -40,6 +40,7 @@ These settings have no effect on still images.
 
 - **`<Video>` plays its own audio stream.** Never add a separate `<Audio>` with the same `src` unless `<Video muted>` is set.
 - **HDR input:** PQ/HLG and BT.2020 videos are automatically tone-mapped to SDR sRGB (203-nit reference white maps to ~50% SDR white). `preloadMedia()` reports `video.hdr` (`'pq' | 'hlg'`).
+- **10-bit decoding:** The FFmpeg plugin can send supported 10-bit 4:2:0 SDR/HDR footage as P010 for GPU preview and export. Set `CELESTA_DECODE_YUV=0` before starting Celesta to compare against the plugin's RGBA decode path. CPU export and the SDR output format are unchanged.
 
 ## Audio, fades, and ducking
 

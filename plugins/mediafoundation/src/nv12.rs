@@ -89,6 +89,7 @@ pub(crate) fn color(tags: &VideoColor, range: u32, chroma: u32) -> Option<Decode
             _ => return None,
         },
         chroma_location: Default::default(),
+        ..Default::default()
     })
 }
 
@@ -222,11 +223,25 @@ mod tests {
 
     #[test]
     fn negotiated_matrix_uses_the_untagged_601_rule() {
-        for expected in [DecodedMatrix::Bt601, DecodedMatrix::Bt709] {
-            for value in [None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(99)] {
+        for expected in [
+            DecodedMatrix::Bt601,
+            DecodedMatrix::Bt709,
+            DecodedMatrix::Bt2020,
+        ] {
+            for value in [
+                None,
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(4),
+                Some(9),
+                Some(99),
+            ] {
                 let matches = match expected {
                     DecodedMatrix::Bt601 => matches!(value, None | Some(2)),
                     DecodedMatrix::Bt709 => value == Some(1),
+                    DecodedMatrix::Bt2020 => false,
                 };
                 assert_eq!(
                     matrix_matches(value, expected),
