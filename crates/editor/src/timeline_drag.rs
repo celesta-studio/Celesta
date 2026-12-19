@@ -691,7 +691,7 @@ impl EditorView {
             self.band_report()?,
             self.occurrences.as_ref().map(|(_, state)| state),
             self.react_chapters().unwrap_or_default(),
-            u64::try_from(self.clock.frame()).unwrap_or(0),
+            u64::try_from(self.clock.drawn_frame()).unwrap_or(0),
             &drag.gesture.filter,
             Some(&drag.gesture.preview),
         ))

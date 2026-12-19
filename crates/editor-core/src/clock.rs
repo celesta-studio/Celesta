@@ -45,6 +45,22 @@ impl TimelineClock {
         Time::frames(self.frame, self.frame_rate)
     }
 
+    /// The frame the preview draws and the inspector reads: the playhead's,
+    /// except at the end (one past the last frame, where playback stops and
+    /// "Go to end" seeks), which draws the last frame, as an export ends.
+    pub const fn drawn_frame(self) -> i64 {
+        if self.frame >= self.end_frame && self.end_frame > 0 {
+            self.end_frame - 1
+        } else {
+            self.frame
+        }
+    }
+
+    /// The composition time of [`Self::drawn_frame`].
+    pub fn drawn_time(self) -> Result<Time, TimeError> {
+        Time::frames(self.drawn_frame(), self.frame_rate)
+    }
+
     pub fn frame_for_time(self, time: Time) -> Result<i64, TimeError> {
         if !time.is_valid() {
             return Err(TimeError::ZeroTimescale);

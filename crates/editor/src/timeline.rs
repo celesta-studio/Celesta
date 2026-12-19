@@ -1564,7 +1564,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let geometry = self.timeline_geometry.get();
-        let frame = u64::try_from(self.clock.frame()).unwrap_or(0);
+        let frame = u64::try_from(self.clock.drawn_frame()).unwrap_or(0);
         let current = chapter_at(chapters, frame).map(|chapter| chapter.id.clone());
         let appears_in: &[String] = match impact {
             Some(ImpactView::Known(impact)) => &impact.appears_in_ids,

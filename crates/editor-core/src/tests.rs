@@ -55,6 +55,29 @@ fn timeline_clock_rounds_partial_final_frames_up() {
 }
 
 #[test]
+fn timeline_clock_draws_the_last_frame_at_the_end() {
+    let mut clock = TimelineClock::new(Time::new(3, 2), Rational::new(60, 1)).unwrap();
+
+    clock.seek(45);
+    assert_eq!(clock.drawn_frame(), 45);
+    assert_eq!(clock.drawn_time().unwrap(), Time::new(45, 60));
+    clock.seek(90);
+    assert!(clock.is_at_end());
+    assert_eq!(clock.frame(), 90);
+    assert_eq!(clock.time().unwrap(), Time::new(90, 60));
+    assert_eq!(clock.drawn_frame(), 89);
+    assert_eq!(clock.drawn_time().unwrap(), Time::new(89, 60));
+}
+
+#[test]
+fn timeline_clock_without_frames_draws_frame_zero() {
+    let clock = TimelineClock::new(Time::new(0, 1), Rational::new(60, 1)).unwrap();
+
+    assert_eq!(clock.end_frame(), 0);
+    assert_eq!(clock.drawn_frame(), 0);
+}
+
+#[test]
 fn timeline_clock_maps_scrub_positions_to_clamped_frames() {
     let mut clock = TimelineClock::new(Time::new(10, 1), Rational::new(60, 1)).unwrap();
 

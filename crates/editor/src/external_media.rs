@@ -358,7 +358,7 @@ impl EditorView {
         Ok((
             Hit {
                 layer: layer.to_owned(),
-                frame: self.clock.frame(),
+                frame: self.clock.drawn_frame(),
                 reload: self.react_reload_generation,
             },
             point,
@@ -406,7 +406,7 @@ impl EditorView {
             .asked
             .as_ref()
             .filter(|request| {
-                request.hit.frame == self.clock.frame()
+                request.hit.frame == self.clock.drawn_frame()
                     && request.hit.reload == self.react_reload_generation
             })
             .cloned()
