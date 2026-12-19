@@ -34,6 +34,23 @@ Two things together:
   A failure is a warning and never fails the command.
 - The plugins page (`en`, `ja`) says the commands refresh the declarations.
 
+After review (#1136):
+
+- `install_plugin_types` builds the new tree in `.celesta/.plugins.new` and
+  swaps it in only once every copy succeeded, so a failed copy no longer
+  leaves the project with no declarations. A plugin whose `types` names no
+  file (installs do not check it) is skipped instead of failing the rest.
+- Nothing is written through a symbolic link, since an untrusted project's
+  `.celesta/` can now be written by a plugin command: `.celesta` itself or
+  a folder on the way to `@types/celesta-plugins/index.d.ts` that is a link
+  is refused, and a link where `plugins/` or that file goes is removed, not
+  followed. A plugin's `types` or `ambientTypes` that is a link is skipped.
+  The template copy in `install` (`tsconfig.json`, `.gitignore`,
+  `node_modules`) is unchanged and still follows links, as before.
+- A project with only its own plugin folders (`plugins.paths`), which
+  `install` and an argument-less `update` treat as having no registry
+  plugins, gets its declarations refreshed on that path too.
+
 Not changed: the editor's `refresh_typescript_support` still passes the
 plugins the editor discovered, which for an untrusted project omit the
 lock's copies, so opening such a project in the app rewrites

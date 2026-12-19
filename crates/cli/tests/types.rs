@@ -107,3 +107,73 @@ fn a_project_without_typescript_support_gets_none() {
 
     assert!(!project.join(".celesta").exists());
 }
+
+#[test]
+fn a_plugin_missing_its_declarations_leaves_the_others_typed() {
+    let home = Home::new();
+    let registry = registry();
+    publish_typed(&registry, "zeta.charts", "1.0.0");
+    // Names declarations it does not ship.
+    registry.publish_with_files(
+        "acme.widgets",
+        "1.0.0",
+        &["any"],
+        json!({ "module": "js/index.js", "types": "js/index.d.ts" }),
+        &[("js/index.js".to_owned(), b"export {};\n".to_vec())],
+    );
+    let project = project_with_types(&home);
+    assert_exit(&run(&home, &registry, &project, &["add", "zeta.charts"]), 0);
+
+    let output = run(&home, &registry, &project, &["add", "acme.widgets"]);
+
+    assert_exit(&output, 0);
+    assert_eq!(common::stderr(&output), "");
+    assert_eq!(
+        fs::read_to_string(declarations(&project, "zeta.charts").join("index.d.ts")).unwrap(),
+        TYPES
+    );
+    assert!(!declarations(&project, "acme.widgets").exists());
+}
+
+/// A project that brings `acme.palette` in its own `plugins/` folder and
+/// depends on nothing from the registry.
+fn project_with_a_folder_plugin(home: &Home) -> PathBuf {
+    let project = project_with_types(home);
+    fs::write(
+        project.join("celesta.config.json"),
+        r#"{ "plugins": { "paths": ["./plugins"] } }"#,
+    )
+    .unwrap();
+    let plugin = project.join("plugins/palette");
+    fs::create_dir_all(plugin.join("js")).unwrap();
+    let manifest = json!({
+        "id": "acme.palette",
+        "version": "0.1.0",
+        "protocol": 1,
+        "celesta": celesta_registry_client::testing::celesta_range(),
+        "module": "js/index.js",
+        "types": "js/index.d.ts",
+    });
+    fs::write(
+        plugin.join("celesta-plugin.json"),
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    fs::write(plugin.join("js/index.js"), "export {};\n").unwrap();
+    fs::write(plugin.join("js/index.d.ts"), TYPES).unwrap();
+    project
+}
+
+#[test]
+fn install_and_update_type_a_project_with_only_its_own_plugin_folders() {
+    let home = Home::new();
+    let registry = registry();
+    let project = project_with_a_folder_plugin(&home);
+    let typed = declarations(&project, "acme.palette").join("index.d.ts");
+
+    for args in [&["install"][..], &["install", "--json"], &["update"]] {
+        let _ = fs::remove_dir_all(project.join(".celesta/plugins"));
+        assert_exit(&run(&home, &registry, &project, args), 0);
+        assert_eq!(fs::read_to_string(&typed).unwrap(), TYPES, "{args:?}");
+    }
+}

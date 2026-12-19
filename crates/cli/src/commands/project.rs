@@ -160,6 +160,9 @@ pub(crate) fn install(
     match has_registry_plugins(root) {
         Ok(true) => {}
         Ok(false) => {
+            // Its own plugin folders (`plugins.paths`) may still have
+            // declarations to copy.
+            refresh_types_after_change(root);
             if output.json {
                 return output.write(
                     [] as [(); 0],
@@ -355,6 +358,7 @@ pub fn update(session: &Session, root: &Path, id: Option<&str>) -> ExitCode {
             Ok(true) => Update::All,
             Ok(false) => {
                 println!("this project has no registry plugins");
+                refresh_types_after_change(root);
                 return ExitCode::SUCCESS;
             }
             Err(error) => return finish(Err(error.into())),
