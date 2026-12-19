@@ -295,6 +295,14 @@ fn remove_entry(path: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
         Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
+        // Windows removes a link to a folder (or a junction) as a folder:
+        // `remove_dir` takes the link itself, leaving what it points to.
+        #[cfg(windows)]
+        Ok(metadata)
+            if std::os::windows::fs::FileTypeExt::is_symlink_dir(&metadata.file_type()) =>
+        {
+            fs::remove_dir(path)
+        }
         Ok(_) => fs::remove_file(path),
     }
 }
@@ -712,6 +720,36 @@ pub(crate) mod tests {
             fs::read_to_string(outside.join("index.d.ts")).unwrap(),
             "keep"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_link_where_plugins_goes_is_replaced_on_windows() {
+        use std::os::windows::fs::symlink_dir;
+        let scratch = Scratch::new("windows-link");
+        let outside = scratch.0.join("outside");
+        write(&outside.join("index.d.ts"), "keep");
+        let target = scratch.0.join("project").join(PROJECT_TYPES_DIR);
+        fs::create_dir_all(&target).unwrap();
+        if symlink_dir(&outside, target.join("plugins")).is_err() {
+            return; // Creating links needs Developer Mode or an administrator.
+        }
+        let plugin = typed_plugin(&scratch.0.join("plugins"), "example");
+
+        install_plugin_types(&target, std::slice::from_ref(&plugin)).unwrap();
+
+        assert!(
+            !fs::symlink_metadata(target.join("plugins"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(target.join("plugins/example/index.d.ts").is_file());
+        assert_eq!(
+            fs::read_to_string(outside.join("index.d.ts")).unwrap(),
+            "keep"
+        );
+        assert!(!outside.join("example").exists());
     }
 
     #[test]
