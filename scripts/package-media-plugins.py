@@ -7,7 +7,7 @@ plugin (decoding, muxing, ProRes, VP9, AAC, Opus, PCM, MP3) comes with Celesta;
 only the GPL libx264 build is a separate download.
 
 With --registry, every first-party plugin with a process built on this
-system (the media plugins and vrm), as the archives registry.celesta.studio
+system (the media plugins), as the archives registry.celesta.studio
 takes: the plugin directory's contents at the ZIP root, one ZIP per target at
 <out>/<id>/<target>.zip, each with the same celesta-plugin.json, whose
 `executable` names the program of every target in --targets the plugin is
@@ -42,14 +42,13 @@ run = packaging.run
 # prefix of the variables naming the vcpkg installation whose notices its
 # Windows build copies (None: it links system libraries alone), the
 # distribution libraries its Linux build bundles, and whether its program has
-# FFmpeg's --check-license, --check-build and --manifest. AVFoundation, Media
-# Foundation, and VRM link system frameworks and libraries only.
+# FFmpeg's --check-license, --check-build and --manifest. AVFoundation and
+# Media Foundation link system frameworks and libraries only.
 PLUGINS = {
     "ffmpeg": dict(formulas=packaging.STANDARD_NATIVE_FORMULAS, vcpkg="", linux=("libopus.so", "libvpx.so", "libmp3lame.so", "libva.so", "libva-drm.so", "libdrm.so"), ffmpeg=True),
     "ffmpeg-x264": dict(formulas=("x264",), vcpkg="FFMPEG_X264_", linux=("libx264.so",), ffmpeg=True),
     "avfoundation": dict(formulas=(), vcpkg=None, linux=(), ffmpeg=False),
     "mediafoundation": dict(formulas=(), vcpkg=None, linux=(), ffmpeg=False),
-    "vrm": dict(formulas=(), vcpkg=None, linux=(), ffmpeg=False),
 }
 # The first-party plugins without a process: a module alone, built from the
 # workspace package of the same name, for the registry's target `any`.

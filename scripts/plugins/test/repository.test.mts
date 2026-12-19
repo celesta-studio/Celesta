@@ -42,7 +42,7 @@ function tableStrings(cargoToml: string, table: string): Map<string, string> {
 
 describe("the repository's plugins", () => {
   it('include plugins with a Cargo package', () => {
-    expect(withCargoPackage.map(([source]) => source)).toContain(join(root, 'plugins', 'vrm'));
+    expect(withCargoPackage.map(([source]) => source)).toContain(join(root, 'plugins', 'ffmpeg'));
   });
 
   it.each(sources.map(([source, plugin]) => [source.slice(root.length + 1), plugin] as const))(
@@ -86,7 +86,7 @@ describe("the repository's plugins", () => {
 
 // The first-party plugins that document a content API for agents; the media
 // plugins (ffmpeg, avfoundation, mediafoundation) have nothing to document.
-const CONTENT_PLUGINS = ['code', 'score', 'vrm'];
+const CONTENT_PLUGINS = ['code', 'score'];
 
 describe('the first-party content plugins', () => {
   it.each(CONTENT_PLUGINS)('%s ships a skill', (id) => {

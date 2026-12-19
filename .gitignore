@@ -4,14 +4,17 @@ node_modules/
 /target
 # First-party plugins build in a workspace of their own (plugins/Cargo.toml),
 # into plugins/target and plugins/dist. A plugin left out of that workspace
-# builds into its own target/, and the plugin's older layout built into
-# plugins/vrm/target and plugins/vrm/dist.
+# builds into its own target/.
 /plugins/target
 /plugins/dist
 /externals/dist
 /plugins/*/target
 /plugins/*/dist
-/plugins/vrm/assets
+# plugins/vrm moved to celesta-studio/celesta-plugin-vrm. An older checkout
+# may keep its ignored sample models and node_modules there: still ignored,
+# but remove the folder (rm -rf plugins/vrm), as scripts/plugins/inputs.mts
+# takes every folder under plugins/ for a plugin.
+/plugins/vrm/
 *.celesta.json~
 
 *.mp3

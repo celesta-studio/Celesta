@@ -118,10 +118,6 @@ pub static TOPICS: &[Topic] = &[
         "Plugin discovery, approval, celesta plugin CLI, celesta.config.json/celesta.lock, media plugins, authoring plugins"
     ),
     reference!(
-        "vrm",
-        "3D VRM 1.0 avatars, cameras, lights, .vrma motions, humanoid bone tracks (@celesta-plugin/vrm)"
-    ),
-    reference!(
         "verify",
         "Headless verification: celesta doctor, inspect.mjs, PNG frames, contact sheets, safe areas, check_quality"
     ),
@@ -269,6 +265,11 @@ mod tests {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|extension| extension == "md") {
                 let stem = path.file_stem().unwrap().to_str().unwrap();
+                // The VRM plugin lives in its own repository and ships its
+                // own skill, which read_docs serves once it is installed.
+                if stem == "vrm" {
+                    continue;
+                }
                 assert!(
                     TOPICS.iter().any(|topic| topic.name == stem),
                     "{stem}.md is not embedded in read_docs"

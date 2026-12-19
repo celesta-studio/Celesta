@@ -147,7 +147,7 @@ try {
     $metadata = $metadataText | ConvertFrom-Json
     # The bundled plugins and their crates are in the plugins workspace.
     # Packaging builds only those there. That workspace also holds plugins the
-    # package does not bundle (VRM), so only the bundled plugins and what their
+    # package does not bundle (ffmpeg-x264), so only the bundled plugins and what their
     # normal and build dependencies reach in the resolve graph are listed; a
     # dependency a plugin has only for its tests is not shipped.
     # package-macos.py's bundled_packages does the same.

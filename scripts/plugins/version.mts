@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 /**
  * The plugin folders, relative to the repository root, that give Celesta's
- * version: every first-party plugin the registry publishes. Those with a
+ * version: every first-party plugin built here. Those with a
  * process give it in their Cargo.toml too; the component-only ones
  * (aivis-speech, code, coeiroink, components, lottie, score, sharevox,
  * voicevox) have no Cargo.toml. Those under externals/ are on their way to
@@ -26,7 +26,6 @@ export const FOLLOWS_CELESTA = [
   'plugins/ffmpeg-x264',
   'plugins/mediafoundation',
   'plugins/score',
-  'plugins/vrm',
 ];
 
 /**
@@ -77,8 +76,8 @@ const DEPENDENCY_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependen
  * scripts/plugins' tests check each in every pull request. Private now:
  * `@celesta.studio/cli`, which depends on the plugins under externals/, and
  * `@celesta.studio/web`, whose worker bundles one of them (lottie); those
- * plugins, on their way to repositories of their own; `templates`, which the CLI copies; `plugins/vrm/js`, which only
- * the plugin's build bundles; and the website, logos, examples, and scripts.
+ * plugins, on their way to repositories of their own; `templates`, which the CLI copies; and the website, logos,
+ * examples, and scripts.
  */
 export function npmPackages(root: string): string[] {
   const packages = new Map<string, { folder: string; depends: string[] }>();

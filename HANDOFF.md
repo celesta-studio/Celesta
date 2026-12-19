@@ -24,7 +24,7 @@ Per-task specifications, implementation details, and validation results live in
   the per-build plugin checks include. On macOS the
   AVFoundation plugin's tests (`plugins/avfoundation`) need them too: they
   read its files back with the FFmpeg plugin and libavformat. The root
-  workspace and the VRM plugin link no FFmpeg. Celesta's own crates
+  workspace links no FFmpeg. Celesta's own crates
   read and write media through the plugin's process, and their tests use the
   lossless test codec (`celesta-codec-test`) instead (see
   [`docs/handoff/2026-11-05-codec-plugin.md`](docs/handoff/2026-11-05-codec-plugin.md),
@@ -172,7 +172,11 @@ only the public APIs of the core and the other `@celesta.studio/*` packages, nev
 The first-party registry plugins are imported as `@celesta-plugin/<id>`.
 Those kept here live in `plugins/<id>`, with their module in
 `plugins/<id>/js` named `@celesta-plugin/<id>` (`code`, `components`,
-`score`, `vrm`). Those on their way to repositories of their own live in
+`score`). The VRM plugin, `celesta-studio.vrm` (before its move the
+first-party `vrm`), lives in a repository of its own,
+[celesta-studio/celesta-plugin-vrm](https://github.com/celesta-studio/celesta-plugin-vrm),
+built with `@celesta.studio/plugin-build` and published by that repository's
+workflow. Those on their way to repositories of their own live in
 `externals/<id>`, with their module in `externals/<id>/js` still named
 `@celesta.studio/<id>` (`voicevox`, `aivis-speech`, `sharevox`,
 `coeiroink`, `lottie`). No package a composition imports depends on them.
@@ -219,7 +223,6 @@ not `registerHostElement()`.
 | `celesta-cli` | The `celesta` command (`publish = false`; packaged as `Celesta-cli`): `celesta plugin search`, `info`, `add`, `remove`, `install` (`--locked`, `--offline`, `--global`), `update`, `list`, `audit`, and `gc` over `celesta-registry-client`; the run's `Session` (registry, store, caches; `CELESTA_REGISTRY`/`CELESTA_REGISTRY_ROOT_KEY` override), the bounded advisory refresh, and `celesta.config.json` edits that keep every other key and value text (`ProjectConfig`, now in `celesta-registry-client`); see [`docs/handoff/2026-11-14-celesta-command.md`](docs/handoff/2026-11-14-celesta-command.md). It also has `celesta skills sync [--force] [--dry-run]` and `celesta skills list`, and runs the sync after `plugin add`, `remove`, `install` (not `--global`), and `update`; see [`docs/handoff/2026-12-06-plugin-agent-skills.md`](docs/handoff/2026-12-06-plugin-agent-skills.md) |
 | `celesta-plugin-flag` | `examples/plugins/flag`, a sample plugin program; with `beep-voice` beside it, built by `scripts/plugins/build.mts`. |
 | `celesta-plugin-turntable` | `examples/plugins/turntable`, a sample plugin program that returns a 3D scene; built by `scripts/plugins/build.mts`. |
-| `celesta-plugin-vrm` | `plugins/vrm`, the VRM avatar plugin's program, with `<Vrm>` in `plugins/vrm/js` (`@celesta-plugin/vrm`). A member of the first-party plugins' workspace, `plugins/Cargo.toml`, which the root workspace excludes; built into a plugin directory by `scripts/plugins/build.mts`. See [`docs/handoff/2026-11-03-plugin-vrm.md`](docs/handoff/2026-11-03-plugin-vrm.md). |
 | `packages/math` (`@celesta.studio/math`) | Pure, React-free math utilities for compositions. |
 | `packages/react` (`@celesta.studio/react`) | Core components, hooks, animation helpers, reconciler, and scene walker. |
 | `packages/shapes` (`@celesta.studio/shapes`) | Lines, polylines, paths, circles, ellipses, arrows, triangles, polygons, stars, pies, and hearts, plus generators for their path commands. |
@@ -576,8 +579,8 @@ the per-package runner with independent native builds (`nextest` runs
 `cargo nextest run`, as CI does; `test` still runs `cargo test`):
 
 ```sh
-node scripts/plugins/run-cargo.mts plugins nextest -p celesta-codec-ffmpeg -p celesta-codec-ffmpeg-x264 -p celesta-codec-avfoundation -p celesta-codec-mediafoundation -p celesta-plugin-vrm --locked --no-fail-fast
-node scripts/plugins/run-cargo.mts plugins clippy -p celesta-codec-ffmpeg -p celesta-codec-ffmpeg-x264 -p celesta-codec-avfoundation -p celesta-codec-mediafoundation -p celesta-plugin-vrm --all-targets --locked -- -D warnings
+node scripts/plugins/run-cargo.mts plugins nextest -p celesta-codec-ffmpeg -p celesta-codec-ffmpeg-x264 -p celesta-codec-avfoundation -p celesta-codec-mediafoundation --locked --no-fail-fast
+node scripts/plugins/run-cargo.mts plugins clippy -p celesta-codec-ffmpeg -p celesta-codec-ffmpeg-x264 -p celesta-codec-avfoundation -p celesta-codec-mediafoundation --all-targets --locked -- -D warnings
 cargo fmt --manifest-path plugins/Cargo.toml --all -- --check
 pnpm --dir scripts/plugins test
 ```

@@ -35,8 +35,6 @@ const files: Record<string, string> = {
   'plugins/mediafoundation/Cargo.toml':
     '[package]\nversion = "0.9.0"\n\n[dependencies]\nfoo = { path = "../../x", version = "=0.9.0" }\n',
   'plugins/mediafoundation/plugin.json': '{\n  "id": "mediafoundation",\n  "version": "0.9.0"\n}\n',
-  'plugins/vrm/Cargo.toml': '[package]\nversion = "0.9.0"\n',
-  'plugins/vrm/plugin.json': '{\n  "id": "vrm",\n  "version": "0.9.0"\n}\n',
   // Component-only plugins: a plugin.json and no Cargo.toml.
   'plugins/code/plugin.json': '{\n  "id": "code",\n  "version": "0.9.0"\n}\n',
   'plugins/components/plugin.json': '{\n  "id": "components",\n  "version": "0.9.0"\n}\n',
@@ -121,7 +119,10 @@ describe('bump-version.mts', () => {
     expect(read('plugins/mediafoundation/plugin.json')).toBe(
       files['plugins/mediafoundation/plugin.json'].replace('0.9.0', '0.9.1'),
     );
-    expect(read('plugins/vrm/Cargo.toml')).toBe(files['plugins/vrm/Cargo.toml'].replace('0.9.0', '0.9.1'));
+    // A Cargo.toml with no dependency pins: only its own version moves.
+    expect(read('plugins/ffmpeg-x264/Cargo.toml')).toBe(
+      files['plugins/ffmpeg-x264/Cargo.toml'].replace('0.9.0', '0.9.1'),
+    );
     expect(read('plugins/code/plugin.json')).toBe(files['plugins/code/plugin.json'].replace('0.9.0', '0.9.1'));
     expect(existsSync(join(root, 'plugins/code/Cargo.toml'))).toBe(false);
     for (const packageJson of npmPackageJsons.split(', ')) {
@@ -219,7 +220,6 @@ describe('bump-version.mts', () => {
         'failed: plugins/ffmpeg/plugin.json; ' +
         'not written: plugins/ffmpeg-x264/Cargo.toml, plugins/ffmpeg-x264/plugin.json, ' +
         'plugins/mediafoundation/Cargo.toml, plugins/mediafoundation/plugin.json, plugins/score/plugin.json, ' +
-        'plugins/vrm/Cargo.toml, plugins/vrm/plugin.json, ' +
         npmPackageJsons,
     );
     expect(result.stderr).toContain('the bump was undone, every file is as it was');
@@ -256,8 +256,7 @@ describe('bump-version.mts', () => {
         'plugins/code/plugin.json, plugins/components/plugin.json, plugins/ffmpeg/Cargo.toml, plugins/ffmpeg-x264/Cargo.toml, ' +
         'plugins/ffmpeg-x264/plugin.json, ' +
         'plugins/mediafoundation/Cargo.toml, plugins/mediafoundation/plugin.json, ' +
-        'plugins/score/plugin.json, plugins/vrm/Cargo.toml, ' +
-        `plugins/vrm/plugin.json, ${npmPackageJsons}, Cargo.lock, plugins/Cargo.lock`,
+        `plugins/score/plugin.json, ${npmPackageJsons}, Cargo.lock, plugins/Cargo.lock`,
     );
     expect(result.stderr).toMatch(/not restored: plugins\/ffmpeg\/plugin\.json \(.+\)/);
     expect(read('plugins/ffmpeg/plugin.json')).toBe(files['plugins/ffmpeg/plugin.json'].replace('0.9.0', '0.9.1'));
