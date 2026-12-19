@@ -56,7 +56,7 @@ celesta skills list                          # each skill's state: current, outd
 ```
 
 - Copies go to `.claude/skills/<name>/` and `.agents/skills/<name>/`, each with a `.celesta-skill.json` marker (plugin, version, hash, skill name). Plugins locked because another plugin needs them bring their skills too.
-- `celesta plugin add`, `remove`, `install`, and `update` sync on their own, but only into agent folders the project already has; `"agentSkills": false` in `celesta.config.json` turns that off. `celesta skills sync` creates `.claude/skills/` when neither folder exists.
+- `celesta plugin add`, `remove`, `install`, and `update` sync on their own, but only into agent folders the project already has (they also refresh the plugin declarations in `.celesta/plugins/` when the project's TypeScript support is set up); `"agentSkills": false` in `celesta.config.json` turns that off. `celesta skills sync` creates `.claude/skills/` when neither folder exists.
 - **Never touched:** a folder with a skill's name and no marker, and a copy under another name (`my-voice` copied from `celesta-voicevox`, whose marker's `name` does not match). A copy the user edited is skipped with a warning; `--force` replaces or removes it, so run it only when the user agrees.
 - An agent folder that is a symbolic link out of the project (`.claude` to `~/.claude`) is skipped with a warning; sync never writes or deletes there.
 - The MCP `read_docs` tool takes `project` (a project folder or a file in it) and then also lists a topic per skill of the project's locked plugins: `<name>`, `<name>/<file>.md`, or `plugin:<name>` when the name is also a core topic.

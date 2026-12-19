@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use celesta_registry_client::testing::TestRegistry;
-use common::{Home, assert_exit, registry, run};
+use common::{Home, assert_exit, registry, run, stderr};
 use serde_json::json;
 
 const TYPES: &str = "export declare function chart(): void;\n";
@@ -50,7 +50,9 @@ fn add_copies_the_plugin_declarations_into_celesta() {
     publish_typed(&registry, "acme.charts", "1.2.3");
     let project = project_with_types(&home);
 
-    assert_exit(&run(&home, &registry, &project, &["add", "acme.charts"]), 0);
+    let output = run(&home, &registry, &project, &["add", "acme.charts"]);
+    assert_exit(&output, 0);
+    assert_eq!(stderr(&output), "");
 
     let folder = declarations(&project, "acme.charts");
     assert_eq!(
@@ -87,7 +89,9 @@ fn install_copies_the_locked_plugin_declarations() {
     assert_exit(&run(&home, &registry, &project, &["add", "acme.charts"]), 0);
     fs::remove_dir_all(project.join(".celesta/plugins")).unwrap();
 
-    assert_exit(&run(&home, &registry, &project, &["install"]), 0);
+    let output = run(&home, &registry, &project, &["install"]);
+    assert_exit(&output, 0);
+    assert_eq!(stderr(&output), "");
 
     assert!(
         declarations(&project, "acme.charts")
@@ -127,7 +131,7 @@ fn a_plugin_missing_its_declarations_leaves_the_others_typed() {
     let output = run(&home, &registry, &project, &["add", "acme.widgets"]);
 
     assert_exit(&output, 0);
-    assert_eq!(common::stderr(&output), "");
+    assert_eq!(stderr(&output), "");
     assert_eq!(
         fs::read_to_string(declarations(&project, "zeta.charts").join("index.d.ts")).unwrap(),
         TYPES
@@ -176,4 +180,52 @@ fn install_and_update_type_a_project_with_only_its_own_plugin_folders() {
         assert_exit(&run(&home, &registry, &project, args), 0);
         assert_eq!(fs::read_to_string(&typed).unwrap(), TYPES, "{args:?}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_refresh_warns_and_does_not_fail_the_command() {
+    let home = Home::new();
+    let registry = registry();
+    publish_typed(&registry, "acme.charts", "1.2.3");
+    let project = project_with_types(&home);
+    let outside = home.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, project.join(".celesta/node_modules")).unwrap();
+
+    let output = run(&home, &registry, &project, &["add", "acme.charts"]);
+
+    assert_exit(&output, 0);
+    let stderr = stderr(&output);
+    assert!(
+        stderr.contains("could not update the plugin declarations in .celesta"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+#[test]
+fn unreadable_settings_are_warned_about() {
+    let home = Home::new();
+    let registry = registry();
+    publish_typed(&registry, "acme.charts", "1.2.3");
+    let project = project_with_types(&home);
+    let settings = home.settings();
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, "{ not json").unwrap();
+
+    let output = run(&home, &registry, &project, &["add", "acme.charts"]);
+
+    assert_exit(&output, 0);
+    let stderr = stderr(&output);
+    assert!(
+        stderr.contains("the plugin declarations in .celesta may miss plugins"),
+        "{stderr}"
+    );
+    // The project's own plugins are still typed.
+    assert!(
+        declarations(&project, "acme.charts")
+            .join("index.d.ts")
+            .is_file()
+    );
 }

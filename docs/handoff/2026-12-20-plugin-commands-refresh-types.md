@@ -50,12 +50,24 @@ After review (#1136):
 - A project with only its own plugin folders (`plugins.paths`), which
   `install` and an argument-less `update` treat as having no registry
   plugins, gets its declarations refreshed on that path too.
+- `refresh_plugin_types` returns why plugins may be missing (unreadable
+  user settings, `plugins.paths`, or `celesta.lock`), which the CLI prints
+  as warnings instead of silently dropping global and `pluginFolders`
+  plugins' declarations. A refresh that fails is a warning too; a CLI test
+  pins both.
 
-Not changed: the editor's `refresh_typescript_support` still passes the
-plugins the editor discovered, which for an untrusted project omit the
-lock's copies, so opening such a project in the app rewrites
-`.celesta/plugins/` without them until the project is trusted or a plugin
-command runs again.
+Since `installed_plugins` also feeds `celesta init` and **Set Up
+TypeScript** (`install`), those now include an untrusted project's lock
+plugins too.
+
+Not changed, in the app: it does not load an untrusted project at all
+(`trust_request` stops the open before `FoundPlugins::find`), and once the
+project is trusted and has `celesta.config.json`, `lock_root` reads its
+lock, so the editor's `refresh_typescript_support` copies the locked
+plugins. The one gap left is a folder trusted only for now (no
+`celesta.config.json` when it was opened) in which `celesta plugin add`
+creates the config during the same app run: until the app restarts,
+reopening it rewrites `.celesta/plugins/` without the lock's plugins.
 
 ## Checks
 

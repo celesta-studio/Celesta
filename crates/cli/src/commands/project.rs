@@ -58,15 +58,22 @@ fn finish_and_sync(root: &Path, result: Result<(), Failure>) -> ExitCode {
     exit
 }
 
-/// Puts the declarations of the plugins the project now uses in its
-/// `.celesta/`, when it has TypeScript support there, so that editors and
-/// `tsc` see a plugin as soon as it is added. It never fails the command:
-/// what goes wrong is a warning.
+/// Puts the declarations of every plugin the project can use in its
+/// `.celesta/`, when its TypeScript support is set up there, so that
+/// editors and `tsc` see a plugin as soon as it is added. It never fails
+/// the command: what goes wrong is a warning.
 fn refresh_types_after_change(root: &Path) {
-    if let Err(error) = refresh_plugin_types(root) {
-        report::warn(format!(
+    match refresh_plugin_types(root) {
+        Ok(problems) => {
+            for problem in problems {
+                report::warn(format!(
+                    "the plugin declarations in {PROJECT_TYPES_DIR} may miss plugins: {problem}"
+                ));
+            }
+        }
+        Err(error) => report::warn(format!(
             "could not update the plugin declarations in {PROJECT_TYPES_DIR}: {error}"
-        ));
+        )),
     }
 }
 
