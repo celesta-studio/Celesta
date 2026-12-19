@@ -66,8 +66,10 @@ jobs:
           version: 2026.12.8
           cache_save: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Cache bundled Node.js runtime
-        uses: actions/cache@v6.1.0
+      # Only main saves; a tag or a manual run on a branch restores main's.
+      - name: Restore bundled Node.js runtime
+        id: node-runtime
+        uses: actions/cache/restore@v6.1.0
         with:
           path: target/package-downloads
           key: windows-node-runtime-v26.15.1
@@ -96,6 +98,13 @@ jobs:
           if ($env:RELEASE -eq 'true') { $arguments += @('--version', $env:VERSION) }
           & python @arguments
           if ($LASTEXITCODE -ne 0) { throw 'Optional plugin packaging failed' }
+
+      - name: Save bundled Node.js runtime
+        if: steps.node-runtime.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: target/package-downloads
+          key: ${{ steps.node-runtime.outputs.cache-primary-key }}
 
       # The CLI ZIP extracted elsewhere, with nothing but System32 on PATH.
       - name: Check the CLI ZIP from another folder
