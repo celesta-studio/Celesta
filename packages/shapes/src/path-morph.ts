@@ -20,7 +20,7 @@ const mix = (a: Vec, b: Vec, t: number): Vec => [a[0] + (b[0] - a[0]) * t, a[1] 
 /** A line or a quadratic as the cubic that draws exactly the same curve. */
 function toCubic({ kind, points }: Segment): Cubic {
   if (kind === 'cubic') {
-    return points as unknown as Cubic;
+    return points;
   }
   if (kind === 'line') {
     const [p0, p1] = points;
@@ -44,7 +44,9 @@ function contoursOf(commands: readonly PathCommand[]): Contour[] {
 /** Fractions closer than this are the same place on a contour. */
 const SAME = 1e-9;
 
-const segmentOf = (cubic: Cubic): Segment => ({ kind: 'cubic', points: [...cubic] });
+type CubicSegment = Extract<Segment, { kind: 'cubic' }>;
+
+const segmentOf = (cubic: Cubic): CubicSegment => ({ kind: 'cubic', points: [...cubic] });
 
 /** A contour's curves, at least one: a contour that draws nothing is a curve with no length. */
 function curvesOf(contour: Contour): Cubic[] {
@@ -56,7 +58,7 @@ function curvesOf(contour: Contour): Cubic[] {
  * Where each curve of `cubics` ends, as a fraction (0–1) of their total
  * length; by count instead when they have no length at all.
  */
-function endsOf(cubics: readonly Cubic[]): { ends: number[]; measured: MeasuredSegment[]; total: number } {
+function endsOf(cubics: readonly Cubic[]): { ends: number[]; measured: MeasuredSegment<CubicSegment>[]; total: number } {
   const measured = cubics.map((c) => measureSegment(segmentOf(c)));
   const total = measured.reduce((sum, m) => sum + m.length, 0);
   let run = 0;
@@ -84,11 +86,11 @@ function splitAt(cubics: readonly Cubic[], at: readonly number[]): Cubic[] {
       const t = total > 0 ? parameterAt(m, (at[next] - begin) * total) : (at[next] - begin) / (end - begin);
       // `rest` runs from `done` to 1 of the original curve; split it where `t` falls.
       const [before, after] = splitSegment(rest, (t - done) / (1 - done));
-      pieces.push(before.points as unknown as Cubic);
+      pieces.push(before.points);
       rest = after;
       done = t;
     }
-    pieces.push(rest.points as unknown as Cubic);
+    pieces.push(rest.points);
     begin = end;
   });
   return pieces;

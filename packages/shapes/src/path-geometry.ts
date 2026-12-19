@@ -33,9 +33,12 @@ export interface PathMeasure {
 type Vec = readonly [number, number];
 
 /** One drawn segment: a line, a quadratic, or a cubic Bézier, by its control points. */
-export interface Segment {
-  kind: 'line' | 'quad' | 'cubic';
-  points: Vec[];
+export type Segment =
+  | (SegmentBase & { kind: 'line'; points: readonly [Vec, Vec] })
+  | (SegmentBase & { kind: 'quad'; points: readonly [Vec, Vec, Vec] })
+  | (SegmentBase & { kind: 'cubic'; points: readonly [Vec, Vec, Vec, Vec] });
+
+interface SegmentBase {
   /** The straight segment a `close` draws back to the subpath's start. */
   closing?: boolean;
 }
@@ -101,7 +104,7 @@ export function subpathsOf(commands: readonly PathCommand[]): Subpath[] {
 }
 
 /** The point at `t` (0–1) of a segment, by de Casteljau. */
-export function segmentPoint({ points }: Segment, t: number): Vec {
+export function segmentPoint({ points }: { points: readonly Vec[] }, t: number): Vec {
   let level = points;
   while (level.length > 1) {
     level = level.slice(1).map((p, i) => [level[i][0] + (p[0] - level[i][0]) * t, level[i][1] + (p[1] - level[i][1]) * t]);
@@ -113,23 +116,38 @@ export function segmentPoint({ points }: Segment, t: number): Vec {
 function segmentVelocity({ points }: Segment, t: number): Vec {
   const n = points.length - 1;
   const hull: Vec[] = points.slice(1).map((p, i) => [n * (p[0] - points[i][0]), n * (p[1] - points[i][1])]);
-  return segmentPoint({ kind: 'line', points: hull }, t);
+  return segmentPoint({ points: hull }, t);
 }
 
-/** `segment` split at `t` into the part before and the part after. */
+const lerp = (a: Vec, b: Vec, t: number): Vec => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+/** `segment` split at `t` into the part before and the part after, by de Casteljau. */
+export function splitSegment<S extends Segment>(segment: S, t: number): [S, S];
 export function splitSegment(segment: Segment, t: number): [Segment, Segment] {
-  const before: Vec[] = [];
-  const after: Vec[] = [];
-  let level = segment.points;
-  while (level.length > 0) {
-    before.push(level[0]);
-    after.unshift(level[level.length - 1]);
-    level = level.slice(1).map((p, i) => [level[i][0] + (p[0] - level[i][0]) * t, level[i][1] + (p[1] - level[i][1]) * t]);
+  switch (segment.kind) {
+    case 'line': {
+      const [p0, p1] = segment.points;
+      const m = lerp(p0, p1, t);
+      return [{ kind: 'line', points: [p0, m] }, { kind: 'line', points: [m, p1] }];
+    }
+    case 'quad': {
+      const [p0, p1, p2] = segment.points;
+      const a = lerp(p0, p1, t);
+      const b = lerp(p1, p2, t);
+      const m = lerp(a, b, t);
+      return [{ kind: 'quad', points: [p0, a, m] }, { kind: 'quad', points: [m, b, p2] }];
+    }
+    case 'cubic': {
+      const [p0, p1, p2, p3] = segment.points;
+      const a = lerp(p0, p1, t);
+      const b = lerp(p1, p2, t);
+      const c = lerp(p2, p3, t);
+      const d = lerp(a, b, t);
+      const e = lerp(b, c, t);
+      const m = lerp(d, e, t);
+      return [{ kind: 'cubic', points: [p0, a, d, m] }, { kind: 'cubic', points: [m, e, c, p3] }];
+    }
   }
-  return [
-    { kind: segment.kind, points: before },
-    { kind: segment.kind, points: after },
-  ];
 }
 
 /** The part of `segment` between `t0` and `t1`. */
@@ -172,8 +190,8 @@ function arcLength(segment: Segment, a: number, b: number, whole = quadrature(se
 const STEPS = 16;
 
 /** A segment with its lengths tabulated, so a length along it maps back to `t`. */
-export interface MeasuredSegment {
-  segment: Segment;
+export interface MeasuredSegment<S extends Segment = Segment> {
+  segment: S;
   /** Arc length from `t = 0` to `t = i / STEPS` (lines: just `[0, length]`). */
   table: number[];
   length: number;
@@ -183,7 +201,7 @@ export interface MeasuredSegment {
   subpath: number;
 }
 
-export function measureSegment(segment: Segment, offset = 0, subpath = 0): MeasuredSegment {
+export function measureSegment<S extends Segment>(segment: S, offset = 0, subpath = 0): MeasuredSegment<S> {
   if (segment.kind === 'line') {
     const [[x0, y0], [x1, y1]] = segment.points;
     const length = Math.hypot(x1 - x0, y1 - y0);
