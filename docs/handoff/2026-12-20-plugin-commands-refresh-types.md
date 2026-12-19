@@ -1,0 +1,54 @@
+# Plugin commands refresh `.celesta/plugins/` (2026-12-20)
+
+`celesta plugin add score` (or `celesta-studio.vrm`, or any plugin) left
+`.celesta/plugins/` without the plugin's declarations, so editors reported
+`Cannot find module '@celesta-plugin/score'` until the project was opened
+in the desktop app, and sometimes even then.
+
+## Cause
+
+Two things together:
+
+- The plugin commands (`add`, `remove`, project `install`, `update`) synced
+  agent skills after a change but never touched `.celesta/`. Only
+  `celesta init`, **Set Up TypeScript**, and the editor's project load
+  (`refresh_project_types`) wrote plugin declarations.
+- When `celesta init` or a template-stamp refresh wrote them
+  (`project_types::installed_plugins`), it found registry plugins through
+  `RegistryContext::current`, which reads `celesta.lock` only for a project
+  in the user's `trustedProjects`. A project driven from the command line
+  is usually not trusted, so the plugins it locks (`score`, `voicevox`,
+  `celesta-studio.vrm`) were left out.
+
+## Change
+
+- `celesta_react_bridge::refresh_plugin_types(root)` rewrites
+  `.celesta/plugins/` and the ambient references from
+  `installed_plugins(root)` when `.celesta/version.json` exists; a project
+  without TypeScript support is left alone.
+- `installed_plugins` reads the lock with `RegistryContext::for_project`,
+  whether or not the project is trusted, as the command-line tools do.
+  Only `.d.ts` files are copied, which run nothing.
+- `crates/cli/src/commands/project.rs` calls it after each successful
+  `add`, `remove`, project `install`, and `update`, beside the skills sync.
+  A failure is a warning and never fails the command.
+- The plugins page (`en`, `ja`) says the commands refresh the declarations.
+
+Not changed: the editor's `refresh_typescript_support` still passes the
+plugins the editor discovered, which for an untrusted project omit the
+lock's copies, so opening such a project in the app rewrites
+`.celesta/plugins/` without them until the project is trusted or a plugin
+command runs again.
+
+## Checks
+
+- `cargo test -p celesta-cli -p celesta-react-bridge`, including the new
+  `crates/cli/tests/types.rs`: `add` and `install` fail without the change,
+  and all three typed tests fail with only the CLI hook and the old
+  trust-filtered lookup.
+- `cargo clippy -p celesta-cli -p celesta-react-bridge --tests`: no new
+  warnings.
+- On a copy of an untrusted example project with `score` and `voicevox`
+  locked, `celesta plugin install --offline` from this build created
+  `.celesta/plugins/score/` and `.celesta/plugins/voicevox/` with every
+  export the project imports.

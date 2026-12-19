@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use celesta_plugin_host::{LOCK_FILE, Lockfile, check_lock, project_dependencies};
+use celesta_react_bridge::{PROJECT_TYPES_DIR, refresh_plugin_types};
 use celesta_registry_client::{
     EditError, ProjectError, ResolveWarning, Update, add_dependency as add_to_project,
     added_version, check_pin, install_locked, local_lock_is_current, lock_project,
@@ -45,15 +46,28 @@ pub fn add(session: &Session, root: &Path, spec: &str, pin: bool) -> ExitCode {
     finish_and_sync(root, add_dependency(session, root, &id, written, pin))
 }
 
-/// [`finish`], then syncs the project's agent skills when `result` is a
-/// success.
+/// [`finish`], then syncs the project's agent skills and plugin
+/// declarations when `result` is a success.
 fn finish_and_sync(root: &Path, result: Result<(), Failure>) -> ExitCode {
     let succeeded = result.is_ok();
     let exit = finish(result);
     if succeeded {
         skills::sync_after_change(root);
+        refresh_types_after_change(root);
     }
     exit
+}
+
+/// Puts the declarations of the plugins the project now uses in its
+/// `.celesta/`, when it has TypeScript support there, so that editors and
+/// `tsc` see a plugin as soon as it is added. It never fails the command:
+/// what goes wrong is a warning.
+fn refresh_types_after_change(root: &Path) {
+    if let Err(error) = refresh_plugin_types(root) {
+        report::warn(format!(
+            "could not update the plugin declarations in {PROJECT_TYPES_DIR}: {error}"
+        ));
+    }
 }
 
 fn add_dependency(
@@ -165,6 +179,7 @@ pub(crate) fn install(
         Ok(exit) => {
             if exit == ExitCode::SUCCESS {
                 skills::sync_after_change_to(root, output.json);
+                refresh_types_after_change(root);
             }
             exit
         }

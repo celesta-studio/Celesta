@@ -123,14 +123,29 @@ pub fn refresh_project_types(
     Ok(refreshed)
 }
 
+/// Puts the declarations of the plugins `root`'s project can use in its
+/// `.celesta/`, as [`install_plugin_types`] does, when the project has
+/// TypeScript support (`.celesta/version.json`); a project that never set
+/// it up is left alone. Returns whether it had. For the plugin commands,
+/// which change what the project uses without a new Celesta build.
+pub fn refresh_plugin_types(root: &Path) -> io::Result<bool> {
+    let target = root.join(PROJECT_TYPES_DIR);
+    if !target.join(STAMP).is_file() {
+        return Ok(false);
+    }
+    install_plugin_types(&target, &installed_plugins(root))?;
+    Ok(true)
+}
+
 /// Every plugin on this computer `root`'s project could use, allowed or
 /// not, turned off or not, its own plugin folders (`plugins.paths`) and its
-/// lock's copies included when the user trusts it. Only their declarations
-/// are copied, which run nothing. A project that declares plugins it has not
-/// locked yet is no problem here, unlike for an export.
+/// lock's copies included, whether or not the user trusts the project:
+/// only their declarations are copied, which run nothing. A project that
+/// declares plugins it has not locked yet is no problem here, unlike for an
+/// export.
 fn installed_plugins(root: &Path) -> Vec<PluginEntry> {
     let (settings, _) = UserSettings::current();
-    let (registry, _) = RegistryContext::current(Some(root), &settings);
+    let (registry, _) = RegistryContext::for_project(root);
     let project = listed_project_plugin_paths(root)
         .map(|folders| folders.existing)
         .unwrap_or_default();
