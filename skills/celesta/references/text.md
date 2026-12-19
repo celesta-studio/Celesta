@@ -37,7 +37,7 @@
 type TextStyle = {
   fontFamily?: string | readonly string[];          // family, <Theme> font key, or font stack
   fontSize?: number;                                // px (> 0)
-  fontWeight?: number;                              // 100..900 (matches nearest loaded weight; never faux-bolds)
+  fontWeight?: number;                              // 100..900 (variable wght faces draw it clamped to the axis; static faces match nearest weight; never faux-bolds)
   fill?: Paint;                                     // { type: 'solid', color } or linear/radial gradient Paint
   stroke?: Stroke | readonly Stroke[];              // { paint: Paint, width: number } (list draws multi-outlines)
   align?: 'left' | 'center' | 'right';
@@ -80,6 +80,7 @@ type TextStyle = {
 
 - **Font stacks:** Pass `fontFamily: ['Inter', 'Noto Sans JP']` so Latin glyphs shape with `Inter` and Japanese glyphs shape with `Noto Sans JP` while keeping uniform line spacing from the primary (first available) font. Avoid CSS generic names (`'sans-serif'`) in export—load real font files with `<Font>` ([media.md](media.md)).
 - **`fontFallback="loaded"`:** By default, `<Font>` declarations are **not** automatic fallback candidates unless named in `fontFamily`. Set `fontFallback="loaded"` on `<Composition>` (or pass in `TextStyle`) so loaded `<Font>` faces are searched before OS fonts.
+- **Weights:** Weights match within the family first. In the desktop app and exporter, a matched variable face draws the requested `fontWeight`, clamped to its `wght` axis range (other variable axes and `font-variation-settings` are not supported by the native renderer). Static fonts use the nearest face as CSS font matching does: a family loaded only in Bold draws `fontWeight` 400 in Bold. `<Span fontWeight>` follows the same matching. Bold is never synthesized.
 - **`lang`:** Set `<Composition lang="ja-JP">` (or `zh-Hans`, `zh-Hant`, `ko-KR`) on any CJK video so Han characters choose the right regional glyphs when falling back. In `prepare()`, pass `lang` explicitly to `measureText()` / `fitText()`.
 - **Emoji:** Color emoji sequences (`🎉`, `❤️`, ZWJ sequences, flags) automatically render with installed/loaded color emoji fonts (`U+FE0E` forces text presentation).
 
