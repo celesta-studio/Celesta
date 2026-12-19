@@ -2,7 +2,7 @@ import { Group, Rect, Text } from '@celesta.studio/react';
 import { Arrow } from '@celesta.studio/shapes';
 import { STAGE } from '../layout';
 import { useP } from '../theme';
-import { BAR, BEAT } from '../timeline';
+import { BAR, BEAT, frames } from '../timeline';
 import type { DemoProps } from './common';
 import { TitleBand, mono, rise } from './common';
 
@@ -16,8 +16,8 @@ function Column({ index, frame, title, pull, lines, note }: {
   index: number; frame: number; title: string; pull: number; lines: readonly (readonly [string, boolean?])[]; note: string;
 }) {
   const P = useP();
-  const from = 4 + index * BEAT;
-  const p = rise(frame, from, 10);
+  const from = frames(4) + index * BEAT;
+  const p = rise(frame, from, frames(10));
   return (
     <Group x={28 + index * (COLUMN + 20)} y={70 + 30 * (1 - p)} opacity={p}>
       <Rect width={COLUMN} height={STAGE.height - 96} fill={P.ground} />
@@ -25,17 +25,17 @@ function Column({ index, frame, title, pull, lines, note }: {
       <Text x={18} y={22} style={mono(21, P.second, 700)}>{title}</Text>
       <Text x={COLUMN - 18} y={26} anchorX={1} style={mono(15, P.dim)}>{`#${pull}`}</Text>
       {lines.map(([line, lit], i) => (
-        <Text key={i} x={18} y={72 + i * 28} opacity={rise(frame, from + 6 + i * 2)} style={mono(15, lit ? P.main : P.grey)}>{line}</Text>
+        <Text key={i} x={18} y={72 + i * 28} opacity={rise(frame, from + frames(6 + i * 2))} style={mono(15, lit ? P.main : P.grey)}>{line}</Text>
       ))}
-      <Text x={18} y={STAGE.height - 96 - 62} opacity={rise(frame, from + 24)} style={mono(14, P.dim)}>{note.split('\n')[0]}</Text>
-      <Text x={18} y={STAGE.height - 96 - 40} opacity={rise(frame, from + 24)} style={mono(14, P.dim)}>{note.split('\n')[1] ?? ''}</Text>
+      <Text x={18} y={STAGE.height - 96 - 62} opacity={rise(frame, from + frames(24))} style={mono(14, P.dim)}>{note.split('\n')[0]}</Text>
+      <Text x={18} y={STAGE.height - 96 - 40} opacity={rise(frame, from + frames(24))} style={mono(14, P.dim)}>{note.split('\n')[1] ?? ''}</Text>
     </Group>
   );
 }
 
 export function PluginsDemo({ frame }: DemoProps) {
   const P = useP();
-  const arrow = rise(frame, BAR, 12);
+  const arrow = rise(frame, BAR, frames(12));
   return (
     <Group>
       <TitleBand title="plugin.json" right="jingle 0.1.0 (an example)" />

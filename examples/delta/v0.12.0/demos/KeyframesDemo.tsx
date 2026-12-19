@@ -1,7 +1,7 @@
 import { Easings, Group, Rect, Text, interpolate, keyframes } from '@celesta.studio/react';
 import { STAGE } from '../layout';
 import { useP } from '../theme';
-import { BAR, BEAT, CHAPTER_LENGTH } from '../timeline';
+import { BAR, BEAT, CHAPTER_LENGTH, frames } from '../timeline';
 import type { DemoProps } from './common';
 import { TitleBand, clamp, mono, rise } from './common';
 
@@ -26,7 +26,7 @@ export function KeyframesDemo({ frame }: DemoProps) {
     : interpolate(frame % BAR, [0, BAR - 1], [0, SPAN], clamp);
   const x = keyframes(playhead, keys.map((key) => ({ frame: key.frame, value: key.value, easing: EASINGS[key.easing as keyof typeof EASINGS] })));
   const at = (f: number) => TRACK.x + (f / SPAN) * TRACK.width;
-  const flash = added ? 1 - rise(frame, BAR, 14) : 0;
+  const flash = added ? 1 - rise(frame, BAR, frames(14)) : 0;
   return (
     <Group>
       <TitleBand title="Inspector · Rect · x" right={`${keys.length} keys`} />
@@ -54,7 +54,7 @@ export function KeyframesDemo({ frame }: DemoProps) {
           </Group>
         ))}
         <Group y={30 + 3 * 44} opacity={added ? 0.6 : 1}>
-          <Rect width={196} height={38} stroke={P.main} strokeWidth={2} fill={frame >= BAR - 6 && !added ? P.tint : undefined} />
+          <Rect width={196} height={38} stroke={P.main} strokeWidth={2} fill={frame >= BAR - frames(6) && !added ? P.tint : undefined} />
           <Text x={98} y={19} anchorX={0.5} anchorY={0.5} style={mono(17, P.main, 700)}>+ key at playhead</Text>
         </Group>
       </Group>
@@ -67,7 +67,7 @@ export function KeyframesDemo({ frame }: DemoProps) {
           if (isNew && !added) return null;
           const row = added ? i : Math.min(i, 1);
           return (
-            <Group key={key.frame} y={76 + row * 62} opacity={isNew ? rise(frame, BAR, 8) : 1}>
+            <Group key={key.frame} y={76 + row * 62} opacity={isNew ? rise(frame, BAR, frames(8)) : 1}>
               {isNew ? <Rect x={-10} y={-6} width={410} height={58} fill={P.tint} /> : null}
               <Text style={mono(17, isNew ? P.main : P.grey)}>{`  { frame: ${key.frame}, value: ${key.value},`}</Text>
               <Text y={24} style={mono(17, isNew ? P.main : P.grey)}>{`    easing: ${key.easing === 'easeOutBack' ? 'Easings.back().easeOut' : `Easings.${key.easing}`} },`}</Text>
@@ -75,7 +75,7 @@ export function KeyframesDemo({ frame }: DemoProps) {
           );
         })}
         <Text y={76 + (added ? 3 : 2) * 62} style={mono(17, P.second)}>{'])}'}</Text>
-        <Text y={360} opacity={rise(frame, CHAPTER_LENGTH - 50)} style={mono(15, P.dim)}>Keys passed through props are editable too.</Text>
+        <Text y={360} opacity={rise(frame, CHAPTER_LENGTH - frames(50))} style={mono(15, P.dim)}>Keys passed through props are editable too.</Text>
       </Group>
     </Group>
   );

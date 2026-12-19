@@ -3,7 +3,7 @@ import { Vrm } from '@celesta-plugin/vrm';
 import { AVATAR, IDLE_TRACKS, IDLE_TRACKS_OTHER } from '../cast';
 import { STAGE } from '../layout';
 import { useP } from '../theme';
-import { BAR, FPS } from '../timeline';
+import { BAR, FPS, frames } from '../timeline';
 import type { DemoProps } from './common';
 import { TitleBand, mono, rise } from './common';
 
@@ -39,14 +39,14 @@ export function ShadowsDemo({ frame }: DemoProps) {
       <Rect x={VIEW.width} y={45} width={1} height={VIEW.height} fill={P.line} />
       <Group x={VIEW.width + 28} y={84}>
         {rows.map(([key, value, color], i) => (
-          <Group key={key} y={i * 76} opacity={rise(frame, 6 + i * 4)}>
+          <Group key={key} y={i * 76} opacity={rise(frame, frames(6 + i * 4))}>
             <Text style={mono(16, P.dim)}>{key}</Text>
             <Text y={26} style={mono(20, color, 700)}>{value}</Text>
           </Group>
         ))}
         <Rect y={4 * 76 + 8} width={STAGE.width - VIEW.width - 56} height={1} fill={P.line} />
-        <Text y={4 * 76 + 26} opacity={rise(frame, 30)} style={mono(15, P.dim)}>Materials that receive</Text>
-        <Text y={4 * 76 + 48} opacity={rise(frame, 30)} style={mono(15, P.dim)}>read the map.</Text>
+        <Text y={4 * 76 + 26} opacity={rise(frame, frames(30))} style={mono(15, P.dim)}>Materials that receive</Text>
+        <Text y={4 * 76 + 48} opacity={rise(frame, frames(30))} style={mono(15, P.dim)}>read the map.</Text>
       </Group>
     </Group>
   );

@@ -2,7 +2,7 @@ import { Easings, Group, Rect, Text, interpolate, useCurrentFrame } from '@celes
 import { FONT, solid } from '../components/theme';
 import { useLayout } from './layout';
 import { useP } from './theme';
-import { BEAT, MORE_LINES } from './timeline';
+import { BEAT, MORE_LINES, frames } from './timeline';
 
 // MORE: eight more changes, one landing on each eighth note of the first
 // bar, held for the second. The VRM plugin's are one line here: it was
@@ -35,9 +35,9 @@ export function MoreFront() {
       {MORE.map(([name, text, pull], i) => {
         const at = Math.round(i * BEAT / 2);
         if (frame < at) return null;
-        const p = interpolate(frame - at, [0, 10], [0, 1], { easing: Easings.back(2).easeOut, extrapolateRight: 'clamp' });
+        const p = interpolate(frame - at, [0, frames(10)], [0, 1], { easing: Easings.back(2).easeOut, extrapolateRight: 'clamp' });
         // A line lands behind a tab of the hue, which draws back to its left edge.
-        const bar = interpolate(frame - at, [3, BEAT], [200, 8], { easing: Easings.easeInOutCubic, extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+        const bar = interpolate(frame - at, [frames(3), BEAT], [200, 8], { easing: Easings.easeInOutCubic, extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
         const middle = (row - 12) / 2;
         return (
           <Group key={name} x={x + 60 * (1 - p)} y={top + i * row}>

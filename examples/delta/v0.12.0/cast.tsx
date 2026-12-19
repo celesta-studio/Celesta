@@ -3,7 +3,7 @@ import { Vrm } from '@celesta-plugin/vrm';
 import { useLayout } from './layout';
 import type { Layout } from './layout';
 import { SCENE_FIELDS, colorsOf } from './theme';
-import { BAR, BEAT, DURATION, FPS, OPEN, OPEN_LENGTH, OUTRO_AT, OUTRO_LENGTH, SCENE_LIST, chapterAt } from './timeline';
+import { BAR, BEAT, DURATION, FPS, OPEN, OPEN_LENGTH, OUTRO_AT, OUTRO_LENGTH, SCENE_LIST, chapterAt, frames } from './timeline';
 
 // The film's one 3D space (<Scene3D>, new in 0.12.0), drawn between each
 // scene's back (the ground and its name) and its front (the page), so the
@@ -81,7 +81,7 @@ function cameraAt(frame: number, layout: Layout): View {
   const local = frame - scene.from;
   if (scene.index === 0) {
     // Thirty metres out, in to the title, and from the last bar on to the first feature's angle.
-    const dolly = interpolate(local, [OPEN.dolly, OPEN.title - 4], [0, 1], { easing: Easings.easeOutExpo, extrapolateRight: 'clamp' });
+    const dolly = interpolate(local, [OPEN.dolly, OPEN.title - frames(4)], [0, 1], { easing: Easings.easeOutExpo, extrapolateRight: 'clamp' });
     const s = all.far.s * Math.exp(Math.log(all.title.s / all.far.s) * dolly);
     const held = view({ ...all.title, s }, layout, Math.max(0, local - OPEN.title) / FPS);
     const push = interpolate(local, [OPEN.push, OPEN_LENGTH - 1], [0, 1], { easing: Easings.easeInOutCubic, extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
@@ -151,18 +151,19 @@ function leg(hip: readonly [number, number, number], ankle: readonly [number, nu
   };
 }
 
-const SAMPLE = 3;
+/** A key every tenth of a second. */
+const SAMPLE = frames(3);
 
 /** `groove` is the span she moves to the beat in, and `side` which leg takes the first beat (1: her left). */
 function tracksOf(cues: readonly Cue[], groove: { from: number; to: number; side?: number } | null): Tracks {
-  const last = Math.max(cues[cues.length - 1][0] + 30, groove ? groove.to + BAR : 0);
+  const last = Math.max(cues[cues.length - 1][0] + frames(30), groove ? groove.to + BAR : 0);
   const channels = new Set<string>();
   for (const [, pose] of cues) for (const channel of Object.keys(POSES[pose])) channels.add(channel);
   /** A pose channel at a frame: the cue before, eased into the cue after around its frame. */
   const at = (channel: string, frame: number) => {
     let value = (POSES[cues[0][1]] as Pose)[channel] ?? 0;
     for (let i = 1; i < cues.length; i++) {
-      const [cue, pose, half = 6] = cues[i];
+      const [cue, pose, half = frames(6)] = cues[i];
       if (frame <= cue - half) break;
       const to = (POSES[pose] as Pose)[channel] ?? 0;
       value += (to - value) * smooth((frame - (cue - half)) / (2 * half));
@@ -248,30 +249,30 @@ function thin(keys: TrackKey[], tolerance: number): TrackKey[] {
 
 /** A wave: the forearm out and in, four times a bar, from `from` for `bars`. */
 const wave = (from: number, bars: number): Cue[] =>
-  Array.from({ length: bars * 8 }, (_, i) => [from + Math.round(i * BEAT / 2), i % 2 ? 'waveIn' : 'waveOut', i === 0 ? 6 : 3] as const);
+  Array.from({ length: bars * 8 }, (_, i) => [from + Math.round(i * BEAT / 2), i % 2 ? 'waveIn' : 'waveOut', frames(i === 0 ? 6 : 3)] as const);
 
 /** Her pose in each feature, in order. */
 const FEATURE_POSES: readonly PoseName[] = ['present', 'think', 'lean', 'present', 'think', 'cheer', 'present', 'lean', 'cheer', 'present'];
 
 const LEAD_CUES: readonly Cue[] = [
   [0, 'rest'],
-  [OPEN.title, 'cheer', 5],
-  [OPEN.title + BAR - 8, 'rest', 8],
-  [OPEN.push + 20, 'present', 10],
+  [OPEN.title, 'cheer', frames(5)],
+  [OPEN.title + BAR - frames(8), 'rest', frames(8)],
+  [OPEN.push + frames(20), 'present', frames(10)],
   // She is in the next pose before the cut's band crosses: her sleeves moving under the band would flash.
-  ...FEATURE_POSES.slice(1).map((pose, i) => [chapterAt(i + 1) - 15, pose, 8] as const),
+  ...FEATURE_POSES.slice(1).map((pose, i) => [chapterAt(i + 1) - BEAT, pose, frames(8)] as const),
   // KEYFRAMES ends on a wave.
   ...wave(chapterAt(3) + BAR, 1),
-  [chapterAt(10) - 15, 'think', 8],
-  [OUTRO_AT, 'rest', 5],
+  [chapterAt(10) - BEAT, 'think', frames(8)],
+  [OUTRO_AT, 'rest', frames(5)],
   ...wave(OUTRO_AT + BAR, 2),
-  [OUTRO_AT + 3 * BAR, 'rest', 10],
+  [OUTRO_AT + 3 * BAR, 'rest', frames(10)],
 ];
 const LEAD_TRACKS = tracksOf(LEAD_CUES.slice().sort((a, b) => a[0] - b[0]), { from: OPEN.title, to: DURATION - BAR });
 
 // The outro's two, on their own clocks from its first frame; the one on the right starts on the other leg.
-const LEFT_TRACKS = tracksOf([[0, 'rest'], [BAR - 10, 'cheer'], [2 * BAR, 'think', 8], [3 * BAR, 'rest', 10]], { from: 0, to: OUTRO_LENGTH - BAR });
-const RIGHT_TRACKS = tracksOf([[0, 'rest'], [BEAT, 'present', 8], [2 * BAR, 'cheer'], [3 * BAR, 'rest', 10]], { from: 0, to: OUTRO_LENGTH - BAR, side: -1 });
+const LEFT_TRACKS = tracksOf([[0, 'rest'], [BAR - frames(10), 'cheer'], [2 * BAR, 'think', frames(8)], [3 * BAR, 'rest', frames(10)]], { from: 0, to: OUTRO_LENGTH - BAR });
+const RIGHT_TRACKS = tracksOf([[0, 'rest'], [BEAT, 'present', frames(8)], [2 * BAR, 'cheer'], [3 * BAR, 'rest', frames(10)]], { from: 0, to: OUTRO_LENGTH - BAR, side: -1 });
 
 /** For the demos' members: standing, arms down, moving to the beat from their own frame 0. */
 export const IDLE_TRACKS = tracksOf([[0, 'rest']], { from: -BAR, to: 4 * BAR });
@@ -293,7 +294,7 @@ export function Cast() {
   const hue = colorsOf(SCENE_FIELDS[scene.index]).main;
   const outro = frame - OUTRO_AT;
   // The two beside her step out from behind her as the outro starts.
-  const out = interpolate(outro, [2, 16], [0, 1], { easing: Easings.easeOutCubic, extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const out = interpolate(outro, [frames(2), frames(16)], [0, 1], { easing: Easings.easeOutCubic, extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
   const side = layout.portrait ? 0.4 : 0.6;
   return (
     <Scene3D x={camera.dx} width={layout.width} height={layout.height}
