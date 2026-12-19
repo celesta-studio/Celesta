@@ -180,8 +180,12 @@ runs:
         done
 
     # Save right away so a later build or test failure does not discard FFmpeg.
+    # Only main saves, as rust-cache and mise do: a pull request or a tag can
+    # restore main's entries, but its own are visible to that ref alone, help
+    # no other pull request or tag, and crowd main's out of the repository's
+    # cache quota.
     - name: Save native FFmpeg libraries
-      if: runner.os != 'Windows' && steps.cache.outputs.cache-hit != 'true'
+      if: runner.os != 'Windows' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache/save@v6.1.0
       with:
         path: ${{ env.FFMPEG_PREFIX }}
