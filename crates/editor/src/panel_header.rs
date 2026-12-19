@@ -44,14 +44,19 @@ impl PanelHeader {
     }
 
     /// Appended to the trailing slot, before `•••`.
-    #[allow(dead_code)] // P7b–d give panels their actions.
     pub(crate) fn action(mut self, action: impl IntoElement) -> Self {
         self.actions.push(action.into_any_element());
         self
     }
 
     /// Adds the `•••` button opening this menu of the panel's options.
-    #[allow(dead_code)] // No panel has options yet; P7b–d add them.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "No panel has options yet; only the tests call this"
+        )
+    )]
     pub(crate) fn options(
         mut self,
         menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
