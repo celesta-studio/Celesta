@@ -1,5 +1,5 @@
 [tools]
-mr-boxington = "2.0.1"
+mr-boxington = "2.3.0"
 node = "26.15.1"
 pnpm = "12.24.0"
 rust = { version = "1.100.1", mr_boxington = true }
