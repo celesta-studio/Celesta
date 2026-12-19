@@ -2,7 +2,7 @@ import { Easings, Rect, progress, useCurrentFrame } from '@celesta.studio/react'
 import { Label } from '../components/Label';
 import { Prism } from '../components/Prism';
 import { Rails } from '../components/Rails';
-import { FPS, GREY, H, PAPER, RED } from '../constants';
+import { GREY, PAPER, RED } from '../constants';
 
 export function Delivery() {
   const f = useCurrentFrame();

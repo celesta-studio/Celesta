@@ -1,7 +1,6 @@
 import { Group, Rect, cueAt, frameToTimecode, useBeat, useCurrentFrame } from '@celesta.studio/react';
 import { Label } from './Label';
 import { BPM, C, FPS, H, W } from '../constants';
-import { DAYS } from '../data';
 import { SCENES, SCENE_CUES, TIMING } from '../timeline';
 
 export function Hud() {

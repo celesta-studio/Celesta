@@ -30,8 +30,13 @@
     "import/default": "off",
     "import/named": "off",
     "import/namespace": "off",
+    // Keys taken out to leave the rest, and parameters a signature needs
+    // but the body does not read, are named on purpose.
+    "eslint/no-unused-vars": [
+      "error",
+      { "ignoreRestSiblings": true, "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }
+    ],
     // Warnings until the code they flag is fixed, one rule at a time.
-    "eslint/no-unused-vars": "warn",
     "eslint/no-unused-expressions": "warn",
     "typescript/triple-slash-reference": "warn",
     "unicorn/no-new-array": "warn",
