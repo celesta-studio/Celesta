@@ -28,6 +28,11 @@ What draws or reads the current frame uses the drawn frame:
   at the end, which lands on the last frame, keeps its pin;
 - the external-media drop hit and its request match (`external_media.rs`).
 
+So at the end position **Set timing** and the add tool act on the last frame
+as well: an element drawn there gets a one-frame `<Sequence>` instead of
+"No frame left after the playhead", which the end of the composition no
+longer reaches.
+
 The playhead keeps: playback and its end check, looping (`loop_range`,
 `[start, end)`), audio seeks, meters, the timecode, stepping, the ruler and
 scrubbing, snapping to the playhead, In/Out marks, the frame a reload
@@ -45,6 +50,9 @@ a comment at the end on the last frame).
   `00:00:09:29` (the last frame). On `main` the end is black with no current
   chapter; on this branch it shows the last frame's "The end" with Outro
   current, as `00:00:09:29` does.
+- In the fixed editor with **Select layers** on, "The end" selected at
+  `00:00:10:00` resolves in the Properties tab (Appears in Outro, the
+  Transform rows, and the **Set timing** button on its band).
 
 ## Not changed
 
