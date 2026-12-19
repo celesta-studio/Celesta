@@ -80,7 +80,8 @@ One file per plugin.
 
 A version entry has `version` (a version), `celesta` (a requirement on the Celesta version,
 below), `protocol` (unsigned integer), `published` (timestamp), `yanked`, `withdrawn`
-(bools), optional `deprecated` and `source` (`repository`, `commit`, `workflow`), optional
+(bools), optional `deprecated` and `source` (`repository`, `commit`, `workflow`; `commit` is
+the Git commit id in lowercase hex, 40 digits for a SHA-1 repository or 64 for a SHA-256 one), optional
 `license` and `licenseRefs` (below), and `targets`, an object from target to an artifact: `url`, `size` (bytes), `sha256` (hash of
 the downloaded archive), and `treeHash` (the tree hash of the unpacked directory, below).
 
