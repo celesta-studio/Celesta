@@ -17,6 +17,12 @@ export const LANDSCAPE: Layout = { width: W, height: H, portrait: false, safe: {
 export const SHORT = { width: 1080, height: 1920 } as const;
 export const PORTRAIT: Layout = { ...SHORT, portrait: true, safe: safeAreaInsets('vertical-social', SHORT.width, SHORT.height) };
 
+/**
+ * The film is laid out on these canvases and drawn at twice their size:
+ * 3840×2160 (4K UHD), and 2160×3840 for the short.
+ */
+export const SCALE = 2;
+
 export const LayoutContext = createContext<Layout>(LANDSCAPE);
 export const useLayout = () => useContext(LayoutContext);
 

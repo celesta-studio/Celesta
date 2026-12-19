@@ -3,7 +3,7 @@ import { Vrm } from '@celesta-plugin/vrm';
 import { AVATAR, IDLE_TRACKS, IDLE_TRACKS_OTHER } from '../cast';
 import { STAGE } from '../layout';
 import { useP } from '../theme';
-import { FPS } from '../timeline';
+import { FPS, frames } from '../timeline';
 import type { DemoProps } from './common';
 import { TitleBand, mono, rise } from './common';
 
@@ -31,10 +31,10 @@ export function Scene3DDemo({ frame }: DemoProps) {
       <TitleBand title="space.tsx" right="3 members · 1 camera" />
       <Group x={28} y={78}>
         {lines.map(([line, color], i) => (
-          <Text key={i} y={i * 36} opacity={rise(frame, 6 + i * 3)} style={mono(18, color)}>{line}</Text>
+          <Text key={i} y={i * 36} opacity={rise(frame, frames(6 + i * 3))} style={mono(18, color)}>{line}</Text>
         ))}
-        <Text y={8 * 36 + 34} opacity={rise(frame, 34)} style={mono(16, P.dim)}>Up to 16 members. Metres, +Y up.</Text>
-        <Text y={8 * 36 + 60} opacity={rise(frame, 38)} style={mono(16, P.dim)}>The nearer covers the farther.</Text>
+        <Text y={8 * 36 + 34} opacity={rise(frame, frames(34))} style={mono(16, P.dim)}>Up to 16 members. Metres, +Y up.</Text>
+        <Text y={8 * 36 + 60} opacity={rise(frame, frames(38))} style={mono(16, P.dim)}>The nearer covers the farther.</Text>
       </Group>
       <Group x={VIEW.x} y={45} clip={{ width: VIEW.width, height: VIEW.height }}>
         <Rect width={VIEW.width} height={VIEW.height} fill={P.ground} />

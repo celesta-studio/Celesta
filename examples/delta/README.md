@@ -4,8 +4,8 @@ Celesta のリリースごとに「前のバージョンから何が変わった
 インク黒とオレンジ、Bebas Neue の見出し、Space Grotesk の本文、JetBrains Mono のコードで、
 各機能をリリースノートの 1 ページのように見せます。見出し、何ができるか、それを使う差分、マージされた PR、そしてその場で動くデモです。
 
-- `film-0.12.0.tsx` — v0.11.0 → v0.12.0 の 60 秒「DEPTH」（エントリ）。Celesta の File → Open… で開きます。VRM アバターが必要です（下の「アバター（v0.12.0）」）。
-- `shorts-0.12.0.tsx` — 同じ 60 秒を 1080×1920 に組み直したショート版（エントリ）。
+- `film-0.12.0.tsx` — v0.11.0 → v0.12.0 の 60 秒「DEPTH」（エントリ）。3840×2160（4K）、60 fps。Celesta の File → Open… で開きます。VRM アバターが必要です（下の「アバター（v0.12.0）」）。
+- `shorts-0.12.0.tsx` — 同じ 60 秒を縦長に組み直したショート版（エントリ）。2160×3840、60 fps。
 - `film-0.11.0.tsx` — v0.10.0 → v0.11.0 の 60 秒「FINAL」（エントリ）。
 - `shorts-0.11.0.tsx` — 同じ 60 秒を 1080×1920 に組み直したショート版（エントリ）。
 - `film-0.10.0.tsx` — v0.9.0 → v0.10.0 の 84 秒「PATCH」（エントリ）。
@@ -47,7 +47,10 @@ v0.11.0 のタグから v0.12.0 までの差分です（マージされたプル
 見た目は、黒地に 1 シーン 1 色（オレンジ・黄・ピンク・青・ライム・ティール。0.11.0 の 6 色）。0.11.0 は色面に黒い文字でしたが、0.12.0 は暗い空間に色の文字とライトです。
 機能から機能へのカットでは、次のシーンの色の帯が番号と一緒に画面を横切ります（締めへはそのまま切り替わります）。締めは「0.12.0」の前に 3 人が並び、その手前にシリーズのスローガン「Every update is a diff.」が入ります。
 
-1920×1080、30 fps、120 BPM（1 拍 = 15 フレーム、1 小節 = 60 フレーム。シリーズの `components/theme.ts` の格子そのまま）。
+3840×2160、60 fps、120 BPM（1 拍 = 30 フレーム、1 小節 = 120 フレーム）。
+シリーズの `components/theme.ts` は 1920×1080・30 fps のグリッドで、0.12.0 だけがそれを 2 倍にしています。
+レイアウトは 1920×1080 の座標のままで、エントリが `<Group scale={2}>` で 2 倍に描きます（`v0.12.0/layout.ts` の `SCALE`）。拡大した絵ではなく、文字も 3D の空間も 4K の解像度で描かれます。
+フレームのグリッドは `v0.12.0/timeline.ts` が自分で持ち（`FPS`・`BEAT`・`BAR`）、フェードや出現の長さは 30 fps で決めた値を `frames(n)` で 60 fps のフレーム数にしています。
 冒頭 4 小節、10 の機能が 2 小節ずつ、MORE が 2 小節、締め 4 小節で 60 秒です。
 
 | 時間 | 内容 |
@@ -86,7 +89,8 @@ SOUND ONLY の最初の小節はドラムが止まるブレイクです。
 
 ## ショート版（v0.12.0）
 
-`shorts-0.12.0.tsx` は本編と同じ 60 秒・同じ BGM・同じカット・同じ空間を 1080×1920 で再生する縦長版です（YouTube Shorts 向け）。
+`shorts-0.12.0.tsx` は本編と同じ 60 秒・同じ BGM・同じカット・同じ空間を 1080×1920 に組み、2160×3840・60 fps で再生する縦長版です（YouTube Shorts 向け）。
+下の座標はレイアウトの 1080×1920 のもので、書き出しではその 2 倍です。
 
 - **カメラ**: ショットは縦長用の位置を持ちます（`cast.tsx` の `shots()`）。ページではアバターは右上、機能名の右端の前に胸から上で立ちます。
 - **ページ**: 上から機能名、番号と見出し（左の列）、板（デモは本編と同じ 1110×560 を 0.9 倍で）、進行のバー、キャプションの順です。板から下は黒で塗ってあり、アバターは板の向こうに立って見えます。PR 番号の行は省いています。
@@ -120,11 +124,11 @@ celesta export --react --loudness streaming --preset 'YouTube 1080p' ./film-0.12
 celesta export --react --loudness streaming --preset 'YouTube Shorts' ./shorts-0.12.0.tsx delta-0.12.0-shorts.mp4
 celesta export --react --loudness streaming ./film-0.12.0.tsx delta-0.12.0.m4a
 celesta export --react --composition poster ./film-0.12.0.tsx --frame 0 --quality 85 poster-0.12.0.jpg
-celesta export --react --from 0 --to 8 --video-option scale=25 --video-option frameRate=15 ./film-0.12.0.tsx delta-0.12.0.gif
+celesta export --react --from 0 --to 8 --video-option scale=12 --video-option frameRate=15 ./film-0.12.0.tsx delta-0.12.0.gif
 ```
 
 `package.json` の `export`・`export:shorts`・`export:audio`・`poster`・`export:gif` が同じコマンドです（0.11.0 のものは `export:0.11.0` などに移しました）。
-3 行めが 0.12.0 の音声だけの書き出しで、フレームは描かれません。
+3 行めが 0.12.0 の音声だけの書き出しで、フレームは描かれません。GIF は 4K の 12%（461×259）、15 fps です。
 
 `celesta.config.json` と `celesta.lock` には `vrm` プラグインを足してあります。
 

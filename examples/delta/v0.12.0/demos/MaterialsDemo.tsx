@@ -2,7 +2,7 @@ import { Group, Rect, Text } from '@celesta.studio/react';
 import { Circle, Line } from '@celesta.studio/shapes';
 import { STAGE } from '../layout';
 import { useP } from '../theme';
-import { BEAT, FPS } from '../timeline';
+import { BEAT, FPS, frames } from '../timeline';
 import type { DemoProps } from './common';
 import { TitleBand, mono, rise } from './common';
 
@@ -19,7 +19,7 @@ const CELL = 56;
 export function MaterialsDemo({ frame }: DemoProps) {
   const P = useP();
   const t = frame / FPS;
-  const amount = rise(frame, BEAT, 20);
+  const amount = rise(frame, BEAT, frames(20));
   const vertex = (i: number, j: number): readonly [number, number, number] => {
     const twist = Math.sin(t * 2.2 + j * 0.7) * 16 * amount;
     const lift = Math.cos(t * 1.7 + i * 0.6) * 12 * amount;
@@ -33,7 +33,7 @@ export function MaterialsDemo({ frame }: DemoProps) {
     ['deformers', 'fn deform(vertex) -> Deformed', 999],
     ['varyings', 'fragment.varyings[k]', 1002],
   ];
-  const streams = Math.min(6, Math.floor(frame / 8));
+  const streams = Math.min(6, Math.floor(frame / frames(8)));
   return (
     <Group>
       <TitleBand title="scene material" right="WGSL · media plugin" />
@@ -49,7 +49,7 @@ export function MaterialsDemo({ frame }: DemoProps) {
       </Group>
       <Group x={560} y={84}>
         {rows.map(([name, what, pull], i) => (
-          <Group key={name} y={i * 92} opacity={rise(frame, 8 + i * 7)}>
+          <Group key={name} y={i * 92} opacity={rise(frame, frames(8 + i * 7))}>
             <Rect width={4} height={62} fill={P.main} />
             <Text x={20} style={mono(22, P.second, 700)}>{name}</Text>
             <Text x={STAGE.width - 560 - 32} anchorX={1} y={4} style={mono(16, P.dim)}>{`#${pull}`}</Text>

@@ -13,7 +13,7 @@ import { OutroBack, OutroFront } from './outro';
 import { NameBack, PageBack, PageFront, number } from './page';
 import { score } from './score';
 import { Field, GROUND, SCENE_FIELDS, colorsOf } from './theme';
-import { DURATION, FEATURE_COUNT, SCENE_LIST } from './timeline';
+import { DURATION, FEATURE_COUNT, SCENE_LIST, frames } from './timeline';
 
 // The release in one 3D space. Every scene is two layers, and the space
 // (cast.tsx) is drawn between them: the back is the dark and the scene's
@@ -59,7 +59,7 @@ export function Reel({ layout = LANDSCAPE }: { layout?: Layout }) {
   );
 }
 
-const STING = 6;
+const STING = frames(6);
 
 /** The next scene's hue crossing the frame, covering it on the cut, with the scene's number a step darker. */
 function Stinger() {
