@@ -25,6 +25,7 @@ use serde::Serialize;
 pub use contrast::{PROBE_FILLS, TextContrast, TextSample, with_probe_fill, without_layer};
 pub use luminance::{contrast_ratio, relative_luminance};
 pub use pixels::PixelLint;
+pub(crate) use scene::SceneFindings;
 pub use scene::{SceneLint, short_chapters, short_items};
 
 /// Most flashes (pairs of opposing luminance changes) any one second may

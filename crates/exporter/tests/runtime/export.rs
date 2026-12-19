@@ -27,7 +27,7 @@ fn react_video_workers_preserve_frames_and_warnings() {
         &entry,
         r##"
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { Composition, Rect, useCurrentFrame } from '@celesta.studio/react';
+import { Composition, Rect, Text, useCurrentFrame } from '@celesta.studio/react';
 export async function prepare() {
   appendFileSync({pids}, String(process.pid) + '\n');
   if (readFileSync({pids}, 'utf8').trim().split('\n').length !== 3) return;
@@ -50,8 +50,11 @@ function Scene() {
       Atomics.wait(pause, 0, 0, 20);
     }
   }
-  return <Rect width={8} height={8} x={frame * 3} opacity={Math.random()}
-    fill={frame % 2 === 0 || Date.now() >= 0 ? '#ff0000' : '#00ff00'} />;
+  return <>
+    <Rect width={8} height={8} x={frame * 3} opacity={Math.random()}
+      fill={frame % 2 === 0 || Date.now() >= 0 ? '#ff0000' : '#00ff00'} />
+    <Text x={32} y={32} opacity={frame < 4 ? 0.5 : 1} color="#14161c">Held</Text>
+  </>;
 }
 export default () => <Composition width={64} height={64} fps={4} durationInFrames={12}>
   <Scene />
@@ -67,6 +70,7 @@ export default () => <Composition width={64} height={64} fps={4} durationInFrame
         let output = directory.path().join(format!("workers-{workers}.mp4"));
         let mut hardware = false;
         let mut warnings = Vec::new();
+        let mut quality = Vec::new();
         let result = crate::exporter(ExportOptions {
             range: Some(ExportRange::new(Time::new(1, 2), Time::new(9, 4))),
             react_workers: NonZeroUsize::new(workers),
@@ -80,11 +84,14 @@ export default () => <Composition width={64} height={64} fps={4} durationInFrame
             |event| match event {
                 ExportProgress::Graphics(info) => hardware = !info.software,
                 ExportProgress::CodedWarning(warning) => warnings.push(warning.message),
+                ExportProgress::Quality(issue) => {
+                    quality.push(serde_json::to_value(issue).unwrap())
+                }
                 _ => {}
             },
         );
         match result {
-            Ok(()) => Some((hardware, read(&output), warnings)),
+            Ok(()) => Some((hardware, read(&output), warnings, quality)),
             Err(ExportError::Render(GpuRenderError::RequestAdapter(error))) => {
                 skip_without_gpu(&error);
                 None
@@ -92,14 +99,15 @@ export default () => <Composition width={64} height={64} fps={4} durationInFrame
             Err(error) => panic!("React export with {workers} workers failed: {error}"),
         }
     };
-    let Some((hardware, serial, serial_warnings)) = export(1) else {
+    let Some((hardware, serial, serial_warnings, serial_quality)) = export(1) else {
         return;
     };
     std::fs::remove_file(&ready).unwrap();
     if hardware {
         std::fs::write(expected, "").unwrap();
     }
-    let (_, parallel, parallel_warnings) = export(2).expect("the renderer was available");
+    let (_, parallel, parallel_warnings, parallel_quality) =
+        export(2).expect("the renderer was available");
     let runtimes = std::fs::read_to_string(pids).unwrap();
     assert_eq!(runtimes.lines().count(), if hardware { 3 } else { 2 });
     let frames = &stored_video(&serial).frames;
@@ -107,6 +115,15 @@ export default () => <Composition width={64} height={64} fps={4} durationInFrame
     assert!(frames.windows(2).all(|pair| pair[0] != pair[1]));
     assert_eq!(stored_video(&parallel).frames, *frames);
     assert_eq!(parallel_warnings, serial_warnings);
+    assert_eq!(parallel_quality, serial_quality);
+    let contrast = serial_quality
+        .iter()
+        .find(|issue| issue["code"] == "low_contrast_text")
+        .expect("contrast finding on the held text");
+    assert_eq!(contrast["frames"][0]["from"], 2);
+    assert_eq!(contrast["frames"][0]["to"], 3);
+    assert_eq!(contrast["frames"][1]["from"], 5);
+    assert_eq!(contrast["frames"][1]["to"], 9);
     assert!(
         serial_warnings
             .iter()

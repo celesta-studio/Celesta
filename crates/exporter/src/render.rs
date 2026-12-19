@@ -3,7 +3,7 @@ use crate::encode::{ExportSession, TIMING_VARIABLE, readback_for};
 use crate::error::ExportError;
 use crate::exporter::{Exporter, stage_beside};
 use crate::project::{ProjectLayers, project_fonts, project_frame};
-use crate::quality::{self, SceneLint};
+use crate::quality::{self, SceneFindings, SceneLint};
 use crate::range::ExportWindow;
 use crate::react::ReactVideoRequest;
 use celesta_composition::{Rational, Time, TimeError};
@@ -145,7 +145,11 @@ impl Exporter {
             .options
             .react_workers
             .map_or_else(
-                || (thread::available_parallelism().map_or(1, |cpus| cpus.get()) / 2).clamp(1, 4),
+                || {
+                    default_react_workers(
+                        thread::available_parallelism().map_or(1, |cpus| cpus.get()),
+                    )
+                },
                 |count| count.get(),
             )
             .min(usize::try_from(frame_count).unwrap_or(usize::MAX))
@@ -216,6 +220,7 @@ impl Exporter {
                                 bridge,
                                 frames,
                                 start_frame,
+                                hardware,
                                 |bridge, offset| submit(bridge, offset, hardware),
                                 &sender.0,
                             ),
@@ -302,16 +307,21 @@ impl Exporter {
                         }
                     };
                     let waited = waiting.elapsed();
+                    let (evaluation, findings) = evaluation?;
                     let FrameEvaluation {
                         mut scene,
                         audio,
                         subtitles,
                         ..
-                    } = evaluation?;
+                    } = evaluation;
                     react_audio.extend(audio);
                     react_subtitles.extend(subtitles);
                     scene.fonts.extend(project_fonts.iter().cloned());
-                    lint.observe(start_frame + offset, &scene);
+                    if let Some(findings) = findings {
+                        lint.record_frame(start_frame + offset, findings);
+                    } else {
+                        lint.observe(start_frame + offset, &scene);
+                    }
                     if let Some(frame) = renderer
                         .submit(&scene)
                         .map_err(ExportError::Render)
@@ -425,8 +435,10 @@ impl Drop for WorkerShutdown<'_> {
     }
 }
 
+type ReactFrame = (FrameEvaluation, Option<SceneFindings>);
+
 enum WorkerMessage {
-    Frame(u64, Result<FrameEvaluation, ExportError>),
+    Frame(u64, Result<ReactFrame, ExportError>),
     Failed(ExportError),
     Panicked,
 }
@@ -439,6 +451,10 @@ impl Drop for WorkerSender {
             let _ = self.0.send(WorkerMessage::Panicked);
         }
     }
+}
+
+fn default_react_workers(cpus: usize) -> usize {
+    cpus.saturating_sub(2).clamp(1, 6)
 }
 
 #[derive(Default)]
@@ -464,7 +480,16 @@ impl ReactDemand {
 
 #[cfg(test)]
 mod react_worker_tests {
-    use super::{Duration, FrameWindow, ReactDemand};
+    use super::{Duration, FrameWindow, ReactDemand, default_react_workers};
+
+    #[test]
+    fn default_pool_leaves_cpus_for_rendering_and_caps_workers() {
+        assert_eq!(
+            (1..=8).map(default_react_workers).collect::<Vec<_>>(),
+            [1, 1, 1, 2, 3, 4, 5, 6]
+        );
+        assert_eq!(default_react_workers(32), 6);
+    }
 
     #[test]
     fn frame_jobs_are_limited_by_consumption_not_by_which_worker_is_ready() {
@@ -518,6 +543,7 @@ fn evaluate_react_frames(
     mut bridge: ReactBridge,
     frames: &FrameWindow,
     start_frame: u64,
+    hardware: bool,
     submit: impl Fn(&mut ReactBridge, u64) -> Result<(), ExportError>,
     sender: &mpsc::Sender<WorkerMessage>,
 ) -> NondeterministicCalls {
@@ -531,12 +557,14 @@ fn evaluate_react_frames(
             |error: ReactBridgeError| ExportError::React(error).at_frame(start_frame + offset);
         let evaluation = submitted.and_then(|()| {
             let frame = bridge.receive_frame().map_err(at_frame)?;
-            // Node evaluates this worker's next frame while Rust decodes
-            // the current response. A failed submission belongs to that next frame.
+            // Node evaluates this worker's next frame while Rust decodes and
+            // lints the current one. A failed submission belongs to that next frame.
             next = frames
                 .take(false)
                 .map(|offset| (offset, submit(&mut bridge, offset)));
-            bridge.decode_frame(frame).map_err(at_frame)
+            let evaluation = bridge.decode_frame(frame).map_err(at_frame)?;
+            let findings = hardware.then(|| SceneFindings::for_gpu_export(&evaluation.scene));
+            Ok((evaluation, findings))
         });
         let failed = evaluation.is_err();
         if sender
