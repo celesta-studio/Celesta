@@ -58,7 +58,8 @@ pub use project_templates::{
 };
 pub use project_types::{
     PROJECT_TYPES_DIR, ProjectTsconfig, ProjectTypesSetup, project_types_template,
-    refresh_project_types, set_up_project_folder, set_up_project_types, set_up_project_types_in,
+    refresh_plugin_types, refresh_project_types, set_up_project_folder, set_up_project_types,
+    set_up_project_types_in,
 };
 pub use props_edit::{
     OrderedObject, PropsEditError, StagedImport, import_path, replace_file, set_property,

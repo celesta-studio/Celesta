@@ -8,8 +8,8 @@
 //! without a package registry or an install step.
 
 use celesta_plugin_host::{
-    InstalledPlugins, PluginEntry, RegistryContext, UserSettings, declared_plugin_ids,
-    listed_project_plugin_paths, mark_project_root, project_root,
+    DiscoveryError, InstalledPlugins, PluginEntry, RegistryContext, UserSettings,
+    declared_plugin_ids, listed_project_plugin_paths, mark_project_root, project_root,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -123,42 +123,90 @@ pub fn refresh_project_types(
     Ok(refreshed)
 }
 
+/// Puts the declarations of the plugins `root`'s project can use in its
+/// `.celesta/`, as [`install_plugin_types`] does, when its TypeScript
+/// support is set up (`.celesta/version.json`); a project without it is
+/// left alone. For the plugin commands, which change what the project can
+/// use without a new Celesta build. Returns why some plugins may have been
+/// left out, such as user settings or a `celesta.lock` that could not be
+/// read, for the caller to warn about.
+pub fn refresh_plugin_types(root: &Path) -> io::Result<Vec<String>> {
+    let target = root.join(PROJECT_TYPES_DIR);
+    if !target.join(STAMP).is_file() {
+        return Ok(Vec::new());
+    }
+    let (plugins, problems) = installed_plugins(root);
+    install_plugin_types(&target, &plugins)?;
+    Ok(problems)
+}
+
 /// Every plugin on this computer `root`'s project could use, allowed or
 /// not, turned off or not, its own plugin folders (`plugins.paths`) and its
-/// lock's copies included when the user trusts it. Only their declarations
-/// are copied, which run nothing. A project that declares plugins it has not
-/// locked yet is no problem here, unlike for an export.
-fn installed_plugins(root: &Path) -> Vec<PluginEntry> {
-    let (settings, _) = UserSettings::current();
-    let (registry, _) = RegistryContext::current(Some(root), &settings);
-    let project = listed_project_plugin_paths(root)
-        .map(|folders| folders.existing)
-        .unwrap_or_default();
-    InstalledPlugins::find_in(&[], &project, &settings, &registry)
+/// lock's copies included, whether or not the user trusts the project:
+/// only their declarations are copied, which run nothing. A project that
+/// declares plugins it has not locked yet is no problem here, unlike for an
+/// export.
+///
+/// Also returns what could not be read, leaving plugins out: the user's
+/// settings (their plugin folders), the project's `plugins.paths`, or its
+/// lock. A plugin folder skipped for its own reasons is not one of them.
+fn installed_plugins(root: &Path) -> (Vec<PluginEntry>, Vec<String>) {
+    let mut problems = Vec::new();
+    let (settings, settings_error) = UserSettings::current();
+    problems.extend(settings_error.map(|error| error.to_string()));
+    let (registry, registry_errors) = RegistryContext::for_project(root);
+    problems.extend(
+        registry_errors
+            .into_iter()
+            .filter(|error| matches!(error, DiscoveryError::Lock(_)))
+            .map(|error| error.to_string()),
+    );
+    let project = match listed_project_plugin_paths(root) {
+        Ok(folders) => folders.existing,
+        Err(error) => {
+            problems.push(error.to_string());
+            Vec::new()
+        }
+    };
+    let plugins = InstalledPlugins::find_in(&[], &project, &settings, &registry)
         .0
-        .plugins
+        .plugins;
+    (plugins, problems)
 }
 
 /// The file the support tsconfig's `types` names, which references the
 /// ambient declarations of the plugins the project declares.
 const AMBIENT_REFERENCES: &str = "node_modules/@types/celesta-plugins/index.d.ts";
 
+/// Where [`install_plugin_types`] builds the new `plugins/` before it
+/// replaces the old one, so a copy that fails leaves the old one whole.
+const PLUGINS_STAGING: &str = ".plugins.new";
+
 /// Copies each plugin's declarations to `target/plugins/<id>/index.d.ts`,
 /// where the support tsconfig maps `@celesta-plugin/<id>`, replacing what
 /// earlier plugins left. The other `.d.ts` files beside the manifest's
 /// `types` and in folders below it come along in the same layout, since the
-/// declarations of a module of several files import from one another.
+/// declarations of a module of several files import from one another. A
+/// plugin whose `types` names no file has nothing to copy and is skipped.
 ///
 /// The ambient declarations (`ambientTypes`) of the plugins the project in
 /// `target`'s parent folder declares ([`declared_plugin_ids`]) go to
 /// `target/plugins/<id>/ambient/`, with the `.d.ts` files beside them, and
 /// [`AMBIENT_REFERENCES`] is rewritten to reference each, by id, so that the
 /// project's TypeScript reads them whether or not an entry imports the plugin.
+///
+/// The new `plugins/` is built beside the old one and replaces it only once
+/// every copy succeeded. Nothing is written through a symbolic link: a
+/// project folder may come from someone else, and `target`, or a folder on
+/// the way to [`AMBIENT_REFERENCES`], that is a link is refused, while a
+/// link where `plugins/` or the references file goes is removed, not
+/// followed.
 pub fn install_plugin_types(target: &Path, plugins: &[PluginEntry]) -> io::Result<()> {
-    let directory = target.join("plugins");
-    if directory.exists() {
-        fs::remove_dir_all(&directory)?;
-    }
+    fs::create_dir_all(target)?;
+    require_folder(target)?;
+    let staging = target.join(PLUGINS_STAGING);
+    remove_entry(&staging)?;
+    fs::create_dir(&staging)?;
     let declared = declared_plugin_ids(target.parent().unwrap_or(target), plugins);
     let mut references = BTreeMap::new();
     for plugin in plugins {
@@ -167,8 +215,8 @@ pub fn install_plugin_types(target: &Path, plugins: &[PluginEntry]) -> io::Resul
         if !celesta_plugin_host::is_valid_id(id) {
             continue;
         }
-        let destination = directory.join(id);
-        if let Some(types) = plugin.types() {
+        let destination = staging.join(id);
+        if let Some(types) = plugin.types().filter(|types| is_plain_file(types)) {
             fs::create_dir_all(&destination)?;
             if let Some(folder) = types.parent() {
                 copy_declarations(folder, &destination)?;
@@ -179,7 +227,10 @@ pub fn install_plugin_types(target: &Path, plugins: &[PluginEntry]) -> io::Resul
         if !declared.contains(id) || references.contains_key(id) {
             continue;
         }
-        let Some(ambient) = plugin.ambient_types().filter(|ambient| ambient.is_file()) else {
+        let Some(ambient) = plugin
+            .ambient_types()
+            .filter(|ambient| is_plain_file(ambient))
+        else {
             continue;
         };
         let (Some(folder), Some(name)) = (ambient.parent(), ambient.file_name()) else {
@@ -203,19 +254,82 @@ pub fn install_plugin_types(target: &Path, plugins: &[PluginEntry]) -> io::Resul
             ),
         );
     }
-    let file = target.join(AMBIENT_REFERENCES);
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    let directory = target.join("plugins");
+    remove_entry(&directory)?;
+    fs::rename(&staging, &directory)?;
     let text: String = references.into_values().collect();
-    fs::write(
-        file,
+    write_references(
+        target,
         if text.is_empty() {
             "export {};\n".into()
         } else {
             text
         },
     )
+}
+
+/// Writes `text` to [`AMBIENT_REFERENCES`] under `target`, creating the
+/// folders on the way. A folder on the way that is a symbolic link is
+/// refused; a link where the file goes is replaced.
+fn write_references(target: &Path, text: String) -> io::Result<()> {
+    let file = target.join(AMBIENT_REFERENCES);
+    let mut folder = target.to_path_buf();
+    if let Some(parent) = Path::new(AMBIENT_REFERENCES).parent() {
+        for part in parent.components() {
+            folder.push(part);
+            match fs::symlink_metadata(&folder) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(&folder)?,
+                Err(error) => return Err(error),
+                Ok(_) => require_folder(&folder)?,
+            }
+        }
+    }
+    remove_entry(&file)?;
+    let mut created = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)?;
+    io::Write::write_all(&mut created, text.as_bytes())
+}
+
+/// Fails unless `path` is a folder itself, not a symbolic link to one.
+fn require_folder(path: &Path) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.is_dir() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "{} is not a folder (a symbolic link is not followed)",
+                path.display()
+            ),
+        ))
+    }
+}
+
+/// Removes what is at `path`, if anything: a folder with everything in it,
+/// or a file or symbolic link itself, never what a link points to.
+fn remove_entry(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
+        // Windows removes a link to a folder (or a junction) as a folder:
+        // `remove_dir` takes the link itself, leaving what it points to.
+        #[cfg(windows)]
+        Ok(metadata)
+            if std::os::windows::fs::FileTypeExt::is_symlink_dir(&metadata.file_type()) =>
+        {
+            fs::remove_dir(path)
+        }
+        Ok(_) => fs::remove_file(path),
+    }
+}
+
+/// Whether `path` is a file itself, not a symbolic link or missing.
+fn is_plain_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
 }
 
 /// Copies the `.d.ts` files in `from`, and in the folders below it, to the
@@ -262,7 +376,7 @@ fn install(template: &Path, root: &Path) -> io::Result<()> {
         target.join(".gitignore"),
         "# Generated by Celesta and refreshed when Celesta updates.\n*\n",
     )?;
-    install_plugin_types(&target, &installed_plugins(root))?;
+    install_plugin_types(&target, &installed_plugins(root).0)?;
     fs::write(target.join(STAMP), stamp)
 }
 
@@ -523,6 +637,139 @@ pub(crate) mod tests {
             "export {};\n"
         );
         assert!(!target.join("plugins/palette").exists());
+    }
+
+    /// A plugin `id` in `folder` whose declarations are `js/index.d.ts`.
+    fn typed_plugin(folder: &Path, id: &str) -> PluginEntry {
+        let mut plugin = ambient_plugin(folder, id, true);
+        plugin.manifest.ambient_types = None;
+        plugin
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_copy_leaves_the_previous_declarations_whole() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new("staging");
+        let target = scratch.0.join("project").join(PROJECT_TYPES_DIR);
+        fs::create_dir_all(&target).unwrap();
+        let good = typed_plugin(&scratch.0.join("plugins"), "good");
+        install_plugin_types(&target, std::slice::from_ref(&good)).unwrap();
+        // Declarations that cannot be read fail the copy.
+        let bad = typed_plugin(&scratch.0.join("plugins"), "bad");
+        let unreadable = bad.directory.join("js/index.d.ts");
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&unreadable).is_ok() {
+            return; // Running as root, which reads it anyway.
+        }
+
+        assert!(install_plugin_types(&target, &[bad, good]).is_err());
+
+        assert!(target.join("plugins/good/index.d.ts").is_file());
+        assert!(!target.join("plugins/bad").exists());
+    }
+
+    #[test]
+    fn a_plugin_whose_types_file_is_missing_is_skipped() {
+        let scratch = Scratch::new("missing");
+        let target = scratch.0.join("project").join(PROJECT_TYPES_DIR);
+        fs::create_dir_all(&target).unwrap();
+        let missing = typed_plugin(&scratch.0.join("plugins"), "missing");
+        fs::remove_file(missing.directory.join("js/index.d.ts")).unwrap();
+        let good = typed_plugin(&scratch.0.join("plugins"), "good");
+
+        install_plugin_types(&target, &[missing, good]).unwrap();
+
+        assert!(target.join("plugins/good/index.d.ts").is_file());
+        assert!(!target.join("plugins/missing").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_written_through_a_symbolic_link() {
+        use std::os::unix::fs::symlink;
+        let scratch = Scratch::new("links");
+        let outside = scratch.0.join("outside");
+        write(&outside.join("index.d.ts"), "keep");
+        let plugin = typed_plugin(&scratch.0.join("plugins"), "example");
+
+        // A link where `plugins/` goes is removed, not followed.
+        let target = scratch.0.join("one").join(PROJECT_TYPES_DIR);
+        fs::create_dir_all(&target).unwrap();
+        symlink(&outside, target.join("plugins")).unwrap();
+        install_plugin_types(&target, std::slice::from_ref(&plugin)).unwrap();
+        assert!(target.join("plugins/example/index.d.ts").is_file());
+        assert_eq!(
+            fs::read_to_string(outside.join("index.d.ts")).unwrap(),
+            "keep"
+        );
+        assert!(!outside.join("example").exists());
+
+        // A folder on the way to the references file that is a link is
+        // refused, and what it points to is left alone.
+        let target = scratch.0.join("two").join(PROJECT_TYPES_DIR);
+        fs::create_dir_all(target.join("node_modules/@types")).unwrap();
+        symlink(&outside, target.join("node_modules/@types/celesta-plugins")).unwrap();
+        assert!(install_plugin_types(&target, std::slice::from_ref(&plugin)).is_err());
+        assert_eq!(
+            fs::read_to_string(outside.join("index.d.ts")).unwrap(),
+            "keep"
+        );
+
+        // A link where the references file goes is replaced.
+        let target = scratch.0.join("three").join(PROJECT_TYPES_DIR);
+        fs::create_dir_all(target.join("node_modules/@types/celesta-plugins")).unwrap();
+        symlink(
+            outside.join("index.d.ts"),
+            target.join("node_modules/@types/celesta-plugins/index.d.ts"),
+        )
+        .unwrap();
+        install_plugin_types(&target, std::slice::from_ref(&plugin)).unwrap();
+        assert_eq!(
+            fs::read_to_string(outside.join("index.d.ts")).unwrap(),
+            "keep"
+        );
+
+        // `.celesta` itself that is a link is refused.
+        let linked = scratch.0.join("four").join(PROJECT_TYPES_DIR);
+        fs::create_dir_all(linked.parent().unwrap()).unwrap();
+        symlink(&outside, &linked).unwrap();
+        assert!(install_plugin_types(&linked, std::slice::from_ref(&plugin)).is_err());
+        assert!(!outside.join(PLUGINS_STAGING).exists());
+        assert_eq!(
+            fs::read_to_string(outside.join("index.d.ts")).unwrap(),
+            "keep"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_link_where_plugins_goes_is_replaced_on_windows() {
+        use std::os::windows::fs::symlink_dir;
+        let scratch = Scratch::new("windows-link");
+        let outside = scratch.0.join("outside");
+        write(&outside.join("index.d.ts"), "keep");
+        let target = scratch.0.join("project").join(PROJECT_TYPES_DIR);
+        fs::create_dir_all(&target).unwrap();
+        if symlink_dir(&outside, target.join("plugins")).is_err() {
+            return; // Creating links needs Developer Mode or an administrator.
+        }
+        let plugin = typed_plugin(&scratch.0.join("plugins"), "example");
+
+        install_plugin_types(&target, std::slice::from_ref(&plugin)).unwrap();
+
+        assert!(
+            !fs::symlink_metadata(target.join("plugins"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(target.join("plugins/example/index.d.ts").is_file());
+        assert_eq!(
+            fs::read_to_string(outside.join("index.d.ts")).unwrap(),
+            "keep"
+        );
+        assert!(!outside.join("example").exists());
     }
 
     #[test]

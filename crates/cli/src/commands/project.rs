@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use celesta_plugin_host::{LOCK_FILE, Lockfile, check_lock, project_dependencies};
+use celesta_react_bridge::{PROJECT_TYPES_DIR, refresh_plugin_types};
 use celesta_registry_client::{
     EditError, ProjectError, ResolveWarning, Update, add_dependency as add_to_project,
     added_version, check_pin, install_locked, local_lock_is_current, lock_project,
@@ -45,15 +46,35 @@ pub fn add(session: &Session, root: &Path, spec: &str, pin: bool) -> ExitCode {
     finish_and_sync(root, add_dependency(session, root, &id, written, pin))
 }
 
-/// [`finish`], then syncs the project's agent skills when `result` is a
-/// success.
+/// [`finish`], then syncs the project's agent skills and plugin
+/// declarations when `result` is a success.
 fn finish_and_sync(root: &Path, result: Result<(), Failure>) -> ExitCode {
     let succeeded = result.is_ok();
     let exit = finish(result);
     if succeeded {
         skills::sync_after_change(root);
+        refresh_types_after_change(root);
     }
     exit
+}
+
+/// Puts the declarations of every plugin the project can use in its
+/// `.celesta/`, when its TypeScript support is set up there, so that
+/// editors and `tsc` see a plugin as soon as it is added. It never fails
+/// the command: what goes wrong is a warning.
+fn refresh_types_after_change(root: &Path) {
+    match refresh_plugin_types(root) {
+        Ok(problems) => {
+            for problem in problems {
+                report::warn(format!(
+                    "the plugin declarations in {PROJECT_TYPES_DIR} may miss plugins: {problem}"
+                ));
+            }
+        }
+        Err(error) => report::warn(format!(
+            "could not update the plugin declarations in {PROJECT_TYPES_DIR}: {error}"
+        )),
+    }
 }
 
 fn add_dependency(
@@ -146,6 +167,9 @@ pub(crate) fn install(
     match has_registry_plugins(root) {
         Ok(true) => {}
         Ok(false) => {
+            // Its own plugin folders (`plugins.paths`) may still have
+            // declarations to copy.
+            refresh_types_after_change(root);
             if output.json {
                 return output.write(
                     [] as [(); 0],
@@ -165,6 +189,7 @@ pub(crate) fn install(
         Ok(exit) => {
             if exit == ExitCode::SUCCESS {
                 skills::sync_after_change_to(root, output.json);
+                refresh_types_after_change(root);
             }
             exit
         }
@@ -340,6 +365,7 @@ pub fn update(session: &Session, root: &Path, id: Option<&str>) -> ExitCode {
             Ok(true) => Update::All,
             Ok(false) => {
                 println!("this project has no registry plugins");
+                refresh_types_after_change(root);
                 return ExitCode::SUCCESS;
             }
             Err(error) => return finish(Err(error.into())),
