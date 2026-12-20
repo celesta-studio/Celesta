@@ -20,9 +20,15 @@ the sample and started `request_react_reload`.
 
 ## Fix
 
-`walk_sources` now skips folders named `COMMENTS_DIR`
-(`celesta_project::review::COMMENTS_DIR`), the same way it skips
-`node_modules`, `dist`, `.tmp` and `.git`. The Comments tab already polls
+`walk_sources` now skips the comments folder, the same way it skips
+`node_modules`, `dist`, `.tmp` and `.git`. It skips only the real
+comments folder: `COMMENTS_DIR` (`celesta_project::review::COMMENTS_DIR`)
+directly under `project_root_of_dir` of the walked folder, the same root
+the editor's `CommentStore` opens. A folder with the same name anywhere
+else, such as `scenes/celesta-comments/`, is still watched and still
+searched for scenes. An earlier version of this fix skipped every folder
+with that name. Review pointed out that this also hid scene definitions in
+such a folder from the watcher and from scene search. The Comments tab already polls
 that folder on its own (`watch_comments` in `review_panel.rs`, compared by
 `folder_stamp`), so comments still reload without a project reload.
 `source_files`, which lists scene entries, uses the same walk and now
@@ -34,6 +40,9 @@ this changes nothing there.
 - New test `source::tests::review_comments_do_not_change_the_watcher_sample`
   failed before the fix, with `celesta-comments/c-1.json` in the sample,
   and passes after it.
-- `cargo test -p celesta-editor`: 1069 passed.
+- New test `source::tests::a_scene_folder_named_like_the_comments_folder_is_still_watched`:
+  `scenes/celesta-comments/intro.ts` changes the sample and is listed by
+  `source_files`.
+- `cargo test -p celesta-editor`: 1070 passed.
 - `cargo clippy -p celesta-editor --all-targets -- -D warnings`: clean.
 - I have not checked this manually in the running editor.

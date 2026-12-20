@@ -3,7 +3,7 @@ use crate::plugins::FoundPlugins;
 use crate::preview::{KeptSchema, ReactPreview};
 use crate::problems::error_chain;
 use celesta_editor_core::EditorDocument;
-use celesta_plugin_host::PluginEntry;
+use celesta_plugin_host::{PluginEntry, project_root_of_dir};
 use celesta_project::review::COMMENTS_DIR;
 use celesta_react_bridge::{
     PrepareDependency, PropertyInputs, ReactBridge, SpawnOptions, project_types_template,
@@ -317,8 +317,9 @@ pub(crate) fn changed_sources(
 
 /// The JS/TS/JSON/CSS/WGSL/subtitle source files under `dir`, recursively
 /// to depth 8, skipping `node_modules`, `dist`, `.tmp`, `.git` and the review
-/// comments folder ([`COMMENTS_DIR`]): a comment is not code, and the Comments
-/// tab reloads it on its own.
+/// comments folder, [`COMMENTS_DIR`] in the project root: a comment is not
+/// code, and the Comments tab reloads it on its own. A folder of that name
+/// anywhere else is walked like any other.
 pub(crate) fn source_files(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     walk_sources(dir, &mut |path, metadata| {
@@ -336,6 +337,7 @@ fn walk_sources(dir: &Path, visit: &mut dyn FnMut(&Path, &std::fs::Metadata)) {
     fn walk(
         dir: &Path,
         assets: &Path,
+        comments: &Path,
         visit: &mut dyn FnMut(&Path, &std::fs::Metadata),
         depth: u32,
     ) {
@@ -352,11 +354,12 @@ fn walk_sources(dir: &Path, visit: &mut dyn FnMut(&Path, &std::fs::Metadata)) {
             };
             if metadata.is_dir() {
                 let name = path.file_name().and_then(OsStr::to_str);
-                if !matches!(name, Some("node_modules" | "dist" | ".tmp" | ".git"))
-                    && name != Some(COMMENTS_DIR)
+                let is_comments = name == Some(COMMENTS_DIR)
+                    && std::path::absolute(&path).is_ok_and(|path| path == comments);
+                if !matches!(name, Some("node_modules" | "dist" | ".tmp" | ".git")) && !is_comments
                 {
                     visit(&path, &metadata);
-                    walk(&path, assets, visit, depth + 1);
+                    walk(&path, assets, comments, visit, depth + 1);
                 }
             } else if matches!(
                 path.extension().and_then(OsStr::to_str),
@@ -385,7 +388,8 @@ fn walk_sources(dir: &Path, visit: &mut dyn FnMut(&Path, &std::fs::Metadata)) {
         return;
     };
     visit(dir, &metadata);
-    walk(dir, &dir.join("assets"), visit, 0);
+    let comments = project_root_of_dir(dir).join(COMMENTS_DIR);
+    walk(dir, &dir.join("assets"), &comments, visit, 0);
 }
 
 fn is_transport_stream_asset(path: &Path) -> bool {
@@ -590,6 +594,24 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
 
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn a_scene_folder_named_like_the_comments_folder_is_still_watched() {
+        let dir = scene_folder("watch-comments-namesake");
+        let entry = dir.join("film.tsx");
+        let args = PropertyArgs::default();
+        let before = watched_stamp(&entry, &args);
+        let nested = dir.join("scenes").join(COMMENTS_DIR);
+        std::fs::create_dir(&nested).unwrap();
+        let module = nested.join("intro.ts");
+        std::fs::write(&module, "export const x = 1;").unwrap();
+        let after = watched_stamp(&entry, &args);
+        let listed = source_files(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_ne!(before, after);
+        assert!(listed.contains(&module));
     }
 
     #[test]
