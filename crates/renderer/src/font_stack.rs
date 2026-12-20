@@ -44,25 +44,27 @@ impl TextRasterizer {
     /// family, the private family of that face), or when none has one, its
     /// first family, drawn with a fallback font as a missing family always
     /// was, unless a stylesheet declares it: then [`NO_FACE_FAMILY`], so no
-    /// installed font of that name draws it.
+    /// installed font of that name draws it. A generic family keyword
+    /// stands for the installed family it draws with.
     pub(crate) fn primary_family(&mut self, family: &FontFamily, weight: u16) -> Arc<str> {
-        let first = family.first();
+        let first = self.generic_families.resolve(family.first());
         let names = if family.is_stack() {
             family.names()
         } else {
             std::slice::from_ref(&family.names()[0])
         };
         for name in names {
-            if self.is_stylesheet_family(name) {
-                let drawing = self.drawing_family(name, weight);
+            let name = self.generic_families.resolve(name);
+            if self.is_stylesheet_family(&name) {
+                let drawing = self.drawing_family(&name, weight);
                 if &*drawing != NO_FACE_FAMILY {
                     return drawing;
                 }
-            } else if !family.is_stack() || self.matched_weight(name, weight).is_some() {
-                return name.as_str().into();
+            } else if !family.is_stack() || self.matched_weight(&name, weight).is_some() {
+                return name.into();
             }
         }
-        if self.is_stylesheet_family(first) {
+        if self.is_stylesheet_family(&first) {
             NO_FACE_FAMILY.into()
         } else {
             first.into()
@@ -270,7 +272,7 @@ impl TextRasterizer {
     fn stack_faces(&mut self, family: &FontFamily, weight: u16) -> Vec<(Arc<str>, FamilyFace)> {
         let mut faces = Vec::new();
         for name in family.names() {
-            let name: Arc<str> = name.as_str().into();
+            let name: Arc<str> = self.generic_families.resolve(name).into();
             for face in self.family_faces(&name, weight) {
                 faces.push((Arc::clone(&name), face));
             }
@@ -284,7 +286,11 @@ impl TextRasterizer {
         let families = Arc::clone(&self.fallback_families);
         let mut fallback = Vec::new();
         for name in families.iter() {
-            if !family.names().iter().any(|own| **own == **name) {
+            if !family
+                .names()
+                .iter()
+                .any(|own| *self.generic_families.resolve(own) == **name)
+            {
                 fallback.extend(self.family_faces(name, weight));
             }
         }

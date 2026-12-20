@@ -118,6 +118,16 @@ test('cssFont reads a run weight and family over the style', () => {
   assert.equal(cssFont({ fontSize: 20, fontFamily: 'Serif A' }, { start: 0, end: 1, fontWeight: 700, fontFamily: 'Mono B' }), '700 20px "Mono B", system-ui, sans-serif');
 });
 
+test('cssFont leaves generic family keywords unquoted', () => {
+  assert.equal(cssFont({ fontSize: 20, fontFamily: 'sans-serif' }), '400 20px sans-serif, system-ui, sans-serif');
+  assert.equal(cssFont({ fontSize: 20, fontFamily: ['Serif A', 'SERIF', 'Monospace'] }), '400 20px "Serif A", serif, monospace, system-ui, sans-serif');
+  assert.equal(cssFont({ fontSize: 20, fontFamily: 'Serif A' }, { start: 0, end: 1, fontFamily: 'cursive' }), '400 20px cursive, system-ui, sans-serif');
+  // Only the keywords themselves are generic; system-ui stays a name like before.
+  for (const name of ['sans serif', ' serif', 'system-ui', 'fantasy2']) {
+    assert.equal(cssFont({ fontSize: 20, fontFamily: name }), `400 20px ${JSON.stringify(name)}, system-ui, sans-serif`);
+  }
+});
+
 test('letter spacing in em follows the font size', () => {
   assert.equal(letterSpacingPx({}), 0);
   assert.equal(letterSpacingPx({ fontSize: 20, letterSpacing: 3 }), 3);

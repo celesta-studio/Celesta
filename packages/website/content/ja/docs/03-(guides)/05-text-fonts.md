@@ -18,6 +18,7 @@
 ```
 
 - `fontFamily` はインストール済み、または `<Font>` で読み込んだフォントのファミリー名です。デスクトップアプリと書き出しでは、選ばれたフェイスに `wght` 軸があれば、指定した `fontWeight` で描画します。軸の範囲外なら、範囲の最小値または最大値を使います。静的フォントでは、CSS と同様に最も近いウェイトを選びます。ネイティブレンダラーはその他の可変軸や `font-variation-settings` には対応していません。絵文字など不足する文字は別のインストール済みフォントにフォールバックします。JSON プロジェクトでは `font` 素材として同梱することもできます。
+- `fontFamily` には CSS の総称ファミリー `sans-serif`、`serif`、`monospace`、`cursive`、`fantasy` も指定できます。大文字小文字は区別せず、単独でも、フォントスタックの中でも、`<Span>` でも使えます。デスクトップアプリと書き出しでは、それぞれをインストール済みのフォントで描画します。`sans-serif` は macOS では Helvetica、Windows では Arial、Linux では DejaVu Sans や Noto Sans、`serif` は Times、Times New Roman、DejaVu Serif など、`monospace` は Menlo、Consolas、DejaVu Sans Mono などです。警告が出るのは、どれもインストールされていない場合だけです。ブラウザのプレビューはブラウザ自身の既定フォントを使うので、グリフはコンピューターによって変わります。どこでも同じ見た目が必要なテキストでは `<Font>` でフォントを読み込んでください。`system-ui` などその他の総称名はファミリー名として扱います。
 - `stroke` はグリフの縁取りです。配列を渡すと、白の内側と色付きの外側のような二重の縁取りを重ねられます：`stroke: [{ paint: outer, width: 14 }, { paint: inner, width: 7 }]`。各 `width` はグリフの輪郭からの太さなので、外側の縁取りほど大きい値になります。配列の順序は問いません。
 - `lang` は `fontFamily` が省略された場合や文字が不足する場合のフォールバック言語を選びます。全体には `<Composition lang="ja-JP">` を設定します。子は `lang` を持つ最も近い `Composition`、`Group`、`Sequence` を継承します。字幕、プロジェクトタイムラインのテキスト、`useTextMetrics()`、`useFitText()`、コンポーネントのプレビューにも適用されます。これらのスコープはフレームごとに言語を変更でき、計測と描画は同じ値を使います。`<Text lang="zh-Hant">` は祖先より優先し、明示的な `style.lang` はさらに優先します。空の `lang` はシステムのロケールを選びます。`ja-JP`、`ko-KR`、`zh-Hans`、`zh-Hant`、`zh-Hant-HK` などに対応します。未設定時はシステムのロケールを使い、使用可能なグリフはインストール済みまたは同梱されたフォントによって決まります。ブラウザのプレビューでは、Canvas の言語選択に対応したブラウザで `lang` を適用します。
 
