@@ -1,9 +1,9 @@
 import { Group, Rect, Text } from '@celesta.studio/react';
 import { STAGE } from '../layout';
 import { useP } from '../theme';
-import { BAR } from '../timeline';
+import { BAR, frames } from '../timeline';
 import type { DemoProps } from './common';
-import { TitleBand, Typed, mono, rise } from './common';
+import { TitleBand, Typed, blink, mono, rise, typed } from './common';
 
 // HARDWARE: the encoders by id, as --video-encoder takes them, and what
 // each runs on. Left alone, Celesta picks: on Linux NVENC first, VA-API
@@ -29,7 +29,7 @@ export function HardwareDemo({ frame }: DemoProps) {
         <Text x={330} style={mono(15, P.dim)}>system</Text>
         <Text x={470} style={mono(15, P.dim)}>encodes on</Text>
         {ENCODERS.map((encoder, i) => {
-          const p = rise(frame, 6 + i * 5, 10);
+          const p = rise(frame, frames(6 + i * 5), frames(10));
           const lit = i === picked;
           return (
             <Group key={encoder.id} y={32 + i * 78 + 20 * (1 - p)} opacity={p}>
@@ -43,10 +43,10 @@ export function HardwareDemo({ frame }: DemoProps) {
           );
         })}
       </Group>
-      <Group x={28} y={434} opacity={rise(frame, BAR - 10)}>
+      <Group x={28} y={434} opacity={rise(frame, BAR - frames(10))}>
         <Text style={mono(19, P.main, 700)}>$</Text>
-        <Typed x={28} text={COMMAND} n={(frame - BAR + 8) * 2.2} style={mono(19, P.second)} caret={frame % 20 < 12} />
-        <Text y={40} opacity={rise(frame, BAR + 40)} style={mono(16, P.dim)}>hardware=false keeps the Mac's media engine out: --video-option hardware=false</Text>
+        <Typed x={28} text={COMMAND} n={typed(frame, BAR - frames(8), 2.2)} style={mono(19, P.second)} caret={blink(frame)} />
+        <Text y={40} opacity={rise(frame, BAR + frames(40))} style={mono(16, P.dim)}>hardware=false keeps the Mac's media engine out: --video-option hardware=false</Text>
       </Group>
     </Group>
   );

@@ -2,7 +2,7 @@ import { Easings, Group, Rect, Text, interpolate } from '@celesta.studio/react';
 import { Arrow, Circle, Line } from '@celesta.studio/shapes';
 import { STAGE } from '../layout';
 import { useP } from '../theme';
-import { BAR, BEAT } from '../timeline';
+import { BAR, BEAT, frames } from '../timeline';
 import type { DemoProps } from './common';
 import { TitleBand, clamp, mono, rise } from './common';
 
@@ -35,12 +35,12 @@ export function PropertiesDemo({ frame }: DemoProps) {
         <Rect x={250} y={170} anchorX={0.5} anchorY={0.5} rotation={turn} width={220} height={220} fill={P.second} />
         <Circle x={400} y={210} anchorX={0.5} anchorY={0.5} radius={130} fill={P.main} blur={blur} blendMode={mode} />
         <Arrow x1={70} y1={tip.y + 90} x2={tip.x} y2={tip.y} stroke={P.accent} strokeWidth={6} />
-        <Line x1={70} y1={470} x2={70 + 500 * rise(frame, BEAT, 30)} y2={470} stroke={P.grey} strokeWidth={6} dash={[18, 12]} />
+        <Line x1={70} y1={470} x2={70 + 500 * rise(frame, BEAT, frames(30))} y2={470} stroke={P.grey} strokeWidth={6} dash={[18, 12]} />
       </Group>
       <Rect x={CANVAS.width} y={45} width={1} height={CANVAS.height} fill={P.line} />
       <Group x={CANVAS.width + 28} y={76}>
         {rows.map(([name, value, amount], i) => (
-          <Group key={name} y={i * 88} opacity={rise(frame, 4 + i * 4)}>
+          <Group key={name} y={i * 88} opacity={rise(frame, frames(4 + i * 4))}>
             <Text style={mono(16, P.dim)}>{name}</Text>
             <Text x={STAGE.width - CANVAS.width - 56} anchorX={1} style={mono(18, P.second, 700)}>{value}</Text>
             <Rect y={34} width={STAGE.width - CANVAS.width - 56} height={6} fill={P.line} />

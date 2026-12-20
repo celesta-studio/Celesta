@@ -1,10 +1,18 @@
 import { defineScenes } from '@celesta.studio/react';
-import { BAR, BEAT, FPS } from '../components/theme';
+import { FPS as SERIES_FPS } from '../components/theme';
 
-// Where things land, in composition frames. 0.12.0 is cut to a 120 BPM
-// track on the series' grid (components/theme.ts): one beat = 15 frames,
-// one bar = 60 frames. Thirty bars: sixty seconds.
-export { BAR, BEAT, FPS };
+// Where things land, in composition frames. 0.12.0 is cut to the series'
+// 120 BPM track, but at 60 fps rather than the series' 30
+// (components/theme.ts): one beat = 30 frames, one bar = 120 frames.
+// Thirty bars: sixty seconds.
+export const FPS = 60;
+export const BEAT = FPS / 2;
+export const BAR = 4 * BEAT;
+/**
+ * `n` frames of the series' 30 fps grid, in this film's frames: the lengths
+ * of fades, reveals and holds were set at 30 fps, and keep their duration.
+ */
+export const frames = (n: number) => n * (FPS / SERIES_FPS);
 /** The beat grid the score and the picture share. */
 export const GRID = { bpm: 120 } as const;
 /** A sixteenth note, in frames (not a whole number: round where it lands). */

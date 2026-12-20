@@ -6,7 +6,7 @@ import { FONT, ease, solid } from '../components/theme';
 import type { Chapter } from './chapters';
 import { STAGE, useLayout } from './layout';
 import { useP } from './theme';
-import { CHAPTER_LENGTH, FEATURES, FEATURE_COUNT } from './timeline';
+import { CHAPTER_LENGTH, FEATURES, FEATURE_COUNT, frames } from './timeline';
 
 // One feature's page, in two layers with the 3D space between them. The
 // back is the dark and the feature's name in its hue, as large as the frame
@@ -46,14 +46,14 @@ function useName(name: string) {
 }
 
 /** The dark, and a name in the scene's hue: what the avatar stands in front of. */
-export function NameBack({ name, from = 2 }: { name: string; from?: number }) {
+export function NameBack({ name, from = frames(2) }: { name: string; from?: number }) {
   const layout = useLayout();
   const P = useP();
   const { g, size } = useName(name);
   return (
     <Group>
       <Rect width={layout.width} height={layout.height} fill={P.ground} />
-      <TextReveal x={g.left - size * 0.02} y={g.top - size * LEAD} unit="grapheme" from={from} stagger={1} durationInFrames={12}
+      <TextReveal x={g.left - size * 0.02} y={g.top - size * LEAD} unit="grapheme" from={from} stagger={frames(1)} durationInFrames={frames(12)}
         style={{ fontFamily: FONT.display, fontSize: size, fill: solid(P.main) }}>
         {name}
       </TextReveal>
@@ -80,7 +80,7 @@ export function Progress({ x, y, width, current, progress }: { x: number; y: num
 
 export function PageBack({ index }: { index: number }) {
   // The first name lands letter by letter; the others are there when the cut's band has crossed (letters landing under the band would flash).
-  return <NameBack name={FEATURES[index].name} from={index === 0 ? 2 : -30} />;
+  return <NameBack name={FEATURES[index].name} from={frames(index === 0 ? 2 : -30)} />;
 }
 
 export function PageFront({ chapter, index }: { chapter: Chapter; index: number }) {
@@ -94,16 +94,16 @@ export function PageFront({ chapter, index }: { chapter: Chapter; index: number 
   const headHeight = Math.round(g.headSize * 1.2);
   const captionHeight = Math.ceil(caption.size * 1.4 * caption.lines) + 12;
 
-  const slab = ease(frame, 2, 14);
+  const slab = ease(frame, frames(2), frames(14));
   const pulls = chapter.merged.map(([pull]) => `#${pull}`).join(' ');
   return (
     <Group>
       {/* A backing for the label and headline: her sleeves pass behind them. */}
-      <Rect x={g.column - 22} y={label - 16} width={g.headWidth + 44} height={head - label + headHeight * g.headLines + 30} fill={P.ground} opacity={0.88 * ease(frame, 4, 10)} />
-      <Text x={g.column} y={label} opacity={ease(frame, 6, 10)} style={mono(22, P.main, 700)}>{`Δ${number(index)} / ${FEATURE_COUNT}`}</Text>
-      <Text x={g.column + 140} y={label} opacity={ease(frame, 6, 10)} style={mono(22, P.grey, 700)}>{chapter.key}</Text>
-      {layout.portrait ? null : <Text x={g.column + g.width} y={label} anchorX={1} opacity={ease(frame, 10, 10)} style={mono(20, P.dim, 700)}>{pulls}</Text>}
-      <TextReveal x={g.column} y={head} maxWidth={g.headWidth} unit="word" from={8} stagger={2} durationInFrames={14} lineHeight={headHeight}
+      <Rect x={g.column - 22} y={label - 16} width={g.headWidth + 44} height={head - label + headHeight * g.headLines + 30} fill={P.ground} opacity={0.88 * ease(frame, frames(4), frames(10))} />
+      <Text x={g.column} y={label} opacity={ease(frame, frames(6), frames(10))} style={mono(22, P.main, 700)}>{`Δ${number(index)} / ${FEATURE_COUNT}`}</Text>
+      <Text x={g.column + 140} y={label} opacity={ease(frame, frames(6), frames(10))} style={mono(22, P.grey, 700)}>{chapter.key}</Text>
+      {layout.portrait ? null : <Text x={g.column + g.width} y={label} anchorX={1} opacity={ease(frame, frames(10), frames(10))} style={mono(20, P.dim, 700)}>{pulls}</Text>}
+      <TextReveal x={g.column} y={head} maxWidth={g.headWidth} unit="word" from={frames(8)} stagger={frames(2)} durationInFrames={frames(14)} lineHeight={headHeight}
         style={{ fontFamily: FONT.sans, fontSize: g.headSize, fontWeight: 700, fill: solid(P.second) }}>
         {chapter.headline}
       </TextReveal>
@@ -115,13 +115,13 @@ export function PageFront({ chapter, index }: { chapter: Chapter; index: number 
           <Demo frame={frame} />
         </Group>
         <Rect width={STAGE.width} height={STAGE.height} stroke={P.line} strokeWidth={2} />
-        <Rect width={STAGE.width * ease(frame, 4, 20)} height={4} fill={P.main} />
+        <Rect width={STAGE.width * ease(frame, frames(4), frames(20))} height={4} fill={P.main} />
       </Group>
       <Progress x={layout.portrait ? g.column : stage.x} y={bar} width={g.width} current={index} progress={frame / (CHAPTER_LENGTH - 1)} />
-      {layout.portrait ? null : <Rect x={caption.x - 22} y={caption.y - 20} width={caption.width + 44} height={captionHeight + 34} fill={P.ground} opacity={0.94 * ease(frame, 8, 10)} />}
+      {layout.portrait ? null : <Rect x={caption.x - 22} y={caption.y - 20} width={caption.width + 44} height={captionHeight + 34} fill={P.ground} opacity={0.94 * ease(frame, frames(8), frames(10))} />}
       <Group x={caption.x} y={caption.y}>
         <LayoutBounds width={caption.width} height={captionHeight}>
-          <CaptionTrack cues={[{ from: 12, durationInFrames: CHAPTER_LENGTH - 26, text: chapter.caption }]} subtitles={false}
+          <CaptionTrack cues={[{ from: frames(12), durationInFrames: CHAPTER_LENGTH - frames(26), text: chapter.caption }]} subtitles={false}
             position="top" align="left" margin={0} maxWidth={caption.width} maxLines={caption.lines}
             fontFamily="sans" fontSize={caption.size} lineHeight={1.4} color={P.second} style={{ fontWeight: 500 }}
             background={null} padding={0}

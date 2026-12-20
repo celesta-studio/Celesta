@@ -1,5 +1,5 @@
 import { defineScore } from '@celesta-plugin/score';
-import { BAR, BEAT, DURATION, FEATURE_COUNT, FPS, GRID, MORE_AT, MORE_LINES, OPEN, OUTRO_AT, chapterAt } from './timeline';
+import { BAR, BEAT, DURATION, FEATURE_COUNT, FPS, GRID, MORE_AT, MORE_LINES, OPEN, OUTRO_AT, chapterAt, frames } from './timeline';
 
 // The soundtrack, as data (the score plugin): no audio file. It is written
 // on the grid the picture is cut to. 0.12.0 can export it alone:
@@ -46,7 +46,7 @@ export const score = defineScore({ fps: FPS, durationInFrames: DURATION }, (s) =
   s.drum('crash', { frame: OPEN.title, vel: 0.5 });
   const scale = ['D4', 'F4', 'G4', 'A4', 'C5', 'D5', 'F5', 'G5', 'A5', 'C6', 'D6', 'F6'];
   // The release's ten features, a note each, as their names land.
-  for (let i = 0; i < FEATURE_COUNT; i++) s.note('vibes', scale[i], { frame: OPEN.release + Math.round(i * BEAT / 2), frames: 10, vel: 0.5 + i * 0.03 });
+  for (let i = 0; i < FEATURE_COUNT; i++) s.note('vibes', scale[i], { frame: OPEN.release + Math.round(i * BEAT / 2), frames: frames(10), vel: 0.5 + i * 0.03 });
   s.fx('ding', { frame: OPEN.release + 5 * BEAT, vel: 0.45 });
   s.fx('roll', { frame: OPEN.push, dur: 1.9, vel: 0.5 });
   s.fx('revswell', { frame: chapterAt(0), dur: 1.6, vel: 0.6 });
@@ -86,7 +86,7 @@ export const score = defineScore({ fps: FPS, durationInFrames: DURATION }, (s) =
   for (let i = 0; i < FEATURE_COUNT; i++) {
     const from = chapterAt(i);
     if (i > 0) s.fx('whoosh', { frame: from, reverse: true, dur: 0.5, vel: 0.5, pan: i % 2 ? 0.3 : -0.3 });
-    s.fx('pop', { frame: from + 10, vel: 0.5, pitch: i });
+    s.fx('pop', { frame: from + frames(10), vel: 0.5, pitch: i });
   }
   // SHADOWS: the light comes on at its second bar. KEYFRAMES: a click as the key is added.
   s.fx('ding', { frame: chapterAt(1) + BAR, vel: 0.5 });

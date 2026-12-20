@@ -2,6 +2,7 @@ import { Easings, Group, Rect, Text, interpolate, useTextMetrics } from '@celest
 import { FONT, solid } from '../../components/theme';
 import { STAGE } from '../layout';
 import { useP } from '../theme';
+import { frames } from '../timeline';
 
 // What the demos share: text styles, an eased rise, typed text, a title band.
 
@@ -20,8 +21,14 @@ export const display = (size: number, color: string) =>
 export const clamp = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' } as const;
 
 /** 0 → 1 over `duration` frames from `start`, eased out. */
-export const rise = (f: number, start: number, duration = 8) =>
+export const rise = (f: number, start: number, duration = frames(8)) =>
   interpolate(f, [start, start + duration], [0, 1], { easing: Easings.easeOutCubic, ...clamp });
+
+/** How many characters are typed by `frame`, from `start` at `rate` characters a frame of the series' 30 fps. */
+export const typed = (frame: number, start: number, rate: number) => (frame - start) * rate / frames(1);
+
+/** A caret blinking on a cycle of `period` frames of the series' 30 fps, on for the first `on`. */
+export const blink = (frame: number, period = 20, on = 12) => frame % frames(period) < frames(on);
 
 /** Typed text: the first `n` characters, with a block caret while `caret`. */
 export function Typed({ x = 0, y = 0, text, n, style, caret = true }: {

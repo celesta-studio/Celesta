@@ -1,9 +1,9 @@
-import { Composition, FreezeFrame } from '@celesta.studio/react';
-import { FPS, H, W } from './components/theme';
+import { Composition, FreezeFrame, Group } from '@celesta.studio/react';
 import { Fonts } from './v0.12.0/fonts';
+import { LANDSCAPE, SCALE } from './v0.12.0/layout';
 import { Captions, POSTER_AT, Reel, Sound } from './v0.12.0/reel';
 import { score } from './v0.12.0/score';
-import { DURATION, SCENE_LIST } from './v0.12.0/timeline';
+import { DURATION, FPS, SCENE_LIST } from './v0.12.0/timeline';
 
 // DELTA 0.12.0 — DEPTH: what changed from Celesta v0.11.0 to v0.12.0, in
 // sixty seconds. 0.12.0's largest change is <Scene3D>: 3D layers that
@@ -13,6 +13,7 @@ import { DURATION, SCENE_LIST } from './v0.12.0/timeline';
 // (in front of her). The camera has an angle for every scene, a light of
 // the scene's hue comes from behind her, and in the outro two more members
 // stand beside her and the three shadow each other.
+// 3840×2160 at 60 fps: laid out at 1920×1080 and drawn at twice the size.
 //   cd examples/delta
 //   celesta plugin install
 //   python3 vrm0-to-vrm1.py <RadDollV3 .vrm> v0.12.0/assets/RadDollV3.vrm   (see README.md)
@@ -21,7 +22,8 @@ import { DURATION, SCENE_LIST } from './v0.12.0/timeline';
 //   celesta export --react --loudness streaming ./film-0.12.0.tsx delta-0.12.0.m4a   (the mix alone, new in 0.12.0)
 // shorts-0.12.0.tsx is the same film laid out for 1080×1920.
 //
-//   v0.12.0/timeline.ts   the grid and the scene list
+//   v0.12.0/timeline.ts   the grid (60 fps) and the scene list
+//   v0.12.0/layout.ts     the canvases, and the scale they are drawn at
 //   v0.12.0/theme.tsx     the dark, and a palette for each hue
 //   v0.12.0/cast.tsx      the space: the camera, the lights, the avatar and her bone tracks
 //   v0.12.0/open.tsx      thirty metres out, the name, the ten features, the move in
@@ -38,20 +40,23 @@ export async function prepare() {
   await score.prepare();
 }
 
+const WIDTH = LANDSCAPE.width * SCALE;
+const HEIGHT = LANDSCAPE.height * SCALE;
+
 export default function Root() {
   return (
     <>
-      <Composition id="film" width={W} height={H} fps={FPS} durationInFrames={DURATION}
+      <Composition id="film" width={WIDTH} height={HEIGHT} fps={FPS} durationInFrames={DURATION}
         lang="ja-JP" fontFallback="loaded" chapters={SCENE_LIST}>
         <Fonts />
-        <Reel />
+        <Group scale={SCALE}><Reel /></Group>
         <Captions />
         <Sound />
       </Composition>
       {/* The end card: the film's last frame. */}
-      <Composition id="poster" width={W} height={H} fps={FPS} durationInFrames={1} lang="ja-JP" fontFallback="loaded">
+      <Composition id="poster" width={WIDTH} height={HEIGHT} fps={FPS} durationInFrames={1} lang="ja-JP" fontFallback="loaded">
         <Fonts />
-        <FreezeFrame frame={POSTER_AT}><Reel /></FreezeFrame>
+        <FreezeFrame frame={POSTER_AT}><Group scale={SCALE}><Reel /></Group></FreezeFrame>
       </Composition>
     </>
   );
