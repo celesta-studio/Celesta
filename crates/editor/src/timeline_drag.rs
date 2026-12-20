@@ -691,7 +691,7 @@ impl EditorView {
             self.band_report()?,
             self.occurrences.as_ref().map(|(_, state)| state),
             self.react_chapters().unwrap_or_default(),
-            u64::try_from(self.clock.frame()).unwrap_or(0),
+            u64::try_from(self.clock.drawn_frame()).unwrap_or(0),
             &drag.gesture.filter,
             Some(&drag.gesture.preview),
         ))
@@ -934,7 +934,8 @@ impl EditorView {
         // report's windows, the targets and the scope state the Properties
         // panel shows (`resolved_scope_state`) are all read at it, and the
         // band grips read the window's scope at it too (`band_scope`). The
-        // playhead differs only until a seek's lookup answers.
+        // playhead differs until a seek's lookup answers, and at the end,
+        // where the lookup reads the last frame (`drawn_frame`).
         let frame = u64::try_from(self.source_lookup_frame).unwrap_or(0);
         let role = window_role(report, chapters, end, frame, self.wrapped_window());
         if matches!(role, WindowRole::Own(_) | WindowRole::Remapped) {

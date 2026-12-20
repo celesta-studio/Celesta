@@ -244,8 +244,16 @@ impl EditorView {
         self.interactive && self.is_react_preview()
     }
 
+    /// The playhead's time: audio, meters, and the timecode follow it.
     pub(crate) fn current_time(&self) -> Time {
         self.clock.time().unwrap_or(Time::ZERO)
+    }
+
+    /// The time the preview draws and the Properties tab reads: the last
+    /// frame's while the playhead rests at the end (see
+    /// `TimelineClock::drawn_frame`).
+    pub(crate) fn drawn_time(&self) -> Time {
+        self.clock.drawn_time().unwrap_or(Time::ZERO)
     }
 
     pub(crate) fn refresh_preview(&mut self) {
@@ -306,7 +314,7 @@ impl EditorView {
         // Only the request it was set for reuses the held scene; any other
         // frame is evaluated again.
         let reuse_scene = std::mem::take(&mut self.reuse_scene);
-        match self.document.scene_at(self.current_time()) {
+        match self.document.scene_at(self.drawn_time()) {
             // The warnings stay until the result replaces them, so their
             // counts don't flicker while frames are in flight.
             Ok(scene) => {
@@ -330,7 +338,7 @@ impl EditorView {
                         .filter(|_| self.picks_layers() && !self.playing),
                     space_of: self.add_space_of(),
                     added_under: self.add_added_under(),
-                    timeline_frame: self.clock.frame(),
+                    timeline_frame: self.clock.drawn_frame(),
                     // On every request, so coalescing never drops it.
                     text_override: self.text_override.clone(),
                     reuse_scene,

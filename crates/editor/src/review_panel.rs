@@ -867,7 +867,7 @@ impl EditorView {
         let settings = &self.document.project().settings;
         let frame_size = (settings.width as f32, settings.height as f32);
         let listed = self.review.listed(self.review_shown());
-        let frame = u64::try_from(self.clock.frame()).unwrap_or(0);
+        let frame = u64::try_from(self.clock.drawn_frame()).unwrap_or(0);
         let selected = self.review.selected.as_deref();
         let mut pins: Vec<AnyElement> = pins_at(&listed, selected, frame)
             .filter_map(|(listed, point)| {

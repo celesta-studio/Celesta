@@ -482,7 +482,7 @@ impl EditorView {
     /// A clip's volume at the playhead, and how many keyframes change it.
     fn clip_volume_label(&self, clip: &ClipSummary) -> Option<String> {
         let volume = clip.volume.as_ref()?;
-        let local_time = clip_local_time(self.current_time(), clip);
+        let local_time = clip_local_time(self.drawn_time(), clip);
         let current = evaluate_f64(volume, local_time).unwrap_or(1.0);
         let current = format!("{}%", (current * 100.0).round() as i32);
         Some(match volume {
@@ -852,7 +852,7 @@ impl EditorView {
     /// `None` when the composition declares none.
     fn react_chapter_list(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let chapters = self.react_chapters()?;
-        let frame = u64::try_from(self.clock.frame()).unwrap_or(0);
+        let frame = u64::try_from(self.clock.drawn_frame()).unwrap_or(0);
         let current = chapter_at(chapters, frame).map(|chapter| chapter.id.clone());
         let frame_rate = self.frame_rate_value;
         let muted = cx.theme().muted_foreground;
