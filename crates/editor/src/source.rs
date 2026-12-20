@@ -4,6 +4,7 @@ use crate::preview::{KeptSchema, ReactPreview};
 use crate::problems::error_chain;
 use celesta_editor_core::EditorDocument;
 use celesta_plugin_host::PluginEntry;
+use celesta_project::review::COMMENTS_DIR;
 use celesta_react_bridge::{
     PrepareDependency, PropertyInputs, ReactBridge, SpawnOptions, project_types_template,
     refresh_project_types, runtime_paths as react_runtime_paths,
@@ -315,7 +316,9 @@ pub(crate) fn changed_sources(
 }
 
 /// The JS/TS/JSON/CSS/WGSL/subtitle source files under `dir`, recursively
-/// to depth 8, skipping `node_modules`, `dist`, `.tmp` and `.git`.
+/// to depth 8, skipping `node_modules`, `dist`, `.tmp`, `.git` and the review
+/// comments folder ([`COMMENTS_DIR`]): a comment is not code, and the Comments
+/// tab reloads it on its own.
 pub(crate) fn source_files(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     walk_sources(dir, &mut |path, metadata| {
@@ -348,10 +351,10 @@ fn walk_sources(dir: &Path, visit: &mut dyn FnMut(&Path, &std::fs::Metadata)) {
                 continue;
             };
             if metadata.is_dir() {
-                if !matches!(
-                    path.file_name().and_then(OsStr::to_str),
-                    Some("node_modules" | "dist" | ".tmp" | ".git")
-                ) {
+                let name = path.file_name().and_then(OsStr::to_str);
+                if !matches!(name, Some("node_modules" | "dist" | ".tmp" | ".git"))
+                    && name != Some(COMMENTS_DIR)
+                {
                     visit(&path, &metadata);
                     walk(&path, assets, visit, depth + 1);
                 }
@@ -572,6 +575,21 @@ mod tests {
         drop(staged);
         std::fs::remove_dir_all(&outside).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn review_comments_do_not_change_the_watcher_sample() {
+        let dir = scene_folder("watch-review-comments");
+        let entry = dir.join("film.tsx");
+        let args = PropertyArgs::default();
+        let before = watched_stamp(&entry, &args);
+        let comments = dir.join(COMMENTS_DIR);
+        std::fs::create_dir(&comments).unwrap();
+        std::fs::write(comments.join("c-1.json"), "{}").unwrap();
+        let after = watched_stamp(&entry, &args);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(before, after);
     }
 
     #[test]
