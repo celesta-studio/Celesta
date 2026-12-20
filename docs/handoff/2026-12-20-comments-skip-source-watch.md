@@ -24,8 +24,11 @@ the sample and started `request_react_reload`.
 `node_modules`, `dist`, `.tmp` and `.git`. It skips only the real
 comments folder: `COMMENTS_DIR` (`celesta_project::review::COMMENTS_DIR`)
 directly under `project_root_of_dir` of the walked folder, the same root
-the editor's `CommentStore` opens. A folder with the same name anywhere
-else, such as `scenes/celesta-comments/`, is still watched and still
+the editor's `CommentStore` opens. It also skips the comments folder of
+any nested project under the walked folder, meaning `COMMENTS_DIR` directly
+in a folder that holds `celesta.config.json`. Such a project keeps its own
+comments, so replying to one there must not reload the parent's preview.
+A folder with the same name anywhere else, such as `scenes/celesta-comments/`, is still watched and still
 searched for scenes. An earlier version of this fix skipped every folder
 with that name. Review pointed out that this also hid scene definitions in
 such a folder from the watcher and from scene search. The Comments tab already polls
@@ -43,6 +46,9 @@ this changes nothing there.
 - New test `source::tests::a_scene_folder_named_like_the_comments_folder_is_still_watched`:
   `scenes/celesta-comments/intro.ts` changes the sample and is listed by
   `source_files`.
-- `cargo test -p celesta-editor`: 1070 passed.
+- New test `source::tests::a_nested_project_s_comments_do_not_change_the_watcher_sample`:
+  writing `alternate/celesta-comments/c-1.json`, where `alternate/` holds
+  `celesta.config.json`, leaves the parent's sample unchanged.
+- `cargo test -p celesta-editor`: 1071 passed.
 - `cargo clippy -p celesta-editor --all-targets -- -D warnings`: clean.
 - I have not checked this manually in the running editor.

@@ -3,7 +3,7 @@ use crate::plugins::FoundPlugins;
 use crate::preview::{KeptSchema, ReactPreview};
 use crate::problems::error_chain;
 use celesta_editor_core::EditorDocument;
-use celesta_plugin_host::{PluginEntry, project_root_of_dir};
+use celesta_plugin_host::{PluginEntry, has_project_config, project_root_of_dir};
 use celesta_project::review::COMMENTS_DIR;
 use celesta_react_bridge::{
     PrepareDependency, PropertyInputs, ReactBridge, SpawnOptions, project_types_template,
@@ -316,10 +316,11 @@ pub(crate) fn changed_sources(
 }
 
 /// The JS/TS/JSON/CSS/WGSL/subtitle source files under `dir`, recursively
-/// to depth 8, skipping `node_modules`, `dist`, `.tmp`, `.git` and the review
-/// comments folder, [`COMMENTS_DIR`] in the project root: a comment is not
-/// code, and the Comments tab reloads it on its own. A folder of that name
-/// anywhere else is walked like any other.
+/// to depth 8, skipping `node_modules`, `dist`, `.tmp`, `.git` and review
+/// comments folders: [`COMMENTS_DIR`] in the project root, and in any nested
+/// project (a folder with `celesta.config.json`) under `dir`. A comment is
+/// not code, and the Comments tab reloads it on its own. A folder of that
+/// name anywhere else is walked like any other.
 pub(crate) fn source_files(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     walk_sources(dir, &mut |path, metadata| {
@@ -355,7 +356,8 @@ fn walk_sources(dir: &Path, visit: &mut dyn FnMut(&Path, &std::fs::Metadata)) {
             if metadata.is_dir() {
                 let name = path.file_name().and_then(OsStr::to_str);
                 let is_comments = name == Some(COMMENTS_DIR)
-                    && std::path::absolute(&path).is_ok_and(|path| path == comments);
+                    && (has_project_config(dir)
+                        || std::path::absolute(&path).is_ok_and(|path| path == comments));
                 if !matches!(name, Some("node_modules" | "dist" | ".tmp" | ".git")) && !is_comments
                 {
                     visit(&path, &metadata);
@@ -612,6 +614,25 @@ mod tests {
 
         assert_ne!(before, after);
         assert!(listed.contains(&module));
+    }
+
+    #[test]
+    fn a_nested_project_s_comments_do_not_change_the_watcher_sample() {
+        let dir = scene_folder("watch-nested-project-comments");
+        let entry = dir.join("film.tsx");
+        let args = PropertyArgs::default();
+        let nested = dir.join("alternate");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(nested.join("celesta.config.json"), "{}").unwrap();
+        std::fs::write(nested.join("main.tsx"), "export default null;").unwrap();
+        let before = watched_stamp(&entry, &args);
+        let comments = nested.join(COMMENTS_DIR);
+        std::fs::create_dir(&comments).unwrap();
+        std::fs::write(comments.join("c-1.json"), "{}").unwrap();
+        let after = watched_stamp(&entry, &args);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(before, after);
     }
 
     #[test]
