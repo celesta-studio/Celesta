@@ -7,6 +7,7 @@ use crate::types::{AudioBuffer, MediaProbe, VideoFrame};
 use celesta_composition::Rational;
 use celesta_plugin_host::PluginKillSwitch;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -263,16 +264,21 @@ impl Processes {
         registry: &MediaRegistry,
         plugin: usize,
     ) -> Result<&mut dyn MediaProvider, MediaError> {
-        if !self.open.contains_key(&plugin) {
-            // A backend without a switch gives its plugins one nothing
-            // kills. A plugin process refuses to start on a killed switch;
-            // a provider in this process has no process to kill and starts
-            // as usual.
-            let kill = self.kill.clone().unwrap_or_default();
-            let provider = (registry.plugin(plugin).factory)(&kill, ProviderUse::Decode)?;
-            self.open.insert(plugin, provider);
-        }
-        Ok(self.open.get_mut(&plugin).expect("started above").as_mut())
+        let provider = match self.open.entry(plugin) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                // A backend without a switch gives its plugins one nothing
+                // kills. A plugin process refuses to start on a killed switch;
+                // a provider in this process has no process to kill and starts
+                // as usual.
+                let kill = self.kill.clone().unwrap_or_default();
+                entry.insert((registry.plugin(plugin).factory)(
+                    &kill,
+                    ProviderUse::Decode,
+                )?)
+            }
+        };
+        Ok(provider.as_mut())
     }
 
     /// Runs `request` on plugin `plugin`'s instance; once more on a fresh
