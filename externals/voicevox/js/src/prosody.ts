@@ -104,8 +104,8 @@ export function applyProsody(
 
   const pitchDelta = moras.map(() => 0);
   const lengthFactor = moras.map(() => 1);
-  /** The first entry that moved each mora's pitch, to name in errors. */
-  const pitchedBy = moras.map((): number | undefined => undefined);
+  /** The entries that moved each mora's pitch, to name in errors. */
+  const pitchedBy = moras.map(() => new Set<number>());
   prosody.forEach((entry, index) => {
     const { match } = entry;
     const at = `prosody[${index}]`;
@@ -113,7 +113,13 @@ export function applyProsody(
     for (let offset = reading.indexOf(match); offset !== -1; offset = reading.indexOf(match, offset + 1)) {
       if (starts.has(offset) && ends.has(offset + match.length)) occurrences.push(offset);
     }
-    if (occurrences.length === 0) throw fail(`${at}: '${match}' is not in the reading '${reading}'`);
+    if (occurrences.length === 0) {
+      if (reading.includes(match)) {
+        const split = moras.map((mora) => mora.text ?? '').join('|');
+        throw fail(`${at}: '${match}' does not start and end on whole moras of the reading '${split}'`);
+      }
+      throw fail(`${at}: '${match}' is not in the reading '${reading}'`);
+    }
     let chosen: number[];
     if (entry.nth === 'all') {
       chosen = occurrences;
@@ -146,8 +152,9 @@ export function applyProsody(
         covered.add(mora);
         if (entry.pitch !== undefined) {
           const [start, end] = typeof entry.pitch === 'number' ? [entry.pitch, entry.pitch] : entry.pitch;
-          pitchDelta[mora] += count === 1 ? start : start + ((end - start) * k) / (count - 1);
-          pitchedBy[mora] ??= index;
+          const delta = count === 1 ? start : start + ((end - start) * k) / (count - 1);
+          pitchDelta[mora] += delta;
+          if (delta !== 0) pitchedBy[mora].add(index);
         }
         if (entry.length !== undefined) lengthFactor[mora] *= entry.length;
       }
@@ -163,7 +170,8 @@ export function applyProsody(
       if (pitchDelta[i] !== 0 && mora.pitch !== undefined && mora.pitch !== 0) {
         const pitch = mora.pitch + pitchDelta[i];
         if (!(pitch > 0)) {
-          throw fail(`prosody[${pitchedBy[i]}]: the pitch of '${mora.text ?? ''}' would be ${pitch.toFixed(2)}; keep it above 0`);
+          const entries = [...pitchedBy[i]].sort((a, b) => a - b).map((entry) => `prosody[${entry}]`);
+          throw fail(`${entries.join(', ')}: the pitch of '${mora.text ?? ''}' would be ${pitch.toFixed(2)}; keep it above 0`);
         }
         adjusted.pitch = pitch;
       }

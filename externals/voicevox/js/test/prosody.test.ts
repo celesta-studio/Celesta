@@ -100,7 +100,13 @@ test('a match may span accent phrases', () => {
 
 test('a match must start and end on mora boundaries', () => {
   const akecha: VoicevoxAccentPhrase[] = [phrase(['ア', 5.8], ['ケ', 5.9], ['チャ', 6])];
-  assert.throws(() => applyProsody(akecha, [{ match: 'ャ', pitch: 0.1 }], fail), /^Error: prosody\[0\]: 'ャ' is not in the reading 'アケチャ'$/);
+  // The text is there, but not as whole moras: say so, with the moras shown.
+  for (const match of ['ャ', 'チ']) {
+    assert.throws(
+      () => applyProsody(akecha, [{ match, pitch: 0.1 }], fail),
+      (error: Error) => error.message === `prosody[0]: '${match}' does not start and end on whole moras of the reading 'ア|ケ|チャ'`,
+    );
+  }
 });
 
 test('an ambiguous match lists its occurrences', () => {
@@ -161,6 +167,15 @@ test('a pitch pushed to 0 or below is refused', () => {
   assert.throws(
     () => applyProsody(dame(), [{ match: 'ゼ', pitch: -10 }], fail),
     /prosody\[0\]: the pitch of 'ゼ' would be -4\.50; keep it above 0/,
+  );
+  // Every entry that moved the mora is named, not only the first.
+  assert.throws(
+    () => applyProsody(dame(), [{ match: 'ダメ', nth: 1, pitch: [0, 0.1] }, { match: 'メ', nth: 1, pitch: -6 }], fail),
+    (error: Error) => error.message === "prosody[0], prosody[1]: the pitch of 'メ' would be -0.10; keep it above 0",
+  );
+  assert.throws(
+    () => applyProsody(dame(), [{ match: 'ゼ', pitch: 0.1 }, { match: 'メ', nth: 1, pitch: -6 }], fail),
+    (error: Error) => error.message === "prosody[1]: the pitch of 'メ' would be -0.20; keep it above 0",
   );
 });
 
