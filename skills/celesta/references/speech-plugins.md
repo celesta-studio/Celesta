@@ -119,10 +119,13 @@ export async function prepare() {
 All four `timingFrom*` functions return `SpeechTiming` (`@celesta.studio/character`): `{ moras, pauses, phonemes, accentPhrases, speech, durationInSeconds, exact }`, and `lipSyncFromSpeechTiming(timing)` converts any of them into a `LipSyncTrack` (`speechVowelShape` maps phonemes to mouths):
 
 ```ts
-const timing = timingFromVoicevox(line.narration.query);
+// VOICEVOX prepareNarration() includes the timing used for the default lip sync.
+const timing = line.narration?.timing;
 // Switch expression on the first comma pause:
-const expression = [{ at: 0, expression: 'calm' }, { at: timing.pauses[0]?.start ?? Infinity, expression: 'smile' }];
+const expression = [{ at: 0, expression: 'calm' }, { at: timing?.pauses[0]?.start ?? Infinity, expression: 'smile' }];
 ```
+
+For authored subtitle pages and named camera/SE events, pass this timing to `resolveSpeechCues()` (see [Dialogue](dialogue.md#speech-cues-for-captions-camera-and-effects)). The VOICEVOX timing uses the same query, upspeak flag and engine frame grid on cold and warm cache paths.
 
 ## Importing WAV + TXT voice folders (`importVoiceFolder`)
 

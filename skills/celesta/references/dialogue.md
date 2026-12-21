@@ -134,6 +134,24 @@ Note: Reading `metrics` triggers native text shaping (`inspect.mjs` needs `--nat
   });
   ```
 
+## Speech cues for captions, camera, and effects
+
+After `planDialogue()`, use `resolveSpeechCues(plan, [{ lineId, timing, pages, cues }], options)` for authored pages and independently named events. `timing` is engine-neutral `SpeechTiming`; for VOICEVOX, pass the line's `narration?.timing`.
+
+```tsx
+const at = { accentPhrase: 1, fallbackFraction: 0.5 };
+const speech = resolveSpeechCues(plan, [{
+  lineId: 'reply',
+  timing: plan.line('reply').line.narration?.timing,
+  pages: [{ text: 'Listen.', at: { frame: 0 } }, { text: 'There it is.', at }],
+  cues: { reveal: at },
+}], { subtitleLeadInFrames: 2, subtitleHoldInFrames: 3 });
+// <CaptionTrack cues={speech.pages} />
+const cameraFrame = speech.cue('reveal').frame;
+```
+
+Pages must reproduce the line text in order. Indices for `accentPhrase`, `mora` and `pause` start at zero; `edge` defaults to `'start'`. Omit `fallbackFraction` to reject a missing speech anchor. A manual frame is marked `manual`; exact speech timing is `aligned`; a fraction or estimated anchor is `approximate`. Lead and hold only affect the returned caption track, not audio or cue frames. Lead is capped at the line start and hold at the end of its gap.
+
 ## PSD portraits and PSDTool presets
 
 Inspect all layer paths in a `.psd` first:

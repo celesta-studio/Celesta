@@ -23,6 +23,8 @@ Use the exact AudioQuery that produced the WAV, including speed and pause settin
 
 ## Synthesize a script
 
+For a synthesized line, `line.narration?.timing` gives the same `SpeechTiming` used to make the default lip sync, on both new synthesis and cache hits. It uses the synthesis query, the line's resolved `interrogativeUpspeak` setting and the `frameRate` passed to `prepareNarration()`. Use it for [shared speech cues](/en/docs/dialogue/#share-speech-cues-with-captions-and-effects) instead of recalculating the query with defaults. Lines that bring their own `audio` do not get a narration asset.
+
 Call prepareNarration(lines, options) in prepare() to have a running local VOICEVOX Engine read each line. It returns the lines with audio, lipSync, and narration set, ready for planDialogue(). Celesta never installs or starts the engine; start it yourself, for example with `docker run --rm -p 127.0.0.1:50021:50021 voicevox/voicevox_engine:cpu-ubuntu24.04-latest`.
 
 ```tsx

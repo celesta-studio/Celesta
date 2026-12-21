@@ -23,6 +23,8 @@ WAV の生成に使った `AudioQuery` を、速度や間の設定も含めて�
 
 ## 台本から音声を合成する
 
+合成した台詞の `line.narration?.timing` には、既定のリップシンクに使うものと同じ `SpeechTiming` が入ります。新規合成でもキャッシュからの読み込みでも、合成に使ったクエリと台詞ごとの `interrogativeUpspeak`、`prepareNarration()` に渡した `frameRate` を反映します。[発話キューの共有](/ja/docs/dialogue/)には、既定値でクエリを再計算する代わりにこの値を使います。最初から `audio` を指定した台詞には `narration` は付きません。
+
 `prepare()` の中で `prepareNarration(lines, options)` を呼ぶと、ローカルで起動中の VOICEVOX Engine を使って各台詞を音声合成します。`audio`、`lipSync`、`narration` を設定した台詞が返るため、そのまま `planDialogue()` に渡せます。Celesta はエンジンをインストールも起動もしません。たとえば `docker run --rm -p 127.0.0.1:50021:50021 voicevox/voicevox_engine:cpu-ubuntu24.04-latest` で先に起動してください。
 
 ```tsx

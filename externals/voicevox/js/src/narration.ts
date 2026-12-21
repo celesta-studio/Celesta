@@ -20,11 +20,13 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { readWavHeader, writeFileAtomic } from '@celesta.studio/character';
-import type { DialogueLine, LipSyncTrack } from '@celesta.studio/character';
+import { lipSyncFromSpeechTiming, readWavHeader, writeFileAtomic } from '@celesta.studio/character';
+import type { DialogueLine, LipSyncTrack, SpeechTiming } from '@celesta.studio/character';
 
 import { lipSyncFromVoicevox } from './lipsync.js';
 import type { VoicevoxAudioQuery } from './query.js';
+import { timingFromVoicevox } from './timing.js';
+import type { VoicevoxTimingOptions } from './timing.js';
 
 /** Bumped when the key or the entry layout changes; old entries then miss. */
 const CACHE_FORMAT = 1;
@@ -94,10 +96,11 @@ export interface NarrationAsset {
   duration: number;
   /**
    * The full query the WAV was synthesized from, including fields Celesta
-   * does not read. `timingFromVoicevox(query, { interrogativeUpspeak })`
-   * gives the mora times.
+   * does not read.
    */
   query: VoicevoxAudioQuery & Record<string, unknown>;
+  /** Speech timing derived with the same settings as the generated lip sync. */
+  timing?: SpeechTiming;
   /** The text the engine read. */
   spokenText: string;
   /** The synthesis flag the lip sync was built with. */
@@ -161,6 +164,12 @@ export interface NarrationEngine {
   readonly defaultBaseUrl?: string;
   /** Throws `fail(message)` for a setting the engine does not support. Runs before any request. */
   check?(settings: VoicevoxVoiceSettings, fail: (message: string) => Error): void;
+  /** Speech timing for the synthesized WAV; also used to make the default lip sync. */
+  timing?(
+    query: VoicevoxAudioQuery,
+    wav: Uint8Array,
+    options: VoicevoxTimingOptions,
+  ): SpeechTiming;
   /**
    * The line's lip sync, from the query it was synthesized from and the WAV
    * the engine returned for it. `frameRate` is `PrepareNarrationOptions`'s.
@@ -185,6 +194,7 @@ export interface EngineNarrationOptions extends Omit<PrepareNarrationOptions, 's
 const VOICEVOX_ENGINE: NarrationEngine = {
   id: 'voicevox',
   name: 'VOICEVOX Engine',
+  timing: (query, _wav, options) => timingFromVoicevox(query, options),
   lipSync: (query, _wav, options) => lipSyncFromVoicevox(query, options),
 };
 
@@ -448,14 +458,17 @@ interface RunContext {
 
 async function runJob(job: Job, context: RunContext): Promise<JobResult> {
   const result = (asset: NarrationAsset, wav: Uint8Array): JobResult => {
+    const options = {
+      interrogativeUpspeak: asset.interrogativeUpspeak,
+      ...(context.frameRate === undefined ? {} : { frameRate: context.frameRate }),
+    };
+    const timing = context.engine.timing?.(asset.query, wav, options);
     let track: LipSyncTrack | undefined;
     return {
-      asset,
-      lipSync: () =>
-        (track ??= context.engine.lipSync(asset.query, wav, {
-          interrogativeUpspeak: asset.interrogativeUpspeak,
-          ...(context.frameRate === undefined ? {} : { frameRate: context.frameRate }),
-        })),
+      asset: timing === undefined ? asset : { ...asset, timing },
+      lipSync: () => (track ??= timing === undefined
+        ? context.engine.lipSync(asset.query, wav, options)
+        : lipSyncFromSpeechTiming(timing)),
     };
   };
   const { line } = job;

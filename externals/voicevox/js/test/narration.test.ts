@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { onTestFinished, test } from 'vitest';
 
-import { NarrationError, lipSyncFromVoicevox, prepareNarration } from '../src/index.js';
+import { NarrationError, lipSyncFromVoicevox, prepareNarration, timingFromVoicevox } from '../src/index.js';
 import type { NarrationLine, PrepareNarrationOptions, VoicevoxVoice } from '../src/index.js';
 import type { EngineQuery } from './fixtures/engine.js';
 
@@ -217,6 +217,26 @@ test('an unchanged script is read from the cache without the engine', async () =
   assert.deepEqual(second.map((line) => line.audio), first.map((line) => line.audio));
   assert.deepEqual(second.map((line) => line.narration!.query), first.map((line) => line.narration!.query));
   assert.equal(second[1].lipSync!.durationInSeconds, first[1].lipSync!.durationInSeconds);
+});
+
+test('speech timing uses the synthesis options and is identical on a cache hit', async () => {
+  const engine = await mockEngine();
+  const cacheDir = setup();
+  const speakers = speakersFor(engine, { metan: { interrogativeUpspeak: false, query: { speedScale: 1.25 } } });
+  const options = { speakers, cacheDir, frameRate: 80 };
+  const first = await prepareNarration(script, options);
+  await engine.close();
+
+  const second = await prepareNarration(script, options);
+  const synthesis = engine.syntheses().find(({ params }) => params.speaker === '2')!;
+  assert.equal(synthesis.params.enable_interrogative_upspeak, 'false');
+  const expected = timingFromVoicevox(synthesis.query!, { frameRate: 80, interrogativeUpspeak: false });
+  assert.notDeepEqual(expected, timingFromVoicevox(synthesis.query!, { interrogativeUpspeak: false }));
+  assert.notDeepEqual(expected, timingFromVoicevox(synthesis.query!, { frameRate: 80 }));
+  assert.deepEqual(first[1].narration!.timing, expected);
+  assert.equal(second[1].narration!.cached, true);
+  assert.deepEqual(second[1].narration!.timing, expected);
+  assert.equal(second[1].lipSync!.durationInSeconds, expected.durationInSeconds);
 });
 
 test('only lines whose spoken input changed are synthesized again', async () => {
