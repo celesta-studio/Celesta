@@ -375,9 +375,8 @@ function emitDeclarations(
     let own: Record<string, string[]> = {};
     if (projectTypes !== undefined) {
       const folder = dirname(projectTypes.tsconfig);
-      const tsconfig = readJson(projectTypes.tsconfig);
-      const compilerOptions = isRecord(tsconfig) ? tsconfig.compilerOptions : undefined;
-      const given = ((isRecord(compilerOptions) ? compilerOptions.paths : undefined) ?? {}) as Record<string, string[]>;
+      const tsconfig = readJson(projectTypes.tsconfig) as { compilerOptions?: { paths?: Record<string, string[]> } };
+      const given = tsconfig.compilerOptions?.paths ?? {};
       own = Object.fromEntries(Object.entries(given).map(([name, targets]) => [name, targets.map((t) => resolve(folder, t))]));
     }
     mapped = { paths: { ...own, ...paths } };
