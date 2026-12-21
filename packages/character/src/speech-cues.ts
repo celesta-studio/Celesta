@@ -114,9 +114,9 @@ export function resolveSpeechCues(
     if (seen.has(lineId)) throw new Error(`${what} is specified more than once`);
     seen.add(lineId);
     const { line, from, durationInFrames: duration, gapInFrames } = plan.line(lineId);
-    const resolve = (anchor: SpeechAnchor, label: string, atEnd: boolean) => {
+    const resolve = (anchor: SpeechAnchor, label: string) => {
       const resolved = resolveAnchor(anchor, timing, plan.fps, duration, label);
-      if (resolved.frame > duration || (!atEnd && resolved.frame === duration)) {
+      if (resolved.frame > duration) {
         throw new Error(`${label}: frame ${resolved.frame} is outside the ${duration}-frame voice`);
       }
       return resolved;
@@ -124,13 +124,18 @@ export function resolveSpeechCues(
     for (const [id, anchor] of Object.entries(named ?? {})) {
       const label = `${what}: cue "${id}"`;
       if (id === '' || cues.has(id)) throw new Error(`${label}: cue names must be non-empty and unique`);
-      const resolved = resolve(anchor, label, true);
+      const resolved = resolve(anchor, label);
       cues.set(id, { lineId, frame: from + resolved.frame, timing: resolved.timing });
     }
     if (authored === undefined) continue;
     const subtitlePages = authored.map(({ text, at }, index) => {
-      const start = resolve(at, `${what}: page ${index}`, false);
-      return { text, from: Math.max(0, start.frame - lead), timing: start.timing };
+      const label = `${what}: page ${index}`;
+      const start = resolve(at, label);
+      const from = Math.max(0, start.frame - lead);
+      if (from >= duration) {
+        throw new Error(`${label}: frame ${from} is outside the ${duration}-frame voice`);
+      }
+      return { text, from, timing: start.timing };
     });
     for (const page of resolveSubtitlePages(line.text, subtitlePages, duration + Math.min(hold, gapInFrames), what)) {
       pages.push({

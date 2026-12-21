@@ -61,6 +61,26 @@ describe('resolveSpeechCues', () => {
     expect(pages[1]).toMatchObject({ from: 30, durationInFrames: 1 });
   });
 
+  it('checks a page at the rounded voice boundary after applying subtitle lead', async () => {
+    const plan = await planDialogue([{ id: 'line', text: 'ab', durationInFrames: 31 }], { fps: 30 });
+    const vowel = { start: 0.99, end: 1.025, phoneme: 'a' };
+    const at = { mora: 0, edge: 'end' as const };
+    const line = {
+      lineId: 'line',
+      timing: {
+        ...timing,
+        durationInSeconds: 1.03,
+        moras: [{ ...vowel, text: 'ア', accentPhrase: 0, consonant: null, vowel }],
+      },
+      pages: [{ text: 'a', at: { frame: 0 } }, { text: 'b', at }],
+      cues: { moraEnd: at },
+    };
+    const result = resolveSpeechCues(plan, [line], { subtitleLeadInFrames: 2 });
+    expect(result.pages[1]).toMatchObject({ from: 29, durationInFrames: 2, timing: 'aligned' });
+    expect(result.cue('moraEnd')).toMatchObject({ frame: 31, timing: 'aligned' });
+    expect(() => resolveSpeechCues(plan, [line], { subtitleHoldInFrames: 2 })).toThrow(/outside the 31-frame voice/);
+  });
+
   it('marks estimated timings and explicit fallbacks as approximate', async () => {
     const plan = await planDialogue([{ id: 'line', text: 'ab', durationInFrames: 30, gap: 1 }], { fps: 30 });
     const result = resolveSpeechCues(plan, [{
