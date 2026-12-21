@@ -659,6 +659,34 @@ mod tests {
     }
 
     #[test]
+    fn killing_a_switch_stops_its_child_group_and_not_its_parent() {
+        let directory = tempfile::tempdir().unwrap();
+        let program = script(directory.path(), "exec sleep 30");
+        let mut first = start_retrying(&program, directory.path()).unwrap();
+        let mut second = start_retrying(&program, directory.path()).unwrap();
+        let parent = crate::PluginKillSwitch::new();
+        let group = parent.child();
+        group.register(first.kill_handle());
+        parent.register(second.kill_handle());
+        group.kill();
+        assert!(matches!(
+            first.request(hello(), "hello", Duration::from_secs(5)),
+            Err(RequestError::Stopped(_))
+        ));
+        assert!(!exited(&second), "its parent is still running");
+        let mut third = start_retrying(&program, directory.path()).unwrap();
+        let group = parent.child();
+        group.register(third.kill_handle());
+        parent.kill();
+        for child in [&mut second, &mut third] {
+            assert!(matches!(
+                child.request(hello(), "hello", Duration::from_secs(5)),
+                Err(RequestError::Stopped(_))
+            ));
+        }
+    }
+
+    #[test]
     fn a_switch_killed_already_kills_what_is_registered_later() {
         let directory = tempfile::tempdir().unwrap();
         let program = script(directory.path(), "exec sleep 30");

@@ -353,7 +353,7 @@ impl VideoEncoder for FfmpegCodec {
         pts: i64,
         frame: Vec<u8>,
     ) -> Result<Encoded, MediaError> {
-        self.video_session(session)?.encode(pts, &frame)
+        self.video_session(session)?.encode(pts, frame)
     }
 
     fn finish_video(&mut self, session: SessionId) -> Result<Encoded, MediaError> {

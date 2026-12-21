@@ -1,6 +1,7 @@
 use crate::control::ExportCancellation;
 use crate::error::ExportError;
 use crate::exporter::Exporter;
+use crate::react_entry::AudioPrefetch;
 use celesta_project::Project;
 use celesta_react_bridge::{
     PropertyInputs, ReactAudioClipDescriptor, ReactBridge, ReactCompositionMetadata,
@@ -118,6 +119,7 @@ pub(crate) struct ReactVideoRequest<'a> {
     /// clip per frame; duplicates are merged afterwards — see
     /// `celesta_react_bridge::merge_react_audio_clips`).
     pub(crate) audio: &'a mut Vec<ReactAudioClipDescriptor>,
+    pub(crate) audio_prefetch: &'a mut Option<AudioPrefetch>,
     /// Every frame's reported subtitles accumulate here, repeated per frame
     /// like `audio`; `subtitles::react_cues` merges them.
     pub(crate) subtitles: &'a mut Vec<ReactSubtitleDescriptor>,

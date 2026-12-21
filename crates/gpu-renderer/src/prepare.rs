@@ -1574,6 +1574,11 @@ impl GpuRenderer {
         // SVG serves image particles of many sizes, so the smaller ones need
         // them.
         let mipmaps = svg_mipmaps || !display.is_svg;
+        let (key_width, key_height) = if fit.is_none() && !display.is_svg {
+            (None, None)
+        } else {
+            (width, height)
+        };
         let texture = self.cached_texture(
             // Both sizes: SVG rasterized at different densities can shrink to
             // the same texture size from different pixels. The revision
@@ -1583,8 +1588,8 @@ impl GpuRenderer {
                 "image\0{}\0{}\0{:?}\0{:?}\0{:?}\0{}\0{}x{}\0{}x{}\0{}",
                 asset.id,
                 display.revision,
-                width,
-                height,
+                key_width,
+                key_height,
                 fit,
                 display.frame,
                 display.pixels.width(),
