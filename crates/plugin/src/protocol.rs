@@ -1079,131 +1079,15 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
     let header = SceneOpenedHeader::deserialize(&message.header).map_err(malformed)?;
     let mut materials = header.materials;
     let params = &header.material_params;
-    if !(params.is_empty() || params.len() == materials.len()) {
-        return Err(malformed(format!(
-            "{} materialParams for {} materials",
-            params.len(),
-            materials.len()
-        )));
-    }
-    for (index, (material, &bytes)) in materials.iter().zip(params).enumerate() {
-        if bytes > 0 && !matches!(material.kind, MaterialKind::Custom(_)) {
-            return Err(malformed(format!(
-                "material {index} is not custom but has {bytes} parameter bytes"
-            )));
-        }
-    }
+    check_material_params(&materials, params)?;
     let mut cursor = Cursor {
         bytes: &message.payload,
     };
-    let mut geometries = Vec::with_capacity(header.geometries.len());
-    for info in &header.geometries {
-        let count = info.vertices;
-        let positions = cursor.triples(count)?;
-        let normals = cursor.triples(count)?;
-        let uvs = cursor.pairs(count)?;
-        let tangents = if info.tangents {
-            Some(cursor.quads(count)?)
-        } else {
-            None
-        };
-        let (joints, weights) = if info.skinned {
-            (Some(cursor.u16x4(count)?), Some(cursor.quads(count)?))
-        } else {
-            (None, None)
-        };
-        if info.attributes as usize > MAX_VERTEX_ATTRIBUTES {
-            return Err(malformed(format!(
-                "{} attribute streams, more than {MAX_VERTEX_ATTRIBUTES}",
-                info.attributes
-            )));
-        }
-        let attributes = (0..info.attributes)
-            .map(|_| cursor.quads(count))
-            .collect::<Result<_, ProtocolError>>()?;
-        if info.deformer_streams as usize > MAX_DEFORMER_STREAMS {
-            return Err(malformed(format!(
-                "{} deformer streams, more than {MAX_DEFORMER_STREAMS}",
-                info.deformer_streams
-            )));
-        }
-        let deformer_streams = (0..info.deformer_streams)
-            .map(|_| cursor.quads(count))
-            .collect::<Result<_, ProtocolError>>()?;
-        // A target's size, not the header's count, bounds how many are made:
-        // targets without bytes, or more than the payload holds, are refused.
-        let target_bytes = count as usize * 12 * if info.target_normals { 2 } else { 1 };
-        if info.targets > 0
-            && (target_bytes == 0
-                || (info.targets as usize)
-                    .checked_mul(target_bytes)
-                    .is_none_or(|bytes| bytes > cursor.bytes.len()))
-        {
-            return Err(malformed(format!(
-                "{} morph targets of {count} vertices",
-                info.targets
-            )));
-        }
-        if !(info.target_streams.is_empty() || info.target_streams.len() == info.targets as usize) {
-            return Err(malformed(format!(
-                "{} targetStreams for {} morph targets",
-                info.target_streams.len(),
-                info.targets
-            )));
-        }
-        let targets = (0..info.targets as usize)
-            .map(|target| {
-                let positions = cursor.triples(count)?;
-                let normals = if info.target_normals {
-                    cursor.triples(count)?
-                } else {
-                    Vec::new()
-                };
-                let streams = info.target_streams.get(target).copied().unwrap_or(0);
-                if streams >> (1 + MAX_VERTEX_ATTRIBUTES) != 0 {
-                    return Err(malformed(format!(
-                        "target {target} moves an attribute stream past {MAX_VERTEX_ATTRIBUTES}"
-                    )));
-                }
-                let uvs = if streams & 1 != 0 {
-                    cursor.pairs(count)?
-                } else {
-                    Vec::new()
-                };
-                // Up to the last stream the target moves; those before it
-                // that it leaves alone are empty.
-                let moved = (32 - (streams >> 1).leading_zeros()) as usize;
-                let attributes = (0..moved)
-                    .map(|stream| {
-                        if streams >> (1 + stream) & 1 != 0 {
-                            cursor.quads(count)
-                        } else {
-                            Ok(Vec::new())
-                        }
-                    })
-                    .collect::<Result<_, ProtocolError>>()?;
-                Ok(MorphTarget {
-                    positions,
-                    normals,
-                    uvs,
-                    attributes,
-                })
-            })
-            .collect::<Result<_, ProtocolError>>()?;
-        geometries.push(Geometry {
-            positions,
-            normals,
-            uvs,
-            tangents,
-            joints,
-            weights,
-            attributes,
-            deformer: info.deformer,
-            deformer_streams,
-            targets,
-            indices: Vec::new(),
-        });
-    }
+    let mut geometries = header
+        .geometries
+        .iter()
+        .map(|info| read_geometry(info, &mut cursor))
+        .collect::<Result<Vec<_>, ProtocolError>>()?;
     for (geometry, info) in geometries.iter_mut().zip(&header.geometries) {
         geometry.indices = cursor.u32s(info.indices)?;
     }
@@ -1218,11 +1102,7 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
             })
         })
         .collect::<Result<_, ProtocolError>>()?;
-    for (material, &bytes) in materials.iter_mut().zip(params) {
-        if let MaterialKind::Custom(custom) = &mut material.kind {
-            custom.params = cursor.take(bytes as usize)?.to_vec();
-        }
-    }
+    read_material_params(&mut materials, params, &mut cursor)?;
     cursor.finish()?;
     Ok((
         ModelId(header.model),
@@ -1238,6 +1118,161 @@ fn decode_scene_model(message: &Message) -> Result<(ModelId, SceneModel), Protoc
             color_output: header.color_output,
         },
     ))
+}
+
+/// Refuses `materialParams` that do not pair one count with each material,
+/// or that give parameter bytes to a material that is not custom.
+fn check_material_params(materials: &[Material], params: &[u32]) -> Result<(), ProtocolError> {
+    if !(params.is_empty() || params.len() == materials.len()) {
+        return Err(malformed(format!(
+            "{} materialParams for {} materials",
+            params.len(),
+            materials.len()
+        )));
+    }
+    for (index, (material, &bytes)) in materials.iter().zip(params).enumerate() {
+        if bytes > 0 && !matches!(material.kind, MaterialKind::Custom(_)) {
+            return Err(malformed(format!(
+                "material {index} is not custom but has {bytes} parameter bytes"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// One geometry's vertex streams and morph targets, in payload order; its
+/// indices follow every geometry's streams and are read afterwards.
+fn read_geometry(
+    info: &GeometryHeader,
+    cursor: &mut Cursor<'_>,
+) -> Result<Geometry, ProtocolError> {
+    let count = info.vertices;
+    let positions = cursor.triples(count)?;
+    let normals = cursor.triples(count)?;
+    let uvs = cursor.pairs(count)?;
+    let tangents = if info.tangents {
+        Some(cursor.quads(count)?)
+    } else {
+        None
+    };
+    let (joints, weights) = if info.skinned {
+        (Some(cursor.u16x4(count)?), Some(cursor.quads(count)?))
+    } else {
+        (None, None)
+    };
+    if info.attributes as usize > MAX_VERTEX_ATTRIBUTES {
+        return Err(malformed(format!(
+            "{} attribute streams, more than {MAX_VERTEX_ATTRIBUTES}",
+            info.attributes
+        )));
+    }
+    let attributes = (0..info.attributes)
+        .map(|_| cursor.quads(count))
+        .collect::<Result<_, ProtocolError>>()?;
+    if info.deformer_streams as usize > MAX_DEFORMER_STREAMS {
+        return Err(malformed(format!(
+            "{} deformer streams, more than {MAX_DEFORMER_STREAMS}",
+            info.deformer_streams
+        )));
+    }
+    let deformer_streams = (0..info.deformer_streams)
+        .map(|_| cursor.quads(count))
+        .collect::<Result<_, ProtocolError>>()?;
+    let targets = read_morph_targets(info, cursor)?;
+    Ok(Geometry {
+        positions,
+        normals,
+        uvs,
+        tangents,
+        joints,
+        weights,
+        attributes,
+        deformer: info.deformer,
+        deformer_streams,
+        targets,
+        indices: Vec::new(),
+    })
+}
+
+fn read_morph_targets(
+    info: &GeometryHeader,
+    cursor: &mut Cursor<'_>,
+) -> Result<Vec<MorphTarget>, ProtocolError> {
+    let count = info.vertices;
+    // A target's size, not the header's count, bounds how many are made:
+    // targets without bytes, or more than the payload holds, are refused.
+    let target_bytes = count as usize * 12 * if info.target_normals { 2 } else { 1 };
+    if info.targets > 0
+        && (target_bytes == 0
+            || (info.targets as usize)
+                .checked_mul(target_bytes)
+                .is_none_or(|bytes| bytes > cursor.bytes.len()))
+    {
+        return Err(malformed(format!(
+            "{} morph targets of {count} vertices",
+            info.targets
+        )));
+    }
+    if !(info.target_streams.is_empty() || info.target_streams.len() == info.targets as usize) {
+        return Err(malformed(format!(
+            "{} targetStreams for {} morph targets",
+            info.target_streams.len(),
+            info.targets
+        )));
+    }
+    (0..info.targets as usize)
+        .map(|target| {
+            let positions = cursor.triples(count)?;
+            let normals = if info.target_normals {
+                cursor.triples(count)?
+            } else {
+                Vec::new()
+            };
+            let streams = info.target_streams.get(target).copied().unwrap_or(0);
+            if streams >> (1 + MAX_VERTEX_ATTRIBUTES) != 0 {
+                return Err(malformed(format!(
+                    "target {target} moves an attribute stream past {MAX_VERTEX_ATTRIBUTES}"
+                )));
+            }
+            let uvs = if streams & 1 != 0 {
+                cursor.pairs(count)?
+            } else {
+                Vec::new()
+            };
+            // Up to the last stream the target moves; those before it
+            // that it leaves alone are empty.
+            let moved = (32 - (streams >> 1).leading_zeros()) as usize;
+            let attributes = (0..moved)
+                .map(|stream| {
+                    if streams >> (1 + stream) & 1 != 0 {
+                        cursor.quads(count)
+                    } else {
+                        Ok(Vec::new())
+                    }
+                })
+                .collect::<Result<_, ProtocolError>>()?;
+            Ok(MorphTarget {
+                positions,
+                normals,
+                uvs,
+                attributes,
+            })
+        })
+        .collect()
+}
+
+/// Each custom material's parameter bytes, which close the payload.
+fn read_material_params(
+    materials: &mut [Material],
+    params: &[u32],
+    cursor: &mut Cursor<'_>,
+) -> Result<(), ProtocolError> {
+    for (material, &bytes) in materials.iter_mut().zip(params) {
+        if let MaterialKind::Custom(custom) = &mut material.kind {
+            custom.params = cursor.take(bytes as usize)?.to_vec();
+        }
+    }
+    Ok(())
 }
 
 /// `{"type":"frame"}` for a scene: the frame's own canvas when it has one,
