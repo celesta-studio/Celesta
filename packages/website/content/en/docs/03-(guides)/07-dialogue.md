@@ -76,7 +76,7 @@ const revealFrame = speech.cue('reveal').frame; // Camera or effect: no subtitle
 // In the composition: <CaptionTrack cues={speech.pages} />
 ```
 
-Preview the line's `accentPhrases` to pick an index. Anchors use the line's audio start as zero: a whole `frame`, a `fraction` of the voice, or a zero-based `accentPhrase`, `mora` or `pause` with an optional `edge: 'end'`. Results are on the plan's timeline; `timing` is `manual` for a frame, `aligned` for an exact speech anchor, or `approximate` for a fraction or estimated speech timing. A missing speech anchor throws unless it has a `fallbackFraction`.
+Preview the line's `accentPhrases` to pick an index. Anchors use the line's audio start as zero: a whole `frame`, a `fraction` of the voice, or a zero-based `accentPhrase`, `mora` or `pause` with an optional `edge: 'end'`. Results are on the plan's timeline; `timing` is `manual` for a frame, `aligned` for an exact speech anchor, or `approximate` for a fraction or estimated speech timing. A missing speech anchor throws unless it has a `fallbackFraction`. Fractions, including fallbacks, use the recording length in `timing` when provided, otherwise the planned voice length in frames.
 
 Pages cannot start before the line. Only the last page can hold into the following gap, and only up to that gap's length. This produces a separate caption track; it does not change the audio or add pages to `DialogueSeries`.
 

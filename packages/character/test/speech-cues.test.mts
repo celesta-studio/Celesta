@@ -44,6 +44,23 @@ describe('resolveSpeechCues', () => {
     expect(plan.line('line').subtitlePages).toBeUndefined();
   });
 
+  it('uses the recording duration before rounding fraction anchors', async () => {
+    const plan = await planDialogue([{ id: 'line', text: 'ab', durationInFrames: 31 }], { fps: 30 });
+    const line = {
+      lineId: 'line',
+      timing: { ...timing, durationInSeconds: 1.02 },
+      cues: { middle: { fraction: 0.5 }, fallback: { mora: 0, fallbackFraction: 0.5 } },
+    };
+    const cues = resolveSpeechCues(plan, [line]);
+    expect(cues.cue('middle').frame).toBe(15);
+    expect(cues.cue('fallback').frame).toBe(15);
+    const { pages } = resolveSpeechCues(plan, [{
+      ...line,
+      pages: [{ text: 'a', at: { frame: 0 } }, { text: 'b', at: { fraction: 0.99 } }],
+    }]);
+    expect(pages[1]).toMatchObject({ from: 30, durationInFrames: 1 });
+  });
+
   it('marks estimated timings and explicit fallbacks as approximate', async () => {
     const plan = await planDialogue([{ id: 'line', text: 'ab', durationInFrames: 30, gap: 1 }], { fps: 30 });
     const result = resolveSpeechCues(plan, [{

@@ -72,8 +72,9 @@ function resolveAnchor(
   if ('frame' in anchor) {
     return { frame: wholeFrames(anchor.frame, what), timing: 'manual' };
   }
+  const fractionDuration = speech === undefined ? duration : speech.durationInSeconds * fps;
   if ('fraction' in anchor) {
-    return { frame: fractionFrame(anchor.fraction, duration, what), timing: 'approximate' };
+    return { frame: fractionFrame(anchor.fraction, fractionDuration, what), timing: 'approximate' };
   }
   const [kind, index, spans] = 'mora' in anchor
     ? ['mora', anchor.mora, speech?.moras] as const
@@ -84,7 +85,7 @@ function resolveAnchor(
   const span = spans?.[index];
   if (!span) {
     if (anchor.fallbackFraction !== undefined) {
-      return { frame: fractionFrame(anchor.fallbackFraction, duration, what), timing: 'approximate' };
+      return { frame: fractionFrame(anchor.fallbackFraction, fractionDuration, what), timing: 'approximate' };
     }
     throw new Error(`${what}: no speech timing for ${kind} ${index}`);
   }

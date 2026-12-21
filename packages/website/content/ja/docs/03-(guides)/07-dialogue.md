@@ -76,7 +76,7 @@ const revealFrame = speech.cue('reveal').frame; // カメラ・SE 用。字幕�
 // コンポジションで <CaptionTrack cues={speech.pages} />
 ```
 
-使用する番号は台詞の `accentPhrases` を見て選びます。基準は音源の先頭で、整数の `frame`、音声の長さに対する `fraction`、または 0 始まりの `accentPhrase`・`mora`・`pause` を指定します。句・モーラ・ポーズは `edge: 'end'` で末尾も選べます。結果は台詞計画全体のフレーム番号で、`timing` はフレーム指定なら `manual`、正確な発話時刻なら `aligned`、割合や推定時刻なら `approximate` です。指定した発話位置がない場合は、`fallbackFraction` を明示していなければエラーになります。
+使用する番号は台詞の `accentPhrases` を見て選びます。基準は音源の先頭で、整数の `frame`、音声の長さに対する `fraction`、または 0 始まりの `accentPhrase`・`mora`・`pause` を指定します。句・モーラ・ポーズは `edge: 'end'` で末尾も選べます。結果は台詞計画全体のフレーム番号で、`timing` はフレーム指定なら `manual`、正確な発話時刻なら `aligned`、割合や推定時刻なら `approximate` です。指定した発話位置がない場合は、`fallbackFraction` を明示していなければエラーになります。 割合（フォールバックを含む）は、`timing` があれば音源の長さ、なければ計画上の音声フレーム数を基準にします。
 
 字幕は台詞の開始より前には表示しません。最後のページだけが直後の間（ギャップ）まで延長でき、その長さを超えません。別の字幕トラックを作る API であり、音声も `DialogueSeries` 自体の字幕も変更しません。
 
