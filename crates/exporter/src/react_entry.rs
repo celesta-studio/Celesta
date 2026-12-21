@@ -853,14 +853,12 @@ mod tests {
                 self.0 += 1;
                 assert_eq!((sample_rate, channels), (44_100, 2));
                 match path {
-                    p if p == Path::new("/entry/voice.wav") => Ok(AudioBuffer {
+                    p if p.ends_with("voice.wav") => Ok(AudioBuffer {
                         sample_rate,
                         channels,
                         samples: vec![0.25, -0.25],
                     }),
-                    p if p == Path::new("/other/missing.wav") => {
-                        Err(MediaError::NotFound(path.to_owned()))
-                    }
+                    p if p.ends_with("missing.wav") => Err(MediaError::NotFound(path.to_owned())),
                     _ => panic!("unexpected path {path:?}"),
                 }
             }
@@ -882,14 +880,17 @@ mod tests {
             seen: HashSet::new(),
         };
         let mut prefetch = prefetch;
+        let root = std::env::current_dir().unwrap();
+        let entry = root.join("entry");
+        let missing = root.join("other/missing.wav");
         prefetch.offer(
-            Path::new("/entry"),
+            &entry,
             &[
                 clip("voice.wav", true),
                 clip("voice.wav", false),
                 clip("voice.wav", false),
                 clip("./voice.wav", false),
-                clip("/other/missing.wav", false),
+                clip(missing.to_str().unwrap(), false),
                 clip("https://example.com/voice.wav", false),
             ],
         );
@@ -898,16 +899,10 @@ mod tests {
         let decoded = AudioPrefetch::decode(receiver, &mut decoder, 44_100, &kill);
         assert_eq!(decoder.0, 2);
         assert_eq!(
-            decoded[Path::new("/entry/voice.wav")]
-                .as_ref()
-                .unwrap()
-                .samples,
+            decoded[&entry.join("voice.wav")].as_ref().unwrap().samples,
             [0.25, -0.25]
         );
-        assert!(matches!(
-            decoded[Path::new("/other/missing.wav")],
-            Err(MediaError::NotFound(_))
-        ));
+        assert!(matches!(decoded[&missing], Err(MediaError::NotFound(_))));
     }
 
     #[test]
