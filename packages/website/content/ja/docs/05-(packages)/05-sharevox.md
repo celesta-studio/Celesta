@@ -80,4 +80,4 @@ export async function prepare() {
 
 タイミングのオプションは VOICEVOX と同じ `frameRate`（93.75 Hz。SHAREVOX も同じ値です）と `interrogativeUpspeak` です。タイミングは `@celesta.studio/character` の `SpeechTiming` で、すべての境界がエンジンのものなら `exact: true`、声の始まりに合わせてモーラの開始を動かした場合は `exact: false` です。`AudioQuery` の `pauseLength` と `pauseLengthScale` は、SHAREVOX と同じく無視します。
 
-ほかに `NarrationError`、`NarratedLine`、`NarrationAsset`、`NarrationStage`、`SharevoxNarrationLine`、`PrepareSharevoxNarrationOptions`、`SharevoxVoice`、`SharevoxVoiceSettings`、`SharevoxQuerySettings`、`SharevoxAudioQuery`、`SharevoxTiming`、`SharevoxTimingOptions`、`SharevoxLipSyncOptions` もエクスポートします。`LipSyncTrack` は `@celesta.studio/character` からインポートします。
+ほかに `NarrationError`、`NarratedLine`、`NarrationAsset`、`NarrationProsody`、`NarrationStage`、`SharevoxNarrationLine`、`PrepareSharevoxNarrationOptions`、`SharevoxVoice`、`SharevoxVoiceSettings`、`SharevoxQuerySettings`、`SharevoxAudioQuery`、`SharevoxTiming`、`SharevoxTimingOptions`、`SharevoxLipSyncOptions` もエクスポートします。`LipSyncTrack` は `@celesta.studio/character` からインポートします。

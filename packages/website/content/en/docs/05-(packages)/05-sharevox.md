@@ -80,4 +80,4 @@ export async function prepare() {
 
 The timing options are VOICEVOX's: `frameRate` (93.75 Hz, which SHAREVOX uses too) and `interrogativeUpspeak`. The timing is a `SpeechTiming` from `@celesta.studio/character`: exact: true when every boundary is the engine's, and exact: false when a mora's start was moved to where the voice begins. A query's pauseLength and pauseLengthScale are ignored, as SHAREVOX ignores them.
 
-Exports also include NarrationError, NarratedLine, NarrationAsset, NarrationStage, SharevoxNarrationLine, PrepareSharevoxNarrationOptions, SharevoxVoice, SharevoxVoiceSettings, SharevoxQuerySettings, SharevoxAudioQuery, SharevoxTiming, SharevoxTimingOptions, and SharevoxLipSyncOptions. LipSyncTrack is imported from @celesta.studio/character.
+Exports also include NarrationError, NarratedLine, NarrationAsset, NarrationProsody, NarrationStage, SharevoxNarrationLine, PrepareSharevoxNarrationOptions, SharevoxVoice, SharevoxVoiceSettings, SharevoxQuerySettings, SharevoxAudioQuery, SharevoxTiming, SharevoxTimingOptions, and SharevoxLipSyncOptions. LipSyncTrack is imported from @celesta.studio/character.

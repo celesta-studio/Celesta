@@ -12,4 +12,4 @@ export type {
 } from './narration.js';
 // The narration's results and errors are VOICEVOX's.
 export { NarrationError } from '@celesta.studio/voicevox';
-export type { NarratedLine, NarrationAsset, NarrationStage } from '@celesta.studio/voicevox';
+export type { NarratedLine, NarrationAsset, NarrationProsody, NarrationStage } from '@celesta.studio/voicevox';

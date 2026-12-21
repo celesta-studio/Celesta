@@ -14,7 +14,7 @@ import { onTestFinished, test } from 'vitest';
 import { prepareNarration as prepareVoicevoxNarration } from '@celesta.studio/voicevox';
 
 import { NarrationError, SHAREVOX_DEFAULT_URL, lipSyncFromSharevox, prepareNarration } from '../src/index.js';
-import type { SharevoxNarrationLine, SharevoxVoice } from '../src/index.js';
+import type { NarrationProsody, SharevoxNarrationLine, SharevoxVoice } from '../src/index.js';
 import { recordedVoice, wavOf } from './fixtures/engine.js';
 
 const black = recordedVoice('black');
@@ -118,7 +118,9 @@ test('kana and prosody reach SHAREVOX Engine', async () => {
   const first = black.query.accent_phrases[0].moras[0];
 
   // Pitch only: the lip sync times the moras from the WAV, which lengthened moras would not match.
-  await prepareNarration([{ ...line, kana, prosody: [{ match: first.text!, nth: 1, pitch: 0.1 }] }], {
+  // Typed with this package's own export, as a SHAREVOX-only project would.
+  const prosody: NarrationProsody[] = [{ match: first.text!, nth: 1, pitch: 0.1 }];
+  await prepareNarration([{ ...line, kana, prosody }], {
     speakers: { black: { baseUrl: engine.baseUrl, styleId: 21 } },
     cacheDir,
   });
