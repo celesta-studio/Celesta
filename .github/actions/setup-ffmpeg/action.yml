@@ -40,17 +40,17 @@ runs:
       env:
         # The versions and SHA-256s that ffmpeg-windows.yml reports in its job
         # summary and log; update each pair after publishing. From run
-        # 48825312285 (vcpkg 2026.07.29, FFmpeg 8.1.4).
-        STANDARD_PACKAGE_VERSION: '8.1.4-5'
-        STANDARD_PACKAGE_SHA256: 'df7c63e0c2f0aa63c30b9c4853e4acd3a9232c7a51428f750fcb568915dd1f69'
-        X264_PACKAGE_VERSION: '8.1.4-5'
-        X264_PACKAGE_SHA256: '63d8abd4eb82008b121247e288b4c8f2cc58f7fb7e073e7597c55a0fdb7043bc'
+        # 50868386942 (vcpkg 2026.07.29, FFmpeg 8.1.4, with SVT-AV1).
+        STANDARD_PACKAGE_VERSION: '8.1.4-9'
+        STANDARD_PACKAGE_SHA256: 'ea6beb49e459b090cfd0cc5daf13f1e160851140c82c73cfa0bbe7c48a50ad7b'
+        X264_PACKAGE_VERSION: '8.1.4-9'
+        X264_PACKAGE_SHA256: 'c67029ada2ec65f15f1b922919cae11d44e44f4fa0a11e3167ff5871b604525d'
         # The Celesta.FFmpeg.Windows.Arm64 packages, for arm64 runners. From
-        # run 49573446832 (vcpkg 2026.07.29, FFmpeg 8.1.4).
-        ARM64_STANDARD_PACKAGE_VERSION: '8.1.4-7'
-        ARM64_STANDARD_PACKAGE_SHA256: '4a8cea9c0f79b7e52fb9160f61cc1cec2e55e054df257643da0425b9738c3201'
-        ARM64_X264_PACKAGE_VERSION: '8.1.4-7'
-        ARM64_X264_PACKAGE_SHA256: '9810e3b43d7f71b0e8de9badf8b457faa1bd33514becad1999d497c933eace4c'
+        # the same run.
+        ARM64_STANDARD_PACKAGE_VERSION: '8.1.4-9'
+        ARM64_STANDARD_PACKAGE_SHA256: 'a493c09130193fc0c0cb91541e799ec91e7a5c477014e2c4bf2a0a3df90e82d3'
+        ARM64_X264_PACKAGE_VERSION: '8.1.4-9'
+        ARM64_X264_PACKAGE_SHA256: '52ae1eafe5591e838a7254d4dd24d110ced0bd37a095e6f7a572840b391334b3'
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         # x64 packages keep the names they had before arm64 ones existed.
