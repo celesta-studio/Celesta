@@ -12,6 +12,7 @@
 //! refused. Version 2 replaced the header's `container` with the output's
 //! `extension`; version 1 files are not read.
 
+use crate::wav::u32_at;
 use crate::{AUDIO_CODEC, VIDEO_CODEC};
 use celesta_composition::Rational;
 use celesta_media::{MediaError, PixelFormat, Track, TrackPacket};
@@ -584,7 +585,7 @@ impl Scanned {
         if &fixed[..8] != MAGIC {
             return Err(invalid(path, "is not a test codec file"));
         }
-        let version = u32::from_le_bytes(fixed[8..12].try_into().expect("four bytes"));
+        let version = u32_at(&fixed, 8);
         if version != VERSION {
             // Not a file this codec reads, as a foreign one is not.
             return Err(MediaError::Unsupported {
@@ -592,7 +593,7 @@ impl Scanned {
                 tried: Vec::new(),
             });
         }
-        let header_len = u32::from_le_bytes(fixed[12..16].try_into().expect("four bytes"));
+        let header_len = u32_at(&fixed, 12);
         if 16 + u64::from(header_len) > file_len {
             return Err(unfinished());
         }
@@ -612,7 +613,7 @@ impl Scanned {
         loop {
             let prefix = exact(&mut reader, 5).map_err(|_| unfinished())?;
             let tag = prefix[0];
-            let len = u32::from_le_bytes(prefix[1..].try_into().expect("four bytes"));
+            let len = u32_at(&prefix, 1);
             let offset = position + 5;
             position = offset + u64::from(len);
             if position > file_len {
