@@ -5,7 +5,8 @@
 //! Every encoder tags with the [`Color`](celesta_media::Color) it is given
 //! (BT.709 in limited range from Celesta), so the encoder and every frame
 //! carry it and H.264's VUI, ProRes's frame header, VP9's color space, and
-//! AV1's sequence header say it. RGBA input is converted with libswscale's coefficients for it.
+//! AV1's sequence header say it. RGBA input is converted with libswscale's
+//! coefficients for it.
 //! YUV input is BT.709 limited range, as
 //! [`PixelFormat`](celesta_media::PixelFormat) defines it, and is taken as
 //! it is (libx264's `nv12` too, its `p010` repacked to planar): `Color` only
@@ -24,11 +25,10 @@ use celesta_media::{
 };
 use ffmpeg_sys_next::{
     AV_CODEC_FLAG_GLOBAL_HEADER, AV_NOPTS_VALUE, AV_PKT_FLAG_KEY, AVDictionary, AVERROR,
-    AVERROR_EOF, AVFrame, AVPacket, AVPacketSideDataType, AVPixelFormat, AVRational, EAGAIN,
-    av_dict_count, av_dict_free, av_dict_set, av_frame_is_writable, av_image_copy,
-    av_image_fill_arrays, av_image_get_buffer_size, av_packet_get_side_data, av_packet_unref,
-    av_rescale_q, avcodec_find_encoder_by_name, avcodec_open2, avcodec_receive_packet,
-    avcodec_send_frame,
+    AVERROR_EOF, AVFrame, AVPacketSideDataType, AVPixelFormat, AVRational, EAGAIN, av_dict_count,
+    av_dict_free, av_dict_set, av_frame_is_writable, av_image_copy, av_image_fill_arrays,
+    av_image_get_buffer_size, av_packet_get_side_data, av_packet_unref, av_rescale_q,
+    avcodec_find_encoder_by_name, avcodec_open2, avcodec_receive_packet, avcodec_send_frame,
 };
 use std::ffi::{CString, c_int};
 use std::ptr::{null, null_mut};
@@ -63,10 +63,8 @@ pub(crate) struct VideoSession {
     color: AvColor,
     /// Whether packets are H.264 Annex B, which is answered length-prefixed.
     annexb: bool,
-    /// Where the config comes from when the first packet brings it:
-    /// VA-API drivers without packed sequence headers write them in-band,
-    /// and libaom gives its sequence header with the first packet.
-    pending_config: Option<Config>,
+    /// VA-API drivers without packed sequence headers write them in-band.
+    pending_h264_config: bool,
     /// The track's config, until the first packets carry it.
     config: Option<TrackConfig>,
 }
@@ -279,20 +277,14 @@ fn plan(
             }
         }
         VideoCodec::Av1 => {
-            let mut options = vec![
-                (
-                    "cpu-used",
-                    whole(settings, "speed").unwrap_or(6).to_string(),
-                ),
-                ("row-mt", "1".to_owned()),
-            ];
+            let mut options = vec![("preset", whole(settings, "preset").unwrap_or(8).to_string())];
+            // A bitrate makes libsvtav1 encode at a variable bitrate; a CRF
+            // with none, at constant quality.
             let mut bit_rate = None;
             if text(settings, "rateControl") == "bitrate" {
                 bit_rate = whole(settings, "bitrate");
             } else {
-                // A CRF with no bitrate is libaom's constant quality mode.
                 options.push(("crf", whole(settings, "crf").unwrap_or(30).to_string()));
-                options.push(("b", "0".to_owned()));
             }
             Plan {
                 input: choose(
@@ -399,6 +391,14 @@ pub(crate) fn open(
     let plan = plan(codec, &settings, request.offered)?;
     let color = AvColor::from_color(request.color)?;
     let (width, height) = (dimension(request.width)?, dimension(request.height)?);
+    // SVT-AV1 turns adaptive quantization off below 64 pixels, and then
+    // refuses its variable bitrate with only "Invalid argument".
+    if codec == VideoCodec::Av1 && plan.bit_rate.is_some() && (width < 64 || height < 64) {
+        return Err(invalid(
+            "rateControl",
+            "bitrate needs a video at least 64 pixels wide and high; use crf",
+        ));
+    }
     let input = av_format(plan.input);
     // Before the codec opens, so a matrix libswscale cannot convert RGB to
     // is refused first.
@@ -516,9 +516,8 @@ pub(crate) fn open(
             codec: codec.to_owned(),
             description: None,
         }),
-        // libaom's wrapper gives no extradata when it opens; the first
-        // packet carries it.
-        Config::Av1 => None,
+        // SAFETY: the context was opened above.
+        Config::Av1 => Some(av1_config(unsafe { extradata(context.as_ptr()) })?),
         Config::Avcc => {
             // SAFETY: the context was opened above.
             let bytes = unsafe { extradata(context.as_ptr()) };
@@ -563,7 +562,7 @@ pub(crate) fn open(
             },
             color,
             annexb: plan.codec == Config::Avcc,
-            pending_config: config.is_none().then_some(plan.codec),
+            pending_h264_config: config.is_none(),
             config,
         },
         input: plan.input,
@@ -579,29 +578,10 @@ fn h264_config(bytes: &[u8]) -> Result<TrackConfig, MediaError> {
     })
 }
 
-/// AV1's config from the sequence header libaom's wrapper attaches to its
-/// first packet (its `extract_extradata` filter's new extradata), which
-/// libavformat writes into MP4's `av1C` and WebM's CodecPrivate.
-///
-/// # Safety
-///
-/// `packet` is a packet received from the encoder.
-unsafe fn av1_config(packet: *const AVPacket) -> Result<TrackConfig, MediaError> {
-    let mut size = 0;
-    // SAFETY: the caller's packet is valid; its side data is `size` bytes.
-    let header = unsafe {
-        let data = av_packet_get_side_data(
-            packet,
-            AVPacketSideDataType::AV_PKT_DATA_NEW_EXTRADATA,
-            &mut size,
-        );
-        if data.is_null() {
-            return Err(MediaError::Codec(
-                "libaom-av1 gave no sequence header with its first packet".to_owned(),
-            ));
-        }
-        std::slice::from_raw_parts(data, size).to_vec()
-    };
+/// AV1's config from the sequence header libsvtav1 gives as extradata when
+/// it opens, which libavformat writes into MP4's `av1C` and WebM's
+/// CodecPrivate.
+fn av1_config(header: Vec<u8>) -> Result<TrackConfig, MediaError> {
     Ok(TrackConfig {
         // Its plan encodes 8-bit 4:2:0 alone.
         codec: crate::av1::codec_string(&header, 8)?,
@@ -752,10 +732,9 @@ impl VideoSession {
                 Ok(size) if size > 0 => std::slice::from_raw_parts((*packet).data, size),
                 _ => &[],
             };
-            match self.pending_config.take() {
-                Some(Config::Av1) => self.config = Some(av1_config(packet)?),
-                Some(_) => self.config = Some(h264_config(bytes)?),
-                None => {}
+            if self.pending_h264_config {
+                self.config = Some(h264_config(bytes)?);
+                self.pending_h264_config = false;
             }
             let bytes = if self.annexb {
                 annexb_to_avc(bytes)

@@ -49,7 +49,7 @@ FROM ubuntu:26.04 AS build
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-    build-essential ca-certificates curl nasm pkg-config xz-utils zlib1g-dev libvpx-dev libaom-dev libopus-dev libmp3lame-dev libva-dev libclang-dev \
+    build-essential ca-certificates curl nasm pkg-config xz-utils zlib1g-dev libvpx-dev libsvtav1enc-dev libopus-dev libmp3lame-dev libva-dev libclang-dev \
   && rm -rf /var/lib/apt/lists/*
 
 # Override with --build-arg to pick another 8.1.x release or source mirror.
@@ -97,15 +97,15 @@ FROM ubuntu:26.04
 
 # The GPL ffmpeg-x264 plugin runs as a separate process and ships its own
 # x264 library. Standard LGPL FFmpeg is linked into its program statically, and
-# libopus, libvpx, and libaom (all BSD licensed) and LAME (LGPL 2.0 or later)
-# dynamically, from libopus0, libvpx12, libaom3, and libmp3lame0.
+# libopus, libvpx, and SVT-AV1 (all BSD licensed) and LAME (LGPL 2.0 or later)
+# dynamically, from libopus0, libvpx12, libsvtav1enc2, and libmp3lame0.
 # mesa-vulkan-drivers provides lavapipe, a CPU implementation of Vulkan. Text
 # needs at least one installed font: DejaVu for Latin text and Noto CJK for
 # Japanese, Chinese, and Korean. Load other fonts with <Font>.
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-    ca-certificates libatomic1 libopus0 libvpx12 libaom3 libmp3lame0 libva2 libva-drm2 libvulkan1 mesa-vulkan-drivers fonts-dejavu-core fonts-noto-cjk \
+    ca-certificates libatomic1 libopus0 libvpx12 libsvtav1enc2 libmp3lame0 libva2 libva-drm2 libvulkan1 mesa-vulkan-drivers fonts-dejavu-core fonts-noto-cjk \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /out /opt/celesta
@@ -118,7 +118,7 @@ COPY packaging/linux/entrypoint.sh /opt/celesta/entrypoint.sh
 COPY packaging/linux/record-codec-libraries.sh /tmp/record-codec-libraries.sh
 RUN program="$(find /opt/celesta/plugins/ffmpeg/bin -type f -name celesta-codec-ffmpeg)" \
   && x264="$(find /opt/celesta/plugins/ffmpeg-x264/bin -type f -name celesta-codec-ffmpeg-x264)" \
-  && sh /tmp/record-codec-libraries.sh "$program" /opt/celesta/plugins/ffmpeg/licenses libopus.so libvpx.so libaom.so libmp3lame.so libva.so libva-drm.so \
+  && sh /tmp/record-codec-libraries.sh "$program" /opt/celesta/plugins/ffmpeg/licenses libopus.so libvpx.so libSvtAv1Enc.so libmp3lame.so libva.so libva-drm.so \
   && rm /tmp/record-codec-libraries.sh \
   && chmod -R go-w /opt/celesta/plugins \
   && "$program" --check-license \

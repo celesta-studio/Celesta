@@ -13,7 +13,7 @@ executables are distributed under MIT OR Apache-2.0 alone.
 
 Of the FFmpeg builds, app packages ship only `ffmpeg`, a standard LGPL build
 for decoding, ProRes, VP9, AV1, AAC, Opus, PCM and muxing (libopus, libvpx,
-and libaom are BSD licensed, so the build stays LGPL). The one optional encoder,
+and SVT-AV1 are BSD licensed, so the build stays LGPL). The one optional encoder,
 `ffmpeg-x264`, is a separate ZIP download on the
 [release page](https://github.com/celesta-studio/Celesta/releases/latest), needed for
 H.264 encoding on Linux outside the [Docker image](../packaging/linux/README.md),

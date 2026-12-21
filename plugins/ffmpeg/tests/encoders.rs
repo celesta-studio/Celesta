@@ -528,43 +528,36 @@ fn av1_takes_yuv_or_rgba16_and_names_its_level() {
         assert_eq!(description[0], 0x0A, "{description:02x?}");
         assert_eq!(packets.len(), FRAMES as usize);
         assert!(packets[0].key);
-        let frames = decode("libaom-av1", Some(&description), &packets);
-        assert_eq!(frames.len(), FRAMES as usize);
-        for frame in &frames {
-            assert_eq!(frame.size, (32, 16));
-            assert_eq!(
-                (
-                    frame.colorspace,
-                    frame.primaries,
-                    frame.transfer,
-                    frame.range
-                ),
-                (
-                    AVColorSpace::AVCOL_SPC_BT709,
-                    AVColorPrimaries::AVCOL_PRI_BT709,
-                    AVColorTransferCharacteristic::AVCOL_TRC_BT709,
-                    AVColorRange::AVCOL_RANGE_MPEG
-                )
-            );
-        }
+        // The standard build has no software AV1 decoder (SVT-AV1 only
+        // encodes), so the frames are not decoded here; the export test
+        // reads the colors back from the files libavformat writes.
     }
     assert!(open(&mut codec, "av1", &Settings::new(), &[PixelFormat::Rgba8]).is_err());
 }
 
 #[test]
-fn av1_encodes_at_a_bitrate_or_a_crf() {
+fn av1_encodes_at_a_crf_and_refuses_bad_settings() {
     let mut codec = FfmpegCodec::new();
-    let bitrate = settings(&[
-        ("rateControl", text("bitrate")),
-        ("bitrate", SettingValue::Number(200_000.0)),
-        ("speed", SettingValue::Number(8.0)),
+    let crf = settings(&[
+        ("crf", SettingValue::Number(50.0)),
+        ("preset", SettingValue::Number(12.0)),
     ]);
-    let crf = settings(&[("crf", SettingValue::Number(50.0))]);
-    for given in [bitrate, crf] {
-        let opened = open(&mut codec, "av1", &given, &[PixelFormat::Yuv420p]).unwrap();
-        let (packets, _) = encode_all(&mut codec, opened);
-        assert_eq!(packets.len(), FRAMES as usize, "{given:?}");
-    }
+    let opened = open(&mut codec, "av1", &crf, &[PixelFormat::Yuv420p]).unwrap();
+    let (packets, _) = encode_all(&mut codec, opened);
+    assert_eq!(packets.len(), FRAMES as usize);
+    // SVT-AV1 takes no bitrate below 64 pixels, which these 32x16 frames
+    // are; the export test encodes at one.
+    let (key, message) = refused(open(
+        &mut codec,
+        "av1",
+        &settings(&[
+            ("rateControl", text("bitrate")),
+            ("bitrate", SettingValue::Number(200_000.0)),
+        ]),
+        &[PixelFormat::Yuv420p],
+    ));
+    assert_eq!(key, "rateControl");
+    assert!(message.contains("64 pixels"), "{message}");
     // The CRF is constant quality's alone.
     let (key, message) = refused(open(
         &mut codec,
@@ -580,10 +573,10 @@ fn av1_encodes_at_a_bitrate_or_a_crf() {
     let (key, _) = refused(open(
         &mut codec,
         "av1",
-        &settings(&[("speed", SettingValue::Number(9.0))]),
+        &settings(&[("preset", SettingValue::Number(14.0))]),
         &[PixelFormat::Yuv420p],
     ));
-    assert_eq!(key, "speed");
+    assert_eq!(key, "preset");
 }
 
 #[test]

@@ -29,17 +29,17 @@ x264 を明示的に選ぶ場合は `rateControl=vbr` を指定してくださ�
 | `ffmpeg/prores` | `profile` | `4444`、またはアルファのない 422 HQ の `hq`（`4444`） |
 | `ffmpeg/vp9` | `crf` | 0〜63（20） |
 | | `alpha` | `true` または `false`（`true`） |
-| `ffmpeg/av1` | `rateControl` | 品質一定の `crf`、平均ビットレートの `bitrate`（`crf`） |
-| | `crf` | 0〜63、`rateControl=crf` のとき。小さいほど高画質・大容量（30） |
-| | `bitrate` | 100000〜100000000 ビット毎秒、`rateControl=bitrate` のとき（8000000） |
-| | `speed` | 0〜8。大きいほど速く、小さいほど同じ画質でファイルが小さい（6） |
+| `ffmpeg/av1` | `preset` | 0〜13。大きいほど速く、小さいほど同じ画質でファイルが小さくなります（8） |
+| | `rateControl` | 画質を一定にする `crf`、または平均ビットレートの `bitrate`（`crf`） |
+| | `crf` | 0〜63。`rateControl=crf` のとき使い、小さいほど高画質でファイルが大きくなります（30） |
+| | `bitrate` | 100000〜100000000 ビット毎秒。`rateControl=bitrate` のとき、幅と高さが 64 ピクセル以上の動画で使えます（8000000） |
 | `ffmpeg/aac`、`ffmpeg/opus` | `bitrate` | 32000〜512000 ビット毎秒（192000） |
 | `ffmpeg/pcm` | `format` | `s16le`、`s24le`、`f32le`（`s24le`） |
 | `ffmpeg/libmp3lame` | `bitrate` | 32000〜320000 ビット毎秒（192000）。32 kHz 未満では、LAME は 160000 までしか使いません |
 
 マルチプレクサーは既定の設定のままです。MP4 と MOV は `faststart` 付きで書き出し、インデックスを先頭に置くので、ブラウザはダウンロードが終わる前に再生を始められます。
 
-AV1 は、選んだときに `ffmpeg/av1`（libaom）が MP4 または WebM に書き出します。`--video-encoder ffmpeg/av1` を指定するか、書き出しページで **AV1 (libaom)** を選びます。どちらの形式でも既定ではありません。同じ画質なら H.264 や VP9 よりファイルが小さくなりますが、エンコードは数倍遅くなります。下書きには `speed` を上げてください。アルファは保ちません。`--json` の結果には、書き出したマルチプレクサーとコーデックが `"muxer": "ffmpeg/webm"` や `"video": { "component": "ffmpeg/av1", "codec": "av01.0.08M.08" }` のように入ります。
+AV1 は、`--video-encoder ffmpeg/av1` か書き出しページの **AV1 (SVT-AV1)** で選んだときに、`ffmpeg/av1`（SVT-AV1）が MP4 または WebM に書き出します。既定で選ばれることはありません。AV1 は同じ画質なら H.264 や VP9 よりファイルが小さくなることが多い一方、エンコードに時間がかかります。下書きでは `preset` を大きくしてください。AV1 はアルファを持てません。`--json` の結果には、`"muxer": "ffmpeg/webm"` や `"video": { "component": "ffmpeg/av1", "codec": "av01.0.08M.08" }` のように、マルチプレクサーとコーデックが入ります。
 
 `veryfast` などの速い x264 のプリセットは、画質をほぼ保ちながらエンコード時間を短縮しますが、ファイルは大きくなる傾向があります。`bitDepth=10` は暗いグラデーションをより滑らかに保てますが、再生できる環境は限られます。`--render-quality draft` は拡大した文字の再描画を省略して動きの確認を速くします。仕上がりの確認には既定の `final` を使ってください。エンコーダーが YUV を受け取り、描画がソフトウェアでないときは、Celesta が GPU で RGB から YUV に変換します。それ以外ではエンコーダーが変換します。
 

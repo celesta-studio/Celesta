@@ -24,12 +24,11 @@ ROOT = Path(__file__).resolve().parent.parent
 # needs no dylibbundler.
 BUNDLED_PACKAGES = {"ffmpeg": "celesta-codec-ffmpeg", "avfoundation": "celesta-codec-avfoundation"}
 # The Homebrew formulas the standard FFmpeg build (scripts/build-ffmpeg-linux.sh)
-# must link: libopus, libvpx, and libaom, all BSD licensed, and LAME, LGPL
+# must link: libopus, libvpx, and SVT-AV1, all BSD licensed, and LAME, LGPL
 # 2.0 or later. Which formulas' notices are
 # copied comes from the libraries dylibbundler actually bundles
-# (`library_formulas`, which also finds libaom's libvmaf); this only fails a
-# build that lost one of them.
-STANDARD_NATIVE_FORMULAS = ("opus", "libvpx", "aom", "lame")
+# (`library_formulas`); this only fails a build that lost one of them.
+STANDARD_NATIVE_FORMULAS = ("opus", "libvpx", "svt-av1", "lame")
 # The libraries FFmpeg installs. The packages build them from source, and
 # packaging/FFMPEG-SOURCE.md and GPL-SOURCE-OFFER.md cover them.
 FFMPEG_LIBRARY = re.compile(r"lib(?:avcodec|avdevice|avfilter|avformat|avutil|postproc|swresample|swscale)\.")

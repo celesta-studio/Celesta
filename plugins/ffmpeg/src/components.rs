@@ -39,7 +39,7 @@ pub(crate) enum VideoCodec {
     ProRes,
     /// VP9 through libvpx.
     Vp9,
-    /// AV1 through libaom.
+    /// AV1 through SVT-AV1 (libsvtav1).
     Av1,
 }
 
@@ -92,7 +92,7 @@ impl VideoCodec {
             Self::Nvenc | Self::Vaapi => self.id(),
             Self::ProRes => "prores_ks",
             Self::Vp9 => "libvpx-vp9",
-            Self::Av1 => "libaom-av1",
+            Self::Av1 => "libsvtav1",
         }
     }
 
@@ -615,9 +615,9 @@ fn x264_settings() -> Vec<SettingField> {
     ]
 }
 
-/// libaom's settings: constant quality (its `crf`, with no bitrate) or an
-/// average bitrate, and its speed (`cpu-used`), which FFmpeg defaults to 1,
-/// far too slow to export with.
+/// SVT-AV1's settings: its speed preset (0, slowest, to 13; its own default
+/// is 10, and 8 is a balance for exports), and constant quality (its `crf`)
+/// or an average bitrate (variable bitrate).
 fn av1_settings() -> Vec<SettingField> {
     let rate_control = in_group(
         select(
@@ -656,10 +656,10 @@ fn av1_settings() -> Vec<SettingField> {
         "rateControl",
         "bitrate",
     );
-    let mut speed = integer("speed", "Speed", 0.0, 8.0, 6.0);
-    speed.description =
+    let mut preset = integer("preset", "Speed preset", 0.0, 13.0, 8.0);
+    preset.description =
         Some("Higher is faster; lower makes smaller files at the same quality.".to_owned());
-    vec![rate_control, crf, bitrate, speed]
+    vec![preset, rate_control, crf, bitrate]
 }
 
 #[cfg(test)]

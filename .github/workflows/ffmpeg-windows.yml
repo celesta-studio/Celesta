@@ -5,8 +5,8 @@ name: FFmpeg for Windows
 # .github/actions/setup-ffmpeg downloads:
 #
 # - Celesta.FFmpeg.Windows.Standard: LGPL FFmpeg with zlib, libopus, libvpx,
-#   and libaom (all BSD licensed), and LAME (LGPL 2.0 or later), for the
-#   bundled ffmpeg plugin.
+#   and SVT-AV1 (with its fastfeat; all BSD licensed), and LAME (LGPL 2.0 or
+#   later), for the bundled ffmpeg plugin.
 # - Celesta.FFmpeg.Windows.X264: GPL FFmpeg with libx264, for the optional
 #   ffmpeg-x264 download.
 #
@@ -63,11 +63,11 @@ jobs:
         # would run as a job of its own.
         include:
           - variant: Standard
-            features: zlib,opus,vpx,aom,mp3lame
+            features: zlib,opus,vpx,svt-av1,mp3lame
             license: LGPL-2.1-or-later
             notice: FFMPEG-SOURCE.md
             # vcpkg's ports whose copyright files the package must carry.
-            ports: ffmpeg,zlib,opus,libvpx,aom,mp3lame
+            ports: ffmpeg,zlib,opus,libvpx,svt-av1,fastfeat,mp3lame
           - variant: X264
             features: x264
             license: GPL-2.0-or-later

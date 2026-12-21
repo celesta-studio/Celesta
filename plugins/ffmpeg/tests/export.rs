@@ -602,24 +602,31 @@ fn a_rendered_vp9_webm_preserves_the_transparent_quadrant() {
 
 /// AV1, which the default MP4 and WebM encoders are not, goes into both when
 /// it is chosen: an `av1C` and an `nclx` `colr` in MP4, a `Colour` in WebM,
-/// BT.709 in limited range in each, and libaom decodes it back.
+/// and BT.709 in limited range in each, as libavformat reads them back; MP4 at
+/// the default CRF and WebM at a bitrate. The standard build has no software AV1 decoder (SVT-AV1 only encodes), so the
+/// frames are not decoded.
 #[test]
 fn av1_exports_as_mp4_and_webm() {
     let _gpu = gpu();
     let directory = tempfile::tempdir().unwrap();
     let project = transparent_project(directory.path());
-    let av1 = || ExportOptions {
+    // The 64-pixel project is the smallest SVT-AV1 takes a bitrate at.
+    let av1 = |options: &[(&str, &str)]| ExportOptions {
         output: OutputChoice {
             video: EncoderChoice {
                 component: Some(component("ffmpeg/av1")),
-                options: Default::default(),
+                options: exporting::options(options),
             },
             ..OutputChoice::default()
         },
         ..ExportOptions::default()
     };
-    for (name, audio) in [("clip.mp4", "aac"), ("clip.webm", "opus")] {
-        let Some(output) = export_with(&project, directory.path(), name, av1()) else {
+    let bitrate = [("rateControl", "bitrate"), ("bitrate", "200000")];
+    for (name, audio, options) in [
+        ("clip.mp4", "aac", &[][..]),
+        ("clip.webm", "opus", &bitrate[..]),
+    ] {
+        let Some(output) = export_with(&project, directory.path(), name, av1(options)) else {
             return;
         };
         let url = output.to_string_lossy().into_owned();
@@ -635,10 +642,7 @@ fn av1_exports_as_mp4_and_webm() {
         } else {
             assert!(webm_has_colour(&output), "{name}");
         }
-        assert!(
-            !decode_rgba64(&output, Some("libaom-av1")).is_empty(),
-            "{name}"
-        );
+        assert!(!first_video_packet(&output).is_empty(), "{name}");
     }
 }
 

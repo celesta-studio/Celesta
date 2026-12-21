@@ -54,7 +54,7 @@ def stage_ffmpeg(install):
     program = media.packaging.plugin_program(plugin)
     media.linux_dependencies(
         plugin, program,
-        ("libopus.so", "libvpx.so", "libaom.so", "libmp3lame.so", "libva.so", "libva-drm.so", "libdrm.so"),
+        ("libopus.so", "libvpx.so", "libSvtAv1Enc.so", "libmp3lame.so", "libva.so", "libva-drm.so", "libdrm.so"),
         transitive=True,
     )
     run(program, "--check-license")

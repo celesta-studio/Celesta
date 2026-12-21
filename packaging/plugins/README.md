@@ -3,7 +3,7 @@
 The application packages include **only the standard `ffmpeg`
 plugin among the FFmpeg builds**: the LGPL decoder, ProRes, VP9, AV1, AAC, Opus,
 PCM, MP3, and the MP4, MOV, WebM, M4A, WAV, and MP3 muxers (libopus, libvpx,
-and libaom are BSD licensed and LAME is LGPL 2.0 or later, so the build stays LGPL). libx264 is GPL, so it is an individual ZIP asset on
+and SVT-AV1 are BSD licensed and LAME is LGPL 2.0 or later, so the build stays LGPL). libx264 is GPL, so it is an individual ZIP asset on
 the same GitHub release, not inside the app installer or portable ZIP. The
 [Linux Docker image](../linux/README.md) bundles both plugins and uses the
 same Ubuntu 22.04 build and packaging for x264 as the Linux ZIP.

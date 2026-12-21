@@ -1,4 +1,4 @@
-Celesta 本体の実行ファイルは FFmpeg をリンクしません。FFmpeg の 2 構成のうち、アプリに同梱するのは標準の `ffmpeg`（LGPL）だけです。デコード、ProRes、VP9、AV1（libaom）、AAC、Opus、PCM、MP4・MOV・WebM のマルチプレクサーを提供します。個別のダウンロードで `ffmpeg-x264/libx264`（GPL の H.264）を追加できます。Linux の Docker イメージには両方のプラグインが入っているため、ダウンロードせずに MP4 を書き出せます。標準版だけでも H.264 の読み込みと、ProRes/MOV、WebM（アルファ付き VP9、Opus）、MP4 または WebM の AV1 の書き出しが使えます。
+Celesta 本体の実行ファイルは FFmpeg をリンクしません。FFmpeg の 2 構成のうち、アプリに同梱するのは標準の `ffmpeg`（LGPL）だけです。デコード、ProRes、VP9、AV1（SVT-AV1）、AAC、Opus、PCM、MP4・MOV・WebM のマルチプレクサーを提供します。個別のダウンロードで `ffmpeg-x264/libx264`（GPL の H.264）を追加できます。Linux の Docker イメージには両方のプラグインが入っているため、ダウンロードせずに MP4 を書き出せます。標準版だけでも H.264 の読み込みと、ProRes/MOV、WebM（アルファ付き VP9、Opus）、MP4 または WebM の AV1（`ffmpeg/av1`）の書き出しが使えます。
 
 macOS は `avfoundation`、Windows は `mediafoundation` も同梱します。OS のメディア機能を MIT/Apache-2.0 で利用するプラグインです。H.264 のエンコーダーはユーザーが追加した x264 より優先され、利用可能なら MP4 の既定の映像エンコーダーになります。標準 FFmpeg がマルチプレクサーと AAC を担当します。Linux では標準 FFmpeg の NVENC または VA-API で H.264 を書き出せます。対応 GPU がない場合は追加配布の `ffmpeg-x264` を利用できます。どの OS でも x264 を選ぶには `ffmpeg-x264/libx264` を明示します。[書き出しガイド](/ja/docs/export/)もご覧ください。
 

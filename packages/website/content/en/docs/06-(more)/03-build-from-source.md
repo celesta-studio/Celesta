@@ -8,7 +8,7 @@ To build Celesta, install **Rust 1.100 or later**, your platform’s native buil
 
 The media plugins use two independent FFmpeg 8.1.x builds. `ffmpeg` is the
 standard LGPL build (decoding, ProRes, VP9, AV1, AAC, Opus, PCM, MP3 and muxing), linked
-with zlib, libopus, libvpx, and libaom, which are BSD licensed, and LAME, which is LGPL
+with zlib, libopus, libvpx, and SVT-AV1, which are BSD licensed, and LAME, which is LGPL
 2.0 or later. The optional
 `ffmpeg-x264` build adds H.264 with libx264 and is the only one that enables
 GPL code. Never install the two builds into the same prefix.
@@ -23,8 +23,8 @@ Install the Xcode Command Line Tools and Homebrew. The script builds FFmpeg
 dylibs with a separate prefix for each variant:
 
 ```sh title="Native build dependencies"
-brew install pkg-config nasm x264 libvpx aom opus lame
-export PKG_CONFIG_PATH="$(brew --prefix x264)/lib/pkgconfig:$(brew --prefix opus)/lib/pkgconfig:$(brew --prefix libvpx)/lib/pkgconfig:$(brew --prefix aom)/lib/pkgconfig"
+brew install pkg-config nasm x264 libvpx opus svt-av1 lame
+export PKG_CONFIG_PATH="$(brew --prefix x264)/lib/pkgconfig:$(brew --prefix opus)/lib/pkgconfig:$(brew --prefix libvpx)/lib/pkgconfig:$(brew --prefix svt-av1)/lib/pkgconfig"
 for variant in standard x264; do
   FFMPEG_VARIANT="$variant" scripts/build-ffmpeg-linux.sh "$PWD/plugins/target/ffmpeg/$variant"
 done
@@ -32,21 +32,21 @@ export PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/standard/lib/pkgconfig"
 export FFMPEG_X264_PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/x264/lib/pkgconfig"
 ```
 
-The standard build links Homebrew's `opus`, `libvpx`, `aom`, and `lame`, and the x264
+The standard build links Homebrew's `opus`, `libvpx`, `svt-av1`, and `lame`, and the x264
 build its `x264`; the `pkgconfig` folders of all but `lame` must be on
 `PKG_CONFIG_PATH` while the script runs. FFmpeg finds LAME without pkg-config:
 the script takes Homebrew's `lame`, or the prefix `LAME_PREFIX` names.
 
-Homebrew's `ffmpeg@8` has no libaom, so the standard plugin's build check
-stops on its missing `av1` encoder; build the standard variant with the script
-above. A system GPL build is accepted locally; the standard plugin still
-exposes no libx264 encoder.
+For local use, Homebrew's `ffmpeg@8` also works for the standard plugin:
+`brew install ffmpeg@8 pkg-config`, then set
+`PKG_CONFIG_PATH="$(brew --prefix ffmpeg@8)/lib/pkgconfig"`. A system GPL build
+is accepted locally; the standard plugin still exposes no libx264 encoder.
 
 :::
 :::tab[Windows]
 
 On Windows, use vcpkg 2026.07.29 (FFmpeg 8.1.x) and the MSVC build tools.
-Use separate vcpkg installation roots for `ffmpeg[zlib,opus,vpx,aom,mp3lame]` (standard)
+Use separate vcpkg installation roots for `ffmpeg[zlib,opus,vpx,svt-av1,mp3lame]` (standard)
 and `ffmpeg[x264]`, with the `x64-windows-static-md` triplet. Set `VCPKG_ROOT`
 to the standard root and `FFMPEG_X264_VCPKG_ROOT` to the x264 root
 (`FFMPEG_X264_VCPKGRS_TRIPLET` optionally names its triplet). The repository's setup-ffmpeg CI action shows a complete
@@ -61,7 +61,7 @@ The script builds static FFmpeg libraries. On Debian and Ubuntu, install the
 native dependencies and the editor's system libraries first:
 
 ```sh title="Native build dependencies"
-sudo apt-get install -y build-essential nasm pkg-config curl xz-utils zlib1g-dev libx264-dev libvpx-dev libaom-dev libopus-dev libmp3lame-dev libva-dev libclang-dev
+sudo apt-get install -y build-essential nasm pkg-config curl xz-utils zlib1g-dev libx264-dev libvpx-dev libsvtav1enc-dev libopus-dev libmp3lame-dev libva-dev libclang-dev
 sudo apt-get install -y libasound2-dev libxkbcommon-x11-dev libfontconfig-dev
 for variant in standard x264; do
   FFMPEG_VARIANT="$variant" scripts/build-ffmpeg-linux.sh "$PWD/plugins/target/ffmpeg/$variant"
@@ -70,7 +70,7 @@ export PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/standard/lib/pkgconfig"
 export FFMPEG_X264_PKG_CONFIG_PATH="$PWD/plugins/target/ffmpeg/x264/lib/pkgconfig"
 ```
 
-The standard build needs `libopus-dev`, `libvpx-dev`, `libaom-dev`, `libmp3lame-dev`, and
+The standard build needs `libopus-dev`, `libvpx-dev`, `libsvtav1enc-dev`, `libmp3lame-dev`, and
 `libva-dev`; the x264 build needs `libx264-dev`. The build script downloads
 the pinned NVENC headers; no GPU is needed to build either variant.
 
@@ -78,7 +78,7 @@ the pinned NVENC headers; no GPU is needed to build either variant.
 ::::
 
 Local builds may use a system FFmpeg 8.1.x, but the standard plugin's FFmpeg
-must still include libvpx, libaom, libopus, and libmp3lame: every native build of
+must still include libvpx, SVT-AV1 (libsvtav1), libopus, and libmp3lame: every native build of
 `scripts/plugins/build.mts` opens the encoders with `--check-build` and stops
 when one is missing. Pass `--distribution` to also run the `--check-license`
 command before staging; the standard distribution requires LGPL-only FFmpeg. Run distribution validation on the

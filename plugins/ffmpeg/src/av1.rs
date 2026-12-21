@@ -1,6 +1,6 @@
 //! AV1's codec string, `av01.<profile>.<level><tier>.<bit depth>` as the
 //! AV1 ISOBMFF binding and WebCodecs spell it, read from the sequence header
-//! OBU libaom gives as extradata (or from an `av1C` record).
+//! OBU libsvtav1 gives as extradata (or from an `av1C` record).
 
 use celesta_media::MediaError;
 
