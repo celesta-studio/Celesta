@@ -142,7 +142,10 @@ entry sets `pitch`, `length`, or both.
 The reading is the `text` of every mora of every accent phrase, in order,
 joined. Pause moras are not part of it; the mora interrogative upspeak
 adds is not in the query and cannot be targeted. `match` is compared
-with hiragana folded to katakana, so `'だめ'` matches `ダメ`.
+with hiragana folded to katakana, so `'だめ'` matches `ダメ`, and with
+the notation's marks (`'`, `/`, `、`, `_`, `？`) and whitespace removed,
+so a part copied from `kana` (`ダ'メ`) works; a `match` left empty by
+this fails at `config`.
 
 - An occurrence counts only when it starts and ends on mora boundaries:
   `'ャ'` does not match inside `チャ`. It may span accent phrase
@@ -158,8 +161,11 @@ with hiragana folded to katakana, so `'だめ'` matches `ダメ`.
   `ダメ、ダメ、絶対ダメなのだ` (reading `ダメダメゼッタイダメナノダ`):
 
   ```
-  prosody[0]: 'ダメ' matches 3 times: (1) [ダメ]ダメゼッ… (2) ダメ[ダメ]ゼッ… (3) …タイ[ダメ]ナノダ; add `nth`
+  prosody[0]: 'ダメ' matches 3 times: (1) [ダメ]ダメゼッ… (2) ダメ[ダメ]ゼッタイ… (3) …ゼッタイ[ダメ]ナノダ; add `nth`
   ```
+
+  Each occurrence shows up to four characters of the reading on each
+  side, with `…` where the reading goes on.
 
   Failing rather than taking the first occurrence keeps an adjustment
   from moving silently to another part when the line is reworded.
@@ -167,8 +173,11 @@ with hiragana folded to katakana, so `'だめ'` matches `ダメ`.
 ### Prosody: applying
 
 - `pitch` is added to each matched mora's `pitch`. With `[start, end]`,
-  the k-th of n moras gets `start + (end - start) * k / (n - 1)`; a
-  single mora gets `start`. Moras whose engine pitch is 0 (unvoiced) stay
+  the k-th of n moras (k from 0, counting every mora of the occurrence,
+  unvoiced ones included) gets `start + (end - start) * k / (n - 1)`; a
+  single mora gets `start`. Under `nth: 'all'`, a mora covered by two
+  overlapping occurrences of the same entry is adjusted once, by the
+  first occurrence that covers it. Moras whose engine pitch is 0 (unvoiced) stay
   0, so an adjustment never voices them. A resulting pitch at or below 0
   fails at the `prosody` stage.
 - `length` multiplies each matched mora's `consonant_length` (when it is
@@ -235,10 +244,9 @@ no string source". What the engine read is the query's `kana`.
 `@celesta.studio/sharevox` goes through `prepareNarrationWith()`, so its
 lines get `kana` and `prosody` too. `prosody` needs nothing from the
 engine beyond the query it already returns, and SHAREVOX synthesizes the
-lengths as VOICEVOX does. Whether SHAREVOX Engine 0.2.1 accepts `is_kana` on
-`/accent_phrases` is to be checked against the engine; if it does not,
-`SHAREVOX_ENGINE.check` refuses `kana` at the `config` stage with a
-message saying so, like it refuses `katakanaEnglish`.
+lengths as VOICEVOX does. SHAREVOX Engine 0.2.1 accepts `is_kana` on
+`/accent_phrases` with the same notation and the same 400 answer for a
+malformed one (`run.py` at tag 0.2.1), so no check is added.
 
 ## Parameter relationships
 
@@ -298,8 +306,7 @@ Legend: **required**, **required if** (a condition), **optional**,
 - Skill `externals/voicevox/skills/celesta-voicevox/`: both fields, the
   notation's marks, the matching rules, the read-edit-write loop with
   `query.kana`, and turning a VOICEVOX editor take into `kana` and
-  `prosody`; the SHAREVOX skill likewise (without `kana` if SHAREVOX does
-  not support it).
+  `prosody`; the SHAREVOX skill likewise.
 - `skills/celesta/references/speech-plugins.md` where it lists line fields.
 
 ## Tests
