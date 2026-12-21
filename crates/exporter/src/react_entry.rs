@@ -12,17 +12,125 @@ use crate::render::{ensure_not_cancelled, validate_dimensions, validate_output};
 use crate::subtitles;
 use celesta_composition::Time;
 use celesta_evaluator::Evaluator;
-use celesta_media::{AudioMixError, MediaBackend, mix_audio_graph_unclipped_cancellable};
+use celesta_media::{
+    AudioBuffer, AudioDecoder, AudioMixError, MediaBackend, MediaError, MediaRegistry,
+    mix_audio_graph_unclipped_cancellable, mix_audio_graph_unclipped_with_decoded_cancellable,
+};
+use celesta_plugin_host::PluginKillSwitch;
 use celesta_project::Project;
 use celesta_react_bridge::{
     NONDETERMINISTIC_RENDER, NondeterministicCalls, ReactAudioClipDescriptor, ReactBridge,
     ReactChapter, ReactCompositionMetadata, ReactSubtitleDescriptor, describe_rough,
     rough_chapters,
 };
-use celesta_remote::StagedFile;
+use celesta_remote::{StagedFile, is_remote_url};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+use std::thread::{self, JoinHandle};
 use std::time::Instant;
+
+type DecodedAudio = HashMap<PathBuf, Result<AudioBuffer, MediaError>>;
+
+pub(crate) struct AudioPrefetch {
+    sample_rate: u32,
+    kill: PluginKillSwitch,
+    sender: Option<mpsc::Sender<PathBuf>>,
+    worker: Option<JoinHandle<DecodedAudio>>,
+    seen: HashSet<String>,
+}
+
+impl AudioPrefetch {
+    pub(crate) fn start(
+        media: Arc<MediaRegistry>,
+        cancellation: &ExportCancellation,
+        sample_rate: u32,
+    ) -> Option<Self> {
+        // In-process providers cannot be interrupted by the kill switch.
+        if !media.has_decoders()
+            || media
+                .plugins()
+                .iter()
+                .any(|plugin| plugin.executable.is_none() && !plugin.media.decoders.is_empty())
+        {
+            return None;
+        }
+        let (sender, receiver) = mpsc::channel::<PathBuf>();
+        let kill = cancellation.plugins().child();
+        let worker_kill = kill.clone();
+        let worker = thread::Builder::new()
+            .name("react-audio-prefetch".into())
+            .spawn(move || {
+                let mut decoder =
+                    MediaBackend::with_registry(media).with_kill_switch(worker_kill.clone());
+                Self::decode(receiver, &mut decoder, sample_rate, &worker_kill)
+            })
+            .ok()?;
+        Some(Self {
+            sample_rate,
+            kill,
+            sender: Some(sender),
+            worker: Some(worker),
+            seen: HashSet::new(),
+        })
+    }
+
+    pub(crate) fn offer(&mut self, asset_root: &Path, audio: &[ReactAudioClipDescriptor]) {
+        let Some(sender) = &self.sender else { return };
+        for clip in audio {
+            // A remote fetch is not interruptible by the codec kill switch.
+            // Leave remote and companion-only assets to the authoritative mix.
+            if clip.muted || self.seen.contains(&clip.src) || is_remote_url(&clip.src) {
+                continue;
+            }
+            self.seen.insert(clip.src.clone());
+            let path = asset_root.join(&clip.src);
+            if path.is_absolute() {
+                let _ = sender.send(path);
+            }
+        }
+    }
+
+    fn decode(
+        receiver: mpsc::Receiver<PathBuf>,
+        decoder: &mut impl AudioDecoder,
+        sample_rate: u32,
+        kill: &PluginKillSwitch,
+    ) -> DecodedAudio {
+        let mut decoded = HashMap::new();
+        for path in receiver {
+            if kill.is_killed() {
+                break;
+            }
+            decoded
+                .entry(path)
+                .or_insert_with_key(|path| decoder.decode_audio(path, sample_rate, 2));
+        }
+        decoded
+    }
+
+    fn finish(mut self, sample_rate: u32) -> DecodedAudio {
+        if self.sample_rate != sample_rate {
+            return HashMap::new();
+        }
+        self.sender.take();
+        self.worker
+            .take()
+            .and_then(|worker| worker.join().ok())
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for AudioPrefetch {
+    fn drop(&mut self) {
+        self.kill.kill();
+        self.sender.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
 
 impl Exporter {
     /// Exports a React composition entry to a video with
@@ -231,6 +339,7 @@ impl Exporter {
         // absolutize_layers/absolutize_fonts for how a project's own,
         // differently-rooted assets still resolve).
         let mut react_audio = Vec::new();
+        let mut audio_prefetch = None;
         let mut react_subtitles = Vec::new();
         let (calls, render) = self.render_react_video(
             ReactVideoRequest {
@@ -244,6 +353,7 @@ impl Exporter {
                 output_path,
                 staged,
                 audio: &mut react_audio,
+                audio_prefetch: &mut audio_prefetch,
                 subtitles: &mut react_subtitles,
             },
             session,
@@ -285,13 +395,25 @@ impl Exporter {
                 AudioMixError::Cancelled => ExportError::Cancelled,
                 error => cancellation.settle(ExportError::Audio(error)),
             };
-            let mut mix = mix_audio_graph_unclipped_cancellable(
-                &graph,
-                asset_root,
-                duration,
-                &mut audio_decoder,
-                || cancellation.is_cancelled(),
-            )
+            let cancelled = || cancellation.is_cancelled();
+            let mut mix = if let Some(prefetch) = audio_prefetch {
+                mix_audio_graph_unclipped_with_decoded_cancellable(
+                    &graph,
+                    asset_root,
+                    duration,
+                    &mut audio_decoder,
+                    prefetch.finish(graph.sample_rate),
+                    cancelled,
+                )
+            } else {
+                mix_audio_graph_unclipped_cancellable(
+                    &graph,
+                    asset_root,
+                    duration,
+                    &mut audio_decoder,
+                    cancelled,
+                )
+            }
             .map_err(audio_error)?;
             let (measured, warnings) = finish_mix(&mut mix, self.options.loudness.as_ref(), || {
                 cancellation.is_cancelled()
@@ -717,6 +839,92 @@ pub(crate) fn report_short_chapters(
 mod tests {
     use super::*;
     use celesta_react_bridge::ChapterStatus;
+
+    #[test]
+    fn prefetch_resolves_unique_local_unmuted_paths_and_defers_decode_errors() {
+        struct Decoder(usize);
+        impl AudioDecoder for Decoder {
+            fn decode_audio(
+                &mut self,
+                path: &Path,
+                sample_rate: u32,
+                channels: u16,
+            ) -> Result<AudioBuffer, MediaError> {
+                self.0 += 1;
+                assert_eq!((sample_rate, channels), (44_100, 2));
+                match path {
+                    p if p == Path::new("/entry/voice.wav") => Ok(AudioBuffer {
+                        sample_rate,
+                        channels,
+                        samples: vec![0.25, -0.25],
+                    }),
+                    p if p == Path::new("/other/missing.wav") => {
+                        Err(MediaError::NotFound(path.to_owned()))
+                    }
+                    _ => panic!("unexpected path {path:?}"),
+                }
+            }
+        }
+        let clip = |src: &str, muted| -> ReactAudioClipDescriptor {
+            serde_json::from_value(serde_json::json!({
+                "src": src, "sourceStart": 0.0, "playbackRate": 1.0,
+                "volume": 1.0, "muted": muted, "start": 0.0, "duration": 1.0,
+            }))
+            .unwrap()
+        };
+        let (sender, receiver) = mpsc::channel();
+        let kill = PluginKillSwitch::new();
+        let prefetch = AudioPrefetch {
+            sender: Some(sender),
+            kill: kill.clone(),
+            sample_rate: 44_100,
+            worker: None,
+            seen: HashSet::new(),
+        };
+        let mut prefetch = prefetch;
+        prefetch.offer(
+            Path::new("/entry"),
+            &[
+                clip("voice.wav", true),
+                clip("voice.wav", false),
+                clip("voice.wav", false),
+                clip("./voice.wav", false),
+                clip("/other/missing.wav", false),
+                clip("https://example.com/voice.wav", false),
+            ],
+        );
+        prefetch.sender.take();
+        let mut decoder = Decoder(0);
+        let decoded = AudioPrefetch::decode(receiver, &mut decoder, 44_100, &kill);
+        assert_eq!(decoder.0, 2);
+        assert_eq!(
+            decoded[Path::new("/entry/voice.wav")]
+                .as_ref()
+                .unwrap()
+                .samples,
+            [0.25, -0.25]
+        );
+        assert!(matches!(
+            decoded[Path::new("/other/missing.wav")],
+            Err(MediaError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn abandoned_prefetch_does_not_decode_pending_paths_or_stop_the_export() {
+        let parent = PluginKillSwitch::new();
+        let kill = parent.child();
+        let (sender, receiver) = mpsc::channel();
+        sender.send(PathBuf::from("must-not-decode.wav")).unwrap();
+        kill.kill();
+        assert!(
+            AudioPrefetch::decode(receiver, &mut MediaBackend::new(), 48_000, &kill).is_empty()
+        );
+        assert!(!parent.is_killed());
+        let child = parent.child();
+        parent.kill();
+        assert!(child.is_killed());
+    }
 
     fn chapters() -> Vec<ReactChapter> {
         vec![

@@ -1,7 +1,8 @@
 use crate::decoder::AudioDecoder;
 use crate::error::{AudioMixError, MediaError};
 use crate::mix::{
-    mix_audio_graph, mix_audio_graph_cancellable, mix_audio_graph_with_ducks_cancellable,
+    mix_audio_graph, mix_audio_graph_cancellable, mix_audio_graph_unclipped_cancellable,
+    mix_audio_graph_unclipped_with_decoded_cancellable, mix_audio_graph_with_ducks_cancellable,
 };
 use crate::stretch::needs_stretch;
 use crate::types::AudioBuffer;
@@ -782,6 +783,105 @@ fn clips_without_ducking_mix_bit_identically() {
         mix_graph_left(vec![plain.clone(), voice(2.0, 4.0)], 6.0),
         mix_graph_left(vec![plain], 6.0)
     );
+}
+
+#[test]
+fn cached_mix_matches_serial_mix_with_fractional_offsets_fades_loops_and_ducking() {
+    let mut music = bed();
+    music.range.start = Time::new(193, Time::MICROSECONDS);
+    music.source_start = Time::new(7, 32_000);
+    music.playback_rate = Animatable::Static(1.17);
+    music.fade_in = seconds(0.3);
+    music.fade_out = seconds(0.7);
+    music.r#loop = true;
+    let mut muted = named(clip(0.0, 6.0), "unused.wav");
+    muted.muted = true;
+    let graph = AudioGraph {
+        sample_rate: RATE,
+        master_volume: 0.81,
+        clips: vec![music.clone(), voice(2.0, 4.0), music, muted],
+    };
+    let music = tone(440.0, 0.0, 1.3, 1.3);
+    let speech = tone(880.0, 0.0, 2.0, 2.0);
+    let root = Path::new("assets");
+    let baseline = mix_audio_graph_unclipped_cancellable(
+        &graph,
+        root,
+        seconds(6.0),
+        &mut MapDecoder(HashMap::from([
+            ("bed.wav".to_owned(), music.clone()),
+            ("voice.wav".to_owned(), speech.clone()),
+        ])),
+        || false,
+    )
+    .unwrap();
+    let mixed = mix_audio_graph_unclipped_with_decoded_cancellable(
+        &graph,
+        root,
+        seconds(6.0),
+        &mut MapDecoder(HashMap::from([("voice.wav".to_owned(), speech.clone())])),
+        HashMap::from([
+            (root.join("bed.wav"), Ok(music)),
+            (
+                root.join("voice.wav"),
+                Ok(AudioBuffer {
+                    sample_rate: 1,
+                    ..speech
+                }),
+            ),
+            (root.join("unused.wav"), Err(MediaError::NoDecoder)),
+        ]),
+        || false,
+    )
+    .unwrap();
+    assert!(
+        mixed
+            .samples
+            .iter()
+            .zip(baseline.samples)
+            .all(|(actual, expected)| { actual.to_bits() == expected.to_bits() })
+    );
+}
+
+#[test]
+fn cached_mix_only_reports_errors_for_paths_the_graph_decodes() {
+    let root = Path::new("assets");
+    let mut graph = AudioGraph {
+        sample_rate: RATE,
+        master_volume: 1.0,
+        clips: vec![],
+    };
+    let cache = || HashMap::from([(root.join("bed.wav"), Err(MediaError::NoDecoder))]);
+    let mut decoder = MapDecoder(HashMap::new());
+    let silent = mix_audio_graph_unclipped_with_decoded_cancellable(
+        &graph,
+        root,
+        seconds(0.01),
+        &mut decoder,
+        cache(),
+        || false,
+    )
+    .unwrap();
+    assert!(silent.samples.iter().all(|&sample| sample == 0.0));
+    graph.clips.push(bed());
+    let mix = |decoder: &mut MapDecoder, cancelled| {
+        mix_audio_graph_unclipped_with_decoded_cancellable(
+            &graph,
+            root,
+            seconds(0.01),
+            decoder,
+            cache(),
+            || cancelled,
+        )
+    };
+    assert!(matches!(
+        mix(&mut decoder, false),
+        Err(AudioMixError::Media(MediaError::NoDecoder))
+    ));
+    assert!(matches!(
+        mix(&mut decoder, true),
+        Err(AudioMixError::Cancelled)
+    ));
 }
 
 #[test]
