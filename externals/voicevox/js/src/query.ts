@@ -39,4 +39,9 @@ export interface VoicevoxAudioQuery {
   pauseLength?: number | null;
   /** Newer engines: multiplies the length of every pause mora. */
   pauseLengthScale?: number;
+  /**
+   * The reading in AquesTalk-like notation, as the engine made it from the
+   * text (read-only: `/synthesis` ignores it). A line's `kana` sets it.
+   */
+  kana?: string;
 }

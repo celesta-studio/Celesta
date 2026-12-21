@@ -3,7 +3,8 @@
 //
 // The mock answers `/audio_query` with the Zundamon fixture (plus a field
 // Celesta does not know, which must survive into the saved query, and its
-// last phrase marked as a question for upspeak) and
+// last phrase marked as a question for upspeak), `/accent_phrases` with the
+// fixture's phrases marked by their first mora's pitch, and
 // `/synthesis` with a silent WAV whose length is not the query's, so the
 // tests can tell a measured duration from an estimated one.
 
@@ -15,6 +16,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { onTestFinished, test } from 'vitest';
 
+import { planDialogue } from '@celesta.studio/character';
+
 import { NarrationError, lipSyncFromVoicevox, prepareNarration } from '../src/index.js';
 import type { NarrationLine, PrepareNarrationOptions, VoicevoxVoice } from '../src/index.js';
 import type { EngineQuery } from './fixtures/engine.js';
@@ -24,6 +27,8 @@ const fixture: EngineQuery = JSON.parse(
 );
 
 const WAV_SECONDS = 0.5;
+/** The first mora's pitch in the mock's `/accent_phrases` answer, which `/audio_query`'s lacks. */
+const KANA_MARKER_PITCH = 6.5;
 
 function silentWav(seconds = WAV_SECONDS, sampleRate = 24000): Buffer {
   const samples = Math.round(seconds * sampleRate);
@@ -95,6 +100,13 @@ async function mockEngine(behave: (request: EngineRequest) => Answer | undefined
         const query = { ...structuredClone(fixture), kana: 'コンニチワ', futureField: { keep: [1, 2] } };
         query.accent_phrases.at(-1)!.is_interrogative = true;
         res.end(JSON.stringify(query));
+      } else if (url.pathname === '/accent_phrases') {
+        // Marked so a test can tell these phrases from the `/audio_query` ones.
+        res.setHeader('content-type', 'application/json');
+        const phrases = structuredClone(fixture.accent_phrases);
+        phrases[0].accent = 3;
+        phrases[0].moras[0].pitch = KANA_MARKER_PITCH;
+        res.end(JSON.stringify(phrases));
       } else if (url.pathname === '/synthesis') {
         res.setHeader('content-type', 'audio/wav');
         res.end(silentWav());
@@ -285,6 +297,97 @@ test('style, settings, and revisions invalidate only the lines they affect', asy
   assert.deepEqual(await missesWith(speakersFor(engine), { refresh: true }), ['intro', 'reply']);
 });
 
+const KANA = "コンニチワ'、ズンダ'モンナ/ノダ'";
+const kanaLine: NarrationLine = { id: 'k', speaker: 'zunda', text: 'こんにちは、ずんだもんなのだ', kana: KANA };
+
+test('a line with kana is synthesized from its notation', async () => {
+  const engine = await mockEngine();
+  onTestFinished(engine.close);
+  const cacheDir = setup();
+
+  const [line] = await prepareNarration([kanaLine], {
+    speakers: speakersFor(engine, { zunda: { katakanaEnglish: true } }),
+    cacheDir,
+  });
+
+  assert.deepEqual(engine.requests.map((request) => request.path), ['/audio_query', '/accent_phrases', '/synthesis']);
+  // The defaults come from a query of the bare reading, without the English option.
+  assert.deepEqual(engine.requests[0].params, { text: 'コンニチワズンダモンナノダ', speaker: '3' });
+  assert.deepEqual(engine.requests[1].params, { text: KANA, speaker: '3', is_kana: 'true' });
+  const synthesized = engine.syntheses()[0].query!;
+  assert.equal(synthesized.accent_phrases[0].moras[0].pitch, KANA_MARKER_PITCH);
+  assert.equal(synthesized.kana, KANA);
+  assert.deepEqual(synthesized.futureField, { keep: [1, 2] });
+  assert.equal(line.narration!.spokenText, 'こんにちは、ずんだもんなのだ');
+  assert.equal(line.narration!.query.kana, KANA);
+  const saved = JSON.parse(readFileSync(line.narration!.metadata, 'utf8'));
+  assert.equal(saved.input.text, KANA);
+  assert.equal(saved.input.kana, true);
+  assert.equal(saved.input.katakanaEnglish, null);
+});
+
+test('kana lines are keyed by their notation', async () => {
+  const engine = await mockEngine();
+  onTestFinished(engine.close);
+  const cacheDir = setup();
+  const speakers = speakersFor(engine);
+  await prepareNarration([kanaLine], { speakers, cacheDir });
+
+  // The source text and the English option do not reach the engine.
+  for (const [lines, voices] of [
+    [[{ ...kanaLine, text: 'こんにちは！' }], speakers],
+    [[{ ...kanaLine, spokenText: 'こんにちわ、ずんだもんなのだ' }], speakers],
+    [[kanaLine], speakersFor(engine, { zunda: { katakanaEnglish: false } })],
+  ] as const) {
+    engine.reset();
+    const [line] = await prepareNarration(lines, { speakers: voices, cacheDir });
+    assert.equal(line.narration!.cached, true);
+    assert.equal(engine.requests.length, 0);
+  }
+
+  engine.reset();
+  const [changed] = await prepareNarration([{ ...kanaLine, kana: "コンニチワ'、ズ'ンダモンナ/ノダ'" }], { speakers, cacheDir });
+  assert.equal(changed.narration!.cached, false);
+  assert.deepEqual(engine.requests.map((request) => request.path), ['/audio_query', '/accent_phrases', '/synthesis']);
+});
+
+test('a line without kana keeps its key', async () => {
+  const engine = await mockEngine();
+  onTestFinished(engine.close);
+  const cacheDir = setup();
+  const [intro] = await prepareNarration(script.slice(0, 1), { speakers: speakersFor(engine), cacheDir });
+  // The key existing caches were written under before `kana` and `prosody`.
+  assert.equal(intro.narration!.key, '844c68c3d510d4ca5a445b4946bde7e9');
+  const saved = JSON.parse(readFileSync(intro.narration!.metadata, 'utf8'));
+  assert.deepEqual(Object.keys(saved.input), [
+    'format',
+    'engine',
+    'text',
+    'styleId',
+    'query',
+    'interrogativeUpspeak',
+    'katakanaEnglish',
+    'revision',
+    'scriptRevision',
+  ]);
+});
+
+test('kana needs no string source', async () => {
+  const engine = await mockEngine();
+  onTestFinished(engine.close);
+  const cacheDir = setup();
+  // `durationInFrames`: measuring the WAV would need the editor or exporter runtime.
+  const [line] = await prepareNarration([{ id: 's', speaker: 'zunda', text: ['a', 'b'], kana: "ア'", durationInFrames: 15 }], {
+    speakers: speakersFor(engine),
+    cacheDir,
+  });
+  assert.equal(line.narration!.spokenText, "ア'");
+  assert.equal(engine.requests[0].params.text, 'ア');
+  // The line has its lip sync, so planDialogue() never asks for a spoken text.
+  const plan = await planDialogue([line], { fps: 30 });
+  assert.equal(plan.lines.length, 1);
+});
+
 test('identical lines share one synthesis and requests stay within the concurrency', async () => {
   const engine = await mockEngine(() => ({ delay: 30 }));
   onTestFinished(engine.close);
@@ -385,6 +488,13 @@ test('configuration errors fail before any request', async () => {
     prepareNarration(script, { speakers: { ...speakers, zunda: { styleId: 3 } as VoicevoxVoice }, cacheDir }),
     /needs a `baseUrl`/,
   );
+  for (const kana of ['', 3]) {
+    await assert.rejects(
+      // Wrong on purpose: untyped config may hold any value.
+      prepareNarration([{ ...kanaLine, kana } as NarrationLine], { speakers, cacheDir }),
+      /line "k" \(speaker "zunda"\) failed at config: `kana` must be a non-empty string in AquesTalk-like notation/,
+    );
+  }
   assert.equal(engine.requests.length, 0);
 });
 
@@ -420,6 +530,35 @@ test('an unavailable engine and malformed answers are reported by stage', async 
   await assert.rejects(
     prepareNarration(script.slice(0, 1), { speakers: speakersFor(emptyWav), cacheDir }),
     /failed at synthesis: the engine returned audio that is not a readable WAV \(it has no samples\)/,
+  );
+  // A notation the engine refuses: its own explanation, not the JSON around it.
+  const refused = await mockEngine((request) =>
+    request.path === '/accent_phrases'
+      ? {
+          status: 400,
+          body: JSON.stringify({
+            detail: {
+              text: 'アクセントを指定していないアクセント句があります: ゼッタイニ’',
+              error_name: 'ACCENT_NOTFOUND',
+              error_args: { text: 'ゼッタイニ’' },
+            },
+          }),
+        }
+      : undefined,
+  );
+  onTestFinished(refused.close);
+  await assert.rejects(
+    prepareNarration([{ ...kanaLine, kana: 'ゼッタイニ’' }], { speakers: speakersFor(refused), cacheDir }),
+    (error) =>
+      error instanceof NarrationError &&
+      error.stage === 'accent_phrases' &&
+      /answered 400: アクセントを指定していないアクセント句があります: ゼッタイニ’$/.test(error.message),
+  );
+  const notPhrases = await mockEngine((request) => (request.path === '/accent_phrases' ? { body: '{}' } : undefined));
+  onTestFinished(notPhrases.close);
+  await assert.rejects(
+    prepareNarration([kanaLine], { speakers: speakersFor(notPhrases), cacheDir }),
+    /failed at accent_phrases: the engine returned accent phrases that are not a JSON array/,
   );
   assert.ok(!existsSync(cacheDir) || readdirSync(cacheDir).length === 0);
 });
@@ -460,7 +599,15 @@ test('lines with their own audio are passed through without synthesis', async ()
   const engine = await mockEngine();
   onTestFinished(engine.close);
   const cacheDir = setup();
-  const handWritten = { id: 'old', text: '手書きの台詞', audio: './voices/old.wav', durationInFrames: 30 };
+  // `kana`, `prosody` and `voice` record how the audio was made; they are kept, not used.
+  const handWritten: NarrationLine = {
+    id: 'old',
+    text: '手書きの台詞',
+    audio: './voices/old.wav',
+    durationInFrames: 30,
+    kana: "テガキノ'/セ'リフ",
+    voice: { styleId: 1 },
+  };
   const lines = await prepareNarration([handWritten, script[0]], { speakers: speakersFor(engine), cacheDir });
   assert.equal(lines[0], handWritten);
   assert.equal(lines[0].narration, undefined);
