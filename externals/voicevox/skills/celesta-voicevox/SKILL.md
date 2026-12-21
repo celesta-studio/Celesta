@@ -1,6 +1,6 @@
 ---
 name: celesta-voicevox
-description: Synthesize narration and character dialogue with a local VOICEVOX Engine, and lip-sync mouths to VOICEVOX phoneme and mora timing. Use when a Celesta project imports `@celesta-plugin/voicevox` (prepareNarration, lipSyncFromVoicevox, timingFromVoicevox), mentions VOICEVOX, or needs voices generated from a script.
+description: Synthesize narration and character dialogue with a local VOICEVOX Engine, fix a line's accent and intonation, and lip-sync mouths to VOICEVOX phoneme and mora timing. Use when a Celesta project imports `@celesta-plugin/voicevox` (prepareNarration, lipSyncFromVoicevox, timingFromVoicevox), mentions VOICEVOX, or needs voices generated from a script.
 ---
 
 # VOICEVOX voices for Celesta (`@celesta-plugin/voicevox`)
@@ -141,15 +141,18 @@ Workflow:
    e.g. `ゼッタイニ'/アケチャ'/ダメ'ナ/ノダ'`.
 2. Move or add marks there and put the result in the line's `kana`.
 3. **Keep `spokenText` (or a string `text`)**: it is what the reading is
-   derived from. After editing it, derive `kana` again from the engine's new
-   reading; Celesta does not check that `kana` still matches it.
+   derived from. Editing it alone on a line with `kana` reuses the cached
+   voice: Celesta neither updates `kana` nor checks it against the text, so
+   derive `kana` again from the engine's new reading yourself.
 
 **`prosody`.** Entries `{ match, nth?, pitch?, length? }`, applied to the
 moras the engine made (from `kana` when set) before synthesis:
 
 - `match`: a part of the reading in katakana, on whole moras (`ャ` never
   matches inside `チャ`); it may span accent phrases. Hiragana, the notation's
-  marks and spaces are ignored, so a part copied from `kana` works.
+  marks and spaces are ignored, so a part copied from `kana` works. Spell it
+  as the engine does — copy from `query.kana`: long vowels as the vowel
+  (`ラアメン`, `ホントオ`; never `ー`), particles は/を as `ワ`/`オ`, づ as `ズ`.
 - `nth`: which occurrence (from 1) or `'all'`; required when `match` occurs
   more than once. A longer `match` that occurs once works too.
 - `pitch`: added to each mora's pitch (VOICEVOX pitch is around 5–6.5; 0.1–0.5

@@ -49,6 +49,21 @@ plan is `docs/superpowers/plans/2026-12-21-voicevox-kana-prosody.md`.
   reference, and the core skill's `speech-plugins.md`, `errors.md` and
   `dialogue.md`.
 
+## Fixes from the whole-branch review
+
+- A pitch pushed to 0 or below names every entry that moved that mora, not
+  only the first.
+- A `match` present in the reading but not on whole moras (`チ` in
+  `アケチャ`) says so and shows the moras (`ア|ケ|チャ`), instead of "not in
+  the reading".
+- Lines sharing one `kana` (one synthesis) keep their own
+  `narration.spokenText`.
+- `@celesta.studio/sharevox` re-exports `NarrationProsody`.
+- The guide and skills say plainly that Celesta neither updates nor checks
+  `kana` (editing only the source text reuses the voice), and that `match`
+  follows the engine's spelling (long vowels as the vowel, は/を as ワ/オ).
+- Stale comments on the cache key and `spokenText` were brought up to date.
+
 ## Checks
 
 - `pnpm --dir externals/voicevox/js test`: typecheck and 63 tests pass

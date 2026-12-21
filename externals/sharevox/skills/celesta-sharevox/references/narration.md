@@ -122,7 +122,8 @@ SHAREVOX 0.2.1 reads VOICEVOX's AquesTalk-like notation, so `kana` and
   changes.
 - `prosody` entries `{ match, nth?, pitch?, length? }`: `match` is a part of
   the reading in katakana on whole moras (hiragana, marks and spaces are
-  ignored; it may span accent phrases); `nth` (from 1, or `'all'`) is
+  ignored; it may span accent phrases; spell it as `query.kana` does: long
+  vowels as the vowel, は/を as `ワ`/`オ`); `nth` (from 1, or `'all'`) is
   required when it occurs more than once; `pitch` is added to each mora's
   pitch (`[start, end]` ramps); `length` multiplies consonant and vowel
   lengths; at least one of the two. Unvoiced moras stay unvoiced; entries on

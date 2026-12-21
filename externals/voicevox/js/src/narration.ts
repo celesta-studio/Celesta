@@ -1,9 +1,9 @@
 // Synthesizes a script's voices with a local VOICEVOX Engine during an
 // entry's `prepare()`, caching every line on disk.
 //
-// A line's cache key covers only what changes the sound: the spoken text,
-// the style, the query settings, the synthesis flags, and the revisions the
-// author sets. Subtitle text, expression, order, gaps and scenes are not in
+// A line's cache key covers only what changes the sound: the spoken text
+// (or the line's `kana` in its place), its `prosody`, the style, the query
+// settings, the synthesis flags, and the revisions the author sets. Subtitle text, expression, order, gaps and scenes are not in
 // it, so editing them reuses the voice. A cache hit reads files only, so the
 // engine does not have to be running to reopen or export an unchanged
 // script; the engine is asked for nothing until a line misses.
@@ -48,7 +48,10 @@ export interface VoicevoxQuerySettings {
   outputStereo?: boolean;
 }
 
-/** What a line is synthesized with. Every field is part of the cache key. */
+/**
+ * What a line is synthesized with. Every field is part of the cache key,
+ * except `katakanaEnglish` on a line with `kana`, which it cannot affect.
+ */
 export interface VoicevoxVoiceSettings {
   /** The engine's style id (`/speakers` → `styles[].id`), e.g. 3 for Zundamon's normal style. */
   styleId: number;
@@ -81,7 +84,8 @@ export interface NarrationLine extends DialogueLine {
   id: string;
   /** Key into `options.speakers`. Optional when the line has its own `audio`. */
   speaker?: string;
-  // `spokenText` (from `DialogueLine`) is what the engine reads; it defaults to `text`.
+  // `spokenText` (from `DialogueLine`) is what the engine reads, unless `kana`
+  // is set; it defaults to `text`.
   /**
    * The line's reading in VOICEVOX's AquesTalk-like notation, e.g.
    * `"ゼッタイニ'/アケチャ'/ダ'メナノダ"`: `'` after the accented mora (every
