@@ -68,9 +68,14 @@ notation, for example:
 { id: 'warn', speaker: 'zunda', text: '絶対に開けちゃダメなのだ！', kana: "ゼッタイニ'/アケチャ'/ダ'メナノダ" }
 ```
 
-- When set, the engine reads `kana` instead of `spokenText ?? text`, and
-  the line's `text` no longer has to be a string (a line with `<Span>`s
-  needs no `spokenText`).
+- When set, the engine reads `kana` instead of `spokenText ?? text`.
+- `kana` is derived from `spokenText ?? text`, which stays the source to
+  derive it again from when the line changes. So `kana` does not lift the
+  requirement that a line without `audio` has a string `spokenText` or
+  `text`, and it coexists with `spokenText`.
+- Celesta does not check that `kana` still reads as its source; after
+  editing `spokenText` or `text`, the agent derives `kana` again (the
+  skill says so).
 - `text` (the subtitle) is unaffected.
 - An empty or non-string `kana` fails at the `config` stage.
 - Every accent phrase needs a `'`; a flat (heiban) phrase has it after
@@ -196,7 +201,11 @@ pitch at or below 0) name the entry by its index.
 
 `kana` and `prosody` are part of the key input, each added only when the
 line sets it (`prosody` only when non-empty), so every existing entry
-keeps its key. `CACHE_FORMAT` stays 1. Entries store the final query as
+keeps its key. The key follows what the WAV depends on: for a line with
+`kana`, the key's `text` is the notation (not `spokenText ?? text`, which
+the engine does not read), and `katakanaEnglish` is left out, so editing
+the source alone or toggling `katakanaEnglish` on the speaker does not
+synthesize the line again. `CACHE_FORMAT` stays 1. Entries store the final query as
 today: its `kana` is the notation the WAV was made from, and its moras
 carry the adjusted pitch and lengths. A cache hit skips matching, as it
 skips every request.
@@ -214,8 +223,9 @@ the VOICEVOX editor into `kana` and `prosody`, the agent compares its
 moras with the engine's own query for the same notation and writes the
 differences.
 
-`NarrationAsset.spokenText` ("the text the engine read") is the notation
-when the line sets `kana`.
+`NarrationAsset.spokenText` stays `spokenText ?? text`, the source; its
+description changes from "the text the engine read" to "the text the
+line's reading comes from". What the engine read is the query's `kana`.
 
 ### SHAREVOX
 
@@ -226,6 +236,54 @@ lengths as VOICEVOX does. Whether SHAREVOX Engine 0.2.1 accepts `is_kana` on
 `/accent_phrases` is to be checked against the engine; if it does not,
 `SHAREVOX_ENGINE.check` refuses `kana` at the `config` stage with a
 message saying so, like it refuses `katakanaEnglish`.
+
+## Parameter relationships
+
+No two parameters are mutually exclusive. Fields that do not affect a
+line are kept and ignored, not refused: on a line with `audio`, `voice`,
+`kana` and `prosody` record how the audio was made, and `spokenText` is
+the source `kana` is derived from.
+
+Legend: **required**, **required if** (a condition), **optional**,
+**ignored** (accepted, no effect), **not allowed**.
+
+### Line fields
+
+| Field | Synthesized line (no `audio`) | Line with `audio` |
+| --- | --- | --- |
+| `id` | required | required |
+| `speaker` | required, and in `speakers` | optional (the dialogue uses it) |
+| `text` | required; a string unless `spokenText` is given | required |
+| `spokenText` | required if `text` is not a string (holds `<Span>`s), with or without `kana` | optional (the waveform lip sync takes its vowels) |
+| `lipSync` | optional; wins over the synthesized one | optional |
+| `voice` | optional; overrides the speaker's settings | ignored |
+| `kana` (new) | optional | ignored |
+| `prosody` (new) | optional | ignored |
+
+### Synthesis parameters with each other
+
+| | `spokenText ?? text` | `katakanaEnglish` | `interrogativeUpspeak` | `query.*` | `prosody` |
+| --- | --- | --- | --- | --- | --- |
+| **`kana`** | both kept; the engine reads `kana`, the source stays for deriving it again | ignored, and left out of the key | both apply; `？` in the notation marks the phrase interrogative | both apply | both apply; `match` is matched against the notation's reading |
+| **`prosody`** | both apply; without `kana`, `match` is matched against the engine's reading | both apply | both apply; the upspeak mora cannot be targeted | both apply; the engine applies `pitchScale`, `intonationScale` and `speedScale` after `prosody` | — |
+
+### Fields of a `prosody` entry
+
+| Field | Rule |
+| --- | --- |
+| `match` | required |
+| `nth` | required if `match` occurs more than once |
+| `pitch`, `length` | at least one required; both allowed |
+
+### Speaker settings and a line's `voice`
+
+| Field | Speaker (`speakers`) | Line `voice` |
+| --- | --- | --- |
+| `baseUrl` | required (optional for SHAREVOX, default port 50025) | not allowed (excluded by the type) |
+| `styleId` | required | optional |
+| `query.*` | optional | optional; merged field by field |
+| `interrogativeUpspeak`, `revision` | optional | optional; `revision`s are joined |
+| `katakanaEnglish`, `query.pauseLength`, `query.pauseLengthScale` | optional (not allowed for SHAREVOX) | as the speaker |
 
 ## Documentation
 
@@ -245,8 +303,12 @@ Vitest, in TypeScript, against the existing engine fixture: a line with
 `kana` makes the `/audio_query` → `/accent_phrases` → `/synthesis`
 requests with the right parameters; the synthesized query has the
 notation's phrases and `kana`; a line without `kana` keeps its old key; a
-`kana` change changes the key; an engine error on `/accent_phrases`
-becomes a `NarrationError` at `accent_phrases`.
+`kana` change changes the key, while a change of the source
+(`spokenText ?? text`) or of `katakanaEnglish` alone does not; a line
+with `kana` and a `<Span>` `text` but no `spokenText` fails at `config`;
+a line with `audio` and `kana`, `prosody` or `voice` is passed through
+untouched; an engine error on `/accent_phrases` becomes a
+`NarrationError` at `accent_phrases`.
 
 For `prosody`: a single match shifts pitch and scales lengths of exactly
 the matched moras; a ramp interpolates as specified; unvoiced moras stay
