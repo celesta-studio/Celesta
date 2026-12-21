@@ -72,3 +72,5 @@ Reported in `quality` / `codedWarnings` (and exit `1` under `--check-quality`): 
 | `<Audio> duck.to must be …` | Keep `duck.to` in `0..1` (or `{ db }` `<= 0`), times `>= 0`, and `duck.under` non-empty. |
 | `PSD asset … has no layer …` / `favorite "x" not found` | Check exact `/` layer paths via `node <skill>/scripts/inspect.mjs --psd-layers file.psd` and valid `.pfv` favorite names. |
 | `prepareNarration(): … failed at audio_query` | Start the local speech engine (`VOICEVOX :50021`, `SHAREVOX :50025`, `COEIROINK :50032`) or check `baseUrl`. |
+| `prepareNarration(): … failed at accent_phrases: … answered 400: …` | Fix the line's `kana`: every accent phrase needs exactly one ASCII `'` (after the last mora for a flat phrase), katakana only, phrases split by `/` or `、`. |
+| `prepareNarration(): … failed at prosody: prosody[N]: …` | `matches K times … add \`nth\``: add `nth` (from 1, or `'all'`) or lengthen `match`. `is not in the reading '…'`: take `match` from that reading (whole moras, katakana). A pitch `would be … keep it above 0`: use a smaller negative `pitch`. |

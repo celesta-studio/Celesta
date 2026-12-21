@@ -56,7 +56,8 @@ export async function prepare() {
 
 - Lines that already set `audio` pass through untouched. Bump `revision` or pass `refresh: true | string[]` after changing user dictionaries or engine versions.
 - Pre-synthesized query JSON + WAV: call `timingFromVoicevox(query, { interrogativeUpspeak?, frameRate? })` and `lipSyncFromVoicevox(queryOrTiming)`. Also exports `voicevoxVowelShape` and `prepareNarrationWith`.
-- Failures throw `NarrationError` (`lineId`, `speaker`, `stage`: `'config' | 'audio_query' | 'synthesis' | 'write'`).
+- Accent and intonation per line: `kana` (the reading in VOICEVOX's AquesTalk-like notation, e.g. `"ゼッタイニ'/アケチャ'/ダ'メナノダ"`; every accent phrase needs one `'`) and `prosody` (`[{ match: 'ダメ', pitch: 0.2 }, { match: 'ノダ', pitch: [0, 0.4], length: 1.5 }]`, relative to the engine's moras; `nth` when `match` occurs more than once). Start from `line.narration.query.kana` and keep `spokenText` as the source of `kana`. The `celesta-voicevox` skill has the rules.
+- Failures throw `NarrationError` (`lineId`, `speaker`, `stage`: `'config' | 'audio_query' | 'accent_phrases' | 'prosody' | 'synthesis' | 'write'`).
 
 ## SHAREVOX (`@celesta-plugin/sharevox`)
 
@@ -71,6 +72,7 @@ const lines = await prepareNarration(SCRIPT, {
 ```
 
 - Rejects `query.pauseLength`, `query.pauseLengthScale`, and `katakanaEnglish` at `config` stage (unsupported by SHAREVOX; use line `gap` and kana `spokenText`).
+- A line's `kana` and `prosody` work as with VOICEVOX (SHAREVOX 0.2.1 reads the same notation).
 - Adjusts post-pause mora start times against the WAV so voices with leading consonant silence do not open their mouths early. Standalone helpers: `timingFromSharevox(query, wav, opts?)`, `lipSyncFromSharevox(query, wav, opts?)` / `lipSyncFromSharevox(timing)`.
 
 ## COEIROINK v2 (`@celesta-plugin/coeiroink`)

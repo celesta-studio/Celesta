@@ -56,7 +56,7 @@
 
 VOICEVOX・AivisSpeech・SHAREVOX で生成した音声には、WAV に文字起こしの母音を配分する代わりに、合成に使った AudioQuery と [@celesta-plugin/voicevox](/ja/docs/voicevox/)・[@celesta-plugin/aivis-speech](/ja/docs/aivis-speech/)・[@celesta-plugin/sharevox](/ja/docs/sharevox/) のいずれかを利用できます。COEIROINK v2 では [@celesta-plugin/coeiroink](/ja/docs/coeiroink/) で合成すると、エンジンが予測したモーラの長さから口を動かします。
 
-台本を VOICEVOX Engine に読み上げさせるには、`planDialogue()` の前に [@celesta-plugin/voicevox](/ja/docs/voicevox/) の `prepareNarration()` を呼び出します。各台詞を合成して音声をキャッシュし、`audio` と `lipSync` を設定するため、発話テキストや声の設定が変わった台詞だけが再合成されます。
+台本を VOICEVOX Engine に読み上げさせるには、`planDialogue()` の前に [@celesta-plugin/voicevox](/ja/docs/voicevox/) の `prepareNarration()` を呼び出します。各台詞を合成して音声をキャッシュし、`audio` と `lipSync` を設定するため、発話テキストや声の設定が変わった台詞だけが再合成されます。台詞の `kana` と `prosody` で[アクセントとイントネーションを調整](/ja/docs/voicevox/#アクセントとイントネーションを調整する)することもでき、これらを変えた台詞も再合成されます。
 
 ## 音声ソフトの書き出しフォルダを読み込む
 

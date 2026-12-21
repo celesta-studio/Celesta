@@ -27,7 +27,7 @@ SHAREVOX Engine は VOICEVOX と同じ API を提供し、`AudioQuery` を同じ
 
 ## 台本から音声を合成する
 
-`prepare()` の中で `prepareNarration(lines, options)` を呼ぶと、SHAREVOX Engine が各台詞を読み上げます。オプションは [VOICEVOX の prepareNarration](/ja/docs/voicevox/#台本から音声を合成する) と同じで、キャッシュも同じように働きます。キャッシュ済みの台詞は、エンジンを使わずにディスクから読み込みます。最初にプレビューする前に SHAREVOX アプリを起動してください。Celesta はエンジンのインストールや起動を行いません。スタイルの一覧はエンジンの `GET /speakers` で得られます（0.2.1 では、たとえば 21 がらごぱすブラック、14 が小春音アミ ノーマルv3 です）。
+`prepare()` の中で `prepareNarration(lines, options)` を呼ぶと、SHAREVOX Engine が各台詞を読み上げます。オプションは [VOICEVOX の prepareNarration](/ja/docs/voicevox/#台本から音声を合成する) と同じで、キャッシュも同じように働きます。キャッシュ済みの台詞は、エンジンを使わずにディスクから読み込みます。最初にプレビューする前に SHAREVOX アプリを起動してください。Celesta はエンジンのインストールや起動を行いません。スタイルの一覧はエンジンの `GET /speakers` で得られます（0.2.1 では、たとえば 21 がらごぱすブラック、14 が小春音アミ ノーマルv3 です）。台詞の `kana` と `prosody` による[アクセントとイントネーションの調整](/ja/docs/voicevox/#アクセントとイントネーションを調整する)も VOICEVOX と同じように使えます。SHAREVOX 0.2.1 も同じ AquesTalk 風記法を読みます。
 
 ```tsx
 import { planDialogue } from '@celesta.studio/character';

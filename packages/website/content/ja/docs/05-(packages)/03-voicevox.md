@@ -39,7 +39,7 @@ const lines = await prepareNarration([
 plan = await planDialogue(lines, { fps: 30 });
 ```
 
-音声はエントリファイルからの相対パスである `cacheDir` にキャッシュされます。読み上げる文、スタイル、クエリの設定、合成のフラグ、`revision` のいずれかが変わった台詞だけを合成し直します。`spokenText` を変えずに字幕だけを修正したときや、表情・順番・間を変えたときは、同じ音声を再利用します。キャッシュ済みの台詞はエンジンを使わずにディスクから読み込むため、台本が変わっていなければエンジンを止めたままプレビューや書き出しができます。エンジンのユーザー辞書、エンジン本体、音声モデルの変更はキャッシュからは検知できないため、変更したら `revision` を変えるか `refresh` を指定してください。`audio` を指定済みの台詞は合成しません。失敗すると、台詞・話者・失敗した段階を示す `NarrationError` が投げられます。リポジトリの `packages/cli/examples/with-narration.tsx` が、実行できる 2 人の会話の例です。
+音声はエントリファイルからの相対パスである `cacheDir` にキャッシュされます。読み上げる文（または `kana`）、`prosody`、スタイル、クエリの設定、合成のフラグ、`revision` のいずれかが変わった台詞だけを合成し直します。`spokenText` を変えずに字幕だけを修正したときや、表情・順番・間を変えたときは、同じ音声を再利用します。キャッシュ済みの台詞はエンジンを使わずにディスクから読み込むため、台本が変わっていなければエンジンを止めたままプレビューや書き出しができます。エンジンのユーザー辞書、エンジン本体、音声モデルの変更はキャッシュからは検知できないため、変更したら `revision` を変えるか `refresh` を指定してください。`audio` を指定済みの台詞は合成しません。失敗すると、台詞・話者・失敗した段階（リクエスト前の `config`、`audio_query`、`accent_phrases`、`prosody`、`synthesis`、`write`）を示す `NarrationError` が投げられます。リポジトリの `packages/cli/examples/with-narration.tsx` が、実行できる 2 人の会話の例です。
 
 | オプション | 用途 |
 | --- | --- |
@@ -47,6 +47,37 @@ plan = await planDialogue(lines, { fps: 30 });
 | `cacheDir` | 各台詞の WAV と最終的なクエリの保存先です。既定値は `./.celesta/voices` です。 |
 | `concurrency`、`timeout`、`signal` | 同時に合成する台詞の数（既定値 `2`）、エンジンへの各リクエストの制限時間（ミリ秒、既定値 `60000`）、中止に使う `AbortSignal` です。 |
 | `revision`、`refresh` | すべての台詞のキャッシュを無効化するか、キャッシュに関係なく再合成します（`true` または台詞の ID のリスト）。 |
+
+### アクセントとイントネーションを調整する
+
+VOICEVOX エディタと同じように、台詞の `kana` でアクセントを指定し、`prosody` で読みの一部の音高と長さを調整できます。
+
+```tsx
+{ id: 'warn', speaker: 'zunda', text: '絶対に開けちゃダメなのだ！',
+  kana: "ゼッタイニ'/アケチャ'/ダ'メナノダ",
+  prosody: [
+    { match: 'ゼッタイ', pitch: 0.3, length: 1.2 },   // 強調：高く、少し長く
+    { match: 'ダメ', pitch: 0.2 },
+    { match: 'ノダ', pitch: [0, 0.4], length: 1.5 },  // 語尾を上げながら伸ばす
+  ] }
+```
+
+`kana` は VOICEVOX の AquesTalk 風記法で書いた台詞の読みです。指定すると、エンジンは `spokenText ?? text` の代わりにこれを読みます。
+
+- `'` はアクセントのあるモーラの直後に付けます。すべてのアクセント句に 1 つ必要で、平板のアクセント句では最後のモーラの後ろに付けます（`ゼッタイニ'`）。`’` ではなく半角の `'` を使ってください。
+- `/` でアクセント句を区切ります。`、` で区切ると間が入ります。
+- モーラの前の `_` はそのモーラを無声化し、アクセント句の末尾の `？` は疑問文にします。
+
+`text` は字幕のままです。エンジンは読みませんが、読みの元になる文（`spokenText` または文字列の `text`）は残してください。台詞を変更したときに、そこから `kana` を作り直します。合成済みの台詞の `narration.query.kana` には、エンジンが文から作った記法が入っているので、それを元に書き換えるのが簡単です。
+
+`prosody` は、エンジンが作ったモーラ（`kana` があればそこから作ったもの）を合成の前に調整します。各項目の `match` には読みの一部をカタカナで書きます。ひらがな、記法の記号、空白は無視されるので、`kana` からコピーした部分もそのまま使えます。`pitch` は各モーラの音高に加算され、`[始点, 終点]` と書くと範囲内で直線的に変化します。`length` は各モーラの子音と母音の長さに掛ける倍率です。値はすべて相対値なので、スタイルを変えても調整の意図が残ります。一致はモーラ単位でだけ判定し（`チャ` の途中の `ャ` には一致しません）、アクセント句をまたいでもかまいません。2 回以上一致する場合は `nth` で何番目か（1 始まり）を指定するか、`'all'` ですべてを対象にします。`nth` がなければ台詞は `prosody` の段階で失敗し、メッセージに一致した箇所が並びます。同じモーラに複数の項目が当たると、音高は加算、長さは乗算されます。無声化したモーラ（音高 0）は無声のままです。リップシンクとタイミングは調整後の長さに合わせて動きます。
+
+| 台詞のフィールド | 合成する台詞（`audio` なし） | `audio` を指定した台詞 |
+| --- | --- | --- |
+| `speaker` | 必須。`speakers` にあること | 任意 |
+| `text` | 必須。`spokenText` も `kana` もなければ文字列であること | 必須 |
+| `spokenText` | `text` が `<Span>` を含み `kana` がない場合は必須。`kana` がある場合は任意だが、読みの元として残すこと | 任意 |
+| `kana`、`prosody`、`voice` | 任意 | 残せるが使われない（音声の作り方の記録になります） |
 
 **@celesta-plugin/voicevox**
 
@@ -65,4 +96,4 @@ plan = await planDialogue(lines, { fps: 30 });
 | `frameRate` | 既定値は VOICEVOX の音素の時間刻みである `93.75` Hz です。丸めない場合は `null`、別のエンジンではその時間刻みを指定します。コンポジションの `fps` とは別の設定です。 |
 | `interrogativeUpspeak` | 既定値は `true` です。疑問文の語尾上げを無効にして音声を合成した場合は `false` を指定してください。 |
 
-このほか、`NarrationError`、`NarrationLine`、`NarratedLine`、`NarrationAsset`、`NarrationStage`、`PrepareNarrationOptions`、`VoicevoxVoice`、`VoicevoxVoiceSettings`、`VoicevoxQuerySettings`、`VoicevoxAudioQuery`、`VoicevoxAccentPhrase`、`VoicevoxMora`、`VoicevoxTiming`、`VoicevoxTimedAccentPhrase`、`VoicevoxTimedMora`、`VoicevoxTimedPause`、`VoicevoxTimedPhoneme`、`VoicevoxSpan`、`VoicevoxTimingOptions`、`VoicevoxLipSyncOptions` もエクスポートされます。`LipSyncTrack` は `@celesta.studio/character` からインポートします。
+このほか、`NarrationError`、`NarrationLine`、`NarrationProsody`、`NarratedLine`、`NarrationAsset`、`NarrationStage`、`PrepareNarrationOptions`、`VoicevoxVoice`、`VoicevoxVoiceSettings`、`VoicevoxQuerySettings`、`VoicevoxAudioQuery`、`VoicevoxAccentPhrase`、`VoicevoxMora`、`VoicevoxTiming`、`VoicevoxTimedAccentPhrase`、`VoicevoxTimedMora`、`VoicevoxTimedPause`、`VoicevoxTimedPhoneme`、`VoicevoxSpan`、`VoicevoxTimingOptions`、`VoicevoxLipSyncOptions` もエクスポートされます。`LipSyncTrack` は `@celesta.studio/character` からインポートします。

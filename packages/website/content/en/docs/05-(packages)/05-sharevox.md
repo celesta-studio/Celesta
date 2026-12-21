@@ -27,7 +27,7 @@ SHAREVOX Engine serves VOICEVOX's API and synthesizes a query the same way: ever
 
 ## Synthesize a script
 
-Call prepareNarration(lines, options) in prepare() to have the SHAREVOX Engine read each line. It takes the options of [VOICEVOX's prepareNarration](/en/docs/voicevox/#synthesize-a-script) and caches the same way: a cached line is read from disk without the engine. Start the SHAREVOX app before the first preview; Celesta does not install or start it. Styles are listed by the engine's `GET /speakers` (for example, 21 is らごぱすブラック, 14 is 小春音アミ ノーマルv3 in 0.2.1).
+Call prepareNarration(lines, options) in prepare() to have the SHAREVOX Engine read each line. It takes the options of [VOICEVOX's prepareNarration](/en/docs/voicevox/#synthesize-a-script) and caches the same way: a cached line is read from disk without the engine. Start the SHAREVOX app before the first preview; Celesta does not install or start it. Styles are listed by the engine's `GET /speakers` (for example, 21 is らごぱすブラック, 14 is 小春音アミ ノーマルv3 in 0.2.1). A line's `kana` and `prosody` [fix the accent and shape the intonation](/en/docs/voicevox/#fix-the-accent-and-shape-the-intonation) as with VOICEVOX: SHAREVOX 0.2.1 reads the same AquesTalk-like notation.
 
 ```tsx
 import { planDialogue } from '@celesta.studio/character';
