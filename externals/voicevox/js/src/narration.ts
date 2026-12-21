@@ -1,9 +1,9 @@
 // Synthesizes a script's voices with a local VOICEVOX Engine during an
 // entry's `prepare()`, caching every line on disk.
 //
-// A line's cache key covers only what changes the sound: the spoken text,
-// the style, the query settings, the synthesis flags, and the revisions the
-// author sets. Subtitle text, expression, order, gaps and scenes are not in
+// A line's cache key covers only what changes the sound: the spoken text
+// (or the line's `kana` in its place), its `prosody`, the style, the query
+// settings, the synthesis flags, and the revisions the author sets. Subtitle text, expression, order, gaps and scenes are not in
 // it, so editing them reuses the voice. A cache hit reads files only, so the
 // engine does not have to be running to reopen or export an unchanged
 // script; the engine is asked for nothing until a line misses.
@@ -24,7 +24,9 @@ import { readWavHeader, writeFileAtomic } from '@celesta.studio/character';
 import type { DialogueLine, LipSyncTrack } from '@celesta.studio/character';
 
 import { lipSyncFromVoicevox } from './lipsync.js';
-import type { VoicevoxAudioQuery } from './query.js';
+import { applyProsody, checkProsody, readingOf } from './prosody.js';
+import type { NarrationProsody } from './prosody.js';
+import type { VoicevoxAccentPhrase, VoicevoxAudioQuery } from './query.js';
 
 /** Bumped when the key or the entry layout changes; old entries then miss. */
 const CACHE_FORMAT = 1;
@@ -46,7 +48,10 @@ export interface VoicevoxQuerySettings {
   outputStereo?: boolean;
 }
 
-/** What a line is synthesized with. Every field is part of the cache key. */
+/**
+ * What a line is synthesized with. Every field is part of the cache key,
+ * except `katakanaEnglish` on a line with `kana`, which it cannot affect.
+ */
 export interface VoicevoxVoiceSettings {
   /** The engine's style id (`/speakers` → `styles[].id`), e.g. 3 for Zundamon's normal style. */
   styleId: number;
@@ -79,7 +84,26 @@ export interface NarrationLine extends DialogueLine {
   id: string;
   /** Key into `options.speakers`. Optional when the line has its own `audio`. */
   speaker?: string;
-  // `spokenText` (from `DialogueLine`) is what the engine reads; it defaults to `text`.
+  // `spokenText` (from `DialogueLine`) is what the engine reads, unless `kana`
+  // is set; it defaults to `text`.
+  /**
+   * The line's reading in VOICEVOX's AquesTalk-like notation, e.g.
+   * `"ゼッタイニ'/アケチャ'/ダ'メナノダ"`: `'` after the accented mora (every
+   * accent phrase needs one; after the last mora for a flat phrase), `/` or
+   * `、` between accent phrases (`、` adds a pause), `_` before an unvoiced
+   * mora, `？` at the end of a question. When set, the engine reads it in
+   * place of `spokenText ?? text`, which stays the text it is derived from:
+   * keep that, to derive the notation again when the line changes.
+   * `query.kana` of a synthesized line shows the engine's own notation.
+   */
+  kana?: string;
+  /**
+   * Relative pitch and length adjustments to parts of the reading, applied
+   * to the accent phrases (the engine's, or made from `kana`) before
+   * `/synthesis`; see `NarrationProsody`. A part that is not in the reading,
+   * or occurs more than once without `nth`, fails at the `prosody` stage.
+   */
+  prosody?: readonly NarrationProsody[];
   /** Overrides the speaker's settings for this line; `query` is merged field by field. */
   voice?: Partial<VoicevoxVoiceSettings>;
 }
@@ -98,7 +122,11 @@ export interface NarrationAsset {
    * gives the mora times.
    */
   query: VoicevoxAudioQuery & Record<string, unknown>;
-  /** The text the engine read. */
+  /**
+   * The text the line's reading comes from (`spokenText ?? text`), or the
+   * notation when the line has `kana` and no string source. What the
+   * engine read is `query.kana`.
+   */
   spokenText: string;
   /** The synthesis flag the lip sync was built with. */
   interrogativeUpspeak: boolean;
@@ -189,7 +217,7 @@ const VOICEVOX_ENGINE: NarrationEngine = {
 };
 
 /** Where a line failed. */
-export type NarrationStage = 'config' | 'audio_query' | 'synthesis' | 'write';
+export type NarrationStage = 'config' | 'audio_query' | 'accent_phrases' | 'prosody' | 'synthesis' | 'write';
 
 /** Thrown by `prepareNarration()`; names the line, its speaker, and the stage. */
 export class NarrationError extends Error {
@@ -209,7 +237,14 @@ export class NarrationError extends Error {
 
 interface Job {
   key: string;
+  /** What the engine reads: the notation when `kana` is set, else `spokenText ?? text`. */
   text: string;
+  /** True when `text` is AquesTalk-like notation. */
+  kana: boolean;
+  /** The line's normalized `prosody`. */
+  prosody: NarrationProsody[];
+  /** `NarrationAsset.spokenText`. */
+  source: string;
   baseUrl: string;
   settings: ResolvedSettings;
   refresh: boolean;
@@ -290,7 +325,9 @@ export async function prepareNarrationWith<L extends NarrationLine>(
   // Validate the whole script before any request, so a typo fails at once.
   const ids = new Set<string>();
   const jobs = new Map<string, Job>();
-  const keys = lines.map((line): string | undefined => {
+  // Each line's job key and its own source text: lines with the same `kana`
+  // share a job but not their `spokenText`.
+  const keys = lines.map((line): { key: string; source: string } | undefined => {
     if (typeof line.id !== 'string' || line.id === '') {
       throw new Error('prepareNarration(): every line needs a non-empty string `id`');
     }
@@ -316,13 +353,21 @@ export async function prepareNarrationWith<L extends NarrationLine>(
     if (typeof baseUrl !== 'string' || !/^https?:\/\/./i.test(baseUrl)) {
       throw fail(`the speaker needs a \`baseUrl\` such as ${engine.defaultBaseUrl ?? 'http://127.0.0.1:50021'}`);
     }
-    const text = line.spokenText ?? line.text;
-    if (typeof text !== 'string') {
-      throw fail('`text` is not a string; give the line a `spokenText`');
+    const spoken = line.spokenText ?? line.text;
+    const { kana } = line;
+    if (kana !== undefined && (typeof kana !== 'string' || kana.trim() === '')) {
+      throw fail('`kana` must be a non-empty string in AquesTalk-like notation');
     }
-    if (text.trim() === '') {
-      throw fail('the spoken text is empty');
+    if (kana === undefined) {
+      if (typeof spoken !== 'string') {
+        throw fail('`text` is not a string; give the line a `spokenText`');
+      }
+      if (spoken.trim() === '') {
+        throw fail('the spoken text is empty');
+      }
     }
+    const text = kana ?? (spoken as string);
+    const source = typeof spoken === 'string' ? spoken : text;
     const settings = resolveSettings(voice, line.voice, fail);
     engine.check?.(
       {
@@ -334,15 +379,16 @@ export async function prepareNarrationWith<L extends NarrationLine>(
       },
       fail,
     );
-    const key = cacheKey(engine.id, text, settings, options.revision);
+    const reading: Reading = { text, kana: kana !== undefined, prosody: checkProsody(line.prosody, fail) };
+    const key = cacheKey(engine.id, reading, settings, options.revision);
     const redo = refresh === true || (Array.isArray(refresh) && refresh.includes(line.id));
     const existing = jobs.get(key);
     if (existing) {
       existing.refresh ||= redo;
     } else {
-      jobs.set(key, { key, text, baseUrl: baseUrl.replace(/\/+$/, ''), settings, refresh: redo, line });
+      jobs.set(key, { key, ...reading, source, baseUrl: baseUrl.replace(/\/+$/, ''), settings, refresh: redo, line });
     }
-    return key;
+    return { key, source };
   });
 
   const limit = semaphore(concurrency);
@@ -366,16 +412,16 @@ export async function prepareNarrationWith<L extends NarrationLine>(
     assets.set(key, (settled[index] as PromiseFulfilledResult<JobResult>).value);
   });
   return lines.map((line, index): NarratedLine<L> => {
-    const key = keys[index];
-    if (key === undefined) {
+    const entry = keys[index];
+    if (entry === undefined) {
       return line as NarratedLine<L>;
     }
-    const { asset, lipSync } = assets.get(key)!;
+    const { asset, lipSync } = assets.get(entry.key)!;
     return {
       ...line,
       audio: asset.audio,
       lipSync: line.lipSync ?? lipSync(),
-      narration: asset,
+      narration: asset.spokenText === entry.source ? asset : { ...asset, spokenText: entry.source },
     };
   });
 }
@@ -407,27 +453,41 @@ function resolveSettings(
   };
 }
 
+/** What a job asks the engine to read, and how its moras are adjusted. */
+interface Reading {
+  text: string;
+  /** True when `text` is AquesTalk-like notation (the line's `kana`). */
+  kana: boolean;
+  /** The line's `prosody`, as `checkProsody()` normalized it. */
+  prosody: NarrationProsody[];
+}
+
+// Fields are added only when a line uses them, so lines without them keep
+// the keys their entries were written under.
 function keyInput(
   engine: string,
-  text: string,
+  reading: Reading,
   settings: ResolvedSettings,
   revision: string | undefined,
 ): Record<string, unknown> {
   return {
     format: CACHE_FORMAT,
     engine,
-    text,
+    text: reading.text,
     styleId: settings.styleId,
     query: Object.fromEntries(Object.entries(settings.query).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
     interrogativeUpspeak: settings.interrogativeUpspeak,
-    katakanaEnglish: settings.katakanaEnglish ?? null,
+    // The notation leaves nothing for `enable_katakana_english` to read.
+    katakanaEnglish: reading.kana ? null : (settings.katakanaEnglish ?? null),
     revision: settings.revision ?? null,
     scriptRevision: revision ?? null,
+    ...(reading.kana ? { kana: true } : {}),
+    ...(reading.prosody.length > 0 ? { prosody: reading.prosody } : {}),
   };
 }
 
-function cacheKey(engine: string, text: string, settings: ResolvedSettings, revision: string | undefined): string {
-  return sha256(JSON.stringify(keyInput(engine, text, settings, revision))).slice(0, 32);
+function cacheKey(engine: string, reading: Reading, settings: ResolvedSettings, revision: string | undefined): string {
+  return sha256(JSON.stringify(keyInput(engine, reading, settings, revision))).slice(0, 32);
 }
 
 /** A job's asset, and its lip sync, built once and only for lines without their own. */
@@ -466,7 +526,7 @@ async function runJob(job: Job, context: RunContext): Promise<JobResult> {
     if (hit) {
       const { wav, ...entry } = hit;
       return result(
-        { ...entry, spokenText: job.text, interrogativeUpspeak: job.settings.interrogativeUpspeak, cached: true },
+        { ...entry, spokenText: job.source, interrogativeUpspeak: job.settings.interrogativeUpspeak, cached: true },
         wav,
       );
     }
@@ -479,10 +539,12 @@ async function runJob(job: Job, context: RunContext): Promise<JobResult> {
     }
     const { settings, baseUrl } = job;
 
+    // With `kana`, the query of the bare reading only supplies the engine's
+    // defaults for every field but `accent_phrases`.
     const queryUrl = new URL(`${baseUrl}/audio_query`);
-    queryUrl.searchParams.set('text', job.text);
+    queryUrl.searchParams.set('text', job.kana ? readingOf(job.text) : job.text);
     queryUrl.searchParams.set('speaker', String(settings.styleId));
-    if (settings.katakanaEnglish !== undefined) {
+    if (!job.kana && settings.katakanaEnglish !== undefined) {
       queryUrl.searchParams.set('enable_katakana_english', String(settings.katakanaEnglish));
     }
     const queryBody = await request(queryUrl, undefined, context, (message, cause) => fail('audio_query', message, cause));
@@ -494,6 +556,29 @@ async function runJob(job: Job, context: RunContext): Promise<JobResult> {
     }
     if (!query || typeof query !== 'object' || !Array.isArray(query.accent_phrases)) {
       throw fail('audio_query', 'the engine returned a query without `accent_phrases`');
+    }
+    if (job.kana) {
+      const phrasesUrl = new URL(`${baseUrl}/accent_phrases`);
+      phrasesUrl.searchParams.set('text', job.text);
+      phrasesUrl.searchParams.set('speaker', String(settings.styleId));
+      phrasesUrl.searchParams.set('is_kana', 'true');
+      const phrasesBody = await request(phrasesUrl, undefined, context, (message, cause) =>
+        fail('accent_phrases', message, cause),
+      );
+      let phrases: unknown;
+      try {
+        phrases = JSON.parse(new TextDecoder().decode(phrasesBody));
+      } catch {
+        phrases = undefined;
+      }
+      if (!Array.isArray(phrases)) {
+        throw fail('accent_phrases', 'the engine returned accent phrases that are not a JSON array');
+      }
+      query.accent_phrases = phrases as VoicevoxAccentPhrase[];
+      query.kana = job.text;
+    }
+    if (job.prosody.length > 0) {
+      query.accent_phrases = applyProsody(query.accent_phrases, job.prosody, (message) => fail('prosody', message));
     }
     Object.assign(query, settings.query);
 
@@ -518,7 +603,7 @@ async function runJob(job: Job, context: RunContext): Promise<JobResult> {
     const entry: EntryFile = {
       format: CACHE_FORMAT,
       key: job.key,
-      input: keyInput(context.engine.id, job.text, settings, undefined),
+      input: keyInput(context.engine.id, job, settings, undefined),
       engine: { baseUrl, version: await version },
       wav: { bytes: wav.byteLength, sha256: sha256(wav) },
       duration,
@@ -539,7 +624,7 @@ async function runJob(job: Job, context: RunContext): Promise<JobResult> {
         metadata: jsonPath,
         duration,
         query,
-        spokenText: job.text,
+        spokenText: job.source,
         interrogativeUpspeak: settings.interrogativeUpspeak,
         key: job.key,
         cached: false,
@@ -623,7 +708,7 @@ async function request(
       throw fail(`reading the response of ${where} failed (${messageOf(error)})`, error);
     }
     if (!response.ok) {
-      const detail = new TextDecoder().decode(bytes.subarray(0, 500)).trim();
+      const detail = errorDetail(bytes);
       throw fail(`${where} answered ${response.status}${detail ? `: ${detail}` : ''}`);
     }
     return bytes;
@@ -631,6 +716,21 @@ async function request(
     clearTimeout(timer);
     context.signal?.removeEventListener('abort', cancel);
   }
+}
+
+/**
+ * An error answer's explanation: `detail.text` when the engine sends one
+ * (a notation it cannot parse), else the start of the body.
+ */
+function errorDetail(bytes: Uint8Array): string {
+  const body = new TextDecoder().decode(bytes);
+  try {
+    const text: unknown = JSON.parse(body)?.detail?.text;
+    if (typeof text === 'string') return text;
+  } catch {
+    // Not JSON: fall through to the raw body.
+  }
+  return body.slice(0, 500).trim();
 }
 
 /** The engine's `/version`, recorded in new entries; null when it cannot be read. */

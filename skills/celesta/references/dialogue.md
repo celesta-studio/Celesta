@@ -84,6 +84,7 @@ export async function prepare() {
 ## Spoken text vs display text and WAV lip sync
 
 - Set `spokenText` (hiragana/katakana or romaji) when pronunciation differs from display `text` (e.g. `text: 'HPが1です。'`, `spokenText: 'えいちぴーがいちです。'`) or when `text` contains `<Span>`. `spokenTextOf(line)` returns `spokenText ?? text`.
+- Lines synthesized with `prepareNarration()` (VOICEVOX, SHAREVOX) can also set `kana` (the accent, in AquesTalk-like notation) and `prosody` (pitch and length of parts of the reading); keep `spokenText` as the source of `kana`. See `speech-plugins.md`.
 - **WAV lip sync (without engine query JSON):** Call `await loadDialogueLipSync(lines, { hopHz?, onWarning? })` in `prepare()` before `planDialogue()`, or `await loadLipSync({ src, text, hopHz? })` for a single uncompressed PCM/float WAV. Requires kana/romaji vowels (kanji alone cannot yield vowels and falls back to open/close amplitude).
 - Manual/custom tracks: `lipSyncFromKeyframes([{ seconds, mouth }, …], durationInSeconds)`, `useLipSync(track)`, or static `mouth="a" | "i" | "u" | "e" | "o" | "closed"`.
 - Image mouth overlays (`portrait.lipSync`) must have the exact same pixel dimensions as the base portrait image.

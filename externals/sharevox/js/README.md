@@ -12,7 +12,8 @@ differs.
   `http://127.0.0.1:50025` (`SHAREVOX_DEFAULT_URL`), `pauseLength`,
   `pauseLengthScale`, and `katakanaEnglish` refused at the `config` stage
   (SHAREVOX has none of them), `sharevox` in the cache keys, and the lip sync
-  below.
+  below. A line's `kana` and `prosody` work as with VOICEVOX: SHAREVOX 0.2.1
+  reads the same AquesTalk-like notation on `/accent_phrases`.
 - `timingFromSharevox(query, wav, options?)`: `timingFromVoicevox` without
   `pauseLength` and `pauseLengthScale`, then, for the first mora after the
   leading silence or a pause, the start moved to where the WAV's voice

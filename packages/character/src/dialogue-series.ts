@@ -27,7 +27,8 @@ export interface DialogueLine {
   /**
    * What the line says, when it differs from what its subtitle shows: a
    * reading such as `'エイチピーがいち'` for `'HPが1'`, or the text without
-   * its `<Span>`s. Speech engines (`prepareNarration()`) read it and
+   * its `<Span>`s. Speech engines (`prepareNarration()`) read it (unless
+   * a VOICEVOX or SHAREVOX line gives its reading as `kana`), and
    * waveform lip sync (`loadDialogueLipSync()`, `importVoiceFolder()`)
    * takes its vowels from it; it is never shown and never goes into the
    * subtitle file. Defaults to `text`, which must then be a string.

@@ -14,7 +14,7 @@ import { onTestFinished, test } from 'vitest';
 import { prepareNarration as prepareVoicevoxNarration } from '@celesta.studio/voicevox';
 
 import { NarrationError, SHAREVOX_DEFAULT_URL, lipSyncFromSharevox, prepareNarration } from '../src/index.js';
-import type { SharevoxNarrationLine, SharevoxVoice } from '../src/index.js';
+import type { NarrationProsody, SharevoxNarrationLine, SharevoxVoice } from '../src/index.js';
 import { recordedVoice, wavOf } from './fixtures/engine.js';
 
 const black = recordedVoice('black');
@@ -41,6 +41,9 @@ async function mockEngine() {
     if (url.pathname === '/audio_query') {
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify(black.query));
+    } else if (url.pathname === '/accent_phrases') {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(black.query.accent_phrases));
     } else if (url.pathname === '/synthesis') {
       res.setHeader('content-type', 'audio/wav');
       res.end(wavOf(black));
@@ -105,6 +108,30 @@ test('synthesizes a line, with the lip sync timed from the WAV, and caches it', 
   for (let seconds = 0; seconds < narrated.narration!.duration; seconds += 0.01) {
     assert.equal(again.lipSync!.mouthAtSeconds(seconds), expected.mouthAtSeconds(seconds), `at ${seconds}`);
   }
+});
+
+test('kana and prosody reach SHAREVOX Engine', async () => {
+  const engine = await mockEngine();
+  onTestFinished(engine.close);
+  const cacheDir = setup();
+  const kana = black.query.kana as string;
+  const first = black.query.accent_phrases[0].moras[0];
+
+  // Pitch only: the lip sync times the moras from the WAV, which lengthened moras would not match.
+  // Typed with this package's own export, as a SHAREVOX-only project would.
+  const prosody: NarrationProsody[] = [{ match: first.text!, nth: 1, pitch: 0.1 }];
+  await prepareNarration([{ ...line, kana, prosody }], {
+    speakers: { black: { baseUrl: engine.baseUrl, styleId: 21 } },
+    cacheDir,
+  });
+
+  assert.deepEqual(engine.requests.map((request) => [request.path, request.params]), [
+    ['/audio_query', { text: kana.replace(/['/、_？]/g, ''), speaker: '21' }],
+    ['/accent_phrases', { text: kana, speaker: '21', is_kana: 'true' }],
+    ['/synthesis', { speaker: '21', enable_interrogative_upspeak: 'true' }],
+  ]);
+  const synthesized = engine.requests[2].query as typeof black.query;
+  assert.ok(Math.abs(synthesized.accent_phrases[0].moras[0].pitch! - (first.pitch! + 0.1)) < 1e-9);
 });
 
 test('a SHAREVOX voice never reuses a VOICEVOX entry for the same style and text', async () => {

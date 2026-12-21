@@ -56,7 +56,7 @@ To change the face partway through a line, give `expression` a list of `{ at, ex
 
 For voices generated with VOICEVOX, AivisSpeech, or SHAREVOX, use the synthesis AudioQuery with [@celesta-plugin/voicevox](/en/docs/voicevox/), [@celesta-plugin/aivis-speech](/en/docs/aivis-speech/), or [@celesta-plugin/sharevox](/en/docs/sharevox/) instead of spreading the transcript’s vowels over the WAV. For COEIROINK v2, synthesize with [@celesta-plugin/coeiroink](/en/docs/coeiroink/), which times the mouth from the engine’s predicted mora durations.
 
-To have VOICEVOX Engine read the script for you, call `prepareNarration()` from [@celesta-plugin/voicevox](/en/docs/voicevox/) before planDialogue(): it synthesizes each line, caches the voice, and sets `audio` and `lipSync`, so only lines whose spoken text or voice changes are synthesized again.
+To have VOICEVOX Engine read the script for you, call `prepareNarration()` from [@celesta-plugin/voicevox](/en/docs/voicevox/) before planDialogue(): it synthesizes each line, caches the voice, and sets `audio` and `lipSync`, so only lines whose spoken text or voice changes are synthesized again. A line can also [fix its accent and shape its intonation](/en/docs/voicevox/#fix-the-accent-and-shape-the-intonation) with `kana` and `prosody`; changing those synthesizes it again too.
 
 ## Import a voice tool's export folder
 

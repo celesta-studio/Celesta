@@ -45,8 +45,19 @@ const lines = await prepareNarration([
 plan = await planDialogue(lines, { fps: 30 });
 ```
 
-Voices are cached in `cacheDir` (relative to the entry file) by spoken text,
-style, query settings, synthesis flags, and `revision`; subtitle text,
+A line can also give its reading in AquesTalk-like notation (`kana`), which
+the engine reads in place of `spokenText ?? text` through
+`/accent_phrases?is_kana=true`, and relative pitch and length adjustments to
+parts of that reading (`prosody`), applied before `/synthesis`:
+
+```ts
+{ id: 'warn', speaker: 'zunda', text: '絶対に開けちゃダメなのだ！',
+  kana: "ゼッタイニ'/アケチャ'/ダ'メナノダ",
+  prosody: [{ match: 'ダメ', pitch: 0.2 }, { match: 'ノダ', pitch: [0, 0.4], length: 1.5 }] }
+```
+
+Voices are cached in `cacheDir` (relative to the entry file) by spoken text
+(or `kana`), `prosody`, style, query settings, synthesis flags, and `revision`; subtitle text,
 expression, order, and gaps are not in the key. Cache hits read files only,
 so an unchanged script reopens and exports without the engine. Bump a
 `revision` or pass `refresh` after changing the engine's user dictionary,
@@ -95,7 +106,7 @@ compositions.
 
 Exports: `prepareNarration`, `prepareNarrationWith`, `NarrationError`, `timingFromVoicevox`,
 `lipSyncFromVoicevox`, `voicevoxVowelShape`, the narration types
-`NarrationLine`, `NarratedLine`, `NarrationAsset`, `NarrationStage`,
+`NarrationLine`, `NarrationProsody`, `NarratedLine`, `NarrationAsset`, `NarrationStage`,
 `PrepareNarrationOptions`, `NarrationEngine`, `NarrationVoice`,
 `EngineNarrationOptions`, `VoicevoxVoice`, `VoicevoxVoiceSettings`,
 `VoicevoxQuerySettings`, and the types `VoicevoxAudioQuery`, `VoicevoxAccentPhrase`, `VoicevoxMora`,

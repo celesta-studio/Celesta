@@ -1,6 +1,6 @@
 ---
 name: celesta-sharevox
-description: Synthesize narration and character dialogue with a local SHAREVOX Engine and lip-sync mouths to its timing. Use when a Celesta project imports `@celesta-plugin/sharevox` (prepareNarration, timingFromSharevox, lipSyncFromSharevox) or uses SHAREVOX voices.
+description: Synthesize narration and character dialogue with a local SHAREVOX Engine, fix a line's accent and intonation, and lip-sync mouths to its timing. Use when a Celesta project imports `@celesta-plugin/sharevox` (prepareNarration, timingFromSharevox, lipSyncFromSharevox) or uses SHAREVOX voices.
 ---
 
 # SHAREVOX for Celesta (`@celesta-plugin/sharevox`)
@@ -40,6 +40,9 @@ Engine:
   `speedScale`; write English readings in kana in `spokenText`.
 - Cache keys include the engine, so a SHAREVOX voice never reuses a VOICEVOX
   entry with the same style id and text.
+- Same as VOICEVOX: a line's `kana` (accent, in AquesTalk-like notation) and
+  `prosody` (pitch and length of parts of the reading); see
+  [Accent and prosody](references/narration.md#accent-and-prosody).
 - The lip sync is built from the query **and the WAV**: some voices
   (らごぱすブラック/ホワイト) start the first mora after a pause or the
   leading silence with 0.15–0.35 s of silence, so the start of such a mora

@@ -12,6 +12,7 @@ export type {
   VoicevoxTimingOptions,
 } from './timing.js';
 export { NarrationError, prepareNarration, prepareNarrationWith } from './narration.js';
+export type { NarrationProsody } from './prosody.js';
 export type {
   EngineNarrationOptions,
   NarratedLine,

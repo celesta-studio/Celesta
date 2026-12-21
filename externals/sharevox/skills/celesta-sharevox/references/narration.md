@@ -39,11 +39,14 @@ Each line is a `DialogueLine` plus:
 | --- | --- |
 | `id` | Required and unique; errors name it. |
 | `speaker` | Key of `options.speakers` (and of `<DialogueSeries views>`). |
-| `spokenText` | What the engine reads, e.g. a reading for `HP` or text without `<Span>`s; the `DialogueLine` field. Defaults to `text`, which must then be a string. |
+| `spokenText` | What the engine reads, e.g. a reading for `HP` or text without `<Span>`s; the `DialogueLine` field. Defaults to `text`, which must then be a string (unless `kana` is set). |
+| `kana` | The reading in AquesTalk-like notation; the engine reads it in place of `spokenText ?? text`. See [Accent and prosody](#accent-and-prosody). |
+| `prosody` | Relative pitch and length adjustments to parts of the reading. See [Accent and prosody](#accent-and-prosody). |
 | `voice` | Per-line override of the speaker's settings (`styleId`, `query`, `interrogativeUpspeak`, `revision`); `query` merges field by field. |
 
 A line that already has `audio` is returned as it is and never synthesized,
-so recorded and synthesized lines mix in one script.
+so recorded and synthesized lines mix in one script. Its `kana`, `prosody`
+and `voice` are kept and ignored; they may record how the audio was made.
 
 A speaker (`SharevoxVoice`): `baseUrl` (optional; defaults to
 `SHAREVOX_DEFAULT_URL`, `http://127.0.0.1:50025`), `styleId` (required, from
@@ -72,7 +75,9 @@ that was synthesized, unknown fields included; pass it with the WAV to
 
 **Cache.** A line's key is the engine (`sharevox`), its spoken text,
 `styleId`, `query` settings, `interrogativeUpspeak`, the speaker's, line's,
-and script's `revision`, and a cache format version. Display `text` (when
+and script's `revision`, and a cache format version; with `kana`, the
+notation takes the spoken text's place, and a non-empty `prosody` is part of
+the key. Display `text` (when
 `spokenText` is set), expression, order, gaps, scenes, and `baseUrl` are not
 in it, so changing them synthesizes nothing; changing one spoken line
 synthesizes only that line, and identical lines share one synthesis. A hit
@@ -89,12 +94,41 @@ failed or cancelled line leaves no entry.
 
 **Errors.** A failure rejects with a `NarrationError` (also exported by
 `@celesta-plugin/sharevox`) that names the line, its speaker, and the
-`stage` (`config`, `audio_query`, `synthesis`, `write`), e.g.
+`stage` (`config`, `audio_query`, `accent_phrases`, `prosody`, `synthesis`,
+`write`), e.g.
 `prepareNarration(): line "reply" (speaker "ami") failed at synthesis:
 http://127.0.0.1:50025/synthesis answered 422: ...`. An unknown speaker or a
 line without spoken text fails before any request. Lines that succeeded
 stay cached, so fixing the cause and reloading redoes only the failed ones.
 Nothing is written to stdout.
+
+## Accent and prosody
+
+SHAREVOX 0.2.1 reads VOICEVOX's AquesTalk-like notation, so `kana` and
+`prosody` work as with VOICEVOX:
+
+```tsx
+{ id: 'ask', speaker: 'ami', text: '本当にそれでいいんですか？',
+  kana: "ホントオニ'/ソレデ'/イ'イ/ン'デ_スカ？",
+  prosody: [{ match: 'ホントオニ', pitch: 0.3 }, { match: 'デスカ', pitch: [0, 0.4], length: 1.3 }] }
+```
+
+- `kana`: katakana moras with `'` right after the accented mora (**every
+  accent phrase needs exactly one**; a flat phrase has it after its last
+  mora), `/` between accent phrases, `、` between phrases with a pause, `_`
+  before an unvoiced mora, `？` at the end of a question. Use the ASCII `'`.
+  Start from `line.narration.query.kana`, the engine's own reading; keep
+  `spokenText` (or a string `text`) to derive `kana` again when the line
+  changes.
+- `prosody` entries `{ match, nth?, pitch?, length? }`: `match` is a part of
+  the reading in katakana on whole moras (hiragana, marks and spaces are
+  ignored; it may span accent phrases; spell it as `query.kana` does: long
+  vowels as the vowel, は/を as `ワ`/`オ`); `nth` (from 1, or `'all'`) is
+  required when it occurs more than once; `pitch` is added to each mora's
+  pitch (`[start, end]` ramps); `length` multiplies consonant and vowel
+  lengths; at least one of the two. Unvoiced moras stay unvoiced; entries on
+  the same mora add pitches and multiply lengths. A part that is missing or
+  ambiguous fails at the `prosody` stage with the occurrences listed.
 
 Limits: frames never call the engine, so all synthesis happens in
 `prepare()`; the engine's user dictionary is not synchronized.
