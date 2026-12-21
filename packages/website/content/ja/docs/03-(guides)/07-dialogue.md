@@ -58,6 +58,28 @@ VOICEVOX・AivisSpeech・SHAREVOX で生成した音声には、WAV に文字起
 
 台本を VOICEVOX Engine に読み上げさせるには、`planDialogue()` の前に [@celesta-plugin/voicevox](/ja/docs/voicevox/) の `prepareNarration()` を呼び出します。各台詞を合成して音声をキャッシュし、`audio` と `lipSync` を設定するため、発話テキストや声の設定が変わった台詞だけが再合成されます。
 
+## 字幕・映像・効果音で発話キューを共有する
+
+手動で区切った字幕ページとカメラ・効果音を同じ発話に合わせるには、`@celesta.studio/character` の `resolveSpeechCues()` を使います。`prepare()` 内で `planDialogue()` を呼んだあとに、例えば次のように指定します。
+
+```tsx
+const reply = plan.line('reply').line; // VOICEVOX で「聞いて。ほら、聞こえた。」と合成した台詞
+const reveal = { accentPhrase: 1, fallbackFraction: 0.45 };
+const speech = resolveSpeechCues(plan, [{
+  lineId: 'reply',
+  timing: reply.narration?.timing,
+  pages: [{ text: '聞いて。', at: { frame: 0 } }, { text: 'ほら、聞こえた。', at: reveal }],
+  cues: { reveal },
+}], { subtitleLeadInFrames: 2, subtitleHoldInFrames: 3 });
+
+const revealFrame = speech.cue('reveal').frame; // カメラ・SE 用。字幕の先行量は引かない
+// コンポジションで <CaptionTrack cues={speech.pages} />
+```
+
+使用する番号は台詞の `accentPhrases` を見て選びます。基準は音源の先頭で、整数の `frame`、音声の長さに対する `fraction`、または 0 始まりの `accentPhrase`・`mora`・`pause` を指定します。句・モーラ・ポーズは `edge: 'end'` で末尾も選べます。結果は台詞計画全体のフレーム番号で、`timing` はフレーム指定なら `manual`、正確な発話時刻なら `aligned`、割合や推定時刻なら `approximate` です。指定した発話位置がない場合は、`fallbackFraction` を明示していなければエラーになります。割合（フォールバックを含む）は、丸める前の音源の計測時間を基準にします。`durationInFrames` を明示した場合は、そのフレーム数を使います。
+
+字幕は台詞の開始より前には表示しません。 音声の終端に合わせたページには、終端より前に表示を始められるだけの先行フレームが必要です。最後のページだけが直後の間（ギャップ）まで延長でき、その長さを超えません。別の字幕トラックを作る API であり、音声も `DialogueSeries` 自体の字幕も変更しません。
+
 ## 音声ソフトの書き出しフォルダを読み込む
 
 VOICEROID、A.I.VOICE、AquesTalk 系のソフトでは、台詞ごとに音声 `name.wav` と同じ名前のテキスト `name.txt` を並べて保存できます。`prepare()` で `importVoiceFolder({ directory, speaker })` を呼び出すと、このフォルダを読み込んで `planDialogue()` に渡せる台詞の配列を生成します。ID はファイル名、字幕はテキストファイル、長さは音声データ、リップシンクは波形から作成されます。再生順はどの OS でもファイル名の自然順（`voice-2` の後に `voice-10`）になります。

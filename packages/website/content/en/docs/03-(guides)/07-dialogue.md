@@ -58,6 +58,28 @@ For voices generated with VOICEVOX, AivisSpeech, or SHAREVOX, use the synthesis 
 
 To have VOICEVOX Engine read the script for you, call `prepareNarration()` from [@celesta-plugin/voicevox](/en/docs/voicevox/) before planDialogue(): it synthesizes each line, caches the voice, and sets `audio` and `lipSync`, so only lines whose spoken text or voice changes are synthesized again.
 
+## Share speech cues with captions and effects
+
+Use `resolveSpeechCues()` from `@celesta.studio/character` when a line's authored caption pages and a camera move or sound effect refer to the same recording. In `prepare()`, after `planDialogue()`:
+
+```tsx
+const reply = plan.line('reply').line; // VOICEVOX reads this line: "Listen. There it is."
+const reveal = { accentPhrase: 1, fallbackFraction: 0.45 };
+const speech = resolveSpeechCues(plan, [{
+  lineId: 'reply',
+  timing: reply.narration?.timing,
+  pages: [{ text: 'Listen.', at: { frame: 0 } }, { text: 'There it is.', at: reveal }],
+  cues: { reveal },
+}], { subtitleLeadInFrames: 2, subtitleHoldInFrames: 3 });
+
+const revealFrame = speech.cue('reveal').frame; // Camera or effect: no subtitle lead
+// In the composition: <CaptionTrack cues={speech.pages} />
+```
+
+Preview the line's `accentPhrases` to pick an index. Anchors use the line's audio start as zero: a whole `frame`, a `fraction` of the voice, or a zero-based `accentPhrase`, `mora` or `pause` with an optional `edge: 'end'`. Results are on the plan's timeline; `timing` is `manual` for a frame, `aligned` for an exact speech anchor, or `approximate` for a fraction or estimated speech timing. A missing speech anchor throws unless it has a `fallbackFraction`. Fractions, including fallbacks, use the measured audio length before rounding, or the explicit `durationInFrames` if supplied.
+
+Pages cannot start before the line. A page anchored at the voice's end needs enough lead to start before that end. Only the last page can hold into the following gap, and only up to that gap's length. This produces a separate caption track; it does not change the audio or add pages to `DialogueSeries`.
+
 ## Import a voice tool's export folder
 
 VOICEROID, A.I.VOICE, and AquesTalk front ends can save each line as `name.wav` beside its text in `name.txt`. `importVoiceFolder({ directory, speaker })` reads such a folder in prepare() and returns lines for planDialogue(): ids from the file names, subtitles from the text files, lengths from the recordings, and lip sync from the waveform. Lines play in natural order of their names (`voice-2` before `voice-10`) on every OS.

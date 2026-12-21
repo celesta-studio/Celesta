@@ -179,7 +179,7 @@ export async function paginateSubtitles<L extends DialogueLine>(
     for (let row = perPage; row < metrics.lines; row += perPage) breaks.push(toCluster(lineStarts[row]));
 
     const timing = line.subtitleSegments !== undefined ? options.speechTiming?.(line) : undefined;
-    const duration = await lineDuration(line, id, fps);
+    const { durationInFrames: duration } = await lineDuration(line, id, fps);
     let froms: number[];
     let kind: SubtitlePage['timing'];
     if (timing) {

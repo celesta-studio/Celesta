@@ -33,6 +33,15 @@ export type {
 
 export { paginateSubtitles } from './paginate-subtitles';
 export type { PaginateSubtitlesOptions } from './paginate-subtitles';
+export { resolveSpeechCues } from './speech-cues';
+export type {
+  ResolvedSpeechCue,
+  ResolvedSpeechPage,
+  SpeechAnchor,
+  SpeechCueLine,
+  SpeechCueOptions,
+  SpeechCuePlan,
+} from './speech-cues';
 export type {
   ResolvedSubtitlePage,
   SubtitlePage,

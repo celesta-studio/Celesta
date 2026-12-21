@@ -46,7 +46,10 @@ async function prepare() {
     const { audio, narration } = line(id).line;
     const bytes = new Uint8Array(await readFile(audio));
     // 読みは、口パクを作ったのと同じ AudioQuery のモーラ（「ボ」「ク」…）をつなげたもの。
-    const moras = narration ? timingFromVoicevox(narration.query).moras.map((mora) => mora.text).join('') : '';
+    const timing = narration && (narration.timing ?? timingFromVoicevox(narration.query, {
+      interrogativeUpspeak: narration.interrogativeUpspeak,
+    }));
+    const moras = timing?.moras.map((mora) => mora.text).join('') ?? '';
     voices.set(id, { envelope: buildEnvelope(decodeWav(bytes), FPS), moras });
   }
 }

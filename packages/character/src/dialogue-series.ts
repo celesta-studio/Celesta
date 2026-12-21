@@ -111,6 +111,8 @@ export interface PlannedDialogueLine<L extends DialogueLine = DialogueLine> {
   from: number;
   /** Length of the line itself: the voice, rounded up to whole frames. */
   durationInFrames: number;
+  /** Measured audio length before rounding; absent for explicit frame lengths. */
+  durationInSeconds?: number;
   /** Silence after the line, in frames. */
   gapInFrames: number;
   /** Silence before the line, in frames (already before `from`). */
@@ -198,7 +200,7 @@ export async function planDialogue<L extends DialogueLine>(
     const gap = line.gap === undefined ? defaultGap : seconds(line.gap, `${label}'s gap`);
     const leadInFrames = Math.round(leadIn * fps);
     const gapInFrames = Math.round(gap * fps);
-    const durationInFrames = durations[index];
+    const { durationInFrames, durationInSeconds } = durations[index];
     at += leadInFrames;
     const from = at;
     at += durationInFrames + gapInFrames;
@@ -213,6 +215,7 @@ export async function planDialogue<L extends DialogueLine>(
       line,
       from,
       durationInFrames,
+      ...(durationInSeconds === undefined ? {} : { durationInSeconds }),
       gapInFrames,
       leadInFrames,
       spanInFrames: durationInFrames + gapInFrames,
@@ -284,14 +287,16 @@ function seconds(value: number, what: string): number {
   return value;
 }
 
-/** @internal A line's length in frames: its `durationInFrames`, or its voice measured. */
-export async function lineDuration(line: DialogueLine, id: string, fps: number): Promise<number> {
+/** @internal A line's explicit frame length, or the measured voice length before and after rounding. */
+export async function lineDuration(
+  line: DialogueLine, id: string, fps: number,
+): Promise<Pick<PlannedDialogueLine, 'durationInFrames' | 'durationInSeconds'>> {
   const label = `line "${id}"`;
   if (line.durationInFrames !== undefined) {
     if (!Number.isInteger(line.durationInFrames) || line.durationInFrames <= 0) {
       throw new Error(`planDialogue(): ${label} requires a positive integer durationInFrames`);
     }
-    return line.durationInFrames;
+    return { durationInFrames: line.durationInFrames };
   }
   if (line.audio === undefined) {
     throw new Error(`planDialogue(): ${label} needs \`audio\` or \`durationInFrames\``);
@@ -304,8 +309,11 @@ export async function lineDuration(line: DialogueLine, id: string, fps: number):
     }
   }
   let frames: number | undefined;
+  let durationInSeconds: number | undefined;
   try {
-    frames = mediaDurationInFrames(await preloadMedia(src), fps);
+    const media = await preloadMedia(src);
+    frames = mediaDurationInFrames(media, fps);
+    durationInSeconds = media.durationSeconds;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`planDialogue(): could not measure the voice of ${label} (${src}): ${message}`);
@@ -315,7 +323,7 @@ export async function lineDuration(line: DialogueLine, id: string, fps: number):
       `planDialogue(): the voice of ${label} (${src}) has no known length; set durationInFrames on the line`,
     );
   }
-  return frames;
+  return { durationInFrames: frames, durationInSeconds };
 }
 
 export interface DialogueSeriesProps<L extends DialogueLine = DialogueLine> {
