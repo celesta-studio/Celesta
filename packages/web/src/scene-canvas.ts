@@ -22,6 +22,13 @@ type Context = CanvasRenderingContext2D;
 type WebLayer = Layer;
 type TextContent = Extract<Layer['content'], { type: 'text' }>;
 
+/** `canvas`'s 2D context, which the renderer cannot draw without. */
+function context2d(canvas: Canvas): Context {
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Canvas 2D is unavailable.');
+  return context;
+}
+
 /** The built-in filters whose grids, centres, or `uv` follow the content box. */
 const READS_CONTENT_BOX = new Set(['vignette', 'pixelate', 'halftone', 'wave', 'scanlines', 'zoomBlur']);
 
@@ -450,7 +457,7 @@ export class SceneCanvas {
       const mask = document.createElement('canvas');
       mask.width = Math.max(1, Math.ceil(width));
       mask.height = Math.max(1, Math.ceil(height));
-      const draw = mask.getContext('2d')!;
+      const draw = context2d(mask);
       draw.font = ctx.font;
       draw.letterSpacing = ctx.letterSpacing;
       draw.fontKerning = ctx.fontKerning;
@@ -463,7 +470,7 @@ export class SceneCanvas {
         stroke = document.createElement('canvas');
         stroke.width = mask.width;
         stroke.height = mask.height;
-        const outline = stroke.getContext('2d')!;
+        const outline = context2d(stroke);
         outline.font = draw.font;
         outline.letterSpacing = draw.letterSpacing;
         outline.fontKerning = draw.fontKerning;
@@ -484,7 +491,7 @@ export class SceneCanvas {
         // The stroke stays outside the glyphs; see the direct path in
         // `layer`. Cutting them out with the mask itself, not with text
         // drawn again on the stroke's canvas, makes the two meet exactly.
-        const outline = stroke.getContext('2d')!;
+        const outline = context2d(stroke);
         outline.globalCompositeOperation = 'destination-out';
         outline.drawImage(mask, 0, 0);
       }
@@ -505,7 +512,7 @@ export class SceneCanvas {
     const result = document.createElement('canvas');
     result.width = layout.mask.width;
     result.height = layout.mask.height;
-    const draw = result.getContext('2d')!;
+    const draw = context2d(result);
     draw.fillStyle = fill ? this.paint(draw, fill, [0, 0, result.width, result.height], originX, originY) : '#fff';
     draw.fillRect(0, 0, result.width, result.height);
     const hidden = new Uint8Array(result.width);
@@ -529,7 +536,7 @@ export class SceneCanvas {
       if (visibleCharacters != null && point >= visibleCharacters) hidden.fill(1, left, right);
     }
     const colors = draw.getImageData(0, 0, result.width, result.height);
-    const pixels = layout.mask.getContext('2d')!.getImageData(0, 0, result.width, result.height);
+    const pixels = context2d(layout.mask).getImageData(0, 0, result.width, result.height);
     for (let i = 0; i < pixels.data.length; i += 4) {
       if (hidden[(i / 4) % result.width]) pixels.data.fill(0, i, i + 4);
       else if (pixels.data[i] === 255 && pixels.data[i + 1] === 255 && pixels.data[i + 2] === 255
@@ -542,13 +549,13 @@ export class SceneCanvas {
     }
     draw.putImageData(pixels, 0, 0);
     if (layout.stroke) {
-      const outline = layout.stroke.getContext('2d')!.getImageData(0, 0, result.width, result.height);
+      const outline = context2d(layout.stroke).getImageData(0, 0, result.width, result.height);
       for (let i = 0; i < outline.data.length; i += 4) {
         if (hidden[(i / 4) % result.width]) outline.data.fill(0, i, i + 4);
       }
       const stroke = document.createElement('canvas');
       stroke.width = result.width; stroke.height = result.height;
-      stroke.getContext('2d')!.putImageData(outline, 0, 0);
+      context2d(stroke).putImageData(outline, 0, 0);
       draw.globalCompositeOperation = 'lighter';
       draw.drawImage(stroke, 0, 0);
     }
@@ -590,8 +597,7 @@ export class SceneCanvas {
     this.sceneArea = scene.width * scene.height;
     if (canvas.width !== scene.width) canvas.width = scene.width;
     if (canvas.height !== scene.height) canvas.height = scene.height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D is unavailable.');
+    const ctx = context2d(canvas);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -1058,7 +1064,7 @@ export class SceneCanvas {
       const image = document.createElement('canvas');
       image.width = right - left;
       image.height = bottom - top;
-      image.getContext('2d')!.putImageData(new ImageData(pixels, image.width, image.height), 0, 0);
+      context2d(image).putImageData(new ImageData(pixels, image.width, image.height), 0, 0);
       pattern = ctx.createPattern(image, 'no-repeat')!;
       this.patterns.set(key, pattern);
     }
@@ -1238,8 +1244,6 @@ export class SceneCanvas {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Canvas 2D is unavailable.');
-    return context;
+    return context2d(canvas);
   }
 }
