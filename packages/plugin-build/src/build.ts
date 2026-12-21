@@ -164,7 +164,11 @@ function orFail<T>(step: () => T): T {
   }
 }
 
-function readJson(path: string): any {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function readJson(path: string): unknown {
   return orFail(() => {
     try {
       return JSON.parse(readFileSync(path, 'utf8'));
@@ -247,7 +251,7 @@ function findDependency(id: string, folder: string, from: string, followers: Rea
   const beside = join(folder, id);
   const sourcePath = join(beside, 'plugin.json');
   if (existsSync(sourcePath)) {
-    const source: PluginSource = readJson(sourcePath);
+    const source = readJson(sourcePath) as PluginSource;
     if (source.id === id) {
       checkPluginSource(source, sourcePath);
       checkDependencies(source, sourcePath, followers);
@@ -260,7 +264,7 @@ function findDependency(id: string, folder: string, from: string, followers: Rea
     for (const directory of directories.filter((each) => each.isDirectory())) {
       const manifestPath = join(resolve(entry), directory.name, 'celesta-plugin.json');
       if (!existsSync(manifestPath)) continue;
-      const manifest: Partial<PluginManifest> = readJson(manifestPath);
+      const manifest = readJson(manifestPath) as Partial<PluginManifest>;
       if (manifest.id !== id) continue;
       const types = manifest.types === undefined ? undefined : join(dirname(manifestPath), manifest.types);
       return found(manifest, { id, types });
@@ -371,7 +375,9 @@ function emitDeclarations(
     let own: Record<string, string[]> = {};
     if (projectTypes !== undefined) {
       const folder = dirname(projectTypes.tsconfig);
-      const given: Record<string, string[]> = readJson(projectTypes.tsconfig).compilerOptions?.paths ?? {};
+      const tsconfig = readJson(projectTypes.tsconfig);
+      const compilerOptions = isRecord(tsconfig) ? tsconfig.compilerOptions : undefined;
+      const given = ((isRecord(compilerOptions) ? compilerOptions.paths : undefined) ?? {}) as Record<string, string[]>;
       own = Object.fromEntries(Object.entries(given).map(([name, targets]) => [name, targets.map((t) => resolve(folder, t))]));
     }
     mapped = { paths: { ...own, ...paths } };
@@ -590,12 +596,13 @@ function readBuildRecord(out: string, previous: Record<string, string>): Record<
   if (!existsSync(path)) {
     return Object.fromEntries(Object.entries(previous).map(([target, program]) => [target, { program, features: [], defaultFeatures: true }]));
   }
-  const targets: unknown = readJson(path)?.targets;
+  const json = readJson(path);
+  const targets = isRecord(json) ? json.targets : undefined;
   const record: Record<string, BuiltProgram> = {};
-  if (typeof targets !== 'object' || targets === null) return record;
-  for (const [target, entry] of Object.entries(targets as Record<string, any>)) {
-    if (typeof entry?.program !== 'string') continue;
-    const features = Array.isArray(entry.features) ? entry.features.filter((each: unknown) => typeof each === 'string') : [];
+  if (!isRecord(targets)) return record;
+  for (const [target, entry] of Object.entries(targets)) {
+    if (!isRecord(entry) || typeof entry.program !== 'string') continue;
+    const features = Array.isArray(entry.features) ? entry.features.filter((each): each is string => typeof each === 'string') : [];
     record[target] = { program: entry.program, features: [...features].sort(), defaultFeatures: entry.defaultFeatures !== false };
   }
   return record;
@@ -604,7 +611,8 @@ function readBuildRecord(out: string, previous: Record<string, string>): Record<
 /** The programs of a former binary name an earlier run was to remove and had not. */
 function readPendingRemovals(out: string): string[] {
   const path = join(out, BUILD_RECORD);
-  const remove: unknown = existsSync(path) ? readJson(path)?.remove : undefined;
+  const json = existsSync(path) ? readJson(path) : undefined;
+  const remove = isRecord(json) ? json.remove : undefined;
   return Array.isArray(remove) ? remove.filter((each): each is string => typeof each === 'string') : [];
 }
 
@@ -634,7 +642,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
   const plugins: PreparedPlugin[] = options.directories.flatMap((directory) => {
     const source = resolve(directory);
     const sourcePath = join(source, 'plugin.json');
-    const plugin: PluginSource = readJson(sourcePath);
+    const plugin = readJson(sourcePath) as PluginSource;
     orFail(() => checkPluginSource(plugin, sourcePath));
     orFail(() => checkDependencies(plugin, sourcePath, followers));
 
@@ -700,7 +708,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     }
 
     const manifestPath = join(out, 'celesta-plugin.json');
-    const previous: Partial<PluginManifest> = existsSync(manifestPath) ? readJson(manifestPath) : {};
+    const previous = (existsSync(manifestPath) ? readJson(manifestPath) : {}) as Partial<PluginManifest>;
     const reused = [
       ...(plugin.module !== undefined ? ['js/index.js', 'js/index.d.ts'] : []),
       ...(plugin.hooks !== undefined ? ['js/hooks.mjs'] : []),
@@ -871,7 +879,7 @@ export async function buildPlugins(options: BuildOptions): Promise<void> {
     }
     if (stale.length > 0) {
       const recordPath = join(out, BUILD_RECORD);
-      const { remove: _, ...rest } = existsSync(recordPath) ? readJson(recordPath) : {};
+      const { remove: _, ...rest } = (existsSync(recordPath) ? readJson(recordPath) : {}) as Record<string, unknown>;
       writeFileSync(recordPath, `${JSON.stringify(rest, null, 2)}\n`);
     }
     const executables = manifest.executable ? ` (executables: ${Object.keys(manifest.executable).join(', ')})` : '';
