@@ -1,29 +1,39 @@
-# Accent notation for VOICEVOX narration lines
+# Accent notation and prosody for VOICEVOX narration lines
 
 ## Intent
 
 `prepareNarration()` lets a line set only the top-level AudioQuery values
 (`speedScale`, `pitchScale`, `intonationScale`, ...). The accent phrases
-come from the engine's reading of the text and cannot be changed per line.
-The user wants to fix a line's accent, mainly for emphasis and emotion, by
-writing marks in VOICEVOX's AquesTalk-like notation (`'` for the accent,
-`/` for a phrase boundary). Lines are written and edited by an agent; a
-take tuned in the VOICEVOX editor can be turned into this notation by the
-agent as well.
+and the moras' pitch and lengths come from the engine's reading of the
+text and cannot be changed per line. The user wants to shape a line for
+emphasis and emotion in two ways:
 
-- **Goals:** a line can give its reading in AquesTalk-like notation; the
-  WAV, the lip sync, the timing and the cache follow it; an agent can read
-  the engine's current notation for a line, change a mark, and write it
-  back.
-- **Non-goals:** per-mora pitch or length edits (a later addition on the
-  same path); importing VOICEVOX editor projects (`.vvproj`) directly;
-  AivisSpeech and COEIROINK, which have no `prepareNarration()` on this
-  path.
+- fix its accent by writing marks in VOICEVOX's AquesTalk-like notation
+  (`'` for the accent, `/` for a phrase boundary), the main use;
+- raise or lower the pitch of some moras and lengthen or shorten them,
+  as the VOICEVOX editor allows.
+
+Lines are written and edited by an agent; a take tuned in the VOICEVOX
+editor can be turned into these fields by the agent as well.
+
+- **Goals:** a line can give its reading in AquesTalk-like notation; a
+  line can adjust the pitch and length of the moras of a part of its
+  reading, relative to what the engine made; the WAV, the lip sync, the
+  timing and the cache follow both; an agent can read the engine's
+  current notation for a line, change it, and write it back.
+- **Non-goals:** setting absolute per-mora values; the length of each
+  pause on its own (pause positions come from `、` in the notation, their
+  lengths from the existing `pauseLength` / `pauseLengthScale`);
+  importing VOICEVOX editor projects (`.vvproj`) directly; AivisSpeech and
+  COEIROINK, which have no `prepareNarration()` on this path.
 - **Anti-goals:** existing cache entries all invalidated by the change;
   a notation the engine rejects surfacing as a vague error that does not
-  name the line.
+  name the line; an adjustment that silently lands on another part of
+  the line after the line is reworded.
 
 ## Approaches
+
+### Accent
 
 | Approach | Trade-off |
 | --- | --- |
@@ -34,15 +44,28 @@ agent as well.
 A was picked: an agent writes the lines, so writing the whole reading is
 cheap, and the notation being VOICEVOX's own outweighs B's robustness.
 
+### Pitch and length
+
+| Approach | Trade-off |
+| --- | --- |
+| **1. Relative adjustments targeted by a part of the reading** (picked) | Readable in the script, writable by an agent, survives small rewording and a change of style (only the base pitch moves). Coarser than the VOICEVOX editor, and heard only after the preview reloads. |
+| 2. Import a take tuned in the VOICEVOX editor (`.vvproj`) | Tuned by ear with full control; the script and the take drift apart when the wording changes, the truth lives in two places, and `.vvproj` has no published specification. |
+| 3. Override `accent_phrases` with raw JSON | As C above. |
+
+1 was picked. Lines are edited through an agent, and a take tuned in the
+VOICEVOX editor can be turned into relative adjustments by the agent (the
+difference from the engine's own values), so 2's advantage is kept
+without its drift.
+
 ## Design
 
-### Line field
+### Accent: line field
 
 `NarrationLine` gains `kana?: string`, the line's reading in AquesTalk-like
 notation, for example:
 
 ```ts
-{ id: 'warn', speaker: 'zunda', text: '絶対に開けちゃダメなのだ！', kana: "ゼッタイニ/アケチャ'/ダメ'ナノダ" }
+{ id: 'warn', speaker: 'zunda', text: '絶対に開けちゃダメなのだ！', kana: "ゼッタイニ'/アケチャ'/ダ'メナノダ" }
 ```
 
 - When set, the engine reads `kana` instead of `spokenText ?? text`, and
@@ -50,8 +73,12 @@ notation, for example:
   needs no `spokenText`).
 - `text` (the subtitle) is unaffected.
 - An empty or non-string `kana` fails at the `config` stage.
+- Every accent phrase needs a `'`; a flat (heiban) phrase has it after
+  its last mora (`ゼッタイニ'`). The engine refuses a phrase without one
+  (`ACCENT_NOTFOUND`); the skill states the rule, since it is the easiest
+  to get wrong.
 
-### Requests
+### Accent: requests
 
 With `kana` set, a job:
 
@@ -63,24 +90,116 @@ With `kana` set, a job:
 2. Calls `POST /accent_phrases?text=<kana>&speaker=<styleId>&is_kana=true`;
    its moras already carry the speaker's pitch and lengths.
 3. Replaces the query's `accent_phrases` with that result and sets its
-   `kana` to the line's notation, then applies the voice's `query`
-   settings and calls `/synthesis` as today.
+   `kana` to the line's notation, then goes on as every job does (below).
 
 `katakanaEnglish` is not sent to `/accent_phrases` when `is_kana` is true
 (it does not apply to notation).
 
+### Prosody: line field
+
+`NarrationLine` gains `prosody?: readonly NarrationProsody[]`:
+
+```ts
+interface NarrationProsody {
+  /** A part of the line's reading, in katakana: the moras' `text` joined. */
+  match: string;
+  /** Which occurrence, from 1, or 'all'. Required when `match` occurs more than once. */
+  nth?: number | 'all';
+  /** Added to the engine's pitch of each mora; [start, end] changes linearly across the part. */
+  pitch?: number | readonly [number, number];
+  /** Multiplies each mora's consonant and vowel length. */
+  length?: number;
+}
+```
+
+```ts
+{ id: 'warn', speaker: 'zunda', text: '絶対に開けちゃダメなのだ！',
+  kana: "ゼッタイニ'/アケチャ'/ダ'メナノダ",
+  prosody: [
+    { match: 'ゼッタイ', pitch: +0.3, length: 1.2 },   // stressed: higher, a little longer
+    { match: 'ダメ', pitch: +0.2 },
+    { match: 'ノダ', pitch: [0, +0.4], length: 1.5 },  // the ending rises and is drawn out
+  ] }
+```
+
+It works with or without `kana`: without it, the parts are matched
+against the engine's own reading (`query.kana` shows it).
+
+Checked at the `config` stage, before any request: `match` is a
+non-empty string; `nth` is a positive integer or `'all'`; `pitch` is a
+finite number or a pair of them; `length` is a finite number above 0; an
+entry sets `pitch`, `length`, or both.
+
+### Prosody: matching
+
+The reading is the `text` of every mora of every accent phrase, in order,
+joined. Pause moras are not part of it; the mora interrogative upspeak
+adds is not in the query and cannot be targeted. `match` is compared
+with hiragana folded to katakana, so `'だめ'` matches `ダメ`.
+
+- An occurrence counts only when it starts and ends on mora boundaries:
+  `'ャ'` does not match inside `チャ`. It may span accent phrase
+  boundaries.
+- Occurrences may overlap (`'メダ'` inside `ダメダメ`); every one on mora
+  boundaries is counted.
+- Without `nth`, `match` must occur exactly once. With `nth: n` there
+  must be at least n occurrences, and the n-th is used; `nth: 'all'` uses
+  every occurrence and needs at least one.
+- Anything else fails at the `prosody` stage. When `match` is ambiguous
+  the message lists every occurrence with the reading around it, so the
+  agent can pick an `nth` or lengthen `match`. For
+  `ダメ、ダメ、絶対ダメなのだ` (reading `ダメダメゼッタイダメナノダ`):
+
+  ```
+  prosody[0]: 'ダメ' matches 3 times: (1) [ダメ]ダメゼッ… (2) ダメ[ダメ]ゼッ… (3) …タイ[ダメ]ナノダ; add `nth`
+  ```
+
+  Failing rather than taking the first occurrence keeps an adjustment
+  from moving silently to another part when the line is reworded.
+
+### Prosody: applying
+
+- `pitch` is added to each matched mora's `pitch`. With `[start, end]`,
+  the k-th of n moras gets `start + (end - start) * k / (n - 1)`; a
+  single mora gets `start`. Moras whose engine pitch is 0 (unvoiced) stay
+  0, so an adjustment never voices them. A resulting pitch at or below 0
+  fails at the `prosody` stage.
+- `length` multiplies each matched mora's `consonant_length` (when it is
+  not null) and `vowel_length`. Pause moras are untouched.
+- When entries cover the same mora, their pitches add and their lengths
+  multiply, so the order of `prosody` does not matter.
+- The engine's `pitchScale` and `intonationScale` still apply on top at
+  synthesis, as in the VOICEVOX editor.
+
+### Every job
+
+1. The accent phrases: from `/audio_query` (no `kana`) or from the steps
+   above (`kana`).
+2. `prosody`, when the line sets it.
+3. The voice's `query` settings over the top-level fields, as today.
+4. `/synthesis`, as today.
+
+The lip sync and the timing are computed from the final query, so they
+follow both the notation and the adjusted lengths without changes.
+
 ### Errors
 
-`NarrationStage` gains `'accent_phrases'`. The engine answers a malformed
-notation with an error status and a message; the `NarrationError` names
-the line, the speaker, the stage, and the engine's message.
+`NarrationStage` gains `'accent_phrases'` and `'prosody'`. The engine
+answers a malformed notation with status 400 and a JSON body whose
+`detail.text` explains it (VOICEVOX Engine 0.25.2:
+`アクセントを指定していないアクセント句があります: ゼッタイニ`); the
+`NarrationError` names the line, the speaker, the stage, and the engine's
+message. `prosody` failures (no occurrence, ambiguous, `nth` too large, a
+pitch at or below 0) name the entry by its index.
 
 ### Cache
 
-`kana` is part of the key input, added only when the line sets it, so
-every existing entry keeps its key. `CACHE_FORMAT` stays 1. Entries store
-the final query as today, whose `kana` is the notation the WAV was made
-from.
+`kana` and `prosody` are part of the key input, each added only when the
+line sets it (`prosody` only when non-empty), so every existing entry
+keeps its key. `CACHE_FORMAT` stays 1. Entries store the final query as
+today: its `kana` is the notation the WAV was made from, and its moras
+carry the adjusted pitch and lengths. A cache hit skips matching, as it
+skips every request.
 
 ### Reading the current notation
 
@@ -89,7 +208,11 @@ engine's own notation for the text (VOICEVOX Engine 0.25.2 reads
 `絶対に開けちゃダメなのだ！` as `ゼッタイニ'/アケチャ'/ダメ'ナ/ノダ'`). It is
 already in `narration.query.kana` and in the entry JSON. `VoicevoxAudioQuery`
 gains `kana?: string` so the field is typed. The skill tells an agent to
-read it, move a mark, and put the result in the line's `kana`.
+read it, move a mark, and put the result in the line's `kana`; and, for
+`prosody`, to take `match` from the same reading. To turn a take tuned in
+the VOICEVOX editor into `kana` and `prosody`, the agent compares its
+moras with the engine's own query for the same notation and writes the
+differences.
 
 `NarrationAsset.spokenText` ("the text the engine read") is the notation
 when the line sets `kana`.
@@ -97,7 +220,9 @@ when the line sets `kana`.
 ### SHAREVOX
 
 `@celesta.studio/sharevox` goes through `prepareNarrationWith()`, so its
-lines get `kana` too. Whether SHAREVOX Engine 0.2.1 accepts `is_kana` on
+lines get `kana` and `prosody` too. `prosody` needs nothing from the
+engine beyond the query it already returns, and SHAREVOX synthesizes the
+lengths as VOICEVOX does. Whether SHAREVOX Engine 0.2.1 accepts `is_kana` on
 `/accent_phrases` is to be checked against the engine; if it does not,
 `SHAREVOX_ENGINE.check` refuses `kana` at the `config` stage with a
 message saying so, like it refuses `katakanaEnglish`.
@@ -105,10 +230,13 @@ message saying so, like it refuses `katakanaEnglish`.
 ## Documentation
 
 - User guide, `packages/website/content/en/` and `ja/`: the VOICEVOX and
-  SHAREVOX package pages (the `kana` field and the `accent_phrases` stage).
-- Skill `externals/voicevox/skills/celesta-voicevox/`: the field, the
-  notation's marks, and the read-edit-write loop with `query.kana`; the
-  SHAREVOX skill if SHAREVOX supports it.
+  SHAREVOX package pages (the `kana` and `prosody` fields, the
+  `accent_phrases` and `prosody` stages).
+- Skill `externals/voicevox/skills/celesta-voicevox/`: both fields, the
+  notation's marks, the matching rules, the read-edit-write loop with
+  `query.kana`, and turning a VOICEVOX editor take into `kana` and
+  `prosody`; the SHAREVOX skill likewise (without `kana` if SHAREVOX does
+  not support it).
 - `skills/celesta/references/speech-plugins.md` where it lists line fields.
 
 ## Tests
@@ -119,6 +247,16 @@ requests with the right parameters; the synthesized query has the
 notation's phrases and `kana`; a line without `kana` keeps its old key; a
 `kana` change changes the key; an engine error on `/accent_phrases`
 becomes a `NarrationError` at `accent_phrases`.
+
+For `prosody`: a single match shifts pitch and scales lengths of exactly
+the matched moras; a ramp interpolates as specified; unvoiced moras stay
+at pitch 0; overlapping entries add and multiply; matches inside a mora
+are refused; a part spanning two accent phrases matches; hiragana
+matches katakana; no occurrence, an ambiguous `match` without `nth`, and
+an `nth` past the last occurrence fail at `prosody` with the messages
+above; `nth: 'all'` covers every occurrence; invalid shapes fail at
+`config` before any request; a line without `prosody` keeps its old key;
+the lip sync of a line with `length` follows the longer moras.
 
 ## Left to the builder
 
