@@ -70,9 +70,11 @@ notation, for example:
 
 - When set, the engine reads `kana` instead of `spokenText ?? text`.
 - `kana` is derived from `spokenText ?? text`, which stays the source to
-  derive it again from when the line changes. So `kana` does not lift the
-  requirement that a line without `audio` has a string `spokenText` or
-  `text`, and it coexists with `spokenText`.
+  derive it again from when the line changes, so it coexists with
+  `spokenText`. A line with `kana` does not need a string source (a
+  line whose `text` holds `<Span>`s may omit `spokenText`), but the user
+  guide and the skill say to keep one, so the reading can be derived
+  again.
 - Celesta does not check that `kana` still reads as its source; after
   editing `spokenText` or `text`, the agent derives `kana` again (the
   skill says so).
@@ -225,7 +227,8 @@ differences.
 
 `NarrationAsset.spokenText` stays `spokenText ?? text`, the source; its
 description changes from "the text the engine read" to "the text the
-line's reading comes from". What the engine read is the query's `kana`.
+line's reading comes from, or the notation when the line has `kana` and
+no string source". What the engine read is the query's `kana`.
 
 ### SHAREVOX
 
@@ -253,8 +256,8 @@ Legend: **required**, **required if** (a condition), **optional**,
 | --- | --- | --- |
 | `id` | required | required |
 | `speaker` | required, and in `speakers` | optional (the dialogue uses it) |
-| `text` | required; a string unless `spokenText` is given | required |
-| `spokenText` | required if `text` is not a string (holds `<Span>`s), with or without `kana` | optional (the waveform lip sync takes its vowels) |
+| `text` | required; a string unless `spokenText` or `kana` is given | required |
+| `spokenText` | required if `text` is not a string (holds `<Span>`s) and there is no `kana`; with `kana`, optional but recommended by the guide as the source of the reading | optional (the waveform lip sync takes its vowels) |
 | `lipSync` | optional; wins over the synthesized one | optional |
 | `voice` | optional; overrides the speaker's settings | ignored |
 | `kana` (new) | optional | ignored |
@@ -289,7 +292,9 @@ Legend: **required**, **required if** (a condition), **optional**,
 
 - User guide, `packages/website/content/en/` and `ja/`: the VOICEVOX and
   SHAREVOX package pages (the `kana` and `prosody` fields, the
-  `accent_phrases` and `prosody` stages).
+  `accent_phrases` and `prosody` stages, and that a line with `kana`
+  should keep the text its reading comes from, in `spokenText` or a
+  string `text`).
 - Skill `externals/voicevox/skills/celesta-voicevox/`: both fields, the
   notation's marks, the matching rules, the read-edit-write loop with
   `query.kana`, and turning a VOICEVOX editor take into `kana` and
@@ -305,7 +310,8 @@ requests with the right parameters; the synthesized query has the
 notation's phrases and `kana`; a line without `kana` keeps its old key; a
 `kana` change changes the key, while a change of the source
 (`spokenText ?? text`) or of `katakanaEnglish` alone does not; a line
-with `kana` and a `<Span>` `text` but no `spokenText` fails at `config`;
+with `kana` and a `<Span>` `text` but no `spokenText` is synthesized,
+and its asset's `spokenText` is the notation;
 a line with `audio` and `kana`, `prosody` or `voice` is passed through
 untouched; an engine error on `/accent_phrases` becomes a
 `NarrationError` at `accent_phrases`.
