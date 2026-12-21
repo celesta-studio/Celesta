@@ -25,6 +25,8 @@
       { "id": "prores", "name": "ProRes (prores_ks)", "codecs": ["ap4h", "apch"],
         "inputFormats": ["rgba16"] },
       { "id": "vp9", "name": "VP9 (libvpx)", "codecs": ["vp09"],
+        "inputFormats": ["yuv420p", "rgba16"] },
+      { "id": "av1", "name": "AV1 (libaom)", "codecs": ["av01"],
         "inputFormats": ["yuv420p", "rgba16"] }
     ],
     "audioEncoders": [

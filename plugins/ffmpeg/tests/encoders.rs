@@ -1,5 +1,5 @@
 //! The standard FFmpeg plugin's encoders and muxers, in this process and
-//! linked against the standard (LGPL) build: the input ProRes and VP9 choose
+//! linked against the standard (LGPL) build: the input ProRes, VP9, and AV1 choose
 //! of those offered, the rate and delay each audio encoder answers, the
 //! packets and track config they give, and what `describe` says of every
 //! component. libx264's are the x264 plugin's tests.
@@ -500,6 +500,93 @@ fn vp9_alpha_rides_as_block_additions() {
 }
 
 #[test]
+fn av1_takes_yuv_or_rgba16_and_names_its_level() {
+    let mut codec = FfmpegCodec::new();
+    for (offered, input) in [
+        (
+            &[PixelFormat::Yuv420p, PixelFormat::Rgba16][..],
+            PixelFormat::Yuv420p,
+        ),
+        (
+            &[PixelFormat::Rgba16, PixelFormat::Rgba8],
+            PixelFormat::Rgba16,
+        ),
+    ] {
+        let opened = open(&mut codec, "av1", &Settings::new(), offered).unwrap();
+        assert_eq!(opened.input, input);
+        assert!(!opened.alpha);
+        let (packets, config) = encode_all(&mut codec, opened);
+        // Profile 0 (main), a level, the main tier, 8 bits.
+        let codec_string = config.codec.as_str();
+        assert!(
+            codec_string.starts_with("av01.0.") && codec_string.ends_with("M.08"),
+            "{codec_string}"
+        );
+        // The sequence header OBU, with its size, which MP4's av1C and
+        // WebM's CodecPrivate are made from.
+        let description = config.description.expect("AV1 has a sequence header");
+        assert_eq!(description[0], 0x0A, "{description:02x?}");
+        assert_eq!(packets.len(), FRAMES as usize);
+        assert!(packets[0].key);
+        let frames = decode("libaom-av1", Some(&description), &packets);
+        assert_eq!(frames.len(), FRAMES as usize);
+        for frame in &frames {
+            assert_eq!(frame.size, (32, 16));
+            assert_eq!(
+                (
+                    frame.colorspace,
+                    frame.primaries,
+                    frame.transfer,
+                    frame.range
+                ),
+                (
+                    AVColorSpace::AVCOL_SPC_BT709,
+                    AVColorPrimaries::AVCOL_PRI_BT709,
+                    AVColorTransferCharacteristic::AVCOL_TRC_BT709,
+                    AVColorRange::AVCOL_RANGE_MPEG
+                )
+            );
+        }
+    }
+    assert!(open(&mut codec, "av1", &Settings::new(), &[PixelFormat::Rgba8]).is_err());
+}
+
+#[test]
+fn av1_encodes_at_a_bitrate_or_a_crf() {
+    let mut codec = FfmpegCodec::new();
+    let bitrate = settings(&[
+        ("rateControl", text("bitrate")),
+        ("bitrate", SettingValue::Number(200_000.0)),
+        ("speed", SettingValue::Number(8.0)),
+    ]);
+    let crf = settings(&[("crf", SettingValue::Number(50.0))]);
+    for given in [bitrate, crf] {
+        let opened = open(&mut codec, "av1", &given, &[PixelFormat::Yuv420p]).unwrap();
+        let (packets, _) = encode_all(&mut codec, opened);
+        assert_eq!(packets.len(), FRAMES as usize, "{given:?}");
+    }
+    // The CRF is constant quality's alone.
+    let (key, message) = refused(open(
+        &mut codec,
+        "av1",
+        &settings(&[
+            ("rateControl", text("bitrate")),
+            ("crf", SettingValue::Number(30.0)),
+        ]),
+        &[PixelFormat::Yuv420p],
+    ));
+    assert_eq!(key, "crf");
+    assert!(message.contains("rateControl"), "{message}");
+    let (key, _) = refused(open(
+        &mut codec,
+        "av1",
+        &settings(&[("speed", SettingValue::Number(9.0))]),
+        &[PixelFormat::Yuv420p],
+    ));
+    assert_eq!(key, "speed");
+}
+
+#[test]
 fn prores_and_vp9_are_tagged_bt709() {
     let mut codec = FfmpegCodec::new();
     let opened = open(
@@ -766,7 +853,7 @@ fn describe_names_every_manifest_component() {
             .collect();
         assert_eq!(ids, manifest_ids(key), "{key}");
     }
-    for id in ["prores", "vp9"] {
+    for id in ["prores", "vp9", "av1"] {
         let encoder = described
             .iter()
             .find(|component| component.kind == ComponentKind::VideoEncoder && component.id == id)

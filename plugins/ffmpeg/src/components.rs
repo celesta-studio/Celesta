@@ -39,6 +39,8 @@ pub(crate) enum VideoCodec {
     ProRes,
     /// VP9 through libvpx.
     Vp9,
+    /// AV1 through libaom.
+    Av1,
 }
 
 impl VideoCodec {
@@ -50,6 +52,7 @@ impl VideoCodec {
         Self::Vaapi,
         Self::ProRes,
         Self::Vp9,
+        Self::Av1,
     ];
 
     /// The component's id.
@@ -62,6 +65,7 @@ impl VideoCodec {
             Self::Vaapi => "h264_vaapi",
             Self::ProRes => "prores",
             Self::Vp9 => "vp9",
+            Self::Av1 => "av1",
         }
     }
 
@@ -76,7 +80,7 @@ impl VideoCodec {
             Self::X264 => Profile::X264,
             #[cfg(target_os = "linux")]
             Self::Nvenc | Self::Vaapi => Profile::Standard,
-            Self::ProRes | Self::Vp9 => Profile::Standard,
+            Self::ProRes | Self::Vp9 | Self::Av1 => Profile::Standard,
         }
     }
 
@@ -88,6 +92,7 @@ impl VideoCodec {
             Self::Nvenc | Self::Vaapi => self.id(),
             Self::ProRes => "prores_ks",
             Self::Vp9 => "libvpx-vp9",
+            Self::Av1 => "libaom-av1",
         }
     }
 
@@ -112,7 +117,7 @@ impl VideoCodec {
                 PixelFormat::Rgba16,
             ],
             Self::ProRes => vec![PixelFormat::Rgba16],
-            Self::Vp9 => vec![PixelFormat::Yuv420p, PixelFormat::Rgba16],
+            Self::Vp9 | Self::Av1 => vec![PixelFormat::Yuv420p, PixelFormat::Rgba16],
             #[cfg(target_os = "linux")]
             Self::Nvenc | Self::Vaapi => {
                 vec![PixelFormat::Nv12, PixelFormat::Rgba8, PixelFormat::Rgba16]
@@ -162,6 +167,7 @@ impl VideoCodec {
                     SettingKind::Boolean,
                 ),
             ],
+            Self::Av1 => av1_settings(),
         }
     }
 }
@@ -607,6 +613,53 @@ fn x264_settings() -> Vec<SettingField> {
             250.0,
         ),
     ]
+}
+
+/// libaom's settings: constant quality (its `crf`, with no bitrate) or an
+/// average bitrate, and its speed (`cpu-used`), which FFmpeg defaults to 1,
+/// far too slow to export with.
+fn av1_settings() -> Vec<SettingField> {
+    let rate_control = in_group(
+        select(
+            "rateControl",
+            "Mode",
+            &[
+                ("crf", "Constant quality (CRF)"),
+                ("bitrate", "Average bitrate"),
+            ],
+            "crf",
+        ),
+        "Rate control",
+    );
+    let mut crf = when(
+        in_group(integer("crf", "CRF", 0.0, 63.0, 30.0), "Rate control"),
+        "rateControl",
+        "crf",
+    );
+    crf.description = Some("Lower is higher quality and larger.".to_owned());
+    let bitrate = when(
+        in_group(
+            field(
+                "bitrate",
+                "Bitrate",
+                SettingValue::Number(8_000_000.0),
+                SettingKind::Number {
+                    min: Some(100_000.0),
+                    max: Some(100_000_000.0),
+                    step: None,
+                    integer: true,
+                    unit: Some("bit/s".to_owned()),
+                },
+            ),
+            "Rate control",
+        ),
+        "rateControl",
+        "bitrate",
+    );
+    let mut speed = integer("speed", "Speed", 0.0, 8.0, 6.0);
+    speed.description =
+        Some("Higher is faster; lower makes smaller files at the same quality.".to_owned());
+    vec![rate_control, crf, bitrate, speed]
 }
 
 #[cfg(test)]

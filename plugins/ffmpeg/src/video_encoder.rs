@@ -4,8 +4,8 @@
 //!
 //! Every encoder tags with the [`Color`](celesta_media::Color) it is given
 //! (BT.709 in limited range from Celesta), so the encoder and every frame
-//! carry it and H.264's VUI, ProRes's frame header, and VP9's color space
-//! say it. RGBA input is converted with libswscale's coefficients for it.
+//! carry it and H.264's VUI, ProRes's frame header, VP9's color space, and
+//! AV1's sequence header say it. RGBA input is converted with libswscale's coefficients for it.
 //! YUV input is BT.709 limited range, as
 //! [`PixelFormat`](celesta_media::PixelFormat) defines it, and is taken as
 //! it is (libx264's `nv12` too, its `p010` repacked to planar): `Color` only
@@ -24,10 +24,11 @@ use celesta_media::{
 };
 use ffmpeg_sys_next::{
     AV_CODEC_FLAG_GLOBAL_HEADER, AV_NOPTS_VALUE, AV_PKT_FLAG_KEY, AVDictionary, AVERROR,
-    AVERROR_EOF, AVFrame, AVPacketSideDataType, AVPixelFormat, AVRational, EAGAIN, av_dict_count,
-    av_dict_free, av_dict_set, av_frame_is_writable, av_image_copy, av_image_fill_arrays,
-    av_image_get_buffer_size, av_packet_get_side_data, av_packet_unref, av_rescale_q,
-    avcodec_find_encoder_by_name, avcodec_open2, avcodec_receive_packet, avcodec_send_frame,
+    AVERROR_EOF, AVFrame, AVPacket, AVPacketSideDataType, AVPixelFormat, AVRational, EAGAIN,
+    av_dict_count, av_dict_free, av_dict_set, av_frame_is_writable, av_image_copy,
+    av_image_fill_arrays, av_image_get_buffer_size, av_packet_get_side_data, av_packet_unref,
+    av_rescale_q, avcodec_find_encoder_by_name, avcodec_open2, avcodec_receive_packet,
+    avcodec_send_frame,
 };
 use std::ffi::{CString, c_int};
 use std::ptr::{null, null_mut};
@@ -62,8 +63,10 @@ pub(crate) struct VideoSession {
     color: AvColor,
     /// Whether packets are H.264 Annex B, which is answered length-prefixed.
     annexb: bool,
-    /// VA-API drivers without packed sequence headers write them in-band.
-    pending_h264_config: bool,
+    /// Where the config comes from when the first packet brings it:
+    /// VA-API drivers without packed sequence headers write them in-band,
+    /// and libaom gives its sequence header with the first packet.
+    pending_config: Option<Config>,
     /// The track's config, until the first packets carry it.
     config: Option<TrackConfig>,
 }
@@ -85,8 +88,18 @@ struct Plan {
     /// Options for `avcodec_open2`.
     options: Vec<(&'static str, String)>,
     bit_rate: Option<i64>,
-    /// The codec string; none for H.264, whose string comes from its SPS.
-    codec: Option<&'static str>,
+    codec: Config,
+}
+
+/// Where a track's config comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Config {
+    /// This codec string, with no description.
+    Fixed(&'static str),
+    /// H.264's SPS and PPS, which the encoder gives as Annex B.
+    Avcc,
+    /// AV1's sequence header OBU, which the encoder gives as extradata.
+    Av1,
 }
 
 fn invalid(key: &str, message: &str) -> MediaError {
@@ -189,7 +202,7 @@ fn plan(
                 alpha: false,
                 options,
                 bit_rate,
-                codec: None,
+                codec: Config::Avcc,
             }
         }
         #[cfg(target_os = "linux")]
@@ -207,7 +220,7 @@ fn plan(
                 Vec::new()
             },
             bit_rate: whole(settings, "bitrate"),
-            codec: None,
+            codec: Config::Avcc,
         },
         VideoCodec::ProRes => {
             let input = rgba16()?;
@@ -218,7 +231,7 @@ fn plan(
                     alpha: false,
                     options: vec![("profile", "hq".to_owned())],
                     bit_rate: None,
-                    codec: Some("apch"),
+                    codec: Config::Fixed("apch"),
                 }
             } else {
                 Plan {
@@ -231,7 +244,7 @@ fn plan(
                         ("vendor", "apl0".to_owned()),
                     ],
                     bit_rate: None,
-                    codec: Some("ap4h"),
+                    codec: Config::Fixed("ap4h"),
                 }
             }
         }
@@ -262,7 +275,36 @@ fn plan(
                 ],
                 bit_rate: None,
                 // libvpx reports no level; the WebM muxer derives vpcC itself.
-                codec: Some("vp09.00.10.08"),
+                codec: Config::Fixed("vp09.00.10.08"),
+            }
+        }
+        VideoCodec::Av1 => {
+            let mut options = vec![
+                (
+                    "cpu-used",
+                    whole(settings, "speed").unwrap_or(6).to_string(),
+                ),
+                ("row-mt", "1".to_owned()),
+            ];
+            let mut bit_rate = None;
+            if text(settings, "rateControl") == "bitrate" {
+                bit_rate = whole(settings, "bitrate");
+            } else {
+                // A CRF with no bitrate is libaom's constant quality mode.
+                options.push(("crf", whole(settings, "crf").unwrap_or(30).to_string()));
+                options.push(("b", "0".to_owned()));
+            }
+            Plan {
+                input: choose(
+                    offered,
+                    &[PixelFormat::Yuv420p, PixelFormat::Rgba16],
+                    "needs yuv420p or rgba16",
+                )?,
+                format: AVPixelFormat::AV_PIX_FMT_YUV420P,
+                alpha: false,
+                options,
+                bit_rate,
+                codec: Config::Av1,
             }
         }
     })
@@ -470,11 +512,14 @@ pub(crate) fn open(
     #[cfg(not(target_os = "linux"))]
     let context = open_context(None)?;
     let config = match plan.codec {
-        Some(codec) => Some(TrackConfig {
+        Config::Fixed(codec) => Some(TrackConfig {
             codec: codec.to_owned(),
             description: None,
         }),
-        None => {
+        // libaom's wrapper gives no extradata when it opens; the first
+        // packet carries it.
+        Config::Av1 => None,
+        Config::Avcc => {
             // SAFETY: the context was opened above.
             let bytes = unsafe { extradata(context.as_ptr()) };
             #[cfg(target_os = "linux")]
@@ -517,8 +562,8 @@ pub(crate) fn open(
                 den: timescale,
             },
             color,
-            annexb: plan.codec.is_none(),
-            pending_h264_config: config.is_none(),
+            annexb: plan.codec == Config::Avcc,
+            pending_config: config.is_none().then_some(plan.codec),
             config,
         },
         input: plan.input,
@@ -531,6 +576,36 @@ fn h264_config(bytes: &[u8]) -> Result<TrackConfig, MediaError> {
     Ok(TrackConfig {
         codec: avcc_codec_string(&avcc),
         description: Some(avcc),
+    })
+}
+
+/// AV1's config from the sequence header libaom's wrapper attaches to its
+/// first packet (its `extract_extradata` filter's new extradata), which
+/// libavformat writes into MP4's `av1C` and WebM's CodecPrivate.
+///
+/// # Safety
+///
+/// `packet` is a packet received from the encoder.
+unsafe fn av1_config(packet: *const AVPacket) -> Result<TrackConfig, MediaError> {
+    let mut size = 0;
+    // SAFETY: the caller's packet is valid; its side data is `size` bytes.
+    let header = unsafe {
+        let data = av_packet_get_side_data(
+            packet,
+            AVPacketSideDataType::AV_PKT_DATA_NEW_EXTRADATA,
+            &mut size,
+        );
+        if data.is_null() {
+            return Err(MediaError::Codec(
+                "libaom-av1 gave no sequence header with its first packet".to_owned(),
+            ));
+        }
+        std::slice::from_raw_parts(data, size).to_vec()
+    };
+    Ok(TrackConfig {
+        // Its plan encodes 8-bit 4:2:0 alone.
+        codec: crate::av1::codec_string(&header, 8)?,
+        description: Some(header),
     })
 }
 
@@ -677,9 +752,10 @@ impl VideoSession {
                 Ok(size) if size > 0 => std::slice::from_raw_parts((*packet).data, size),
                 _ => &[],
             };
-            if self.pending_h264_config {
-                self.config = Some(h264_config(bytes)?);
-                self.pending_h264_config = false;
+            match self.pending_config.take() {
+                Some(Config::Av1) => self.config = Some(av1_config(packet)?),
+                Some(_) => self.config = Some(h264_config(bytes)?),
+                None => {}
             }
             let bytes = if self.annexb {
                 annexb_to_avc(bytes)
@@ -765,7 +841,7 @@ mod tests {
             assert_eq!(chosen.input, input);
             assert_eq!(chosen.format, format);
             assert_eq!(chosen.alpha, settings == &defaults);
-            assert_eq!(chosen.codec, Some("vp09.00.10.08"));
+            assert_eq!(chosen.codec, Config::Fixed("vp09.00.10.08"));
         }
         for offered in [vec![], vec![Rgba8], vec![Yuv420p10, Nv12, P010]] {
             assert!(plan(VideoCodec::Vp9, &opaque, &offered).is_err());

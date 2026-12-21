@@ -29,11 +29,17 @@ or set to `bitrate`. If you name x264 explicitly, use `rateControl=vbr`.
 | `ffmpeg/prores` | `profile` | `4444`, or `hq` for 422 HQ without alpha (`4444`) |
 | `ffmpeg/vp9` | `crf` | 0–63 (20) |
 | | `alpha` | `true` or `false` (`true`) |
+| `ffmpeg/av1` | `rateControl` | `crf` for constant quality or `bitrate` for an average bitrate (`crf`) |
+| | `crf` | 0–63, with `rateControl=crf`; lower is higher quality and larger (30) |
+| | `bitrate` | 100000–100000000 bits per second, with `rateControl=bitrate` (8000000) |
+| | `speed` | 0–8; higher is faster, lower makes smaller files at the same quality (6) |
 | `ffmpeg/aac`, `ffmpeg/opus` | `bitrate` | 32000–512000 bits per second (192000) |
 | `ffmpeg/pcm` | `format` | `s16le`, `s24le`, or `f32le` (`s24le`) |
 | `ffmpeg/libmp3lame` | `bitrate` | 32000–320000 bits per second (192000); below 32 kHz, LAME takes at most 160000 |
 
 Muxers keep their defaults: MP4 and MOV are written with `faststart`, which puts the index first so a browser can start playing before the download ends.
+
+AV1 is written by `ffmpeg/av1` (libaom) into MP4 or WebM when you choose it: `--video-encoder ffmpeg/av1`, or **AV1 (libaom)** on the export page. Neither format uses it by default. At the same quality AV1 makes smaller files than H.264 and VP9, but it encodes several times more slowly; raise `speed` for drafts. It does not keep alpha. With `--json`, the result names the muxer and the codec it wrote, such as `"muxer": "ffmpeg/webm"` and `"video": { "component": "ffmpeg/av1", "codec": "av01.0.08M.08" }`.
 
 Faster x264 presets such as `veryfast` reduce encoding time but usually make larger files at similar quality. `bitDepth=10` keeps dark gradients smoother, but plays on fewer devices. `--render-quality draft` speeds up timing checks by skipping scaled-text re-rasterization; use `final` (the default) to judge the finished image. Celesta converts RGB to YUV on the GPU whenever the encoder takes YUV and the renderer is not a software one; otherwise the encoder converts.
 
