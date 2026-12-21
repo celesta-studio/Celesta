@@ -19,7 +19,7 @@ import { onTestFinished, test } from 'vitest';
 import { planDialogue } from '@celesta.studio/character';
 
 import { NarrationError, lipSyncFromVoicevox, prepareNarration } from '../src/index.js';
-import type { NarrationLine, PrepareNarrationOptions, VoicevoxVoice } from '../src/index.js';
+import type { NarrationLine, PrepareNarrationOptions, VoicevoxMora, VoicevoxVoice } from '../src/index.js';
 import type { EngineQuery } from './fixtures/engine.js';
 
 const fixture: EngineQuery = JSON.parse(
@@ -388,6 +388,89 @@ test('kana needs no string source', async () => {
   assert.equal(plan.lines.length, 1);
 });
 
+const zundaLine: NarrationLine = { id: 'z', speaker: 'zunda', text: 'こんにちは、ずんだもんなのだ' };
+/** The mora indexes of ズ, ン, ダ in the fixture's reading コンニチワ|ズンダモンナ|ノダ. */
+const ZUNDA = [5, 6, 7];
+const morasOf = (query: { accent_phrases: readonly { moras: readonly VoicevoxMora[] }[] }) =>
+  query.accent_phrases.flatMap((phrase) => phrase.moras);
+
+test('prosody adjusts the synthesized moras and the lip sync follows', async () => {
+  const engine = await mockEngine();
+  onTestFinished(engine.close);
+  const cacheDir = setup();
+  const [line] = await prepareNarration([{ ...zundaLine, prosody: [{ match: 'ズンダ', pitch: 0.3, length: 2 }] }], {
+    speakers: speakersFor(engine),
+    cacheDir,
+  });
+
+  const before = morasOf(fixture);
+  const after = morasOf(engine.syntheses()[0].query!);
+  after.forEach((mora, i) => {
+    if (ZUNDA.includes(i)) {
+      assert.ok(Math.abs(mora.pitch! - (before[i].pitch! + 0.3)) < 1e-9);
+      assert.ok(Math.abs(mora.vowel_length - before[i].vowel_length * 2) < 1e-9);
+    } else {
+      assert.deepEqual(mora, before[i]);
+    }
+  });
+  const expected = lipSyncFromVoicevox(line.narration!.query, { interrogativeUpspeak: true });
+  const unadjusted = lipSyncFromVoicevox(
+    { ...line.narration!.query, accent_phrases: structuredClone(fixture.accent_phrases).map((phrase, i, all) => ({ ...phrase, is_interrogative: i === all.length - 1 })) },
+    { interrogativeUpspeak: true },
+  );
+  assert.equal(line.lipSync!.durationInSeconds, expected.durationInSeconds);
+  assert.ok(line.lipSync!.durationInSeconds > unadjusted.durationInSeconds, 'longer moras, longer lip sync');
+});
+
+test('prosody applies after kana', async () => {
+  const engine = await mockEngine();
+  onTestFinished(engine.close);
+  const cacheDir = setup();
+  await prepareNarration([{ ...kanaLine, prosody: [{ match: 'コ', pitch: 0.1 }] }], { speakers: speakersFor(engine), cacheDir });
+  assert.ok(Math.abs(morasOf(engine.syntheses()[0].query!)[0].pitch! - (KANA_MARKER_PITCH + 0.1)) < 1e-9);
+});
+
+test('prosody enters the key only when set', async () => {
+  const engine = await mockEngine();
+  onTestFinished(engine.close);
+  const cacheDir = setup();
+  const speakers = speakersFor(engine);
+  const [plain] = await prepareNarration([zundaLine], { speakers, cacheDir });
+
+  engine.reset();
+  const [empty] = await prepareNarration([{ ...zundaLine, prosody: [] }], { speakers, cacheDir });
+  assert.equal(empty.narration!.key, plain.narration!.key);
+  assert.equal(engine.requests.length, 0);
+
+  engine.reset();
+  const [adjusted] = await prepareNarration([{ ...zundaLine, prosody: [{ match: 'ズンダ', pitch: 0.3 }] }], { speakers, cacheDir });
+  assert.equal(adjusted.narration!.cached, false);
+  assert.equal(engine.syntheses().length, 1);
+  const saved = JSON.parse(readFileSync(adjusted.narration!.metadata, 'utf8'));
+  assert.deepEqual(saved.input.prosody, [{ match: 'ズンダ', pitch: 0.3 }]);
+
+  // The same adjustment written in hiragana is the same entry.
+  engine.reset();
+  const [hiragana] = await prepareNarration([{ ...zundaLine, prosody: [{ pitch: 0.3, match: 'ずんだ' }] }], { speakers, cacheDir });
+  assert.equal(hiragana.narration!.cached, true);
+  assert.equal(engine.requests.length, 0);
+});
+
+test('prosody that cannot be placed fails at prosody', async () => {
+  const engine = await mockEngine();
+  onTestFinished(engine.close);
+  const cacheDir = setup();
+  await assert.rejects(
+    prepareNarration([{ ...zundaLine, prosody: [{ match: 'ン', pitch: 0.1 }] }], { speakers: speakersFor(engine), cacheDir }),
+    (error) =>
+      error instanceof NarrationError &&
+      error.stage === 'prosody' &&
+      /line "z" \(speaker "zunda"\) failed at prosody: prosody\[0\]: 'ン' matches 3 times: .*; add `nth`$/.test(error.message),
+  );
+  assert.equal(engine.syntheses().length, 0);
+  assert.ok(!existsSync(cacheDir) || readdirSync(cacheDir).length === 0);
+});
+
 test('identical lines share one synthesis and requests stay within the concurrency', async () => {
   const engine = await mockEngine(() => ({ delay: 30 }));
   onTestFinished(engine.close);
@@ -495,6 +578,10 @@ test('configuration errors fail before any request', async () => {
       /line "k" \(speaker "zunda"\) failed at config: `kana` must be a non-empty string in AquesTalk-like notation/,
     );
   }
+  await assert.rejects(
+    prepareNarration([{ ...kanaLine, prosody: [{ match: 'ダ' }] }], { speakers, cacheDir }),
+    /failed at config: prosody\[0\] sets neither pitch nor length/,
+  );
   assert.equal(engine.requests.length, 0);
 });
 
@@ -606,6 +693,7 @@ test('lines with their own audio are passed through without synthesis', async ()
     audio: './voices/old.wav',
     durationInFrames: 30,
     kana: "テガキノ'/セ'リフ",
+    prosody: [{ match: 'セリフ', pitch: 1 }],
     voice: { styleId: 1 },
   };
   const lines = await prepareNarration([handWritten, script[0]], { speakers: speakersFor(engine), cacheDir });

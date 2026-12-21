@@ -24,7 +24,8 @@ import { readWavHeader, writeFileAtomic } from '@celesta.studio/character';
 import type { DialogueLine, LipSyncTrack } from '@celesta.studio/character';
 
 import { lipSyncFromVoicevox } from './lipsync.js';
-import { readingOf } from './prosody.js';
+import { applyProsody, checkProsody, readingOf } from './prosody.js';
+import type { NarrationProsody } from './prosody.js';
 import type { VoicevoxAccentPhrase, VoicevoxAudioQuery } from './query.js';
 
 /** Bumped when the key or the entry layout changes; old entries then miss. */
@@ -92,6 +93,13 @@ export interface NarrationLine extends DialogueLine {
    * `query.kana` of a synthesized line shows the engine's own notation.
    */
   kana?: string;
+  /**
+   * Relative pitch and length adjustments to parts of the reading, applied
+   * to the accent phrases (the engine's, or made from `kana`) before
+   * `/synthesis`; see `NarrationProsody`. A part that is not in the reading,
+   * or occurs more than once without `nth`, fails at the `prosody` stage.
+   */
+  prosody?: readonly NarrationProsody[];
   /** Overrides the speaker's settings for this line; `query` is merged field by field. */
   voice?: Partial<VoicevoxVoiceSettings>;
 }
@@ -229,6 +237,8 @@ interface Job {
   text: string;
   /** True when `text` is AquesTalk-like notation. */
   kana: boolean;
+  /** The line's normalized `prosody`. */
+  prosody: NarrationProsody[];
   /** `NarrationAsset.spokenText`. */
   source: string;
   baseUrl: string;
@@ -363,7 +373,7 @@ export async function prepareNarrationWith<L extends NarrationLine>(
       },
       fail,
     );
-    const reading: Reading = { text, kana: kana !== undefined };
+    const reading: Reading = { text, kana: kana !== undefined, prosody: checkProsody(line.prosody, fail) };
     const key = cacheKey(engine.id, reading, settings, options.revision);
     const redo = refresh === true || (Array.isArray(refresh) && refresh.includes(line.id));
     const existing = jobs.get(key);
@@ -437,11 +447,13 @@ function resolveSettings(
   };
 }
 
-/** What a job asks the engine to read. */
+/** What a job asks the engine to read, and how its moras are adjusted. */
 interface Reading {
   text: string;
   /** True when `text` is AquesTalk-like notation (the line's `kana`). */
   kana: boolean;
+  /** The line's `prosody`, as `checkProsody()` normalized it. */
+  prosody: NarrationProsody[];
 }
 
 // Fields are added only when a line uses them, so lines without them keep
@@ -464,6 +476,7 @@ function keyInput(
     revision: settings.revision ?? null,
     scriptRevision: revision ?? null,
     ...(reading.kana ? { kana: true } : {}),
+    ...(reading.prosody.length > 0 ? { prosody: reading.prosody } : {}),
   };
 }
 
@@ -557,6 +570,9 @@ async function runJob(job: Job, context: RunContext): Promise<JobResult> {
       }
       query.accent_phrases = phrases as VoicevoxAccentPhrase[];
       query.kana = job.text;
+    }
+    if (job.prosody.length > 0) {
+      query.accent_phrases = applyProsody(query.accent_phrases, job.prosody, (message) => fail('prosody', message));
     }
     Object.assign(query, settings.query);
 
