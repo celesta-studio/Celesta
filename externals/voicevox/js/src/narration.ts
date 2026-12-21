@@ -321,7 +321,9 @@ export async function prepareNarrationWith<L extends NarrationLine>(
   // Validate the whole script before any request, so a typo fails at once.
   const ids = new Set<string>();
   const jobs = new Map<string, Job>();
-  const keys = lines.map((line): string | undefined => {
+  // Each line's job key and its own source text: lines with the same `kana`
+  // share a job but not their `spokenText`.
+  const keys = lines.map((line): { key: string; source: string } | undefined => {
     if (typeof line.id !== 'string' || line.id === '') {
       throw new Error('prepareNarration(): every line needs a non-empty string `id`');
     }
@@ -382,7 +384,7 @@ export async function prepareNarrationWith<L extends NarrationLine>(
     } else {
       jobs.set(key, { key, ...reading, source, baseUrl: baseUrl.replace(/\/+$/, ''), settings, refresh: redo, line });
     }
-    return key;
+    return { key, source };
   });
 
   const limit = semaphore(concurrency);
@@ -406,16 +408,16 @@ export async function prepareNarrationWith<L extends NarrationLine>(
     assets.set(key, (settled[index] as PromiseFulfilledResult<JobResult>).value);
   });
   return lines.map((line, index): NarratedLine<L> => {
-    const key = keys[index];
-    if (key === undefined) {
+    const entry = keys[index];
+    if (entry === undefined) {
       return line as NarratedLine<L>;
     }
-    const { asset, lipSync } = assets.get(key)!;
+    const { asset, lipSync } = assets.get(entry.key)!;
     return {
       ...line,
       audio: asset.audio,
       lipSync: line.lipSync ?? lipSync(),
-      narration: asset,
+      narration: asset.spokenText === entry.source ? asset : { ...asset, spokenText: entry.source },
     };
   });
 }

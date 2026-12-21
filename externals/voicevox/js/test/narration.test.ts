@@ -351,6 +351,22 @@ test('kana lines are keyed by their notation', async () => {
   assert.deepEqual(engine.requests.map((request) => request.path), ['/audio_query', '/accent_phrases', '/synthesis']);
 });
 
+test('lines sharing a kana share one synthesis but keep their own source', async () => {
+  const engine = await mockEngine();
+  onTestFinished(engine.close);
+  const cacheDir = setup();
+  const lines = await prepareNarration(
+    [
+      { ...kanaLine, id: 'a', spokenText: 'こんにちは、ずんだもんなのだ' },
+      { ...kanaLine, id: 'b', spokenText: 'こんにちわ、ずんだもんなのだ' },
+    ],
+    { speakers: speakersFor(engine), cacheDir },
+  );
+  assert.equal(engine.syntheses().length, 1);
+  assert.equal(lines[0].audio, lines[1].audio);
+  assert.deepEqual(lines.map((line) => line.narration!.spokenText), ['こんにちは、ずんだもんなのだ', 'こんにちわ、ずんだもんなのだ']);
+});
+
 test('a line without kana keeps its key', async () => {
   const engine = await mockEngine();
   onTestFinished(engine.close);
