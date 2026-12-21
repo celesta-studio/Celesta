@@ -189,8 +189,10 @@ class SoftwareContext implements Surface {
   bounds(x0: number, y0: number, x1: number, y1: number) {
     for (const region of this.clips) {
       const points = region.flat();
-      x0 = Math.max(x0, Math.floor(Math.min(...points.map(p => p[0])))), x1 = Math.min(x1, Math.ceil(Math.max(...points.map(p => p[0]))));
-      y0 = Math.max(y0, Math.floor(Math.min(...points.map(p => p[1])))), y1 = Math.min(y1, Math.ceil(Math.max(...points.map(p => p[1]))));
+      x0 = Math.max(x0, Math.floor(Math.min(...points.map(p => p[0]))));
+      x1 = Math.min(x1, Math.ceil(Math.max(...points.map(p => p[0]))));
+      y0 = Math.max(y0, Math.floor(Math.min(...points.map(p => p[1]))));
+      y1 = Math.min(y1, Math.ceil(Math.max(...points.map(p => p[1]))));
     }
     return [x0, y0, x1, y1];
   }

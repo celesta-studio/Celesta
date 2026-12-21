@@ -36,8 +36,8 @@
       "error",
       { "ignoreRestSiblings": true, "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }
     ],
+    "eslint/no-unused-expressions": "error",
     // Warnings until the code they flag is fixed, one rule at a time.
-    "eslint/no-unused-expressions": "warn",
     "typescript/triple-slash-reference": "warn",
     "unicorn/no-new-array": "warn",
     "unicorn/no-useless-spread": "warn",
