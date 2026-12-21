@@ -3868,6 +3868,74 @@ fn draws_an_images_new_file_and_an_overwritten_one() {
 }
 
 #[test]
+fn shares_only_unfitted_raster_textures_across_display_sizes() {
+    let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let png = dir.path().join("image.png");
+    let svg = dir.path().join("image.svg");
+    write_solid_png(&png, [255, 0, 0, 255], 0);
+    std::fs::write(
+        &svg,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>"#,
+    )
+    .unwrap();
+    let animation =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../renderer/tests/fixtures/two-frames.webp");
+    let image = |renderer: &mut GpuRenderer, path: &Path, width, fit, time| {
+        let asset = ResolvedAsset {
+            id: path.to_string_lossy().into_owned(),
+            location: AssetLocation::File {
+                path: path.to_string_lossy().into_owned(),
+            },
+        };
+        renderer
+            .image_texture(&asset, Some(width), Some(16.0), fit, time, 1.0, false)
+            .unwrap()
+    };
+
+    let (original, w, h) = image(&mut renderer, &png, 16.0, None, None);
+    assert_eq!((w, h), (16.0, 16.0));
+    let (resized, w, h) = image(&mut renderer, &png, 32.0, None, None);
+    assert_eq!((w, h), (32.0, 16.0));
+    assert!(original.same(&resized));
+
+    let fit = Some(ImageFit::Cover);
+    let (fitted, _, _) = image(&mut renderer, &png, 16.0, fit, None);
+    let (fitted_wide, _, _) = image(&mut renderer, &png, 16.1, fit, None);
+    assert!(!original.same(&fitted));
+    assert_eq!(
+        (fitted.width, fitted.height),
+        (fitted_wide.width, fitted_wide.height)
+    );
+    assert!(!fitted.same(&fitted_wide));
+    let (vector, _, _) = image(&mut renderer, &svg, 16.0, None, None);
+    let (vector_narrow, _, _) = image(&mut renderer, &svg, 15.5, None, None);
+    assert_eq!(
+        (vector.width, vector.height),
+        (vector_narrow.width, vector_narrow.height)
+    );
+    assert!(!vector.same(&vector_narrow));
+
+    let at = |source_time_seconds| {
+        Some(ImageAnimation {
+            source_time_seconds,
+            r#loop: true,
+        })
+    };
+    let (first, _, _) = image(&mut renderer, &animation, 16.0, None, at(0.0));
+    let (first_wide, _, _) = image(&mut renderer, &animation, 32.0, None, at(0.0));
+    let (second, _, _) = image(&mut renderer, &animation, 32.0, None, at(0.1));
+    assert!(first.same(&first_wide));
+    assert!(!first.same(&second));
+
+    write_solid_png(&png, [0, 255, 0, 255], 10);
+    let (revised, _, _) = image(&mut renderer, &png, 32.0, None, None);
+    assert!(!resized.same(&revised));
+}
+
+#[test]
 fn animated_images_draw_the_frame_at_their_time_as_the_cpu_does() {
     let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
         return;
