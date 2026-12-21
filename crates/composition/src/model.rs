@@ -218,7 +218,8 @@ impl LayerFilter {
             Self::Wave { amplitude, .. } => *amplitude == 0.0,
             Self::Noise { amount, .. }
             | Self::Scanlines { amount, .. }
-            | Self::ZoomBlur { amount, .. } => *amount == 0.0,
+            | Self::ZoomBlur { amount, .. }
+            | Self::Vignette { amount, .. } => *amount == 0.0,
             Self::Brightness { amount }
             | Self::Contrast { amount }
             | Self::Saturation { amount } => *amount == 1.0,
@@ -229,7 +230,6 @@ impl LayerFilter {
             Self::Tint { color, amount } => {
                 *amount == 0.0 || Color::from_hex(color).is_some_and(|color| color.alpha == 0)
             }
-            Self::Vignette { amount, .. } => *amount == 0.0,
         }
     }
 }
