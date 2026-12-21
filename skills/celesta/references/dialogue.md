@@ -150,7 +150,7 @@ const speech = resolveSpeechCues(plan, [{
 const cameraFrame = speech.cue('reveal').frame;
 ```
 
-Pages must reproduce the line text in order. Indices for `accentPhrase`, `mora` and `pause` start at zero; `edge` defaults to `'start'`. Omit `fallbackFraction` to reject a missing speech anchor. A manual frame is marked `manual`; exact speech timing is `aligned`; a fraction or estimated anchor is `approximate`. Lead and hold only affect the returned caption track, not audio or cue frames. Lead is capped at the line start and hold at the end of its gap. A page anchored at the voice's end must start before that end after lead is applied. Fractions use the recording duration in `timing` when present, otherwise the planned voice length in frames.
+Pages must reproduce the line text in order. Indices for `accentPhrase`, `mora` and `pause` start at zero; `edge` defaults to `'start'`. Omit `fallbackFraction` to reject a missing speech anchor. A manual frame is marked `manual`; exact speech timing is `aligned`; a fraction or estimated anchor is `approximate`. Lead and hold only affect the returned caption track, not audio or cue frames. Lead is capped at the line start and hold at the end of its gap. A page anchored at the voice's end must start before that end after lead is applied. Fractions and fallbacks use the measured audio length before rounding, or the explicit `durationInFrames` if supplied.
 
 ## PSD portraits and PSDTool presets
 

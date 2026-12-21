@@ -66,15 +66,14 @@ function resolveAnchor(
   anchor: SpeechAnchor,
   speech: SpeechTiming | undefined,
   fps: number,
-  duration: number,
+  fractionDurationInFrames: number,
   what: string,
 ): { frame: number; timing: SubtitlePageTiming } {
   if ('frame' in anchor) {
     return { frame: wholeFrames(anchor.frame, what), timing: 'manual' };
   }
-  const fractionDuration = speech === undefined ? duration : speech.durationInSeconds * fps;
   if ('fraction' in anchor) {
-    return { frame: fractionFrame(anchor.fraction, fractionDuration, what), timing: 'approximate' };
+    return { frame: fractionFrame(anchor.fraction, fractionDurationInFrames, what), timing: 'approximate' };
   }
   const [kind, index, spans] = 'mora' in anchor
     ? ['mora', anchor.mora, speech?.moras] as const
@@ -85,7 +84,7 @@ function resolveAnchor(
   const span = spans?.[index];
   if (!span) {
     if (anchor.fallbackFraction !== undefined) {
-      return { frame: fractionFrame(anchor.fallbackFraction, fractionDuration, what), timing: 'approximate' };
+      return { frame: fractionFrame(anchor.fallbackFraction, fractionDurationInFrames, what), timing: 'approximate' };
     }
     throw new Error(`${what}: no speech timing for ${kind} ${index}`);
   }
@@ -113,9 +112,10 @@ export function resolveSpeechCues(
     const what = `resolveSpeechCues(): line "${lineId}"`;
     if (seen.has(lineId)) throw new Error(`${what} is specified more than once`);
     seen.add(lineId);
-    const { line, from, durationInFrames: duration, gapInFrames } = plan.line(lineId);
+    const { line, from, durationInFrames: duration, durationInSeconds, gapInFrames } = plan.line(lineId);
+    const fractionDurationInFrames = durationInSeconds === undefined ? duration : durationInSeconds * plan.fps;
     const resolve = (anchor: SpeechAnchor, label: string) => {
-      const resolved = resolveAnchor(anchor, timing, plan.fps, duration, label);
+      const resolved = resolveAnchor(anchor, timing, plan.fps, fractionDurationInFrames, label);
       if (resolved.frame > duration) {
         throw new Error(`${label}: frame ${resolved.frame} is outside the ${duration}-frame voice`);
       }

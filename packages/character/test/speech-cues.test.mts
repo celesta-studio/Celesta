@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { setMediaProbe } from '@celesta.studio/react/internal';
 import { planDialogue, resolveSpeechCues } from '../src/index.js';
 import type { SpeechTiming } from '../src/index.js';
 
@@ -45,10 +46,10 @@ describe('resolveSpeechCues', () => {
   });
 
   it('uses the recording duration before rounding fraction anchors', async () => {
-    const plan = await planDialogue([{ id: 'line', text: 'ab', durationInFrames: 31 }], { fps: 30 });
+    setMediaProbe(async () => ({ durationSeconds: 1.02, audio: [] }));
+    const plan = await planDialogue([{ id: 'line', text: 'ab', audio: 'https://example.test/short.wav' }], { fps: 30 });
     const line = {
       lineId: 'line',
-      timing: { ...timing, durationInSeconds: 1.02 },
       cues: { middle: { fraction: 0.5 }, fallback: { mora: 0, fallbackFraction: 0.5 } },
     };
     const cues = resolveSpeechCues(plan, [line]);
@@ -59,6 +60,18 @@ describe('resolveSpeechCues', () => {
       pages: [{ text: 'a', at: { frame: 0 } }, { text: 'b', at: { fraction: 0.99 } }],
     }]);
     expect(pages[1]).toMatchObject({ from: 30, durationInFrames: 1 });
+  });
+
+  it('uses the measured WAV length rather than the phoneme total', async () => {
+    setMediaProbe(async () => ({ durationSeconds: 1.02, audio: [] }));
+    const plan = await planDialogue([{ id: 'line', text: 'ab', audio: 'https://example.test/voice.wav' }], { fps: 30 });
+    const result = resolveSpeechCues(plan, [{
+      lineId: 'line',
+      timing: { ...timing, durationInSeconds: 1.08 },
+      cues: { end: { fraction: 1 }, fallback: { mora: 0, fallbackFraction: 1 } },
+    }]);
+    expect(result.cue('end').frame).toBe(31);
+    expect(result.cue('fallback').frame).toBe(31);
   });
 
   it('checks a page at the rounded voice boundary after applying subtitle lead', async () => {
