@@ -120,16 +120,25 @@ impl PeakHandling {
 /// Measures `buffer`'s integrated loudness and true peak. Channels are
 /// weighted as BS.1770 weights left, right and centre (1.0 each).
 pub fn measure_loudness(buffer: &AudioBuffer) -> Loudness {
-    let integrated_lufs = meter(buffer, Mode::I).and_then(|mut meter| {
-        meter.add_frames_f32(&buffer.samples).ok()?;
-        meter.loudness_global().ok()
-    });
+    let (integrated_lufs, true_peak_dbtp) =
+        rayon::join(|| integrated_loudness(buffer), || true_peak_dbtp(buffer));
     Loudness {
-        integrated_lufs: integrated_lufs.filter(|lufs| lufs.is_finite()),
-        true_peak_dbtp: (buffer.channels > 0)
-            .then(|| amplitude_db(f64::from(highest_true_peak(buffer))))
-            .filter(|dbtp| dbtp.is_finite()),
+        integrated_lufs,
+        true_peak_dbtp,
     }
+}
+
+fn integrated_loudness(buffer: &AudioBuffer) -> Option<f64> {
+    meter(buffer, Mode::I).and_then(|mut meter| {
+        meter.add_frames_f32(&buffer.samples).ok()?;
+        meter.loudness_global().ok().filter(|lufs| lufs.is_finite())
+    })
+}
+
+fn true_peak_dbtp(buffer: &AudioBuffer) -> Option<f64> {
+    (buffer.channels > 0)
+        .then(|| amplitude_db(f64::from(highest_true_peak(buffer))))
+        .filter(|dbtp| dbtp.is_finite())
 }
 
 /// Brings `buffer` to `target`: one gain for the whole mix, plus true-peak
@@ -147,9 +156,24 @@ pub fn normalize_loudness(
     target: &LoudnessTarget,
     mut is_cancelled: impl FnMut() -> bool,
 ) -> Result<(f64, Loudness), AudioMixError> {
-    let input = measure_loudness(buffer);
+    let input = match target.peak_handling {
+        PeakHandling::Lower => measure_loudness(buffer),
+        PeakHandling::Limit => Loudness {
+            integrated_lufs: integrated_loudness(buffer),
+            true_peak_dbtp: None,
+        },
+    };
     let Some(integrated) = input.integrated_lufs else {
-        return Ok((0.0, input));
+        return Ok((
+            0.0,
+            Loudness {
+                integrated_lufs: None,
+                true_peak_dbtp: match target.peak_handling {
+                    PeakHandling::Lower => input.true_peak_dbtp,
+                    PeakHandling::Limit => true_peak_dbtp(buffer),
+                },
+            },
+        ));
     };
     let mut gain_db = target.integrated_lufs - integrated;
     match target.peak_handling {
@@ -344,7 +368,7 @@ impl Limiter {
     }
 }
 
-/// For each frame of `buffer`, the highest [`true_peak`] of any frame within
+/// For each frame of `buffer`, the highest true peak of any frame within
 /// `lookahead` frames of it.
 fn windowed_peaks(buffer: &AudioBuffer, lookahead: usize) -> Vec<f32> {
     let frames = buffer.frame_count();
@@ -357,9 +381,7 @@ fn windowed_peaks(buffer: &AudioBuffer, lookahead: usize) -> Vec<f32> {
             let start = index * PEAK_CHUNK_FRAMES;
             let from = start.saturating_sub(lookahead);
             let to = (start + chunk.len() + lookahead).min(frames);
-            let peaks: Vec<f32> = (from..to)
-                .map(|frame| true_peak(buffer, frame, &taps))
-                .collect();
+            let peaks = frame_peaks(buffer, from..to, &taps);
             // A running maximum over each frame's window: `window` holds
             // frames whose peaks decrease, so its front is the maximum.
             let mut window = std::collections::VecDeque::new();
@@ -438,44 +460,76 @@ fn bessel_i0(x: f64) -> f64 {
     sum
 }
 
-/// The highest absolute value of `frame` and the points interpolated between
-/// it and the next frame, over every channel.
-fn true_peak(buffer: &AudioBuffer, frame: usize, taps: &Taps) -> f32 {
+/// The highest absolute value at each frame and the points between it and
+/// the next frame, over every channel.
+fn frame_peaks(buffer: &AudioBuffer, range: std::ops::Range<usize>, taps: &Taps) -> Vec<f32> {
+    const LEFT: usize = HALF_TAPS - 1;
+    const LANES: usize = 8;
     let channels = usize::from(buffer.channels);
     let frames = buffer.frame_count();
-    let mut peak = 0.0_f32;
+    let mut peaks = vec![0.0_f32; range.len()];
+    let mut padded = vec![0.0_f32; range.len() + LEFT + HALF_TAPS];
+    let from = range.start.saturating_sub(LEFT);
+    let to = (range.end + HALF_TAPS).min(frames);
+    let offset = LEFT - (range.start - from);
     for channel in 0..channels {
-        // The frames the points are interpolated from; before the first and
-        // after the last is silence.
-        let mut around = [0.0_f32; 2 * HALF_TAPS];
-        for (k, sample) in around.iter_mut().enumerate() {
-            if let Some(at) = (frame + 1 + k)
-                .checked_sub(HALF_TAPS)
-                .filter(|&at| at < frames)
-            {
-                *sample = buffer.samples[at * channels + channel];
+        for (sample, frame) in padded[offset..offset + to - from]
+            .iter_mut()
+            .zip(buffer.samples[from * channels..to * channels].chunks_exact(channels))
+        {
+            *sample = frame[channel];
+        }
+        for (peak, sample) in peaks.iter_mut().zip(&padded[LEFT..]) {
+            *peak = peak.max(sample.abs());
+        }
+        let (blocks, tail) = peaks.as_chunks_mut::<LANES>();
+        for (block, peaks) in blocks.iter_mut().enumerate() {
+            let start = block * LANES;
+            let samples = &padded[start..][..LANES + 2 * HALF_TAPS - 1];
+            for phase in taps {
+                // Vectorize across frames, not taps: each sum still adds
+                // the products in the original order.
+                let mut sums = [-0.0_f32; LANES];
+                for (tap, samples) in phase.iter().zip(samples.windows(LANES)) {
+                    for (sum, sample) in sums.iter_mut().zip(samples) {
+                        *sum += sample * tap;
+                    }
+                }
+                for (peak, sum) in peaks.iter_mut().zip(sums) {
+                    *peak = peak.max(sum.abs());
+                }
             }
         }
-        peak = peak.max(around[HALF_TAPS - 1].abs());
-        for taps in taps {
-            let value: f32 = around
-                .iter()
-                .zip(taps)
-                .map(|(sample, tap)| sample * tap)
-                .sum();
-            peak = peak.max(value.abs());
+        let tail_start = range.len() - tail.len();
+        for (peak, samples) in tail
+            .iter_mut()
+            .zip(padded[tail_start..].windows(2 * HALF_TAPS))
+        {
+            for phase in taps {
+                let sum: f32 = samples
+                    .iter()
+                    .zip(phase)
+                    .map(|(sample, tap)| sample * tap)
+                    .sum();
+                *peak = peak.max(sum.abs());
+            }
         }
     }
-    peak
+    peaks
 }
 
-/// The highest [`true_peak`] of `buffer`.
+/// The highest true peak of `buffer`.
 fn highest_true_peak(buffer: &AudioBuffer) -> f32 {
     let taps = interpolation_taps();
-    (0..buffer.frame_count())
+    let frames = buffer.frame_count();
+    (0..frames.div_ceil(PEAK_CHUNK_FRAMES))
         .into_par_iter()
-        .with_min_len(PEAK_CHUNK_FRAMES)
-        .map(|frame| true_peak(buffer, frame, &taps))
+        .map(|index| {
+            let from = index * PEAK_CHUNK_FRAMES;
+            frame_peaks(buffer, from..(from + PEAK_CHUNK_FRAMES).min(frames), &taps)
+                .into_iter()
+                .fold(0.0, f32::max)
+        })
         .reduce(|| 0.0, f32::max)
 }
 
@@ -496,4 +550,63 @@ fn db_amplitude(db: f64) -> f64 {
 
 fn amplitude_db(amplitude: f64) -> f64 {
     20.0 * amplitude.log10()
+}
+
+#[cfg(test)]
+mod peak_tests {
+    use super::*;
+
+    #[test]
+    fn chunked_peaks_match_frame_by_frame_interpolation() {
+        let frames = PEAK_CHUNK_FRAMES + 13;
+        let buffer = AudioBuffer {
+            sample_rate: 48_000,
+            channels: 2,
+            samples: (0..2 * frames)
+                .map(|index| ((index * 419 % 1021) as f32 - 510.0) / 512.0)
+                .collect(),
+        };
+        let taps = interpolation_taps();
+        let expected: Vec<_> = (0..frames)
+            .map(|frame| {
+                let mut peak = 0.0_f32;
+                for channel in 0..2 {
+                    let around: [f32; 2 * HALF_TAPS] = std::array::from_fn(|tap| {
+                        (frame + 1 + tap)
+                            .checked_sub(HALF_TAPS)
+                            .filter(|&at| at < frames)
+                            .map_or(0.0, |at| buffer.samples[at * 2 + channel])
+                    });
+                    peak = peak.max(around[HALF_TAPS - 1].abs());
+                    for phase in &taps {
+                        let value: f32 = around
+                            .iter()
+                            .zip(phase)
+                            .map(|(sample, tap)| sample * tap)
+                            .sum();
+                        peak = peak.max(value.abs());
+                    }
+                }
+                peak
+            })
+            .collect();
+        for start in (0..frames).step_by(PEAK_CHUNK_FRAMES) {
+            let end = (start + PEAK_CHUNK_FRAMES).min(frames);
+            assert_eq!(
+                frame_peaks(&buffer, start..end, &taps),
+                expected[start..end]
+            );
+        }
+        assert_eq!(
+            highest_true_peak(&buffer),
+            expected.iter().copied().fold(0.0, f32::max)
+        );
+        let lookahead = 19;
+        let held = windowed_peaks(&buffer, lookahead);
+        for (frame, peak) in held.into_iter().enumerate() {
+            let window =
+                &expected[frame.saturating_sub(lookahead)..(frame + lookahead + 1).min(frames)];
+            assert_eq!(peak, window.iter().copied().fold(0.0, f32::max));
+        }
+    }
 }

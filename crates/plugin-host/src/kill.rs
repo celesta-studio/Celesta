@@ -60,7 +60,10 @@ impl PluginKillHandle {
 /// the switch. A [`crate::PluginHost`] and a `celesta_media::MediaBackend`
 /// with one start no process once it is killed.
 #[derive(Clone, Default)]
-pub struct PluginKillSwitch(Arc<Mutex<Switch>>);
+pub struct PluginKillSwitch {
+    state: Arc<Mutex<Switch>>,
+    parent: Option<Arc<Self>>,
+}
 
 #[derive(Default)]
 struct Switch {
@@ -71,6 +74,15 @@ struct Switch {
 impl PluginKillSwitch {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A group that can be killed without stopping its parent, and whose
+    /// processes also stop when the parent is killed.
+    pub fn child(&self) -> Self {
+        Self {
+            parent: Some(Arc::new(self.clone())),
+            ..Self::default()
+        }
     }
 
     /// Kills every registered process; requests waiting on them return.
@@ -87,11 +99,18 @@ impl PluginKillSwitch {
 
     pub fn is_killed(&self) -> bool {
         self.lock().killed
+            || self
+                .parent
+                .as_ref()
+                .is_some_and(|parent| parent.is_killed())
     }
 
     /// Has [`Self::kill`] stop `process` too; stops it at once when the
     /// switch was killed already.
     pub fn register(&self, process: PluginKillHandle) {
+        if let Some(parent) = &self.parent {
+            parent.register(process.clone());
+        }
         let mut switch = self.lock();
         if switch.killed {
             drop(switch);
@@ -103,7 +122,7 @@ impl PluginKillSwitch {
     }
 
     fn lock(&self) -> MutexGuard<'_, Switch> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

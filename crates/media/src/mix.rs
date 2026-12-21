@@ -43,7 +43,8 @@ pub fn mix_audio_graph_with_ducks_cancellable(
     decoder: &mut impl AudioDecoder,
     is_cancelled: impl FnMut() -> bool,
 ) -> Result<(AudioBuffer, DuckCurves), AudioMixError> {
-    let (mut buffer, ducks) = mix_unclipped(graph, asset_root, duration, decoder, is_cancelled)?;
+    let (mut buffer, ducks) =
+        mix_unclipped(graph, asset_root, duration, decoder, None, is_cancelled)?;
     for sample in &mut buffer.samples {
         *sample = sample.clamp(-1.0, 1.0);
     }
@@ -59,7 +60,29 @@ pub fn mix_audio_graph_unclipped_cancellable(
     decoder: &mut impl AudioDecoder,
     is_cancelled: impl FnMut() -> bool,
 ) -> Result<AudioBuffer, AudioMixError> {
-    mix_unclipped(graph, asset_root, duration, decoder, is_cancelled).map(|(buffer, _)| buffer)
+    mix_unclipped(graph, asset_root, duration, decoder, None, is_cancelled)
+        .map(|(buffer, _)| buffer)
+}
+
+/// Mixes unclipped stereo audio, reusing results decoded at the graph's sample
+/// rate for resolved paths. Only results used by the graph are consumed.
+pub fn mix_audio_graph_unclipped_with_decoded_cancellable(
+    graph: &AudioGraph,
+    asset_root: &Path,
+    duration: Time,
+    decoder: &mut impl AudioDecoder,
+    prefetched: HashMap<PathBuf, Result<AudioBuffer, MediaError>>,
+    is_cancelled: impl FnMut() -> bool,
+) -> Result<AudioBuffer, AudioMixError> {
+    mix_unclipped(
+        graph,
+        asset_root,
+        duration,
+        decoder,
+        Some(prefetched),
+        is_cancelled,
+    )
+    .map(|(buffer, _)| buffer)
 }
 
 fn mix_unclipped(
@@ -67,6 +90,7 @@ fn mix_unclipped(
     asset_root: &Path,
     duration: Time,
     decoder: &mut impl AudioDecoder,
+    mut prefetched: Option<HashMap<PathBuf, Result<AudioBuffer, MediaError>>>,
     mut is_cancelled: impl FnMut() -> bool,
 ) -> Result<(AudioBuffer, DuckCurves), AudioMixError> {
     const CHANNELS: u16 = 2;
@@ -104,7 +128,15 @@ fn mix_unclipped(
             }
         })?;
         if !decoded.contains_key(&path) {
-            let audio = decoder.decode_audio(&path, graph.sample_rate, CHANNELS)?;
+            let audio = match prefetched.as_mut().and_then(|cache| cache.remove(&path)) {
+                Some(Err(error)) => return Err(error.into()),
+                Some(Ok(audio))
+                    if audio.sample_rate == graph.sample_rate && audio.channels == CHANNELS =>
+                {
+                    audio
+                }
+                _ => decoder.decode_audio(&path, graph.sample_rate, CHANNELS)?,
+            };
             if is_cancelled() {
                 return Err(AudioMixError::Cancelled);
             }
@@ -157,14 +189,36 @@ fn mix_unclipped(
             continue;
         }
         let mut gain = ClipGain::new(clip, duck)?;
+        let static_playback = match (&clip.playback_rate, &clip.volume) {
+            (Animatable::Static(rate), Animatable::Static(volume)) if prefetched.is_some() => {
+                SampleClock::new(graph.sample_rate, clip.range.start, start..end)
+                    .map(|clock| (clock, *rate, volume.clamp(0.0, 16.0)))
+            }
+            _ => None,
+        };
         for output_frame in start..end {
             if output_frame & 2_047 == 0 && is_cancelled() {
                 return Err(AudioMixError::Cancelled);
             }
             let project_time = Time::samples(output_frame, graph.sample_rate);
-            let local_time = project_time.checked_sub(clip.range.start)?;
-            let source_seconds =
-                source_start_seconds + integrate_f64(&clip.playback_rate, local_time)?;
+            let (source_seconds, local_time, local_seconds) = match static_playback {
+                Some((clock, rate, _)) => {
+                    let seconds = clock.seconds(output_frame);
+                    (
+                        source_start_seconds + rate * seconds.max(0.0),
+                        None,
+                        seconds,
+                    )
+                }
+                None => {
+                    let local = project_time.checked_sub(clip.range.start)?;
+                    (
+                        source_start_seconds + integrate_f64(&clip.playback_rate, local)?,
+                        Some(local),
+                        0.0,
+                    )
+                }
+            };
             if source_end_seconds.is_some_and(|end| source_seconds >= end) {
                 continue;
             }
@@ -187,7 +241,12 @@ fn mix_unclipped(
                 (source_frame + 1).min(source.frame_count() - 1)
             };
             let fraction = (source_position - source_frame as f64) as f32;
-            let volume = gain.at(local_time, project_time)?;
+            let volume = match static_playback {
+                Some((_, _, volume)) => {
+                    (volume * gain.fade.gain(local_seconds) * gain.duck_at(project_time)?) as f32
+                }
+                None => gain.at(local_time.expect("nonstatic playback"), project_time)?,
+            };
             for channel in 0..usize::from(CHANNELS) {
                 let from = source.samples[source_frame * usize::from(CHANNELS) + channel];
                 let to = source.samples[next_frame * usize::from(CHANNELS) + channel];
@@ -205,6 +264,48 @@ fn mix_unclipped(
         samples: output,
     };
     Ok((buffer, ducks))
+}
+
+#[derive(Clone, Copy)]
+struct SampleClock {
+    step: i64,
+    offset: i64,
+    timescale: f64,
+}
+
+impl SampleClock {
+    fn new(sample_rate: u32, origin: Time, frames: std::ops::Range<i64>) -> Option<Self> {
+        if frames.is_empty() || origin.value == i64::MIN {
+            return None;
+        }
+        let (mut left, mut right) = (sample_rate, origin.timescale);
+        while right != 0 {
+            (left, right) = (right, left % right);
+        }
+        let step = origin.timescale / left;
+        let timescale = sample_rate.checked_mul(step)?;
+        let offset = origin.value.checked_mul(i64::from(sample_rate / left))?;
+        // Exact conversions make division round identically to Time's
+        // reduced fraction. Leave larger values to checked_sub.
+        const EXACT_INTEGER: u64 = 1 << 53;
+        let last = (frames.end - 1).checked_mul(i64::from(step))?;
+        let first = frames.start.checked_mul(i64::from(step))?;
+        if first.checked_sub(offset)?.unsigned_abs() > EXACT_INTEGER
+            || last.checked_sub(offset)?.unsigned_abs() > EXACT_INTEGER
+        {
+            return None;
+        }
+        Some(Self {
+            step: i64::from(step),
+            offset,
+            timescale: f64::from(timescale),
+        })
+    }
+
+    #[inline]
+    fn seconds(self, frame: i64) -> f64 {
+        (frame * self.step - self.offset) as f64 / self.timescale
+    }
 }
 
 /// A clip's gain along the timeline, read at increasing times: its volume
@@ -235,13 +336,17 @@ impl<'a> ClipGain<'a> {
         local_time: Time,
         project_time: Time,
     ) -> Result<f32, AudioMixError> {
-        let ducking = match &mut self.ducking {
-            Some(cursor) => cursor.evaluate(project_time)?,
-            None => 1.0,
-        };
+        let ducking = self.duck_at(project_time)?;
         Ok((evaluate_f64(self.volume, local_time)?.clamp(0.0, 16.0)
             * self.fade.gain(local_time.as_seconds()?)
             * ducking) as f32)
+    }
+
+    fn duck_at(&mut self, project_time: Time) -> Result<f64, AudioMixError> {
+        match &mut self.ducking {
+            Some(cursor) => Ok(cursor.evaluate(project_time)?),
+            None => Ok(1.0),
+        }
     }
 }
 

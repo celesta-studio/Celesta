@@ -36,7 +36,8 @@ pub use loudness::{
 };
 pub use mix::{
     frame_byte_len, mix_audio_graph, mix_audio_graph_cancellable,
-    mix_audio_graph_unclipped_cancellable, mix_audio_graph_with_ducks_cancellable, video_seconds,
+    mix_audio_graph_unclipped_cancellable, mix_audio_graph_unclipped_with_decoded_cancellable,
+    mix_audio_graph_with_ducks_cancellable, video_seconds,
 };
 pub use nv12::pack_nv12;
 pub use p010::P010Color;

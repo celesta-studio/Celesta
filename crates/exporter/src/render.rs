@@ -1,3 +1,4 @@
+use crate::DEFAULT_REACT_AUDIO_SAMPLE_RATE;
 use crate::control::{ExportCancellation, ExportProgress, GraphicsInfo};
 use crate::encode::{ExportSession, TIMING_VARIABLE, readback_for};
 use crate::error::ExportError;
@@ -6,6 +7,7 @@ use crate::project::{ProjectLayers, project_fonts, project_frame};
 use crate::quality::{self, SceneFindings, SceneLint};
 use crate::range::ExportWindow;
 use crate::react::ReactVideoRequest;
+use crate::react_entry::AudioPrefetch;
 use celesta_composition::{Rational, Time, TimeError};
 use celesta_evaluator::Evaluator;
 use celesta_gpu_renderer::{Color, GpuRenderOptions, GpuRenderer, NoticeLevel};
@@ -123,6 +125,7 @@ impl Exporter {
             output_path,
             staged,
             audio: react_audio,
+            audio_prefetch,
             subtitles: react_subtitles,
         } = request;
         session.set_first_frame(start_frame);
@@ -277,6 +280,13 @@ impl Exporter {
                 let render_started = Instant::now();
                 let timing = std::env::var_os(TIMING_VARIABLE).is_some_and(|value| value == "1");
                 handles.push(start_worker(Some(bridge), hardware)?);
+                if hardware && session.encodes_audio() {
+                    let sample_rate = project
+                        .map_or(DEFAULT_REACT_AUDIO_SAMPLE_RATE, |(project, _)| {
+                            project.settings.sample_rate
+                        });
+                    *audio_prefetch = AudioPrefetch::start(self.media(), cancellation, sample_rate);
+                }
                 let mut reported_warnings = ReportedWarnings::default();
                 let mut lint = SceneLint::for_export(metadata.frame_rate, hardware);
                 let mut pending = BTreeMap::new();
@@ -314,6 +324,9 @@ impl Exporter {
                         subtitles,
                         ..
                     } = evaluation;
+                    if let Some(prefetch) = audio_prefetch {
+                        prefetch.offer(asset_root, &audio);
+                    }
                     react_audio.extend(audio);
                     react_subtitles.extend(subtitles);
                     scene.fonts.extend(project_fonts.iter().cloned());
