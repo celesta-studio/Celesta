@@ -35,6 +35,8 @@ use std::ptr::{null, null_mut};
 /// An open video encoder.
 pub(crate) struct VideoSession {
     context: CodecContext,
+    /// NVENC can upload packed NV12 rows directly from the owned input.
+    direct_nv12: bool,
     /// The frames handed to the encoder, in the encoder's pixel format: one
     /// more whenever the encoder still holds every one (a frame-threaded
     /// encoder such as `prores_ks` keeps those it has not finished), each
@@ -489,10 +491,19 @@ pub(crate) fn open(
     let input_bytes = unsafe { av_image_get_buffer_size(input, width, height, 1) };
     let input_bytes =
         usize::try_from(input_bytes).map_err(|_| av_error(input_bytes, "size the input frames"))?;
+    #[cfg(target_os = "linux")]
+    let direct_nv12 = codec == VideoCodec::Nvenc && plan.input == PixelFormat::Nv12;
+    #[cfg(not(target_os = "linux"))]
+    let direct_nv12 = false;
     Ok(Opened {
         session: VideoSession {
             context,
-            frames: vec![Frame::video(plan.format, request.width, request.height)?],
+            direct_nv12,
+            frames: if direct_nv12 {
+                Vec::new()
+            } else {
+                vec![Frame::video(plan.format, request.width, request.height)?]
+            },
             format: plan.format,
             packet: PacketBuf::new()?,
             scaler,
@@ -526,7 +537,7 @@ fn h264_config(bytes: &[u8]) -> Result<TrackConfig, MediaError> {
 impl VideoSession {
     /// Encodes `pixels`, a tightly packed frame of the session's input, at
     /// `pts`.
-    pub(crate) fn encode(&mut self, pts: i64, pixels: &[u8]) -> Result<Encoded, MediaError> {
+    pub(crate) fn encode(&mut self, pts: i64, pixels: Vec<u8>) -> Result<Encoded, MediaError> {
         if pixels.len() != self.input_bytes {
             return Err(MediaError::Codec(format!(
                 "a {}x{} {:?} frame is {} bytes, not {}",
@@ -537,14 +548,18 @@ impl VideoSession {
                 pixels.len()
             )));
         }
-        let frame = self.writable_frame()?;
-        // SAFETY: `pixels` holds a whole frame of `self.input` (checked
-        // above), and nothing else references the frame's buffers; the
-        // encoder takes its own reference to what it keeps.
-        unsafe {
-            match &self.scaler {
-                Some(scaler) => scaler.convert(frame, pixels)?,
-                None => {
+        let owned;
+        let frame = if self.direct_nv12 {
+            owned = Frame::nvenc_nv12(self.width, self.height, pixels)?;
+            owned.as_ptr()
+        } else {
+            let frame = self.writable_frame()?;
+            // SAFETY: pixels holds a whole frame of self.input (checked
+            // above), and nothing else references the writable buffers.
+            unsafe {
+                if let Some(scaler) = &self.scaler {
+                    scaler.convert(frame, &pixels)?;
+                } else {
                     let mut source = [null_mut::<u8>(); 4];
                     let mut strides = [0 as c_int; 4];
                     let result = av_image_fill_arrays(
@@ -570,6 +585,11 @@ impl VideoSession {
                     );
                 }
             }
+            frame
+        };
+        // SAFETY: frame is valid for the session and alive for this call;
+        // the encoder takes its own reference to any buffers it keeps.
+        unsafe {
             (*frame).pts = av_rescale_q(pts, self.track_base, self.frame_base);
             (*frame).duration = 1;
             self.color.apply_to_frame(frame);
@@ -804,7 +824,7 @@ mod tests {
         let frame = vec![128; 32 * 16 * 8];
         let mut packets = Vec::new();
         for index in 0..10 {
-            let encoded = opened.session.encode(index * 1001, &frame).unwrap();
+            let encoded = opened.session.encode(index * 1001, frame.clone()).unwrap();
             packets.extend(encoded.packets);
         }
         packets.extend(opened.session.finish().unwrap().packets);
@@ -902,7 +922,12 @@ mod tests {
         let frame = vec![0x80; 64 * 32 * 8];
         let mut packets = 0;
         for index in 0..60 {
-            packets += opened.session.encode(index, &frame).unwrap().packets.len();
+            packets += opened
+                .session
+                .encode(index, frame.clone())
+                .unwrap()
+                .packets
+                .len();
         }
         packets += opened.session.finish().unwrap().packets.len();
         assert_eq!(packets, 60);
