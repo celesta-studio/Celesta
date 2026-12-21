@@ -20,7 +20,7 @@
 - `NarrationStage` is `'config' | 'audio_query' | 'accent_phrases' | 'prosody' | 'synthesis' | 'write'`.
 - Notation marks: `'`, `/`, `、`, `_`, `？` (full-width question mark).
 - User-guide changes go to both `packages/website/content/en/` and `packages/website/content/ja/`. Japanese docs use established terms (アクセント句, モーラ, AquesTalk風記法); do not coin words.
-- Commits are new commits (never amend), each ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Every fix is a new commit; never amend.
 
 ## Review Focus
 
@@ -41,7 +41,8 @@
 - Modify `externals/voicevox/js/src/index.ts` — export `NarrationProsody`.
 - Modify `externals/voicevox/js/test/narration.test.ts` — mock `/accent_phrases`; integration tests.
 - Modify `externals/sharevox/js/test/narration.test.ts` — one `kana` + `prosody` test.
-- Docs: `packages/website/content/{en,ja}/docs/05-(packages)/03-voicevox.md`, `05-sharevox.md`; `externals/voicevox/js/README.md`; `externals/sharevox/js/README.md`; `externals/voicevox/skills/celesta-voicevox/SKILL.md`; `externals/sharevox/skills/celesta-sharevox/SKILL.md`; `skills/celesta/references/speech-plugins.md`.
+- Docs: `packages/website/content/{en,ja}/docs/05-(packages)/03-voicevox.md`, `05-sharevox.md`; `externals/voicevox/js/README.md`; `externals/sharevox/js/README.md`; `externals/voicevox/skills/celesta-voicevox/SKILL.md`; `externals/sharevox/skills/celesta-sharevox/SKILL.md`; `skills/celesta/references/speech-plugins.md`, `errors.md`, `dialogue.md`; `packages/website/content/{en,ja}/docs/03-(guides)/07-dialogue.md`.
+- Create `docs/handoff/2026-12-21-voicevox-kana-prosody.md` — the handoff note `AGENTS.md` asks for.
 
 ---
 
@@ -129,8 +130,8 @@
 
   - `a line with kana is synthesized from its notation`: line `{ id: 'k', speaker: 'zunda', text: 'こんにちは、ずんだもんなのだ', kana: "コンニチワ'、ズンダ'モンナ/ノダ'" }`, speaker `zunda` with `katakanaEnglish: true`. Assert request paths are `['/audio_query', '/accent_phrases', '/synthesis']` in that order; `/audio_query` params are `{ text: 'コンニチワズンダモンナノダ', speaker: '3' }` (no `enable_katakana_english`); `/accent_phrases` params are `{ text: "コンニチワ'、ズンダ'モンナ/ノダ'", speaker: '3', is_kana: 'true' }`; the synthesized query's first mora pitch is 6.5 and its `kana` is the notation; `futureField` survives; `narration.spokenText` is `'こんにちは、ずんだもんなのだ'`; the saved entry's `input.text` is the notation, `input.kana` is `true`, `input.katakanaEnglish` is `null`.
   - `kana lines are keyed by their notation`: after the line above is cached, changing `text`, adding `spokenText`, or toggling the speaker's `katakanaEnglish` makes no request; changing `kana` makes one `/accent_phrases` and one `/synthesis`.
-  - `a line without kana keeps its key`: the saved `input` of `script[0]` has no `kana` key and equals the object today's code writes (assert `Object.keys(input)` is exactly `['format','engine','text','styleId','query','interrogativeUpspeak','katakanaEnglish','revision','scriptRevision']`).
-  - `kana needs no string source`: `{ id: 's', speaker: 'zunda', text: ['a', 'b'], kana: "ア'" }` is synthesized and its `narration.spokenText` is `"ア'"`.
+  - `a line without kana keeps its key`: `script[0]`'s `narration.key` is exactly `'844c68c3d510d4ca5a445b4946bde7e9'` (today's key; `baseUrl` is not in it), and its saved `input` has exactly the keys `['format','engine','text','styleId','query','interrogativeUpspeak','katakanaEnglish','revision','scriptRevision']`.
+  - `kana needs no string source`: `{ id: 's', speaker: 'zunda', text: ['a', 'b'], kana: "ア'" }` is synthesized, its `narration.spokenText` is `"ア'"`, and the narrated line goes through `planDialogue([line], { fps: 30 })` from `@celesta.studio/character` without throwing (it skips `spokenTextOf()` because the line has `lipSync`).
   - In `configuration errors fail before any request`, add: `kana: ''` and `kana: 3` reject with `/failed at config: `kana` must be a non-empty string in AquesTalk-like notation/`.
   - In `an unavailable engine and malformed answers are reported by stage`, add a mock answering `/accent_phrases` with status 400 and body `{"detail":{"text":"アクセントを指定していないアクセント句があります: ゼッタイニ’","error_name":"ACCENT_NOTFOUND"}}`; a line with `kana: 'ゼッタイニ’'` rejects with an error whose `stage` is `'accent_phrases'` and whose message matches `/answered 400: アクセントを指定していないアクセント句があります: ゼッタイニ’$/`.
   - In `lines with their own audio are passed through without synthesis`, give `handWritten` `kana: "ア'"`, `prosody: [{ match: 'ア', pitch: 1 }]` and `voice: { styleId: 1 }`, and keep the existing assertions (same object back, no request for it).
@@ -138,7 +139,7 @@
 - [ ] **Step 2: Run them to see them fail**
 
   Run: `pnpm --dir externals/voicevox/js exec vitest run test/narration.test.ts -t 'kana'`
-  Expected: FAIL — requests go to `/audio_query` with the text; no `/accent_phrases`.
+  Expected: FAIL — requests go to `/audio_query` with the text; no `/accent_phrases`. `a line without kana keeps its key` PASSES already: it pins today's key before `narration.ts` changes. If it fails here, fix the test's literal from today's code before going on.
 
 - [ ] **Step 3: Implement in `narration.ts`.**
   - Validation: when `line.kana !== undefined` and it is not a non-empty string, `fail('`kana` must be a non-empty string in AquesTalk-like notation')`. The string-source check (`text` not a string → "give the line a `spokenText`", empty spoken text) runs only when there is no `kana`. The job's engine text is `kana ?? spokenText ?? text`.
@@ -218,7 +219,7 @@
 **Interfaces:**
 - Consumes: `NarrationLine.kana`, `NarrationLine.prosody` (via `SharevoxNarrationLine extends NarrationLine`).
 
-- [ ] **Step 1: Write the test** `kana and prosody reach SHAREVOX Engine`: extend the SHAREVOX mock to answer `/accent_phrases` with the recorded query's `accent_phrases`; a line with `kana` (the recorded query's own `kana` if it has one, else a notation built from its moras with one `'` per phrase) and `prosody: [{ match: <first mora's text>, pitch: 0.1 }]` makes `/audio_query`, `/accent_phrases` (with `is_kana: 'true'`, no `enable_katakana_english`), `/synthesis`, and the synthesized first mora's pitch is the recorded one + 0.1.
+- [ ] **Step 1: Write the test** `kana and prosody reach SHAREVOX Engine`: extend the SHAREVOX mock to answer `/accent_phrases` with the recorded query's `accent_phrases`; a line with `kana` (the recorded query's own `kana` if it has one, else a notation built from its moras with one `'` per phrase) and `prosody: [{ match: <first mora's text>, nth: 1, pitch: 0.1 }]` (`nth: 1`, since that text may occur again in the reading; pitch only, because SHAREVOX's lip sync times the moras from the WAV and throws when the mock WAV's length disagrees with lengthened moras) makes `/audio_query`, `/accent_phrases` (with `is_kana: 'true'`, no `enable_katakana_english`), `/synthesis`, and the synthesized first mora's pitch is the recorded one + 0.1.
 
 - [ ] **Step 2: Run it**
 
@@ -248,7 +249,9 @@
 
 - [ ] **Step 3: READMEs.** `externals/voicevox/js/README.md`: the two fields in "Synthesizing a script" with a short example and `NarrationProsody` in the exports list. `externals/sharevox/js/README.md`: one line that they are supported.
 
-- [ ] **Step 4: Skills.** `celesta-voicevox/SKILL.md`: add `kana` and `prosody` rows to the line-field table; a section "Accent and prosody" with the agent loop — read `narration.query.kana` (or the entry JSON's `query.kana`) for the engine's current notation, move marks, write `kana`; take `match` from the same reading; after editing `spokenText`/`text`, derive `kana` again; to convert a VOICEVOX editor take, compare its moras with the engine's query for the same notation and write the differences as `prosody`; the every-phrase-needs-`'` rule; the `prosody` stage messages and what to do (`nth`, longer `match`). `celesta-sharevox/SKILL.md`: one line that both fields work as in the VOICEVOX skill. `skills/celesta/references/speech-plugins.md`: mention both fields in the VOICEVOX and SHAREVOX sections.
+- [ ] **Step 4: Skills.** `celesta-voicevox/SKILL.md`: add `kana` and `prosody` rows to the line-field table; a section "Accent and prosody" with the agent loop — read `narration.query.kana` (or the entry JSON's `query.kana`) for the engine's current notation, move marks, write `kana`; take `match` from the same reading; after editing `spokenText`/`text`, derive `kana` again; to convert a VOICEVOX editor take, compare its moras with the engine's query for the same notation and write the differences as `prosody`; the every-phrase-needs-`'` rule; the `prosody` stage messages and what to do (`nth`, longer `match`). `celesta-sharevox/SKILL.md`: one line that both fields work as in the VOICEVOX skill. `skills/celesta/references/speech-plugins.md`: mention both fields in the VOICEVOX and SHAREVOX sections. `skills/celesta/references/errors.md`: rows for `failed at accent_phrases` (fix the notation; every phrase needs a `'`; use ASCII `'`, not `’`) and `failed at prosody` (add `nth` or lengthen `match`; the reading is in `query.kana`). `skills/celesta/references/dialogue.md`: next to the `spokenText` bullet, one line that `prepareNarration()` lines can also carry `kana` and `prosody` (see the VOICEVOX skill).
+
+- [ ] **Step 4b: Dialogue guide (en and ja).** In `packages/website/content/{en,ja}/docs/03-(guides)/07-dialogue.md`, the `prepareNarration()` paragraph says only lines whose spoken text or voice changes are synthesized again; add `kana` and `prosody` to that list and link to the VOICEVOX page section.
 
 - [ ] **Step 5: Check**
 
@@ -258,6 +261,24 @@
 - [ ] **Step 6: Commit**
 
   ```bash
-  git add packages/website/content externals/voicevox/js/README.md externals/sharevox/js/README.md externals/voicevox/skills externals/sharevox/skills skills/celesta/references/speech-plugins.md
+  git add packages/website/content externals/voicevox/js/README.md externals/sharevox/js/README.md externals/voicevox/skills externals/sharevox/skills skills/celesta/references
   git commit -m "docs: document kana and prosody for VOICEVOX and SHAREVOX narration"
   ```
+
+---
+
+### Task 6: Handoff note
+
+**Files:**
+- Create: `docs/handoff/2026-12-21-voicevox-kana-prosody.md`
+
+- [ ] **Step 1: Write the note** (as `AGENTS.md` asks): the specification in a few lines with a link to the spec; implementation details (`prosody.ts`, the `kana` request flow, key input rules, `detail.text` in `request()`); the checks run (`pnpm --dir externals/voicevox/js test`, `pnpm --dir externals/sharevox/js test`) and their results; anything verified against a real engine.
+
+- [ ] **Step 2: Commit** (notes only, so CI is skipped)
+
+  ```bash
+  git add docs/handoff/2026-12-21-voicevox-kana-prosody.md
+  git commit -m "docs: hand off VOICEVOX kana and prosody [ci skip]"
+  ```
+
+  If this commit would end up the newest on the pull request, fold the note into Task 5's commit instead, so the required checks still report.
