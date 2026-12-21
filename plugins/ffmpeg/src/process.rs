@@ -220,8 +220,9 @@ impl FfmpegCodec {
                     let opened = self.open_video(&VideoEncoderRequest {
                         component: &component.id,
                         settings: &settings,
+                        // SVT-AV1 takes nothing smaller (before 3.0).
                         width: 64,
-                        height: 32,
+                        height: 64,
                         frame_rate: Rational::new(25, 1),
                         timescale: 25,
                         offered: &[PixelFormat::Rgba16, PixelFormat::Rgba8],

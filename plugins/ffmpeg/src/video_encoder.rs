@@ -391,13 +391,14 @@ pub(crate) fn open(
     let plan = plan(codec, &settings, request.offered)?;
     let color = AvColor::from_color(request.color)?;
     let (width, height) = (dimension(request.width)?, dimension(request.height)?);
-    // SVT-AV1 turns adaptive quantization off below 64 pixels, and then
-    // refuses its variable bitrate with only "Invalid argument".
-    if codec == VideoCodec::Av1 && plan.bit_rate.is_some() && (width < 64 || height < 64) {
-        return Err(invalid(
-            "rateControl",
-            "bitrate needs a video at least 64 pixels wide and high; use crf",
-        ));
+    // SVT-AV1 before 3.0 takes nothing smaller, and later releases turn
+    // adaptive quantization off there and then refuse a bitrate; either
+    // way it says only "Invalid argument".
+    if codec == VideoCodec::Av1 && (width < 64 || height < 64) {
+        return Err(MediaError::Codec(format!(
+            "AV1 (SVT-AV1) needs a video at least 64 pixels wide and high, not {}x{}",
+            request.width, request.height
+        )));
     }
     let input = av_format(plan.input);
     // Before the codec opens, so a matrix libswscale cannot convert RGB to

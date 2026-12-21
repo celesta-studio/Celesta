@@ -32,14 +32,14 @@ or set to `bitrate`. If you name x264 explicitly, use `rateControl=vbr`.
 | `ffmpeg/av1` | `preset` | 0–13; higher is faster, lower makes smaller files at the same quality (8) |
 | | `rateControl` | `crf` for constant quality or `bitrate` for an average bitrate (`crf`) |
 | | `crf` | 0–63, with `rateControl=crf`; lower is higher quality and larger (30) |
-| | `bitrate` | 100000–100000000 bits per second, with `rateControl=bitrate`, for a video at least 64 pixels wide and high (8000000) |
+| | `bitrate` | 100000–100000000 bits per second, with `rateControl=bitrate` (8000000) |
 | `ffmpeg/aac`, `ffmpeg/opus` | `bitrate` | 32000–512000 bits per second (192000) |
 | `ffmpeg/pcm` | `format` | `s16le`, `s24le`, or `f32le` (`s24le`) |
 | `ffmpeg/libmp3lame` | `bitrate` | 32000–320000 bits per second (192000); below 32 kHz, LAME takes at most 160000 |
 
 Muxers keep their defaults: MP4 and MOV are written with `faststart`, which puts the index first so a browser can start playing before the download ends.
 
-AV1 is written by `ffmpeg/av1` (SVT-AV1) into MP4 or WebM when you choose it with `--video-encoder ffmpeg/av1` or **AV1 (SVT-AV1)** on the export page; it is never a default. AV1 files are usually smaller than H.264 or VP9 files at the same quality, but take longer to encode; raise `preset` for drafts. AV1 has no alpha. With `--json`, the result names the muxer and the codec, for example `"muxer": "ffmpeg/webm"` and `"video": { "component": "ffmpeg/av1", "codec": "av01.0.08M.08" }`.
+AV1 is written by `ffmpeg/av1` (SVT-AV1) into MP4 or WebM when you choose it with `--video-encoder ffmpeg/av1` or **AV1 (SVT-AV1)** on the export page; it is never a default. AV1 files are usually smaller than H.264 or VP9 files at the same quality, but take longer to encode; raise `preset` for drafts. AV1 has no alpha, and the video must be at least 64 pixels wide and high. With `--json`, the result names the muxer and the codec, for example `"muxer": "ffmpeg/webm"` and `"video": { "component": "ffmpeg/av1", "codec": "av01.0.08M.08" }`.
 
 Faster x264 presets such as `veryfast` reduce encoding time but usually make larger files at similar quality. `bitDepth=10` keeps dark gradients smoother, but plays on fewer devices. `--render-quality draft` speeds up timing checks by skipping scaled-text re-rasterization; use `final` (the default) to judge the finished image. Celesta converts RGB to YUV on the GPU whenever the encoder takes YUV and the renderer is not a software one; otherwise the encoder converts.
 
