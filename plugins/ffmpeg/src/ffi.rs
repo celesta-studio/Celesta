@@ -8,9 +8,10 @@ use ffmpeg_sys_next::{
     AV_BUFFER_FLAG_READONLY, AV_LOG_ERROR, AVAudioFifo, AVCodec, AVCodecContext, AVFrame, AVPacket,
     AVPixelFormat, AVSampleFormat, SwsContext, SwsFlags, av_audio_fifo_alloc, av_audio_fifo_free,
     av_buffer_create, av_channel_layout_default, av_frame_alloc, av_frame_free,
-    av_frame_get_buffer, av_image_fill_arrays, av_log_set_level, av_packet_alloc, av_packet_free,
-    av_strerror, avcodec_alloc_context3, avcodec_free_context, sws_alloc_context, sws_freeContext,
-    sws_init_context, sws_scale_frame, sws_setColorspaceDetails,
+    av_frame_get_buffer, av_image_fill_arrays, av_image_get_buffer_size, av_log_set_level,
+    av_packet_alloc, av_packet_free, av_strerror, avcodec_alloc_context3, avcodec_free_context,
+    sws_alloc_context, sws_freeContext, sws_init_context, sws_scale_frame,
+    sws_setColorspaceDetails,
 };
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::ptr::null_mut;
@@ -111,6 +112,69 @@ impl Frame {
             }
             Ok(frame)
         }
+    }
+
+    /// Wraps a packed NV12 buffer for NVENC, which uploads only the
+    /// active bytes of each row. References to the frame keep the buffer alive.
+    pub(crate) fn nvenc_nv12(
+        width: c_int,
+        height: c_int,
+        mut pixels: Vec<u8>,
+    ) -> Result<Self, MediaError> {
+        unsafe extern "C" fn free_pixels(opaque: *mut c_void, _: *mut u8) {
+            // SAFETY: FFmpeg calls this once for the last buffer reference;
+            // opaque is the Box transferred to it by av_buffer_create.
+            unsafe { drop(Box::from_raw(opaque.cast::<Vec<u8>>())) };
+        }
+
+        let frame = Self::empty()?;
+        let raw = frame.as_ptr();
+        let format = AVPixelFormat::AV_PIX_FMT_NV12;
+        // SAFETY: the size query validates the dimensions without touching
+        // pixels. With that exact size, the plane pointers fit the allocation.
+        // The read-only AVBuffer owns the Vec after successful creation.
+        unsafe {
+            let size = av_image_get_buffer_size(format, width, height, 1);
+            let size = usize::try_from(size).map_err(|_| av_error(size, "size the NV12 frame"))?;
+            if size != pixels.len() {
+                return Err(MediaError::Codec(
+                    "invalid packed NV12 buffer size".to_owned(),
+                ));
+            }
+            let data = pixels.as_mut_ptr();
+            let result = av_image_fill_arrays(
+                (*raw).data.as_mut_ptr(),
+                (*raw).linesize.as_mut_ptr(),
+                data,
+                format,
+                width,
+                height,
+                1,
+            );
+            if result < 0 {
+                return Err(av_error(result, "read the NV12 frame"));
+            }
+            let owner = Box::into_raw(Box::new(pixels));
+            let buffer = av_buffer_create(
+                data,
+                size,
+                Some(free_pixels),
+                owner.cast(),
+                AV_BUFFER_FLAG_READONLY,
+            );
+            if buffer.is_null() {
+                // Creation failure leaves the buffer and its owner untouched.
+                drop(Box::from_raw(owner));
+                return Err(MediaError::Codec(
+                    "FFmpeg could not wrap the NV12 buffer".to_owned(),
+                ));
+            }
+            (*raw).buf[0] = buffer;
+            (*raw).format = format as c_int;
+            (*raw).width = width;
+            (*raw).height = height;
+        }
+        Ok(frame)
     }
 
     /// A frame with buffers for `samples` sample frames of `format` in
@@ -439,6 +503,35 @@ mod tests {
         SWS_CS_ITU709, av_image_copy_to_buffer, av_image_get_buffer_size, sws_getCoefficients,
         sws_getContext, sws_scale,
     };
+
+    #[test]
+    fn packed_nv12_keeps_the_original_planes_alive_until_the_last_frame_reference() {
+        const WIDTH: c_int = 258;
+        const HEIGHT: c_int = 4;
+        let y = (WIDTH * HEIGHT) as usize;
+        let pixels: Vec<_> = (0..y + y / 2).map(|byte| byte as u8).collect();
+        let expected = pixels.clone();
+        let data = pixels.as_ptr();
+        let frame = Frame::nvenc_nv12(WIDTH, HEIGHT, pixels).unwrap();
+        let held = Frame::empty().unwrap();
+        // SAFETY: both frames are valid and held is fresh; the reference
+        // retains the backing buffer after the original frame is dropped.
+        unsafe {
+            assert_eq!(
+                ffmpeg_sys_next::av_frame_ref(held.as_ptr(), frame.as_ptr()),
+                0
+            );
+            drop(frame);
+            let held = &*held.as_ptr();
+            assert_eq!(held.linesize[..2], [WIDTH, WIDTH]);
+            assert_eq!(held.data[0].cast_const(), data);
+            assert_eq!(held.data[1].cast_const(), data.add(y));
+        }
+        assert_eq!(
+            packed(&held, AVPixelFormat::AV_PIX_FMT_NV12, WIDTH, HEIGHT),
+            expected
+        );
+    }
 
     /// `frame`'s pixels, tightly packed.
     fn packed(frame: &Frame, format: AVPixelFormat, width: c_int, height: c_int) -> Vec<u8> {
