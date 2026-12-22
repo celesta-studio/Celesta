@@ -439,12 +439,12 @@ mod tests {
                     })
                     .collect();
                 while size != (1, 1) {
-                    let (from, to) = (size, ((size.0 / 2).max(1), (size.1 / 2).max(1)));
-                    let shrink = |by: fn(u32, u32, &[u8], u32, u32, Coverage) -> Vec<u8>| {
-                        by(from.0, from.1, &pixels, to.0, to.1, Coverage::Alpha)
-                    };
-                    let next = shrink(box_downscale);
-                    assert_eq!(next, shrink(average_spans), "{from:?}, alphas {kind}");
+                    let (width, height) = size;
+                    let to = ((width / 2).max(1), (height / 2).max(1));
+                    let next = box_downscale(width, height, &pixels, to.0, to.1, Coverage::Alpha);
+                    let general =
+                        average_spans(width, height, &pixels, to.0, to.1, Coverage::Alpha);
+                    assert_eq!(next, general, "{size:?}, alphas {kind}");
                     (size, pixels) = (to, next);
                 }
             }
