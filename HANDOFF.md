@@ -228,13 +228,15 @@ Install the libraries and the system packages for each platform with the
 - Single-line text is cropped vertically to its visible glyphs and keeps its
   advance width, spaces at either end included. Multiline text keeps its layout
   box. Baseline anchoring uses the first line's baseline.
-- Text cache keys include the rasterizer's `fonts_revision()`.
+- The GPU renderer drops its cached text when the rasterizer's
+  `fonts_revision()` changes; the cache keys do not include it.
 - Blend modes operate on non-premultiplied colors.
 - A group with a mask, a non-normal blend mode, or an opacity below 1 is
   isolated: its children are composited offscreen, then drawn as one layer. The
-  exception is an unmasked, normally blended group with a single normally
-  blended child other than a group or instances, which passes its opacity down.
-  `Layer::isolates_group` decides, and `@celesta.studio/web` mirrors it.
+  exception is an unmasked, normally blended group whose only child is a
+  normally blended layer that is neither a group nor instances: the child takes
+  the group's opacity instead. `Layer::isolates_group` decides, and
+  `@celesta.studio/web` mirrors it.
 - Clips follow their group's transform and intersect. The GPU renderer nests at
   most eight, and scales a clip's edge distance exactly only for uniform
   scales.
@@ -359,7 +361,9 @@ pnpm --dir packages/website test   # the website and user guide
 
 `cargo test --workspace` at the root leaves these plugins out. Never build both
 FFmpeg plugins in one Cargo run, which would link them to the same FFmpeg.
-`run-cargo.mts` runs Cargo once per package, each with its own FFmpeg build:
+`run-cargo.mts` runs Cargo once per package, each with its own FFmpeg build.
+`mise install` does not install `cargo-nextest` (0.9.150 or later); without it,
+write `test` in place of `nextest`:
 
 ```sh
 node scripts/plugins/run-cargo.mts plugins nextest -p celesta-codec-ffmpeg -p celesta-codec-ffmpeg-x264 -p celesta-codec-avfoundation -p celesta-codec-mediafoundation --locked --no-fail-fast

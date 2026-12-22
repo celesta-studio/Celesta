@@ -21,6 +21,8 @@ validation", and "Working conventions" stay, since other files refer to them.
   plugin has no H.264 encoder anywhere: it has two on Linux.
 - `celesta` has only `plugin` and `skills`; `scripts/plugins` holds helpers
   that are now in `packages/plugin-build/src`.
+- Text cache keys include `fonts_revision()`: they do not, and the GPU renderer
+  drops its cached text when the revision changes.
 - `cargo fmt --manifest-path plugins/Cargo.toml --all` checks the plugins: it
   also checks the root crates they depend on, so CI does not use it.
 
