@@ -2,7 +2,7 @@ name: Set up FFmpeg 8.1
 # Cargo features unify; use independent native installs and select one per binary.
 description: >
   Installs the two FFmpeg 8.1.x builds Celesta links against, each in its own
-  prefix: the standard LGPL build (zlib, libopus, libvpx, LAME) for the ffmpeg
+  prefix: the standard LGPL build (zlib, libopus, libvpx, SVT-AV1, LAME) for the ffmpeg
   plugin and the GPL x264 build for the optional ffmpeg-x264 plugin. Windows
   downloads them as the Celesta.FFmpeg.Windows.Standard and
   Celesta.FFmpeg.Windows.X264 packages, or their Celesta.FFmpeg.Windows.Arm64
@@ -27,7 +27,7 @@ runs:
         if [[ "$RUNNER_OS" != Windows ]]; then
           echo "FFMPEG_PREFIX=$RUNNER_TEMP/ffmpeg-variants" >> "$GITHUB_ENV"
         fi
-        echo "FFMPEG_FEATURES=standard[zlib,opus,vpx,mp3lame],x264" >> "$GITHUB_ENV"
+        echo "FFMPEG_FEATURES=standard[zlib,opus,vpx,svt-av1,mp3lame],x264" >> "$GITHUB_ENV"
 
     # Windows downloads the FFmpeg that .github/workflows/ffmpeg-windows.yml
     # builds with vcpkg and publishes to GitHub Packages. Building it here took
@@ -40,17 +40,17 @@ runs:
       env:
         # The versions and SHA-256s that ffmpeg-windows.yml reports in its job
         # summary and log; update each pair after publishing. From run
-        # 48825312285 (vcpkg 2026.07.29, FFmpeg 8.1.4).
-        STANDARD_PACKAGE_VERSION: '8.1.4-5'
-        STANDARD_PACKAGE_SHA256: 'df7c63e0c2f0aa63c30b9c4853e4acd3a9232c7a51428f750fcb568915dd1f69'
-        X264_PACKAGE_VERSION: '8.1.4-5'
-        X264_PACKAGE_SHA256: '63d8abd4eb82008b121247e288b4c8f2cc58f7fb7e073e7597c55a0fdb7043bc'
+        # 50868386942 (vcpkg 2026.07.29, FFmpeg 8.1.4, with SVT-AV1).
+        STANDARD_PACKAGE_VERSION: '8.1.4-9'
+        STANDARD_PACKAGE_SHA256: 'ea6beb49e459b090cfd0cc5daf13f1e160851140c82c73cfa0bbe7c48a50ad7b'
+        X264_PACKAGE_VERSION: '8.1.4-9'
+        X264_PACKAGE_SHA256: 'c67029ada2ec65f15f1b922919cae11d44e44f4fa0a11e3167ff5871b604525d'
         # The Celesta.FFmpeg.Windows.Arm64 packages, for arm64 runners. From
-        # run 49573446832 (vcpkg 2026.07.29, FFmpeg 8.1.4).
-        ARM64_STANDARD_PACKAGE_VERSION: '8.1.4-7'
-        ARM64_STANDARD_PACKAGE_SHA256: '4a8cea9c0f79b7e52fb9160f61cc1cec2e55e054df257643da0425b9738c3201'
-        ARM64_X264_PACKAGE_VERSION: '8.1.4-7'
-        ARM64_X264_PACKAGE_SHA256: '9810e3b43d7f71b0e8de9badf8b457faa1bd33514becad1999d497c933eace4c'
+        # the same run.
+        ARM64_STANDARD_PACKAGE_VERSION: '8.1.4-9'
+        ARM64_STANDARD_PACKAGE_SHA256: 'a493c09130193fc0c0cb91541e799ec91e7a5c477014e2c4bf2a0a3df90e82d3'
+        ARM64_X264_PACKAGE_VERSION: '8.1.4-9'
+        ARM64_X264_PACKAGE_SHA256: '52ae1eafe5591e838a7254d4dd24d110ced0bd37a095e6f7a572840b391334b3'
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         # x64 packages keep the names they had before arm64 ones existed.
@@ -70,7 +70,7 @@ runs:
         $roots = @{}
         $versions = @()
         foreach ($package in @(
-            @{ Variant = 'Standard'; Notice = 'FFMPEG-SOURCE.md'; Ports = @('ffmpeg', 'zlib', 'opus', 'libvpx', 'mp3lame'); Features = 'zlib,opus,vpx,mp3lame'; License = 'LGPL-2.1-or-later' },
+            @{ Variant = 'Standard'; Notice = 'FFMPEG-SOURCE.md'; Ports = @('ffmpeg', 'zlib', 'opus', 'libvpx', 'svt-av1', 'fastfeat', 'mp3lame'); Features = 'zlib,opus,vpx,svt-av1,mp3lame'; License = 'LGPL-2.1-or-later' },
             @{ Variant = 'X264'; Notice = 'GPL-SOURCE-OFFER.md'; Ports = @('ffmpeg', 'x264'); Features = 'x264'; License = 'GPL-2.0-or-later' })) {
           $name = "$pin$($package.Variant.ToUpperInvariant())"
           $package.Version = [Environment]::GetEnvironmentVariable("${name}_PACKAGE_VERSION")
@@ -128,7 +128,7 @@ runs:
       env:
         HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
         HOMEBREW_NO_INSTALL_CLEANUP: '1'
-      run: brew install pkg-config nasm x264 libvpx opus lame
+      run: brew install pkg-config nasm x264 libvpx svt-av1 opus lame
 
     - name: Install Linux build dependencies
       if: runner.os == 'Linux'
@@ -136,7 +136,7 @@ runs:
       run: |
         sudo apt-get update
         # libclang-dev is for bindgen in ffmpeg-sys-next, not for FFmpeg itself.
-        sudo apt-get install -y --no-install-recommends nasm zlib1g-dev libx264-dev libvpx-dev libopus-dev libmp3lame-dev libva-dev libclang-dev
+        sudo apt-get install -y --no-install-recommends nasm zlib1g-dev libx264-dev libvpx-dev libsvtav1enc-dev libopus-dev libmp3lame-dev libva-dev libclang-dev
 
     - name: Fingerprint the runner and codec dependencies
       if: runner.os != 'Windows'
@@ -154,8 +154,8 @@ runs:
         # cold. The codec libraries FFmpeg links are fingerprinted below.
         echo "FFMPEG_IMAGE_OS=${image_os:-$RUNNER_OS}" >> "$GITHUB_ENV"
         case "$RUNNER_OS" in
-          macOS) dependencies="$(brew list --versions x264 libvpx opus lame)" ;;
-          Linux) dependencies="$(dpkg-query -W libx264-dev libvpx-dev libopus-dev libmp3lame-dev libva-dev zlib1g-dev)" ;;
+          macOS) dependencies="$(brew list --versions x264 libvpx svt-av1 opus lame)" ;;
+          Linux) dependencies="$(dpkg-query -W libx264-dev libvpx-dev libsvtav1enc-dev libopus-dev libmp3lame-dev libva-dev zlib1g-dev)" ;;
         esac
         fingerprint="$(printf '%s' "$dependencies" | openssl dgst -sha256 | awk '{print $NF}')"
         echo "FFMPEG_DEPS_HASH=$fingerprint" >> "$GITHUB_ENV"
@@ -173,7 +173,7 @@ runs:
       shell: bash
       run: |
         if [[ "$RUNNER_OS" == macOS ]]; then
-          export PKG_CONFIG_PATH="$(brew --prefix x264)/lib/pkgconfig:$(brew --prefix libvpx)/lib/pkgconfig:$(brew --prefix opus)/lib/pkgconfig"
+          export PKG_CONFIG_PATH="$(brew --prefix x264)/lib/pkgconfig:$(brew --prefix libvpx)/lib/pkgconfig:$(brew --prefix svt-av1)/lib/pkgconfig:$(brew --prefix opus)/lib/pkgconfig"
         fi
         for variant in standard x264; do
           FFMPEG_VARIANT="$variant" scripts/build-ffmpeg-linux.sh "$FFMPEG_PREFIX/$variant"

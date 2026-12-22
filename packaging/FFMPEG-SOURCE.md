@@ -2,7 +2,7 @@
 
 The distributed `ffmpeg` plugin uses FFmpeg under LGPL-2.1-or-later, with GPL
 and nonfree components disabled in distributed builds. It links zlib, libopus,
-and libvpx, all under permissive licenses, and LAME, under LGPL-2.0-or-later,
+libvpx, and SVT-AV1, all under permissive licenses, and LAME, under LGPL-2.0-or-later,
 which may be used under LGPL-2.1, so the build stays LGPL-2.1-or-later. Local
 source builds may use a system FFmpeg 8.1.x of either license;
 `--check-license` validates releases. FFmpeg's source is at
@@ -33,6 +33,9 @@ The standard build links:
 
 - libopus (BSD-3-Clause; <https://opus-codec.org/>)
 - libvpx (BSD-3-Clause; <https://chromium.googlesource.com/webm/libvpx>)
+- SVT-AV1, libSvtAv1Enc (BSD-3-Clause-Clear, with the Alliance for Open Media
+  Patent License 1.0; <https://gitlab.com/AOMediaCodec/SVT-AV1>). On Windows,
+  vcpkg builds it with its own copy of FAST (fastfeat, BSD-3-Clause).
 - LAME, libmp3lame (LGPL-2.0-or-later; <https://lame.sourceforge.io/>). Its
   source is at that address; the source offer above covers it as part of the
   LGPL plugin.
@@ -44,9 +47,9 @@ Their notices and versions come with each distribution:
   `Celesta.FFmpeg.Windows.Standard` package, in the app's `licenses/native`.
 - macOS: `licenses/homebrew.json` and `licenses/native/<formula>` for each
   Homebrew formula whose library is bundled in the plugin's `Frameworks`
-  (`opus`, `libvpx`, and `lame`), found from the libraries the program
-  actually loads.
-- Linux image: the Ubuntu packages `libopus0`, `libvpx12`, and `libmp3lame0`,
+  (`opus`, `libvpx`, `svt-av1`, and `lame`), found from the libraries the
+  program actually loads.
+- Linux image: the Ubuntu packages `libopus0`, `libvpx12`, `libsvtav1enc2`, and `libmp3lame0`,
   `libva2` and `libva-drm2`, and the base
   image's `zlib1g` and `libgcc-s1`. Every shared object the program loads but
   glibc's own is recorded, with its binary and source-package versions, in

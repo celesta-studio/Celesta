@@ -4,8 +4,9 @@
 //!
 //! Every encoder tags with the [`Color`](celesta_media::Color) it is given
 //! (BT.709 in limited range from Celesta), so the encoder and every frame
-//! carry it and H.264's VUI, ProRes's frame header, and VP9's color space
-//! say it. RGBA input is converted with libswscale's coefficients for it.
+//! carry it and H.264's VUI, ProRes's frame header, VP9's color space, and
+//! AV1's sequence header say it. RGBA input is converted with libswscale's
+//! coefficients for it.
 //! YUV input is BT.709 limited range, as
 //! [`PixelFormat`](celesta_media::PixelFormat) defines it, and is taken as
 //! it is (libx264's `nv12` too, its `p010` repacked to planar): `Color` only
@@ -85,8 +86,18 @@ struct Plan {
     /// Options for `avcodec_open2`.
     options: Vec<(&'static str, String)>,
     bit_rate: Option<i64>,
-    /// The codec string; none for H.264, whose string comes from its SPS.
-    codec: Option<&'static str>,
+    codec: Config,
+}
+
+/// Where a track's config comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Config {
+    /// This codec string, with no description.
+    Fixed(&'static str),
+    /// H.264's SPS and PPS, which the encoder gives as Annex B.
+    Avcc,
+    /// AV1's sequence header OBU, which the encoder gives as extradata.
+    Av1,
 }
 
 fn invalid(key: &str, message: &str) -> MediaError {
@@ -189,7 +200,7 @@ fn plan(
                 alpha: false,
                 options,
                 bit_rate,
-                codec: None,
+                codec: Config::Avcc,
             }
         }
         #[cfg(target_os = "linux")]
@@ -207,7 +218,7 @@ fn plan(
                 Vec::new()
             },
             bit_rate: whole(settings, "bitrate"),
-            codec: None,
+            codec: Config::Avcc,
         },
         VideoCodec::ProRes => {
             let input = rgba16()?;
@@ -218,7 +229,7 @@ fn plan(
                     alpha: false,
                     options: vec![("profile", "hq".to_owned())],
                     bit_rate: None,
-                    codec: Some("apch"),
+                    codec: Config::Fixed("apch"),
                 }
             } else {
                 Plan {
@@ -231,7 +242,7 @@ fn plan(
                         ("vendor", "apl0".to_owned()),
                     ],
                     bit_rate: None,
-                    codec: Some("ap4h"),
+                    codec: Config::Fixed("ap4h"),
                 }
             }
         }
@@ -262,7 +273,30 @@ fn plan(
                 ],
                 bit_rate: None,
                 // libvpx reports no level; the WebM muxer derives vpcC itself.
-                codec: Some("vp09.00.10.08"),
+                codec: Config::Fixed("vp09.00.10.08"),
+            }
+        }
+        VideoCodec::Av1 => {
+            let mut options = vec![("preset", whole(settings, "preset").unwrap_or(8).to_string())];
+            // A bitrate makes libsvtav1 encode at a variable bitrate; a CRF
+            // with none, at constant quality.
+            let mut bit_rate = None;
+            if text(settings, "rateControl") == "bitrate" {
+                bit_rate = whole(settings, "bitrate");
+            } else {
+                options.push(("crf", whole(settings, "crf").unwrap_or(30).to_string()));
+            }
+            Plan {
+                input: choose(
+                    offered,
+                    &[PixelFormat::Yuv420p, PixelFormat::Rgba16],
+                    "needs yuv420p or rgba16",
+                )?,
+                format: AVPixelFormat::AV_PIX_FMT_YUV420P,
+                alpha: false,
+                options,
+                bit_rate,
+                codec: Config::Av1,
             }
         }
     })
@@ -357,6 +391,15 @@ pub(crate) fn open(
     let plan = plan(codec, &settings, request.offered)?;
     let color = AvColor::from_color(request.color)?;
     let (width, height) = (dimension(request.width)?, dimension(request.height)?);
+    // SVT-AV1 before 3.0 takes nothing smaller, and later releases turn
+    // adaptive quantization off there and then refuse a bitrate; either
+    // way it says only "Invalid argument".
+    if codec == VideoCodec::Av1 && (width < 64 || height < 64) {
+        return Err(MediaError::Codec(format!(
+            "AV1 (SVT-AV1) needs a video at least 64 pixels wide and high, not {}x{}",
+            request.width, request.height
+        )));
+    }
     let input = av_format(plan.input);
     // Before the codec opens, so a matrix libswscale cannot convert RGB to
     // is refused first.
@@ -470,11 +513,13 @@ pub(crate) fn open(
     #[cfg(not(target_os = "linux"))]
     let context = open_context(None)?;
     let config = match plan.codec {
-        Some(codec) => Some(TrackConfig {
+        Config::Fixed(codec) => Some(TrackConfig {
             codec: codec.to_owned(),
             description: None,
         }),
-        None => {
+        // SAFETY: the context was opened above.
+        Config::Av1 => Some(av1_config(unsafe { extradata(context.as_ptr()) })?),
+        Config::Avcc => {
             // SAFETY: the context was opened above.
             let bytes = unsafe { extradata(context.as_ptr()) };
             #[cfg(target_os = "linux")]
@@ -517,7 +562,7 @@ pub(crate) fn open(
                 den: timescale,
             },
             color,
-            annexb: plan.codec.is_none(),
+            annexb: plan.codec == Config::Avcc,
             pending_h264_config: config.is_none(),
             config,
         },
@@ -531,6 +576,17 @@ fn h264_config(bytes: &[u8]) -> Result<TrackConfig, MediaError> {
     Ok(TrackConfig {
         codec: avcc_codec_string(&avcc),
         description: Some(avcc),
+    })
+}
+
+/// AV1's config from the sequence header libsvtav1 gives as extradata when
+/// it opens, which libavformat writes into MP4's `av1C` and WebM's
+/// CodecPrivate.
+fn av1_config(header: Vec<u8>) -> Result<TrackConfig, MediaError> {
+    Ok(TrackConfig {
+        // Its plan encodes 8-bit 4:2:0 alone.
+        codec: crate::av1::codec_string(&header, 8)?,
+        description: Some(header),
     })
 }
 
@@ -765,7 +821,7 @@ mod tests {
             assert_eq!(chosen.input, input);
             assert_eq!(chosen.format, format);
             assert_eq!(chosen.alpha, settings == &defaults);
-            assert_eq!(chosen.codec, Some("vp09.00.10.08"));
+            assert_eq!(chosen.codec, Config::Fixed("vp09.00.10.08"));
         }
         for offered in [vec![], vec![Rgba8], vec![Yuv420p10, Nv12, P010]] {
             assert!(plan(VideoCodec::Vp9, &opaque, &offered).is_err());

@@ -1,5 +1,5 @@
 //! The standard FFmpeg plugin's encoders and muxers, in this process and
-//! linked against the standard (LGPL) build: the input ProRes and VP9 choose
+//! linked against the standard (LGPL) build: the input ProRes, VP9, and AV1 choose
 //! of those offered, the rate and delay each audio encoder answers, the
 //! packets and track config they give, and what `describe` says of every
 //! component. libx264's are the x264 plugin's tests.
@@ -11,8 +11,12 @@ use celesta_composition::Rational;
 use celesta_media::{
     AudioEncoderOpened, AudioEncoderRequest, Color, ComponentKind, MediaError, MediaProvider,
     MuxerRequest, Packet, PixelFormat, SampleRates, SettingValue, Settings, Track, TrackConfig,
+    VideoEncoderOpened, VideoEncoderRequest,
 };
-use encoding::{FRAMES, decode, encode_all, frame, open, open_colored, settings, text};
+use encoding::{
+    FRAMES, decode, encode_all, encode_frames, frame, little_endian, open, open_colored, settings,
+    text,
+};
 use ffmpeg_sys_next::{
     AVColorPrimaries, AVColorRange, AVColorSpace, AVColorTransferCharacteristic,
 };
@@ -21,9 +25,6 @@ use std::collections::BTreeSet;
 #[cfg(target_os = "linux")]
 #[test]
 fn available_linux_hardware_encoders_return_decodable_h264_from_nv12_and_rgba() {
-    use celesta_media::VideoEncoderRequest;
-    use encoding::encode_frames;
-
     let mut codec = FfmpegCodec::new();
     let description = codec.describe().unwrap();
     const SIZE: u32 = 256;
@@ -499,6 +500,125 @@ fn vp9_alpha_rides_as_block_additions() {
     }
 }
 
+/// AV1 frames' side: SVT-AV1 takes nothing smaller (before 3.0).
+const AV1_SIZE: u32 = 64;
+
+/// Opens `ffmpeg/av1` at 64x64 and 10 fps.
+fn open_av1(
+    codec: &mut FfmpegCodec,
+    given: &Settings,
+    offered: &[PixelFormat],
+) -> Result<VideoEncoderOpened, MediaError> {
+    codec
+        .video_encoder()
+        .expect("the plugin has video encoders")
+        .open_video(&VideoEncoderRequest {
+            component: "av1",
+            settings: given,
+            width: AV1_SIZE,
+            height: AV1_SIZE,
+            frame_rate: Rational::new(10, 1),
+            timescale: 10,
+            offered,
+            color: &Color::bt709_limited(),
+        })
+}
+
+/// Ten 64x64 frames of `opened`'s input through AV1: every packet and the
+/// config.
+fn encode_av1(codec: &mut FfmpegCodec, opened: VideoEncoderOpened) -> (Vec<Packet>, TrackConfig) {
+    let pixels = (AV1_SIZE * AV1_SIZE) as usize;
+    let input = opened.input;
+    let frames = (0..FRAMES).map(move |index| {
+        let step = index as u8 * 20;
+        match input {
+            PixelFormat::Yuv420p => (0..pixels * 3 / 2)
+                .map(|at| (at as u8).wrapping_add(step))
+                .collect(),
+            PixelFormat::Rgba16 => {
+                little_endian([step, 64, 255 - step, 255].map(|channel| u16::from(channel) * 257))
+                    .repeat(pixels)
+            }
+            other => panic!("AV1 takes no {other}"),
+        }
+    });
+    encode_frames(codec, opened.session, frames)
+}
+
+#[test]
+fn av1_takes_yuv_or_rgba16_and_names_its_level() {
+    let mut codec = FfmpegCodec::new();
+    for (offered, input) in [
+        (
+            &[PixelFormat::Yuv420p, PixelFormat::Rgba16][..],
+            PixelFormat::Yuv420p,
+        ),
+        (
+            &[PixelFormat::Rgba16, PixelFormat::Rgba8],
+            PixelFormat::Rgba16,
+        ),
+    ] {
+        let opened = open_av1(&mut codec, &Settings::new(), offered).unwrap();
+        assert_eq!(opened.input, input);
+        assert!(!opened.alpha);
+        let (packets, config) = encode_av1(&mut codec, opened);
+        // Profile 0 (main), a level, the main tier, 8 bits.
+        let codec_string = config.codec.as_str();
+        assert!(
+            codec_string.starts_with("av01.0.") && codec_string.ends_with("M.08"),
+            "{codec_string}"
+        );
+        // The sequence header OBU, with its size, which MP4's av1C and
+        // WebM's CodecPrivate are made from.
+        let description = config.description.expect("AV1 has a sequence header");
+        assert_eq!(description[0], 0x0A, "{description:02x?}");
+        assert_eq!(packets.len(), FRAMES as usize);
+        assert!(packets[0].key);
+        // The standard build has no software AV1 decoder (SVT-AV1 only
+        // encodes), so the frames are not decoded here; the export test
+        // reads the colors back from the files libavformat writes.
+    }
+    assert!(open_av1(&mut codec, &Settings::new(), &[PixelFormat::Rgba8]).is_err());
+}
+
+#[test]
+fn av1_encodes_at_a_bitrate_or_a_crf_and_refuses_bad_settings() {
+    let mut codec = FfmpegCodec::new();
+    let bitrate = settings(&[
+        ("rateControl", text("bitrate")),
+        ("bitrate", SettingValue::Number(200_000.0)),
+        ("preset", SettingValue::Number(12.0)),
+    ]);
+    let crf = settings(&[("crf", SettingValue::Number(50.0))]);
+    for given in [bitrate, crf] {
+        let opened = open_av1(&mut codec, &given, &[PixelFormat::Yuv420p]).unwrap();
+        let (packets, _) = encode_av1(&mut codec, opened);
+        assert_eq!(packets.len(), FRAMES as usize, "{given:?}");
+    }
+    // SVT-AV1 refuses these 32x16 frames with only "Invalid argument".
+    let error = open(&mut codec, "av1", &Settings::new(), &[PixelFormat::Yuv420p]).unwrap_err();
+    assert!(error.to_string().contains("64 pixels"), "{error}");
+    // The CRF is constant quality's alone.
+    let (key, message) = refused(open(
+        &mut codec,
+        "av1",
+        &settings(&[
+            ("rateControl", text("bitrate")),
+            ("crf", SettingValue::Number(30.0)),
+        ]),
+        &[PixelFormat::Yuv420p],
+    ));
+    assert_eq!(key, "crf");
+    assert!(message.contains("rateControl"), "{message}");
+    let (key, _) = refused(open(
+        &mut codec,
+        "av1",
+        &settings(&[("preset", SettingValue::Number(14.0))]),
+        &[PixelFormat::Yuv420p],
+    ));
+    assert_eq!(key, "preset");
+}
+
 #[test]
 fn prores_and_vp9_are_tagged_bt709() {
     let mut codec = FfmpegCodec::new();
@@ -583,7 +703,7 @@ fn an_unknown_color_name_is_refused() {
 
 #[test]
 fn opaque_vp9_yuv_matches_swscale_color_and_image() {
-    use encoding::{HEIGHT, WIDTH, encode_frames, little_endian};
+    use encoding::{HEIGHT, WIDTH};
 
     let pixels = |index: i64, x: u32, y: u32| {
         [
@@ -766,7 +886,7 @@ fn describe_names_every_manifest_component() {
             .collect();
         assert_eq!(ids, manifest_ids(key), "{key}");
     }
-    for id in ["prores", "vp9"] {
+    for id in ["prores", "vp9", "av1"] {
         let encoder = described
             .iter()
             .find(|component| component.kind == ComponentKind::VideoEncoder && component.id == id)

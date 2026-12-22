@@ -1,9 +1,10 @@
 Celesta's executables link no FFmpeg. Of the two FFmpeg builds, app packages
 bundle only standard `ffmpeg` (LGPL): decoding, ProRes,
-VP9, AAC, Opus, PCM and MP4/MOV/WebM muxing. An optional download adds
+VP9, AV1 (SVT-AV1), AAC, Opus, PCM and MP4/MOV/WebM muxing. An optional download adds
 `ffmpeg-x264/libx264` (GPL H.264). The Linux Docker image bundles both plugins
 and can export MP4 without the download. The base package can decode H.264 and
-export ProRes/MOV and WebM (VP9 with alpha, Opus) without addons.
+export ProRes/MOV, WebM (VP9 with alpha, Opus), and AV1 in MP4 or WebM
+(`ffmpeg/av1`) without addons.
 
 macOS also bundles `avfoundation`, and Windows `mediafoundation`, using their
 system media frameworks under MIT/Apache-2.0. Their H.264 encoders outrank a

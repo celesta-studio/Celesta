@@ -8,7 +8,7 @@ Users do not need Node.js, pnpm, Rust, or FFmpeg installed.
 ## Prerequisites
 
 - The `x86_64-pc-windows-msvc` Rust toolchain and Visual Studio C++ build tools.
-- A standard LGPL vcpkg FFmpeg 8.1.x install: `ffmpeg[zlib,opus,vpx,mp3lame]` with
+- A standard LGPL vcpkg FFmpeg 8.1.x install: `ffmpeg[zlib,opus,vpx,svt-av1,mp3lame]` with
   `x64-windows-static-md`, using the vcpkg release and FFmpeg version
   [`ffmpeg-windows.yml`](../../.github/workflows/ffmpeg-windows.yml) names
   (CI downloads it as the `Celesta.FFmpeg.Windows.Standard` package). Set

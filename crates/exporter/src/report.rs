@@ -967,6 +967,7 @@ fn codec_name(codec: &str) -> Option<&'static str> {
         "avc1" | "avc3" => "H.264",
         "ap4h" | "apch" => "ProRes",
         "vp09" => "VP9",
+        "av01" => "AV1",
         "mp4a" => "AAC",
         "opus" => "Opus",
         "lpcm" => "PCM",
@@ -1900,7 +1901,7 @@ mod tests {
         let unknown = error("acme/mkv", ComponentKind::VideoEncoder, "av01");
         let hint = classified(&unknown, HintStyle::Cli).1.unwrap();
         assert!(
-            hint.starts_with("av01 video needs an encoder plugin"),
+            hint.starts_with("AV1 video needs an encoder plugin"),
             "{hint}"
         );
         assert!(hint.contains("or write .mp4 (H.264) or .mov (ProRes) or .webm (VP9)"));

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds FFmpeg 8.1.x on Linux or macOS, with separate LGPL/GPL prefixes.
 # FFMPEG_VARIANT=standard (default) or x264 selects the build. standard is
-# LGPL with zlib (zlib licence), libopus, and libvpx (both BSD licensed), and
-# LAME (libmp3lame, LGPL 2.0 or later, which LGPL 2.1 takes); x264 is GPL with
+# LGPL with zlib (zlib licence), libopus, libvpx, and SVT-AV1 (all BSD
+# licensed), and LAME (libmp3lame, LGPL 2.0 or later, which LGPL 2.1 takes); x264 is GPL with
 # libx264 and serves only the optional ffmpeg-x264 plugin. Each variant
 # needs its own prefix.
 # macOS builds dylibs; Linux builds static archives.
@@ -10,9 +10,9 @@
 #   scripts/build-ffmpeg-linux.sh [PREFIX]    # PREFIX defaults to /opt/ffmpeg8-<variant>
 #
 # Needs a C toolchain, nasm, pkg-config, curl, xz, and the zlib, x264, libvpx,
-# libopus, and LAME development files; on Debian and Ubuntu:
+# SVT-AV1, libopus, and LAME development files; on Debian and Ubuntu:
 #
-#   sudo apt-get install -y build-essential nasm pkg-config curl xz-utils zlib1g-dev libx264-dev libvpx-dev libopus-dev libmp3lame-dev
+#   sudo apt-get install -y build-essential nasm pkg-config curl xz-utils zlib1g-dev libx264-dev libvpx-dev libsvtav1enc-dev libopus-dev libmp3lame-dev
 # Linux standard also needs libva-dev. NVIDIA's build-time headers are
 # downloaded below; the NVIDIA driver is only needed at runtime for NVENC.
 #
@@ -45,7 +45,7 @@ if [[ -z "$sha256" ]]; then
 fi
 variant="${FFMPEG_VARIANT:-standard}"
 case "$variant" in
-  standard) codec_flags=(--disable-gpl --disable-nonfree --enable-zlib --enable-libopus --enable-libvpx --enable-libmp3lame) ;;
+  standard) codec_flags=(--disable-gpl --disable-nonfree --enable-zlib --enable-libopus --enable-libvpx --enable-libsvtav1 --enable-libmp3lame) ;;
   x264) codec_flags=(--enable-gpl --disable-nonfree --enable-libx264) ;;
   *) echo "FFMPEG_VARIANT must be standard or x264" >&2; exit 2 ;;
 esac

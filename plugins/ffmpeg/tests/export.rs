@@ -1,6 +1,6 @@
 //! The standard FFmpeg plugin checked through the real exporter, in this
 //! process and linked against the standard (LGPL) build: what it writes for
-//! ProRes MOV and VP9 WebM (codecs, colors, alpha, audio streams), the
+//! ProRes MOV, VP9 WebM, and AV1 MP4 and WebM (codecs, colors, alpha, audio streams), the
 //! audio-only M4A, WAV, and MP3, and what its decoder reads back. The exporter's own tests run on the test codec;
 //! these hold the contract with FFmpeg. MP4, whose H.264 is the x264
 //! plugin's, is tested there.
@@ -39,6 +39,7 @@ fn the_ffmpeg_codec_has_every_format_encoder() {
     for (kind, id) in [
         (ComponentKind::VideoEncoder, "prores"),
         (ComponentKind::VideoEncoder, "vp9"),
+        (ComponentKind::VideoEncoder, "av1"),
         (ComponentKind::AudioEncoder, "aac"),
         (ComponentKind::AudioEncoder, "opus"),
         (ComponentKind::AudioEncoder, "pcm"),
@@ -597,6 +598,52 @@ fn a_rendered_vp9_webm_preserves_the_transparent_quadrant() {
     // and libswscale's upsampling blends the background's chroma into the
     // quadrant's last row.
     assert_transparent_quadrant(&decode_rgba64(&output, Some("libvpx-vp9")), 6 * 257, 1);
+}
+
+/// AV1, which the default MP4 and WebM encoders are not, goes into both when
+/// it is chosen: an `av1C` and an `nclx` `colr` in MP4, a `Colour` in WebM,
+/// and BT.709 in limited range in each, as libavformat reads them back; MP4 at
+/// the default CRF and WebM at a bitrate. The standard build has no software AV1 decoder (SVT-AV1 only encodes), so the
+/// frames are not decoded.
+#[test]
+fn av1_exports_as_mp4_and_webm() {
+    let _gpu = gpu();
+    let directory = tempfile::tempdir().unwrap();
+    let project = transparent_project(directory.path());
+    // The 64-pixel project is the smallest SVT-AV1 takes a bitrate at.
+    let av1 = |options: &[(&str, &str)]| ExportOptions {
+        output: OutputChoice {
+            video: EncoderChoice {
+                component: Some(component("ffmpeg/av1")),
+                options: exporting::options(options),
+            },
+            ..OutputChoice::default()
+        },
+        ..ExportOptions::default()
+    };
+    let bitrate = [("rateControl", "bitrate"), ("bitrate", "200000")];
+    for (name, audio, options) in [
+        ("clip.mp4", "aac", &[][..]),
+        ("clip.webm", "opus", &bitrate[..]),
+    ] {
+        let Some(output) = export_with(&project, directory.path(), name, av1(options)) else {
+            return;
+        };
+        let url = output.to_string_lossy().into_owned();
+        let (codec_name, colors, _) = video_stream(&url);
+        assert_eq!(codec_name, "av1", "{name}");
+        assert_eq!(colors, (1, 1, 1), "{name}");
+        assert_eq!(stream_color(&output), (1, 1, 1, 1), "{name}");
+        assert_eq!(audio_stream(&url).0, audio, "{name}");
+        if name == "clip.mp4" {
+            let bytes = std::fs::read(&output).unwrap();
+            assert!(bytes.windows(4).any(|window| window == b"av1C"), "{name}");
+            assert_eq!(colr_atom(&output), Some(*b"nclx"), "{name}");
+        } else {
+            assert!(webm_has_colour(&output), "{name}");
+        }
+        assert!(!first_video_packet(&output).is_empty(), "{name}");
+    }
 }
 
 /// `.m4a` and `.wav` hold the mix alone: AAC in an `M4A ` MP4, and 24-bit
