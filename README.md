@@ -98,7 +98,8 @@ Open the file in Celesta. The preview reloads every time you save, and
   agents the API, and the bundled MCP server lets them inspect scenes, render
   frames, and export video.
 - **Runs where you work.** A desktop app for macOS (Apple Silicon) and Windows
-  (x64), a browser playground, and a headless CLI and container for Linux.
+  (x64), a browser playground, a headless CLI for macOS, Windows, and Linux,
+  and a Linux container.
 
 ## How Celesta compares
 
@@ -177,8 +178,8 @@ claude mcp add celesta -- /Applications/Celesta.app/Contents/MacOS/Celesta-mcp
 ```
 
 On Windows, register `Celesta-mcp.exe` from the install folder. Plugins can
-ship their own Agent Skills too: `celesta skills sync` copies those of a
-project's plugins next to it. See the
+ship their own Agent Skills too: `celesta skills sync` (`Celesta-cli` in the
+desktop packages) copies those of a project's plugins next to it. See the
 [skill setup guide](skills/celesta/references/setup.md) for runtime setup and
 [inspection tools](skills/celesta/scripts) for checks without the GUI.
 
