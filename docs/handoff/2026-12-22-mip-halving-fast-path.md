@@ -50,3 +50,15 @@ for i in 1 2 3; do for b in main branch; do echo "== $b"; "/tmp/mip-$b"; done; d
 ```
 
 The hashes must match between the two.
+
+## Checks
+
+- `cargo fmt --all --check` and
+  `cargo clippy --workspace --all-targets --features runtime-tests --locked -- -D warnings`
+  passed.
+- `CELESTA_REQUIRE_GPU=1 cargo nextest run --locked -p celesta-renderer -p celesta-gpu-renderer -p celesta-mcp`
+  (lavapipe): 960 passed, 1 failed, 3 skipped. The failure,
+  `svg_text_draws_with_a_system_font`, needs a Latin system font this machine
+  lacks; it fails the same way with main's `resample.rs`.
+- The new tests fail when the rounding, the clear case, or the even-size
+  condition of the fast path is broken.
