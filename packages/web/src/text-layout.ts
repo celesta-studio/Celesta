@@ -29,9 +29,21 @@ export function cssFont(style: TextStyle, run?: FontRun): string {
     const label = features.map(([tag, value]) => `${tag}=${Number(value)}`).join(',');
     names = names.map(name => featureFamily(name, settings, label));
   }
-  const families = names.map(name => JSON.stringify(name) + ', ');
+  const families = names.map(name => cssFamily(name) + ', ');
   const fontSet = fontSetFamily();
   return `${run?.fontWeight ?? style.fontWeight ?? 400} ${style.fontSize ?? 32}px ${families.join('')}system-ui, sans-serif${fontSet ? `, ${JSON.stringify(fontSet)}` : ''}`;
+}
+
+/**
+ * The CSS generic family keywords `fontFamily` takes as generic families,
+ * the ones the native renderer also resolves to an installed family.
+ */
+const GENERIC_FAMILIES = new Set(['sans-serif', 'serif', 'monospace', 'cursive', 'fantasy']);
+
+/** `name` in a CSS family list: a generic family keyword (any ASCII case) unquoted, any other name quoted. */
+function cssFamily(name: string): string {
+  const keyword = name.replace(/[A-Z]/g, letter => letter.toLowerCase());
+  return GENERIC_FAMILIES.has(keyword) ? keyword : JSON.stringify(name);
 }
 
 /** A CSS `font-feature-settings` tag: four characters from U+20 to U+7E. */

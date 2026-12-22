@@ -1,6 +1,7 @@
 use crate::assets::{is_sfnt_or_woff, local_asset_path, read_asset};
 use crate::error::RenderError;
 use crate::font_stack::{FaceRun, falls_back_to_loaded};
+use crate::generic_family::GenericFamilies;
 use crate::linebreak::{is_emoji_cluster, is_visible_character};
 use crate::shaping::{source_offsets, usable_font_runs};
 use crate::stylesheet_fonts::{ActiveStylesheets, StylesheetFace};
@@ -9,6 +10,7 @@ use celesta_composition::{FontFamily, FontFeatures, ResolvedAsset, TextStyle};
 use celesta_remote::FontFaceSource;
 use cosmic_text::skrifa::{FontRef, MetadataProvider, Tag, string::StringId};
 use cosmic_text::{Family, FontSystem, SwashCache, Weight, fontdb};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "windows")]
 use std::fs;
@@ -35,6 +37,8 @@ pub struct TextRasterizer {
     /// loaded into it: `FontSystem` derives fallback state from its initial
     /// database, so [`Self::fork`] rebuilds from this one.
     pub(crate) initial_db: fontdb::Database,
+    /// The installed family each CSS generic family keyword draws with.
+    pub(crate) generic_families: GenericFamilies,
     pub(crate) swash_cache: SwashCache,
     pub(crate) loaded_fonts: HashSet<PathBuf>,
     /// The families each loaded font file, or stylesheet, added: a file's
@@ -147,12 +151,14 @@ impl TextRasterizer {
         };
         // After DirectWrite's fonts, which `initial_db` lacks.
         let installed_faces = font_system.db().faces().map(|face| face.id).collect();
+        let generic_families = GenericFamilies::new(font_system.db());
 
         Self {
             font_system,
             default_locale,
             locale_systems: HashMap::new(),
             initial_db,
+            generic_families,
             swash_cache: SwashCache::new(),
             loaded_fonts: HashSet::new(),
             asset_families: HashMap::new(),
@@ -190,6 +196,7 @@ impl TextRasterizer {
             default_locale: self.default_locale.clone(),
             locale_systems: HashMap::new(),
             initial_db: self.initial_db.clone(),
+            generic_families: self.generic_families.clone(),
             swash_cache: SwashCache::new(),
             loaded_fonts: self.loaded_fonts.clone(),
             asset_families: self.asset_families.clone(),
@@ -560,10 +567,10 @@ impl TextRasterizer {
 
     /// Whether some family of `family` has a loaded or installed face.
     fn has_face(&mut self, family: &FontFamily, weight: u16) -> bool {
-        family
-            .names()
-            .iter()
-            .any(|name| self.matched_weight(name, weight).is_some())
+        family.names().iter().any(|name| {
+            let name = self.generic_families.resolve(name);
+            self.matched_weight(&name, weight).is_some()
+        })
     }
 
     /// The fallbacks `style` is drawn with on `layer`: one per family (or
@@ -724,9 +731,9 @@ impl TextRasterizer {
                     && database.face(glyph.font_id).is_some_and(|face| {
                         family
                             .iter()
-                            .map(String::as_str)
-                            .chain(fallback.iter().map(|loaded| &**loaded))
-                            .any(|name| this.face_in_family(face, name))
+                            .map(|name| this.generic_families.resolve(name))
+                            .chain(fallback.iter().map(|loaded| Cow::Borrowed(&**loaded)))
+                            .any(|name| this.face_in_family(face, &name))
                     });
                 let Some(cluster) = run.text.get(glyph.start..glyph.end) else {
                     continue;

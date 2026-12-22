@@ -22,6 +22,9 @@ mod font_stack_tests;
 #[cfg(test)]
 mod font_tests;
 mod fonts;
+mod generic_family;
+#[cfg(test)]
+mod generic_family_tests;
 mod images;
 mod instances;
 mod layer;
