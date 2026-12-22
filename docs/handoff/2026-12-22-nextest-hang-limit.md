@@ -2,8 +2,11 @@
 
 In main run 50852795576, `decodes_the_frame_shown_at_each_time` hung in
 Plugins (Windows arm64) and held the job until its 150-minute timeout, which
-cancelled it without the test's output. The hang itself is #1105, still open:
-this change contains it and does not fix it.
+cancelled it without the test's output. Where and why it hung is not known.
+#1105, still open, is a similar hang: HEVC, in `ReadSample` after a seek on the
+RGB32 path. This test decodes H.264 and also reads RGB32 after a seek, but
+nothing shows that the cause is the same. This change contains such hangs and
+does not fix them.
 
 ## Change
 
@@ -33,8 +36,15 @@ slowest plugin test. The test that hung passes in at most 8.8 s.
 
 ## With overrides and retries
 
-- An override's `slow-timeout` replaces the profile's whole value. The Media
-  Foundation decode tests keep their 3 minutes (slowest pass 31.8 s).
+- An override's `slow-timeout` replaces the profile's whole value. The three
+  Media Foundation tests that had 3 minutes keep it (slowest pass 31.8 s).
+- A second override gives the same 3 minutes to the test that hung and the
+  other six tests of `plugins/mediafoundation/tests/decode.rs` (with its
+  `yuv_decode` module) that read RGB32 after a seek (slowest pass 9.0 s). A
+  request at 0 s seeks too when the file has an edit list, on Windows 11,
+  whose reader gives composition times. The other five tests of the file read
+  no video, or read it without a seek, and have the 20 minutes. It is an
+  override of its own because the first also prints passing tests' output.
 - Neither config sets retries. If one is added, each attempt gets the full
   limit, so a test that hangs every time takes the limit times the attempts.
 
@@ -49,6 +59,10 @@ With nextest 0.9.152 on Linux x64, and temporary sleeping tests, since removed:
   scratch crate named `celesta-codec-mediafoundation`: the plain test ended at
   4.0 s, the one the override matches at 9.1 s. With `--retries 1` each ran
   twice, up to its limit each time.
+- The plugins config again after the second override, limits cut to 2 s and
+  6 s, in the scratch crate with the names of all 15 tests of `decode.rs`: the
+  ten in the two overrides ended at 6.0 s; the other five, and a test of the
+  same name in another binary, at 2.0 s.
 - Both configs as committed load and run passing tests.
 
 Not checked: the plugins' own tests, which need libclang and FFmpeg here, and
