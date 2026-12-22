@@ -220,6 +220,25 @@ left open.
 Valgrind 3.22 or later and lavapipe (`mesa-vulkan-drivers`) as the only
 Vulkan driver, or a container that has them.
 
+## Timing one export
+
+Set `CELESTA_EXPORT_TIMING=1` to print an export's timing breakdown on stderr:
+
+```text
+celesta: timing: render 4.50 s for 300 frames; mix 1.25 s, done at frame 87; staged peak 12.0 MB; spilled no; frames ring 3 deep
+```
+
+- `render`: the render loop, up to the last frame it sent to the encoder.
+- `mix`: the audio mix, and how many frames had been sent when the render
+  received it (`done after the render` when all had; `mix none` without audio).
+- `staged peak`: the most memory used for video packets waiting for the muxer,
+  in megabytes of 10^6 bytes, and whether they `spilled` to a file.
+- `frames`: how frames reached the video encoder, and how many at a time:
+  through shared memory (`ring`), in each request (`pipe`), or without another
+  process (`in process`).
+
+A React export also prints how many React workers it used.
+
 ## React evaluation
 
 `celesta-bench` builds every scene before it starts timing. To time the
