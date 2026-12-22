@@ -818,6 +818,7 @@ fn an_svg_sprite_rasterizes_once_for_its_largest_particle() {
         let (_dir, content) = svg_sprite(TALL_SVG, Some(width));
         let mut scene = empty_scene(64, 128);
         scene.layers = vec![instances_layer("tall", content)];
+        renderer.textures.clear();
         for _ in 0..2 {
             renderer.render(&scene).unwrap();
             let textures = image_textures(&renderer);

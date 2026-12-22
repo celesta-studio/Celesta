@@ -16,9 +16,12 @@ use crate::pipeline::{DrawContent, reads_instance_values};
 use crate::plan::{CompositePlan, GpuDraw, GpuStep, GroupPlan, PreparedDraws, plan_groups};
 use crate::plane::{corners_to_scene, hit_clips};
 use crate::renderer::GpuRenderer;
-use crate::text::{PendingText, TextPlacement, TextSize, Windowed, text_layer, text_raster_scale};
+use crate::text::{
+    MAX_TEXT_SIZES, PendingText, TextPlacement, TextSize, Windowed, text_layer, text_raster_scale,
+};
 use crate::texture::{DecodedImage, LayerTexture, TEXT_TEXTURE_PREFIX, canvas_texture, psd_key};
-use crate::texture::{rasterize_texts, text_jobs};
+use crate::texture::{image_key, rasterize_texts, text_jobs};
+use crate::texture_cache::evict;
 use crate::transform::{Affine, CLIP_ENTRY_SIZE, ClipEntry, LayerState, MAX_CLIP_DEPTH, Walk};
 use crate::types::RenderQuality;
 use celesta_composition::{
@@ -83,13 +86,14 @@ impl GpuRenderer {
         // Only the walk asks for plugin frames, and opens plugin models.
         self.meshes.asked.clear();
         self.meshes.close_idle_models();
-        // Evict what this frame did not use, also when it failed part way
-        // (the entries it did reach are still marked as used).
-        let generation = self.texture_generation;
-        self.textures
-            .retain(|_, cached| cached.last_used == generation);
-        self.text_sizes
-            .retain(|_, size| size.last_used == generation);
+        // Before the new text is uploaded, and also when the frame failed
+        // part way (the entries it did reach are still marked as used).
+        self.evict_textures();
+        if self.text_sizes.len() > MAX_TEXT_SIZES {
+            let generation = self.texture_generation;
+            self.text_sizes
+                .retain(|_, size| size.last_used == generation);
+        }
         prepared?;
         // The text the cache did not have and the paths, prepared on rayon's
         // threads at the same time.
@@ -104,6 +108,9 @@ impl GpuRenderer {
             || outline_paths(&paths, entry_limit),
         );
         self.place_texts(&texts, &jobs, images, &mut items)?;
+        if !jobs.is_empty() {
+            self.evict_textures();
+        }
         self.place_paths(&paths, outlines?, &mut items)?;
         if self.record_hit_regions {
             self.resolve_hit_regions(&items);
@@ -440,6 +447,14 @@ impl GpuRenderer {
             steps,
             composite,
         })
+    }
+
+    fn evict_textures(&mut self) {
+        evict(
+            &mut self.textures,
+            self.texture_limits,
+            self.texture_generation,
+        );
     }
 
     fn rebuild_clip_bind_group(&mut self) {
@@ -828,21 +843,21 @@ impl GpuRenderer {
                             self.max_texture_dimension,
                         )
                         .map_err(GpuRenderError::Psd)?;
-                    let texture = self.cached_texture(
-                        // Keyed like the composite: a composite shrunk to the
-                        // limit can match another level's size with other
-                        // pixels.
-                        format!(
-                            "{}\0{}\0{}\0{}x{}",
-                            psd_key(asset, visible_layers, enabled_layers, disabled_layers),
-                            celesta_renderer::psd_source::level_for(density),
-                            self.max_texture_dimension,
-                            image.width,
-                            image.height
-                        ),
-                        true,
-                        |_| DecodedImage::shared(image.width, image.height, image.pixels.clone()),
-                    )?;
+                    // Keyed like the composite: a composite shrunk to the
+                    // limit can match another level's size with other
+                    // pixels.
+                    let key = format!(
+                        "{}\0{}\0{}\0{}x{}",
+                        psd_key(asset, visible_layers, enabled_layers, disabled_layers),
+                        celesta_renderer::psd_source::level_for(density),
+                        self.max_texture_dimension,
+                        image.width,
+                        image.height
+                    );
+                    self.drop_recomposited(&key, &image.pixels);
+                    let texture = self.cached_texture(key, true, |_| {
+                        DecodedImage::shared(image.width, image.height, image.pixels.clone())
+                    })?;
                     (texture, PsdSize::from(&image))
                 };
                 let mut state = state;
@@ -1033,9 +1048,8 @@ impl GpuRenderer {
                 }
                 let generation = self.texture_generation;
                 if let Some(cached) = self.textures.get_mut(&key) {
-                    cached.last_used = generation;
                     let mut prepared = text_layer(
-                        cached.texture.clone(),
+                        cached.draw(generation),
                         layer.transform.anchor,
                         *baseline_anchor,
                         state,
@@ -1305,7 +1319,7 @@ impl GpuRenderer {
     }
 
     /// The layout of `text`, measured the first time a frame needs it and
-    /// kept while frames use it; `layout` is its text, style, and width.
+    /// kept in `text_sizes`; `layout` is its text, style, and width.
     fn text_size(
         &mut self,
         layout: String,
@@ -1579,41 +1593,41 @@ impl GpuRenderer {
         } else {
             (width, height)
         };
-        let texture = self.cached_texture(
-            // Both sizes: SVG rasterized at different densities can shrink to
-            // the same texture size from different pixels. The revision
-            // changes when the asset's file does (a new `src` for the same
-            // id, or the file overwritten), so the old pixels are not drawn.
-            format!(
-                "image\0{}\0{}\0{:?}\0{:?}\0{:?}\0{}\0{}x{}\0{}x{}\0{}",
-                asset.id,
-                display.revision,
-                key_width,
-                key_height,
-                fit,
-                display.frame,
-                display.pixels.width(),
-                display.pixels.height(),
-                texture_width,
-                texture_height,
-                mipmaps,
-            ),
+        // Both sizes: SVG rasterized at different densities can shrink to
+        // the same texture size from different pixels. The revision
+        // changes when the asset's file does (a new `src` for the same
+        // id, or the file overwritten), so the old pixels are not drawn.
+        let key = format!(
+            "{}{}\0{:?}\0{:?}\0{:?}\0{}\0{}x{}\0{}x{}\0{}",
+            image_key(&asset.id),
+            display.revision,
+            key_width,
+            key_height,
+            fit,
+            display.frame,
+            display.pixels.width(),
+            display.pixels.height(),
+            texture_width,
+            texture_height,
             mipmaps,
-            |_| {
-                let pixels = if (texture_width, texture_height) == display.pixels.dimensions() {
-                    display.pixels.as_ref().clone()
-                } else {
-                    resize_rgba(
-                        display.pixels.width(),
-                        display.pixels.height(),
-                        display.pixels.as_raw(),
-                        texture_width,
-                        texture_height,
-                    )
-                };
-                DecodedImage::new(texture_width, texture_height, pixels.into_raw())
-            },
-        )?;
+        );
+        if !self.textures.contains_key(&key) {
+            self.drop_stale_revisions(&asset.id, display.revision);
+        }
+        let texture = self.cached_texture(key, mipmaps, |_| {
+            let pixels = if (texture_width, texture_height) == display.pixels.dimensions() {
+                display.pixels.as_ref().clone()
+            } else {
+                resize_rgba(
+                    display.pixels.width(),
+                    display.pixels.height(),
+                    display.pixels.as_raw(),
+                    texture_width,
+                    texture_height,
+                )
+            };
+            DecodedImage::new(texture_width, texture_height, pixels.into_raw())
+        })?;
         Ok((texture, display.width, display.height))
     }
 }

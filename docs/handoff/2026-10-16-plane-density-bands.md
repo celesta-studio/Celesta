@@ -58,7 +58,7 @@ fits one canvas takes the old path and renders as before.
   Single-line text is never windowed (its rows are trimmed to its ink). A
   windowed text's `shape` (its hit region) is the whole text's box; one its
   target shows none of is not drawn. Text sizes are measured once and kept
-  in `GpuRenderer::text_sizes`, evicted with the textures. This applies to
+  in `GpuRenderer::text_sizes`, up to `MAX_TEXT_SIZES`. This applies to
   flat text too: a 20000-tall credits roll is no longer lowered to fit.
 - Inside a band, a text layer whose box misses the band's canvas is skipped,
   so each band rasterizes only the text it shows.

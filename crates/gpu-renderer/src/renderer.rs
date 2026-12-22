@@ -20,6 +20,9 @@ use crate::texture::{
     CachedTexture, CanvasTexture, DecodedImage, LayerTexture, VideoUploads, canvas_format,
     upload_texture,
 };
+#[cfg(test)]
+use crate::texture_cache::Amount;
+use crate::texture_cache::TextureLimits;
 use crate::transform::{CLIP_ENTRY_SIZE, ClipEntry, Walk};
 #[cfg(target_os = "macos")]
 use crate::types::NativePreviewFrame;
@@ -155,12 +158,18 @@ pub struct GpuRenderer {
     /// the next (images, PSD composites, and text), keyed by what
     /// produced them. A cache hit skips re-rasterizing the text on the
     /// CPU and re-uploading the pixels, which otherwise dominates the cost of
-    /// a mostly static frame. Entries a frame does not use are dropped at
-    /// the end of that frame's `prepare_draws`.
+    /// a mostly static frame. Entries a frame does not use are kept for
+    /// later ones, within `texture_limits`.
     pub(crate) textures: HashMap<String, CachedTexture>,
+    /// What `textures` keeps (see `texture_cache::evict`).
+    pub(crate) texture_limits: TextureLimits,
+    /// The textures made for `textures`, ever, and their bytes.
+    #[cfg(test)]
+    pub(crate) texture_uploads: Amount,
     /// The layouts of the text layers recent frames drew, by text, style,
     /// and width, which decide whether a text's raster fits a texture.
-    /// Evicted with `textures`.
+    /// Those the current frame does not use go once there are more than
+    /// `MAX_TEXT_SIZES`.
     pub(crate) text_sizes: HashMap<String, TextSize>,
     /// Incremented by every `prepare_draws`; a cache entry's `last_used`
     /// equals it when the frame being prepared uses that entry.
@@ -456,6 +465,9 @@ impl GpuRenderer {
             readback_format: ReadbackFormat::Rgba8,
             yuv_converters: HashMap::new(),
             textures: HashMap::new(),
+            texture_limits: TextureLimits::default(),
+            #[cfg(test)]
+            texture_uploads: Amount::default(),
             text_sizes: HashMap::new(),
             texture_generation: 0,
             text_fonts_revision: 0,
