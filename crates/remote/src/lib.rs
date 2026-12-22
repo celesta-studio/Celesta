@@ -649,6 +649,12 @@ mod tests {
 
     #[test]
     fn a_body_that_keeps_arriving_is_not_cut_off() {
+        // The body takes longer than the stall limit in total, and no gap
+        // between bytes comes near it: a busy runner can stretch one gap by
+        // 2.9 s before the download is cut off.
+        const STALL: Duration = Duration::from_secs(3);
+        const GAP: Duration = Duration::from_millis(100);
+        const BYTES: usize = 35;
         let base = serve_with(|stream| {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut line = String::new();
@@ -657,19 +663,25 @@ mod tests {
             }
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n"
+                "HTTP/1.1 200 OK\r\nContent-Length: {BYTES}\r\nConnection: close\r\n\r\n"
             );
-            // Takes longer than the stall limit in total, never between reads.
-            for _ in 0..10 {
-                thread::sleep(Duration::from_millis(100));
+            for _ in 0..BYTES {
+                thread::sleep(GAP);
                 let _ = stream.write_all(b"x");
             }
         });
         let directory = tempfile::tempdir().unwrap();
-        let path = cache(directory.path())
+        let limits = Limits {
+            phase: STALL,
+            stall: STALL,
+            ..TEST_LIMITS
+        };
+        let started = Instant::now();
+        let path = cache_with(directory.path(), limits)
             .fetch(&format!("{base}/slow.mp4"))
             .unwrap();
-        assert_eq!(fs::read(path).unwrap(), b"xxxxxxxxxx");
+        assert!(started.elapsed() > STALL);
+        assert_eq!(fs::read(path).unwrap(), [b'x'; BYTES]);
     }
 
     #[test]
