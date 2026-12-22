@@ -7,9 +7,14 @@ license texts live with the relevant plugins and describe their linked builds.
 
 Celesta's executables (the app, `celesta-exporter`, `Celesta-mcp`, and `Celesta-cli`) link
 no FFmpeg. Video and audio files are read and written by a separate program,
-the media plugin `celesta-codec-ffmpeg`, which Celesta starts and talks to only
-over its documented plugin protocol on standard input and output. The
-executables are distributed under MIT OR Apache-2.0 alone.
+the media plugin `celesta-codec-ffmpeg`, which Celesta starts and talks to
+through its documented plugin protocol. Requests and answers, including audio
+samples and encoded packets, go over standard input and output. Raw video
+frames (both decoded frames and frames to encode) can instead go through shared
+memory between Celesta and the plugin. When shared memory is unavailable, turned
+off, or declined, or when a frame does not fit in it, raw video frames also go
+over standard input and output. The executables are distributed under MIT OR
+Apache-2.0 alone.
 
 Of the FFmpeg builds, app packages ship only `ffmpeg`, a standard LGPL build
 for decoding, ProRes, VP9, AV1, AAC, Opus, PCM, MP3 and muxing (libopus, libvpx,
