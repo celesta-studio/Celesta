@@ -3,8 +3,9 @@
 //! Release packages (those built with `CELESTA_UPDATE_KIND`, see
 //! `celesta-update`) check once the first window is open, at most once a
 //! day, unless `updates.check` in `settings.json` is false. A newer version
-//! is announced once, with a toast that links to its release page. Celesta
-//! → Check for Updates… checks whenever it is chosen and always answers.
+//! is announced once, with a toast that links to its release page if that is
+//! on github.com. Celesta → Check for Updates… checks whenever it is chosen
+//! and always answers.
 
 use crate::actions::CheckForUpdates;
 use crate::toast::{Toast, ToastKind};
@@ -79,8 +80,13 @@ impl Notice {
         };
         let toast = Toast::new(kind, self.title()).message(self.message());
         match self {
-            Self::Available { release, .. } => {
-                let page = release.page.clone();
+            Self::Available {
+                release: Release {
+                    page: Some(page), ..
+                },
+                ..
+            } => {
+                let page = page.clone();
                 toast.action("View Release", move |_, _, cx| cx.open_url(&page))
             }
             _ => toast,
@@ -246,7 +252,9 @@ mod tests {
     fn release(text: &str) -> Release {
         Release {
             version: version(text),
-            page: format!("https://github.com/celesta-studio/Celesta/releases/tag/v{text}"),
+            page: Some(format!(
+                "https://github.com/celesta-studio/Celesta/releases/tag/v{text}"
+            )),
             prerelease: false,
             assets: Vec::<Asset>::new(),
         }
@@ -383,8 +391,8 @@ mod tests {
         assert_eq!(failed.message(), "could not reach GitHub: timed out");
     }
 
-    #[gpui_kit::test]
-    fn the_menu_in_a_test_build_says_it_does_not_check(cx: &mut TestAppContext) {
+    /// An empty window for toasts to show in.
+    fn open_window(cx: &mut TestAppContext) -> VisualTestContext {
         struct Empty;
         impl Render for Empty {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -400,8 +408,36 @@ mod tests {
             let view = cx.new(|_| Empty);
             Root::new(view, window, cx)
         });
-        let mut cx = VisualTestContext::from_window(handle.into(), cx);
+        let cx = VisualTestContext::from_window(handle.into(), cx);
         cx.run_until_parked();
+        cx
+    }
+
+    #[gpui_kit::test]
+    fn a_release_without_a_page_is_announced_without_a_button(cx: &mut TestAppContext) {
+        let mut cx = open_window(cx);
+        let mut announce = |release| {
+            let current = version("0.11.0");
+            let toast = Notice::Available { release, current }.toast();
+            cx.update(|window, cx| {
+                let note = toast.build(cx);
+                window.push_notification(note, cx);
+            });
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("toast-title").is_some(), "a toast shows");
+            cx.debug_bounds("toast-action").is_some()
+        };
+        let without_page = Release {
+            page: None,
+            ..release("0.12.0")
+        };
+        assert!(!announce(without_page));
+        assert!(announce(release("0.12.0")));
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_in_a_test_build_says_it_does_not_check(cx: &mut TestAppContext) {
+        let mut cx = open_window(cx);
         assert!(cx.debug_bounds("toast-title").is_none());
         cx.update(|window, cx| window.dispatch_action(Box::new(CheckForUpdates), cx));
         cx.run_until_parked();

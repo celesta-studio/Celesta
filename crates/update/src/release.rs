@@ -7,8 +7,9 @@ use serde::Deserialize;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,
-    /// Its page on GitHub, with the release notes and downloads.
-    pub page: String,
+    /// Its page on GitHub, with the release notes and downloads. `None` when
+    /// the listed URL is not an https one on github.com, so it is safe to open.
+    pub page: Option<String>,
     pub prerelease: bool,
     pub assets: Vec<Asset>,
 }
@@ -69,7 +70,7 @@ pub fn parse_releases(body: &[u8]) -> Result<Vec<Release>, CheckError> {
             let version = release.tag_name.strip_prefix('v')?.parse().ok()?;
             Some(Release {
                 version,
-                page: release.html_url,
+                page: Some(release.html_url).filter(|url| is_github_page(url)),
                 prerelease: release.prerelease,
                 assets: release
                     .assets
@@ -84,6 +85,13 @@ pub fn parse_releases(body: &[u8]) -> Result<Vec<Release>, CheckError> {
             })
         })
         .collect())
+}
+
+/// Whether `url` is an https URL on github.com. The slash ends the host, so
+/// neither a longer host (`github.com.evil.example`) nor user information
+/// (`github.com@evil.example`) passes.
+fn is_github_page(url: &str) -> bool {
+    url.starts_with("https://github.com/")
 }
 
 /// The newest release after `current`, if there is one. Pre-releases count
@@ -129,8 +137,8 @@ mod tests {
         let releases = releases();
         let release = &releases[1];
         assert_eq!(
-            release.page,
-            "https://github.com/celesta-studio/Celesta/releases/tag/v0.12.0"
+            release.page.as_deref(),
+            Some("https://github.com/celesta-studio/Celesta/releases/tag/v0.12.0")
         );
         assert!(!release.prerelease);
         let dmg = &release.assets[0];
@@ -145,6 +153,45 @@ mod tests {
             Some("sha256:ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12")
         );
         assert_eq!(release.assets[1].digest, None);
+    }
+
+    #[test]
+    fn only_an_https_github_page_is_kept() {
+        let page = |url: &str| {
+            let body = serde_json::json!([{ "tag_name": "v0.12.0", "html_url": url }]);
+            let releases = parse_releases(body.to_string().as_bytes()).unwrap();
+            assert_eq!(releases.len(), 1, "{url:?} keeps its release");
+            releases[0].page.clone()
+        };
+        for url in [
+            "https://github.com/celesta-studio/Celesta/releases/tag/v0.12.0",
+            "https://github.com/",
+        ] {
+            assert_eq!(page(url).as_deref(), Some(url));
+        }
+        for url in [
+            "",
+            "github.com/celesta-studio/Celesta",
+            "//github.com/celesta-studio/Celesta",
+            "http://github.com/celesta-studio/Celesta",
+            "https://github.com",
+            "https://github.com.evil.example/",
+            "https://github.com@evil.example/",
+            "https://github.com:x@evil.example/",
+            "https://user@github.com/",
+            "https://github.com:8443/",
+            "https://github.com\\@evil.example/",
+            "https://evil.example/https://github.com/",
+            "https://api.github.com/",
+            " https://github.com/",
+            "file:///etc/passwd",
+            "file://github.com/share",
+            "javascript:alert(1)",
+            "celesta://github.com/",
+            "http://127.0.0.1:8000/releases/tag/v0.12.0",
+        ] {
+            assert_eq!(page(url), None, "{url:?}");
+        }
     }
 
     #[test]
