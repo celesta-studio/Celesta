@@ -160,7 +160,7 @@ jobs:
       # Node.js and pnpm as mise.lock pins them; build.mts runs on Node.js.
       - uses: jdx/mise-action@v5.4.0
         with:
-          version: 2026.12.8
+          version: 2026.12.16
           cache_save: false
 
       # build.mts runs on @celesta.studio/plugin-build's sources. No plugin
@@ -253,7 +253,7 @@ jobs:
 
       - uses: jdx/mise-action@v5.4.0
         with:
-          version: 2026.12.8
+          version: 2026.12.16
           cache_save: false
 
       - name: Build Celesta packages
