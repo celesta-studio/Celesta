@@ -6,6 +6,14 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FFMPEG_PACKAGES, ffmpegEnvironment, isFfmpegPackage } from '../ffmpeg.mts';
 
+function rustcHost(): string {
+  const compiler = spawnSync(process.env.RUSTC ?? 'rustc', ['-vV'], { encoding: 'utf8' });
+  if (compiler.status !== 0) throw new Error(`rustc -vV exited with ${compiler.status}: ${compiler.stderr}`);
+  const host = /^host: (.+)$/m.exec(compiler.stdout)?.[1];
+  if (host === undefined) throw new Error(`rustc -vV reported no host:\n${compiler.stdout}`);
+  return host.trim();
+}
+
 describe('native FFmpeg selection', () => {
   const environment = {
     PKG_CONFIG_PATH: '/lgpl/lib/pkgconfig', VCPKG_ROOT: '/lgpl', VCPKGRS_TRIPLET: 'base',
@@ -58,7 +66,10 @@ describe('native FFmpeg selection', () => {
     expect(ffmpegEnvironment('celesta-codec-ffmpeg', environment)).toEqual(environment);
   });
 
-  it.each([false, true])('rebuilds an untracked native dependency in one target directory (explicit target: %s)', (explicitTarget) => {
+  it.each([
+    { explicitTarget: false, targetArguments: (): string[] => [] },
+    { explicitTarget: true, targetArguments: () => ['--target', rustcHost()] },
+  ])('rebuilds an untracked native dependency in one target directory (explicit target: $explicitTarget)', ({ targetArguments }) => {
     const tree = realpathSync(mkdtempSync(join(tmpdir(), 'ffmpeg native cache ')));
     const cargo = process.env.CARGO ?? 'cargo';
     try {
@@ -75,14 +86,7 @@ describe('native FFmpeg selection', () => {
         VCPKG_ROOT: join(tree, 'standard root'),
         FFMPEG_X264_VCPKG_ROOT: join(tree, 'x264 root'),
       };
-      const extra: string[] = [];
-      if (explicitTarget) {
-        const compiler = spawnSync(process.env.RUSTC ?? 'rustc', ['-vV'], { encoding: 'utf8' });
-        expect(compiler.status, compiler.stderr).toBe(0);
-        const host = /^host: (.+)$/m.exec(compiler.stdout)?.[1];
-        expect(host).toBeDefined();
-        extra.push('--target', host!.trim());
-      }
+      const extra = targetArguments();
       for (const [variant, nativeRoot] of [
         ['', environment.VCPKG_ROOT], ['-x264', environment.FFMPEG_X264_VCPKG_ROOT],
         ['', environment.VCPKG_ROOT],

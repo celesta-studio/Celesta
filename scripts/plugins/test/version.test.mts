@@ -232,13 +232,15 @@ describe('npmPackages', () => {
     expect(folders).toContain('packages/react');
     expect(folders.filter((folder) => folder.startsWith('externals/'))).toEqual([]);
     const names = folders.map((folder) => JSON.parse(readFileSync(join(repository, folder, 'package.json'), 'utf8')));
-    names.forEach((manifest, index) => {
+    const workspaceDependencies = names.flatMap((manifest, index) => {
       const before = new Set(names.slice(0, index).map(({ name }) => name));
-      for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
-        for (const [name, spec] of Object.entries((manifest[field] ?? {}) as Record<string, string>)) {
-          if (spec.startsWith('workspace:')) expect(before, `${manifest.name} needs ${name}`).toContain(name);
-        }
-      }
+      return ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap((field) =>
+        Object.entries((manifest[field] ?? {}) as Record<string, string>)
+          .filter(([, spec]) => spec.startsWith('workspace:'))
+          .map(([name]) => ({ dependent: manifest.name, name, before })));
     });
+    for (const { dependent, name, before } of workspaceDependencies) {
+      expect(before, `${dependent} needs ${name}`).toContain(name);
+    }
   });
 });

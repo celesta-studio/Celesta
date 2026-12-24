@@ -42,7 +42,7 @@
     "unicorn/no-new-array": "warn",
     "unicorn/no-useless-spread": "warn",
     "react-hooks/exhaustive-deps": "warn",
-    "vitest/no-conditional-expect": "warn",
+    "vitest/no-conditional-expect": "error",
     "vitest/require-to-throw-message": "warn"
   }
 }
