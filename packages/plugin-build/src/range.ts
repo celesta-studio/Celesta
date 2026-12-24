@@ -12,13 +12,19 @@ const MAX_COMPARATORS = 32;
 
 /** Whether `text` is a strict SemVer 2.0.0 version (no leading `v`, `=`, or spaces). */
 export function isSemver(text: string): boolean {
-  return /^\d/.test(text) && !/\s/.test(text) && semver.parse(text) !== null;
+  return parseStrict(text) !== null;
+}
+
+/** Parses `text` as a strict SemVer 2.0.0 version, or returns `null` when it is not one. */
+function parseStrict(text: string): SemVer | null {
+  return /^\d/.test(text) && !/\s/.test(text) ? semver.parse(text) : null;
 }
 
 /** Parses a strict SemVer 2.0.0 version such as `0.11.0` or `0.12.0-alpha.2+build`. */
 export function parseVersion(text: string): SemVer {
-  if (!isSemver(text)) throw new Error(`${JSON.stringify(text)} is not a semver version`);
-  return semver.parse(text)!;
+  const parsed = parseStrict(text);
+  if (parsed === null) throw new Error(`${JSON.stringify(text)} is not a semver version`);
+  return parsed;
 }
 
 /**
@@ -37,14 +43,15 @@ export function toNpmRange(requirement: string): string {
   const converted = parts.map((part) => {
     const match = COMPARATOR.exec(part);
     if (match === null) throw new Error(`${what}: ${JSON.stringify(part.trim())} is not a comparator`);
-    const [, given, raw] = match;
-    const dash = raw!.indexOf('-');
-    const numbers = dash < 0 ? raw! : raw!.slice(0, dash);
-    const pre = dash < 0 ? undefined : raw!.slice(dash + 1);
-    if (raw!.includes('+')) throw new Error(`${what}: build metadata is not allowed`);
-    const [majorText, minorText, patchText, ...rest] = numbers.split('.');
+    // Group 2 is not optional, so `raw` is always set; `split` always yields a first element.
+    const [, given, raw = ''] = match;
+    const dash = raw.indexOf('-');
+    const numbers = dash < 0 ? raw : raw.slice(0, dash);
+    const pre = dash < 0 ? undefined : raw.slice(dash + 1);
+    if (raw.includes('+')) throw new Error(`${what}: build metadata is not allowed`);
+    const [majorText = '', minorText, patchText, ...rest] = numbers.split('.');
     if (rest.length > 0) throw new Error(`${what}: ${JSON.stringify(raw)} has more than three numbers`);
-    if (!NUMBER.test(majorText!)) throw new Error(`${what}: ${JSON.stringify(majorText)} is not a number`);
+    if (!NUMBER.test(majorText)) throw new Error(`${what}: ${JSON.stringify(majorText)} is not a number`);
     const wildMinor = minorText !== undefined && WILDCARD.test(minorText);
     const wildPatch = patchText !== undefined && WILDCARD.test(patchText);
     if (wildMinor && patchText !== undefined && !wildPatch) throw new Error(`${what}: a number follows a wildcard`);
@@ -141,8 +148,8 @@ export function checkCelestaRange(range: string, versions: ReadonlyArray<readonl
  * (`>=0.9.0, <0.10.0`), matching `celesta_range_for` in `crates/plugin-host`.
  */
 export function celestaRange(version: string): string {
-  if (!isSemver(version)) throw new Error(`Celesta's version ${JSON.stringify(version)} is not a semver version`);
-  const v = semver.parse(version)!;
+  const v = parseStrict(version);
+  if (v === null) throw new Error(`Celesta's version ${JSON.stringify(version)} is not a semver version`);
   const next =
     v.major === 0 && v.minor === 0
       ? `0.0.${v.patch + 1}`
