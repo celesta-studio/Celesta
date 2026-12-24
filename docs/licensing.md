@@ -7,16 +7,23 @@ license texts live with the relevant plugins and describe their linked builds.
 
 Celesta's executables (the app, `celesta-exporter`, `Celesta-mcp`, and `Celesta-cli`) link
 no FFmpeg. Video and audio files are read and written by a separate program,
-the media plugin `celesta-codec-ffmpeg`, which Celesta starts and talks to only
-over its documented plugin protocol on standard input and output. The
-executables are distributed under MIT OR Apache-2.0 alone.
+the media plugin `celesta-codec-ffmpeg`, which Celesta starts and talks to
+through its documented plugin protocol. Requests and answers, including audio
+samples and encoded packets, go over standard input and output. Raw video
+frames (both decoded frames and frames to encode) can instead go through shared
+memory between Celesta and the plugin. When shared memory is unavailable, turned
+off, or declined, or when a frame does not fit in it, raw video frames also go
+over standard input and output. The executables are distributed under MIT OR
+Apache-2.0 alone.
 
 Of the FFmpeg builds, app packages ship only `ffmpeg`, a standard LGPL build
-for decoding, ProRes, VP9, AV1, AAC, Opus, PCM and muxing (libopus, libvpx,
-and SVT-AV1 are BSD licensed, so the build stays LGPL). The one optional encoder,
+for decoding, ProRes, VP9, AV1, AAC, Opus, PCM, MP3 and muxing (libopus, libvpx,
+and SVT-AV1 are BSD licensed and LAME is LGPL 2.0 or later, so the build stays
+LGPL). On Linux it can also encode H.264 on the GPU, through NVENC or VA-API.
+The one optional encoder,
 `ffmpeg-x264`, is a separate ZIP download on the
 [release page](https://github.com/celesta-studio/Celesta/releases/latest), needed for
-H.264 encoding on Linux outside the [Docker image](../packaging/linux/README.md),
+software H.264 encoding on Linux outside the [Docker image](../packaging/linux/README.md),
 which bundles both plugins. When installing the ZIP, copy the extracted plugin
 folder into the user plugin folder and allow it in Celesta; see the
 [plugin guide](https://celesta.natsuneko.cat/en/docs/media-plugins/#optional-codec-downloads).

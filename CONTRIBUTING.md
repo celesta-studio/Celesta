@@ -21,14 +21,16 @@ git clone https://github.com/celesta-studio/Celesta.git celesta
 cd celesta
 pnpm install
 pnpm run build:runtime
-node scripts/plugins/build.mts plugins/ffmpeg plugins/ffmpeg-x264
+node scripts/plugins/build.mts plugins/ffmpeg plugins/avfoundation plugins/mediafoundation
 export CELESTA_PLUGIN_PATH="$PWD/plugins/dist"   # PowerShell: $env:CELESTA_PLUGIN_PATH = "$PWD\plugins\dist"
 cargo run -p celesta-editor --release -- packages/cli/examples/title.tsx
 ```
 
 Celesta reads and writes video and audio through the media plugin, which it
 finds through `CELESTA_PLUGIN_PATH`. Set it to the absolute path of
-`plugins/dist`, in each shell where you run Celesta.
+`plugins/dist`, in each shell where you run Celesta. The build skips the macOS
+and Windows plugins on other systems. For H.264 with x264, also build
+`plugins/ffmpeg-x264`, which needs the guide's second FFmpeg build.
 
 `pnpm run build:runtime` also generates the TypeScript bindings from the Rust
 types. It regenerates them only when those Rust sources change, so run it again
@@ -41,8 +43,10 @@ is also in this repository.
 After building the runtime, check the area you changed. Common checks are:
 
 ```sh
+pnpm run lint
 pnpm run test:runtime
 pnpm run typecheck:examples
+cargo fmt --all -- --check
 cargo test --workspace --locked
 cargo test --workspace --locked --features runtime-tests --test runtime
 ```
@@ -57,9 +61,10 @@ Tests that need a GPU adapter or a color emoji font print a line starting with
 `CELESTA_REQUIRE_GPU=1` so a missing adapter fails the GPU tests instead.
 CI lists the skipped tests in each job's summary.
 
-See the [CI workflow](.github/workflows/ci.yml) for the full checks and platform
-setup. For rendering changes, include screenshots of the same scene before and
-after the change.
+[`HANDOFF.md`](HANDOFF.md#examples-and-validation) has the rest: Clippy, the
+generated types, and the media plugins, which `cargo test --workspace` leaves
+out. The [CI workflow](.github/workflows/ci.yml) is the full list. For rendering
+changes, include screenshots of the same scene before and after the change.
 
 ## Repository guide
 
@@ -69,9 +74,11 @@ after the change.
 | [`packages/`](packages) | React composition APIs and the Node.js runtime |
 | [`packages/web/`](packages/web/README.md) | Browser evaluator, Canvas preview, and MP4 exporter |
 | [`packages/website/`](packages/website/README.md) | Official website, English and Japanese documentation, and playground |
+| [`plugins/`](plugins), [`externals/`](externals) | First-party plugins: native media plugins, in a separate Cargo workspace, and JavaScript plugins |
 | [`examples/`](examples) | Complete video projects; [`packages/cli/examples/`](packages/cli/examples) has smaller API examples |
 | [`templates/`](templates) | Starter projects bundled with Celesta |
 | [`skills/celesta/`](skills/celesta), [`skills/celesta-from-remotion/`](skills/celesta-from-remotion) | Agent instructions, API guides, inspection scripts, and Remotion migration |
+| [`packaging/`](packaging), [`scripts/`](scripts) | Release packages, and the build, release, and CI scripts |
 | [`HANDOFF.md`](HANDOFF.md) | Architecture, runtime constraints, and validation for contributors |
 | [`docs/handoff/`](docs/handoff) | Dated implementation notes for each feature |
 | [`docs/superpowers/`](docs/superpowers) | Design specs and implementation plans |
