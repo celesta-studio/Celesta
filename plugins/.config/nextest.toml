@@ -3,6 +3,12 @@
 # and nextest refuses to run below it.
 nextest-version = "0.9.150"
 
+# As the root workspace's .config/nextest.toml: a test that hangs ends at 20
+# minutes and fails, with its output. The slowest passing plugin test took
+# 95.3 s in CI. An override below that sets slow-timeout replaces this limit.
+[profile.ci]
+slow-timeout = { period = "60s", terminate-after = 20 }
+
 # As the root workspace's .config/nextest.toml: CI lists skipped tests from
 # their "skipping …" lines in this report, which keeps a passing test's output
 # only when asked to. scripts/plugins/run-cargo.mts renames each package's
@@ -14,7 +20,24 @@ store-success-output = true
 [[profile.ci.overrides]]
 filter = "package(celesta-codec-mediafoundation) & (test(yuv_decode::h264_nv12) | test(yuv_decode::hevc_nv12) | test(yuv_decode::aligned_1080p))"
 success-output = "immediate"
-# These take seconds. A decode that hangs (HEVC Video Extensions' RGB32 path
-# on Windows arm64, #1104) ends the test at 3 minutes, with its output,
-# instead of running to the job's timeout.
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+# The other decode tests that read RGB32 after a seek. On Windows 11 that
+# includes a decode at 0 s of a file with an edit list. These pass in at most
+# 9.0 s in CI and those above in 31.8 s, but on Windows arm64 two have hung: the
+# HEVC test above, in ReadSample after a seek (#1105), and
+# decodes_the_frame_shown_at_each_time, which is H.264. Where and why that one
+# hung is not known. All of them end at 3 minutes, with their output.
+[[profile.ci.overrides]]
+filter = '''
+package(celesta-codec-mediafoundation) & binary(decode) & (
+    test(=decodes_the_frame_shown_at_each_time)
+    | test(=edit_lists_are_honoured)
+    | test(=probing_does_not_lock_the_file)
+    | test(=reads_mov_and_m4a)
+    | test(=rotated_video_is_displayed_upright)
+    | test(yuv_decode::rotation_uses_unchanged_rgba)
+    | test(yuv_decode::wide_primaries_and_linear_transfer)
+)
+'''
 slow-timeout = { period = "60s", terminate-after = 3 }
