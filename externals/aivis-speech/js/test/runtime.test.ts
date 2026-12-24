@@ -18,10 +18,26 @@ interface Frame {
   scene: { layers: { id: string; content: { width: number } }[] };
 }
 
+// Each child normally takes 1-3 s, but staging copies thousands of files and
+// once passed 30 s on a busy Windows runner. This only has to stop a hang.
+const CHILD_TIMEOUT = 120_000;
+
+// Runs Node.js to a successful exit and returns its stdout. A child stopped by
+// the timeout has a null status and often no output, so a failure also gives
+// the signal and the error.
+function runNode(args: string[], input?: string): string {
+  const { status, signal, error, stdout, stderr } = spawnSync(process.execPath, args, {
+    input, encoding: 'utf8', timeout: CHILD_TIMEOUT,
+  });
+  assert.equal(status, 0, `node ${args.join(' ')}: status ${status}, signal ${signal}, error ${error}\n${stdout}${stderr}`);
+  return stdout;
+}
+
 test.for([
   { name: 'source', packaged: false },
   { name: 'packaged', packaged: true },
-])('$name CLI resolves AivisSpeech outside the workspace and shares the lip-sync clock', ({ packaged }) => {
+// Room for all three children, so that a slow one fails with its own message.
+])('$name CLI resolves AivisSpeech outside the workspace and shares the lip-sync clock', { timeout: 4 * CHILD_TIMEOUT }, ({ packaged }) => {
   const root = mkdtempSync(join(tmpdir(), 'celesta-aivis-speech-'));
   // Milliseconds per phase, printed so a slow CI run shows where its time went.
   const timings: Record<string, number> = {};
@@ -36,8 +52,7 @@ test.for([
     if (packaged) {
       const runtime = join(root, 'runtime');
       const stage = fileURLToPath(new URL('../../../../scripts/stage-react-runtime.mjs', import.meta.url));
-      const result = spawnSync(process.execPath, [stage, runtime], { encoding: 'utf8', timeout: 30000 });
-      assert.equal(result.status, 0, result.stdout + result.stderr);
+      runNode([stage, runtime]);
       lap('stage');
       cli = join(runtime, 'dist/cli.js');
       const types = join(runtime, 'dist/project-types');
@@ -92,20 +107,13 @@ test.for([
     `);
     if (packaged) {
       const tsc = fileURLToPath(new URL('../../../../packages/cli/node_modules/typescript/bin/tsc', import.meta.url));
-      const checked = spawnSync(process.execPath, [tsc, '-p', join(root, 'tsconfig.json')], {
-        encoding: 'utf8', timeout: 30000,
-      });
-      assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+      runNode([tsc, '-p', join(root, 'tsconfig.json')]);
       lap('tsc');
     }
-    const result = spawnSync(process.execPath, [cli, entry], {
-      input: '{"time":{"value":0,"timescale":10}}\n{"time":{"value":3,"timescale":10}}\n',
-      encoding: 'utf8', timeout: 30000,
-    });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const stdout = runNode([cli, entry], '{"time":{"value":0,"timescale":10}}\n{"time":{"value":3,"timescale":10}}\n');
     lap('cli');
     if (packaged) console.log(`packaged AivisSpeech phases (ms): ${JSON.stringify(timings)}`);
-    const [metadata, first, second] = result.stdout.trim().split(/\r?\n/).map((line) => JSON.parse(line)) as [Metadata, Frame, Frame];
+    const [metadata, first, second] = stdout.trim().split(/\r?\n/).map((line) => JSON.parse(line)) as [Metadata, Frame, Frame];
     assert.equal(metadata.config.durationInFrames, 4);
     assert.equal(first.scene.layers[0].id, 'a');
     assert.equal(first.scene.layers[0].content.width, 20);
