@@ -35,6 +35,7 @@ mod space;
 mod tests;
 mod text;
 mod texture;
+mod texture_cache;
 mod transform;
 mod types;
 mod video_yuv;

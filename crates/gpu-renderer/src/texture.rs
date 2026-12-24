@@ -3,6 +3,7 @@ use crate::error::GpuRenderError;
 use crate::layer::PreparedItem;
 use crate::renderer::GpuRenderer;
 use crate::text::{PendingText, rasterize_text, text_layer};
+use crate::texture_cache::texture_bytes;
 use crate::video_yuv::VideoYuv;
 use celesta_composition::ResolvedAsset;
 use celesta_media::{DecodedPixelFormat, VideoFrame};
@@ -12,8 +13,8 @@ use celesta_renderer::resample::{Coverage, box_downscale};
 use rayon::prelude::*;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
 impl GpuRenderer {
     pub(crate) fn local_asset_path(
@@ -39,19 +40,54 @@ impl GpuRenderer {
     ) -> Result<LayerTexture, GpuRenderError> {
         let generation = self.texture_generation;
         if let Some(cached) = self.textures.get_mut(&key) {
-            cached.last_used = generation;
-            return Ok(cached.texture.clone());
+            return Ok(cached.draw(generation));
         }
         let image = produce(self)?;
-        let texture = self.upload_texture(&image, mipmaps);
-        self.textures.insert(
-            key,
-            CachedTexture {
-                texture: texture.clone(),
-                last_used: generation,
-            },
-        );
-        Ok(texture)
+        Ok(self.cache_texture(key, &image, mipmaps))
+    }
+
+    /// Uploads `image` and caches its texture under `key`, used by the frame
+    /// being prepared.
+    fn cache_texture(&mut self, key: String, image: &DecodedImage, mipmaps: bool) -> LayerTexture {
+        let texture = self.upload_texture(image, mipmaps);
+        let cached = CachedTexture {
+            bytes: texture_bytes(&texture._texture),
+            texture: texture.clone(),
+            last_used: self.texture_generation,
+            reused: false,
+            pixels: Arc::downgrade(&image.pixels),
+        };
+        #[cfg(test)]
+        {
+            self.texture_uploads.entries += 1;
+            self.texture_uploads.bytes += cached.bytes;
+        }
+        self.textures.insert(key, cached);
+        texture
+    }
+
+    /// Drops the texture cached under `key` if it comes back after a frame
+    /// without it and `pixels` are not the ones it was made from. The PSD
+    /// cache names a composite by its asset id alone, so the pixels under a
+    /// key change when it reads the file again.
+    pub(crate) fn drop_recomposited(&mut self, key: &str, pixels: &Arc<Vec<u8>>) {
+        if self.textures.get(key).is_some_and(|cached| {
+            cached.last_used + 1 < self.texture_generation
+                && !std::ptr::eq(cached.pixels.as_ptr(), Arc::as_ptr(pixels))
+        }) {
+            self.textures.remove(key);
+        }
+    }
+
+    /// Drops the textures of `asset`'s other revisions than `revision`: its
+    /// file changed, or was decoded again, and nothing asks for them again.
+    pub(crate) fn drop_stale_revisions(&mut self, asset: &str, revision: u64) {
+        let generation = self.texture_generation;
+        let asset = image_key(asset);
+        let current = format!("{asset}{revision}\0");
+        self.textures.retain(|key, cached| {
+            !key.starts_with(&asset) || key.starts_with(&current) || cached.last_used == generation
+        });
     }
 
     /// Caches the textures of the text `prepare_layer` found missing from
@@ -64,16 +100,8 @@ impl GpuRenderer {
         images: Vec<Result<DecodedImage, GpuRenderError>>,
         items: &mut [PreparedItem],
     ) -> Result<(), GpuRenderError> {
-        let generation = self.texture_generation;
         for (job, image) in jobs.iter().zip(images) {
-            let texture = self.upload_texture(&image?, false);
-            self.textures.insert(
-                job.key.clone(),
-                CachedTexture {
-                    texture,
-                    last_used: generation,
-                },
-            );
+            self.cache_texture(job.key.clone(), &image?, false);
         }
         for text in pending {
             let texture = self.textures[&text.key].texture.clone();
@@ -657,6 +685,11 @@ pub(crate) const TEXT_TEXTURE_PREFIX: &str = "text\0";
 /// them; a frame's slowest text bounds the time anyway.
 pub(crate) const MAX_TEXT_WORKERS: usize = 8;
 
+/// What the texture keys of image `asset` start with; its revision follows.
+pub(crate) fn image_key(asset: &str) -> String {
+    format!("image\0{asset}\0")
+}
+
 pub(crate) fn psd_key(
     asset: &ResolvedAsset,
     visible_layers: &[String],
@@ -787,7 +820,24 @@ pub(crate) struct TextureData {
 
 pub(crate) struct CachedTexture {
     pub(crate) texture: LayerTexture,
+    /// What its texels take, every mip level included.
+    pub(crate) bytes: u64,
+    /// `GpuRenderer::texture_generation` when a frame last used it.
     pub(crate) last_used: u64,
+    /// Whether more than one frame has used it.
+    pub(crate) reused: bool,
+    /// The pixels it was made from, for `drop_recomposited`; they are not
+    /// kept in memory.
+    pixels: Weak<Vec<u8>>,
+}
+
+impl CachedTexture {
+    /// The texture, for frame `generation` to draw.
+    pub(crate) fn draw(&mut self, generation: u64) -> LayerTexture {
+        self.reused |= self.last_used != generation;
+        self.last_used = generation;
+        self.texture.clone()
+    }
 }
 
 #[derive(Clone)]

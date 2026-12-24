@@ -47,6 +47,7 @@ mod scene;
 mod shader;
 mod shadow;
 mod space;
+mod texture_cache;
 mod transform_3d;
 mod varyings;
 mod video_yuv;
@@ -273,8 +274,8 @@ fn rasterizes_a_frames_new_text_in_parallel_like_one_at_a_time() {
     // is the frame with all of them.
     let mut one_at_a_time = vec![0_u8; together.pixels().len()];
     for label in &all {
-        // An empty frame evicts every cached text texture first.
-        renderer.render(&scene(&[])).unwrap();
+        // Not from the texture the frame above cached.
+        renderer.textures.clear();
         let frame = renderer
             .render(&scene(std::slice::from_ref(label)))
             .unwrap();
@@ -305,6 +306,8 @@ fn reuses_unchanged_layer_textures_across_frames_and_evicts_unused_ones() {
     }) else {
         return;
     };
+    // No room for more than a frame of these scenes uses.
+    renderer.texture_limits.all.entries = 2;
     let scene = |layers: Vec<Layer>| {
         let mut scene = empty_scene(4, 2);
         scene.layers = layers;
@@ -353,7 +356,8 @@ fn reuses_unchanged_layer_textures_across_frames_and_evicts_unused_ones() {
     let frame = renderer.render(&rects).unwrap();
     assert_eq!(pixel(&frame, 0), [255, 0, 0, 255]);
     assert_eq!(pixel(&frame, 3), [0, 0, 255, 255]);
-    assert!(renderer.textures.is_empty());
+    assert_eq!(renderer.textures.len(), 2);
+    assert_eq!(renderer.texture_uploads.entries, 3);
 }
 
 #[test]

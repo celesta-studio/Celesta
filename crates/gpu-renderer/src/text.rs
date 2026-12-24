@@ -46,7 +46,14 @@ impl PendingText {
     }
 }
 
-/// A text layer's layout, measured once and kept while frames use it
+/// How many layouts `GpuRenderer::text_sizes` holds before it drops all but
+/// the current frame's: a text that comes back in a plane or too large for
+/// one texture, or is drawn at a new scale, is then not shaped again to
+/// measure it. An entry is a few numbers and the text's key, so only their
+/// count is bounded, and losing one costs only the measuring.
+pub(crate) const MAX_TEXT_SIZES: usize = 1024;
+
+/// A text layer's layout, measured once and kept
 /// (`GpuRenderer::text_sizes`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TextSize {

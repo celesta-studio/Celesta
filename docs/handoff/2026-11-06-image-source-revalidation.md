@@ -27,7 +27,8 @@ when the new image had the same size.
 - `DisplayImage::revision` names the decode its pixels came from. The GPU
   renderer puts it in the image texture key (`image_texture` in
   `crates/gpu-renderer/src/prepare.rs`), so a new decode gets a new texture
-  and the old one is dropped by the per-frame texture eviction.
+  and the old one is dropped when the new one is uploaded (see
+  [`2026-12-22-gpu-texture-budget.md`](2026-12-22-gpu-texture-budget.md)).
 - The entries hold at most `DEFAULT_BUDGET` (1 GiB) between them, counting
   decoded pixels (every frame of an animation), renders, and an SVG's file
   length (its parsed tree is not measured). Past the budget, the least
