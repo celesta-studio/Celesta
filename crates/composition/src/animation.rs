@@ -182,12 +182,11 @@ pub fn apply_easing(progress: f64, easing: Easing) -> f64 {
     let t = progress;
     match easing {
         Easing::Linear => t,
-        Easing::EaseIn => t * t,
+        Easing::EaseIn | Easing::EaseInQuad => t * t,
         Easing::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
         Easing::EaseInSine => 1.0 - (t * std::f64::consts::FRAC_PI_2).cos(),
         Easing::EaseOutSine => (t * std::f64::consts::FRAC_PI_2).sin(),
         Easing::EaseInOutSine => -((std::f64::consts::PI * t).cos() - 1.0) / 2.0,
-        Easing::EaseInQuad => t * t,
         Easing::EaseOutQuad => t * (2.0 - t),
         Easing::EaseInOut | Easing::EaseInOutQuad => {
             if t < 0.5 {
