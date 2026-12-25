@@ -19,7 +19,9 @@ use crate::renderer::GpuRenderer;
 use crate::text::{
     MAX_TEXT_SIZES, PendingText, TextPlacement, TextSize, Windowed, text_layer, text_raster_scale,
 };
-use crate::texture::{DecodedImage, LayerTexture, TEXT_TEXTURE_PREFIX, canvas_texture, psd_key};
+use crate::texture::{
+    DecodedImage, LayerTexture, SharedVideoFrame, TEXT_TEXTURE_PREFIX, canvas_texture, psd_key,
+};
 use crate::texture::{image_key, rasterize_texts, text_jobs};
 use crate::texture_cache::evict;
 use crate::transform::{Affine, CLIP_ENTRY_SIZE, ClipEntry, LayerState, MAX_CLIP_DEPTH, Walk};
@@ -75,7 +77,6 @@ impl GpuRenderer {
         self.hit_leaves.clear();
         self.hit_regions.clear();
         self.plane_entries.clear();
-        self.plane_video_frames.clear();
         self.video_uploads.begin_render();
         self.measuring_plane = false;
         self.walk = Walk::default();
@@ -84,6 +85,9 @@ impl GpuRenderer {
             .layers
             .iter()
             .try_for_each(|layer| self.prepare_layer(layer, LayerState::default(), &mut items));
+        // Shared within the walk only: it holds their pixels, and textures
+        // the next render writes its own frames into.
+        self.video_frames.clear();
         // Only the walk asks for plugin frames, and opens plugin models.
         self.meshes.asked.clear();
         self.meshes.close_idle_models();
@@ -888,26 +892,29 @@ impl GpuRenderer {
                 } else {
                     timing.source_time_seconds
                 };
-                // A plane's content is prepared once to measure it and once
-                // to draw it: the frame decoded for the first serves both.
-                let measured = self.plane_video_frames.iter().find(|(id, time, _)| {
-                    *id == layer.id && time.to_bits() == source_time_seconds.to_bits()
+                // One layer is prepared again for each `<MotionBlur>` sample
+                // and `<Trail>` copy, and to measure and to draw a plane.
+                let shared = self.video_frames.iter().position(|shared| {
+                    shared.layer == layer.id
+                        && shared.path == path
+                        && shared.time.to_bits() == source_time_seconds.to_bits()
                 });
-                let frame = match measured {
-                    Some((_, _, frame)) => frame.clone(),
+                let shared = match shared {
+                    Some(index) => index,
                     None => {
                         let frame =
                             decoder.decode_frame_for(&layer.id, &path, source_time_seconds)?;
-                        if self.measuring_plane {
-                            self.plane_video_frames.push((
-                                layer.id.clone(),
-                                source_time_seconds,
-                                frame.clone(),
-                            ));
-                        }
-                        frame
+                        self.video_frames.push(SharedVideoFrame {
+                            layer: layer.id.clone(),
+                            path,
+                            time: source_time_seconds,
+                            frame,
+                            textures: [None, None],
+                        });
+                        self.video_frames.len() - 1
                     }
                 };
+                let frame = self.video_frames[shared].frame.clone();
                 let (width, height) =
                     fit_within(frame.width, frame.height, self.max_texture_dimension);
                 let (display_width, display_height) = display_size(
@@ -926,9 +933,12 @@ impl GpuRenderer {
                 state.transform.scale_axes(x, y);
                 let mipmaps = self.render_quality == RenderQuality::Final
                     && state.transform.texels_per_pixel(1.0) >= 2.0;
+                let uploaded = &self.video_frames[shared].textures[usize::from(mipmaps)];
                 let texture = if self.measuring_plane {
                     // Only its size counts there: the frame is not uploaded.
                     self.stand_in_texture(width, height)
+                } else if let Some(texture) = uploaded {
+                    texture.clone()
                 } else if frame.pixel_format != celesta_media::DecodedPixelFormat::Rgba8
                     && (width, height) == (frame.width, frame.height)
                 {
@@ -965,6 +975,10 @@ impl GpuRenderer {
                         mipmaps,
                     )
                 };
+                if !self.measuring_plane {
+                    self.video_frames[shared].textures[usize::from(mipmaps)] =
+                        Some(texture.clone());
+                }
                 output.push(PreparedItem::Layer(PreparedLayer::new(
                     texture,
                     layer.transform.anchor,

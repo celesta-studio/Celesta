@@ -17,8 +17,8 @@ use crate::scene::{SceneTarget, scene_target};
 use crate::shader::ShaderProcessor;
 use crate::text::{PendingText, TextLayout, TextSize, find_layer};
 use crate::texture::{
-    CachedTexture, CanvasTexture, DecodedImage, LayerTexture, VideoUploads, canvas_format,
-    upload_texture,
+    CachedTexture, CanvasTexture, DecodedImage, LayerTexture, SharedVideoFrame, VideoUploads,
+    canvas_format, upload_texture,
 };
 #[cfg(test)]
 use crate::texture_cache::Amount;
@@ -33,7 +33,7 @@ use crate::types::{
 use crate::yuv::{YuvConverter, yuv_shape};
 use crate::{BYTES_PER_PIXEL, PIPELINE_DEPTH};
 use celesta_composition::{LayerContent, Scene, TextAlign, TextStyle};
-use celesta_media::{VideoFrame, VideoFrameDecoder};
+use celesta_media::VideoFrameDecoder;
 use celesta_renderer::{FontFallback, MissingGlyphs, TextMetrics, TextRasterizer};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -204,9 +204,9 @@ pub struct GpuRenderer {
     pub(crate) scene_area: u64,
     /// The most pixels a plane's canvases have together, in scene areas.
     pub(crate) plane_area_limit: u64,
-    /// The video frames decoded while planes were measured this frame, by
-    /// layer and source time, for those layers' draws in the planes.
-    pub(crate) plane_video_frames: Vec<(String, f64, VideoFrame)>,
+    /// The video frames of the frame being prepared, each decoded and
+    /// uploaded once however often its layer is prepared.
+    pub(crate) video_frames: Vec<SharedVideoFrame>,
     /// Video frames' textures and staging buffers, kept between renders.
     pub(crate) video_uploads: VideoUploads,
     /// The last prepared frame's leaf layers, in painter's order.
@@ -481,7 +481,7 @@ impl GpuRenderer {
             measuring_plane: false,
             scene_area: u64::MAX,
             plane_area_limit: 4,
-            plane_video_frames: Vec::new(),
+            video_frames: Vec::new(),
             video_uploads: VideoUploads::default(),
             hit_regions: Vec::new(),
         })

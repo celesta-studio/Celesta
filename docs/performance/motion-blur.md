@@ -19,8 +19,10 @@ For a `<MotionBlur samples={N}>`, every frame:
   over that region: `N` draws of the children plus `N` region-sized passes
   and one extra canvas. A large blurred region costs fill rate even when its
   children are simple.
-- **Media:** a `<Video>` inside decodes once (every sample asks for the same
-  frame under the same layer id) but uploads its texture `N` times.
+- **Media:** a `<Video>` inside is decoded and uploaded once: every sample
+  draws the same frame under the same layer id, so they share its texture
+  (see [the handoff note](../handoff/2026-12-22-share-video-frames.md), which
+  also has the steps to measure it).
   Animated images reuse their decoded frames.
 - **Encoding** is unchanged.
 

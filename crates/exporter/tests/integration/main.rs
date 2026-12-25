@@ -9,6 +9,8 @@ mod export;
 mod inspect;
 mod plugins_lock;
 mod quality;
+#[cfg(unix)]
+mod shared_video;
 mod stills;
 
 use std::sync::{Arc, OnceLock};
