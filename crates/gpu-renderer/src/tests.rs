@@ -6,6 +6,7 @@ use crate::path::{
     path_entry_limit, sort_pieces_in_place,
 };
 use crate::plan::GpuStep;
+use crate::prepare::sized_image;
 use crate::readback::ReadbackLayout;
 use crate::renderer::GpuRenderer;
 use crate::text::{TextLayout, text_raster_scale};
@@ -23,7 +24,7 @@ use celesta_renderer::{
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use strum::VariantArray;
 
 use celesta_composition::{
@@ -3940,6 +3941,29 @@ fn shares_only_unfitted_raster_textures_across_display_sizes() {
 }
 
 #[test]
+fn uploads_an_unresized_image_from_its_decoded_pixels() {
+    let bytes: Vec<u8> = (0..8 * 4)
+        .flat_map(|i| [i * 8, 255 - i * 8, i * 3, 255])
+        .collect();
+    let decoded = Arc::new(image::RgbaImage::from_raw(8, 4, bytes.clone()).unwrap());
+    let unresized = sized_image(&decoded, 8, 4).unwrap();
+    assert_eq!(unresized.pixels.as_ptr(), decoded.as_ptr());
+    let resized = sized_image(&decoded, 4, 2).unwrap();
+    assert_eq!(resized.pixels.len(), 4 * 2 * 4);
+
+    let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
+        return;
+    };
+    let transform = EvaluatedTransform {
+        anchor: Point { x: 0.0, y: 0.0 },
+        ..EvaluatedTransform::default()
+    };
+    let mut scene = empty_scene(8, 4);
+    scene.layers = vec![image_layer(&mut renderer, "image", unresized, transform)];
+    assert_eq!(renderer.render(&scene).unwrap().pixels(), bytes);
+}
+
+#[test]
 fn animated_images_draw_the_frame_at_their_time_as_the_cpu_does() {
     let Some(mut renderer) = renderer(GpuRenderOptions::default()) else {
         return;
@@ -6016,8 +6040,7 @@ fn image_layer(
 ) -> Layer {
     renderer.image_sources.insert_raster(
         id,
-        image::RgbaImage::from_raw(image.width, image.height, image.pixels.as_ref().clone())
-            .unwrap(),
+        image::RgbaImage::from_raw(image.width, image.height, image.pixels.to_vec()).unwrap(),
     );
     Layer {
         id: id.to_owned(),

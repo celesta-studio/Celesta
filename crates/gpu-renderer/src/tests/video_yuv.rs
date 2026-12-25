@@ -121,7 +121,7 @@ fn upload(renderer: &mut GpuRenderer, frame: &VideoFrame) -> LayerTexture {
             &renderer.device,
             &renderer.queue,
             &renderer.texture_bind_group_layout,
-            &DecodedImage::shared(frame.width, frame.height, Arc::clone(&frame.pixels)).unwrap(),
+            &DecodedImage::shared(frame.width, frame.height, frame.pixels.clone()).unwrap(),
             false,
         )
     } else {

@@ -35,6 +35,7 @@ use celesta_renderer::{
     Color as CpuColor, FlattenedPath, flatten_path, parse_color, rasterize_path, resolve_rect_paint,
 };
 use rayon::prelude::*;
+use std::sync::Arc;
 
 impl GpuRenderer {
     pub(crate) fn prepare_draws(&mut self, scene: &Scene) -> Result<PreparedDraws, GpuRenderError> {
@@ -1615,21 +1616,30 @@ impl GpuRenderer {
             self.drop_stale_revisions(&asset.id, display.revision);
         }
         let texture = self.cached_texture(key, mipmaps, |_| {
-            let pixels = if (texture_width, texture_height) == display.pixels.dimensions() {
-                display.pixels.as_ref().clone()
-            } else {
-                resize_rgba(
-                    display.pixels.width(),
-                    display.pixels.height(),
-                    display.pixels.as_raw(),
-                    texture_width,
-                    texture_height,
-                )
-            };
-            DecodedImage::new(texture_width, texture_height, pixels.into_raw())
+            sized_image(&display.pixels, texture_width, texture_height)
         })?;
         Ok((texture, display.width, display.height))
     }
+}
+
+/// `pixels` at `width`x`height`: shared, not copied, when that is their size.
+pub(crate) fn sized_image(
+    pixels: &Arc<image::RgbaImage>,
+    width: u32,
+    height: u32,
+) -> Result<DecodedImage, GpuRenderError> {
+    let pixels = if (width, height) == pixels.dimensions() {
+        Arc::clone(pixels)
+    } else {
+        Arc::new(resize_rgba(
+            pixels.width(),
+            pixels.height(),
+            pixels.as_raw(),
+            width,
+            height,
+        ))
+    };
+    DecodedImage::shared(width, height, pixels)
 }
 
 /// The most `transform` stretches a length by (its largest singular
