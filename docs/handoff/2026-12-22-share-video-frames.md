@@ -26,6 +26,11 @@ between measuring and drawing a plane.
   asked for once. A scene with several videos holds one frame of each in RAM
   for that long (12.4 MB for 4K NV12) where it held one at a time.
 
+- The texture cache `GpuRenderer::textures` and its budget
+  ([GPU texture budget](2026-12-22-gpu-texture-budget.md)) are separate: video
+  does not use that cache, so shared frames neither count towards the budget
+  nor outlive the render.
+
 ## Checks
 
 `crates/gpu-renderer/src/tests/video_sharing.rs` counts requests, uploads and
@@ -44,7 +49,10 @@ counted on the plugin's stdin; one of the 25 is asked ahead and not used):
 | `trail` | 110 → 25 | 228.1 → 51.8 MB |
 | `plain` | 25 → 25 | 51.8 → 51.8 MB |
 
-All three output files are byte-identical between main and the branch.
+All three output files are byte-identical between main and the branch. Main
+was `20fb15a3`; on `9fa8037a` (2026-12-25), which has the texture budget, the
+counts are the same and the files again identical. The figures below are from
+`20fb15a3`.
 
 A video drawn once pays one small heap allocation a frame, its layer id's.
 `prepare_draws` for one 4K video layer, NV12 and RGBA, with and without
@@ -88,7 +96,7 @@ export W="$HOME/celesta-video-share"
 export FF="$(brew --prefix ffmpeg@8)"
 export PKG_CONFIG_PATH="$FF/lib/pkgconfig"
 mkdir -p "$W"
-git worktree add --detach "$W/main" 20fb15a3
+git worktree add --detach "$W/main" "$(git merge-base origin/main origin/hina-orca-bot/ballyhoo)"
 git worktree add --detach "$W/branch" origin/hina-orca-bot/ballyhoo
 "$FF/bin/ffmpeg" -y -f lavfi -i testsrc2=size=3840x2160:rate=30:duration=10 \
   -c:v libx264 -preset fast -pix_fmt yuv420p "$W/clip.mp4"
