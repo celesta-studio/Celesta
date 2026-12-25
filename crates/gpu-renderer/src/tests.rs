@@ -50,6 +50,7 @@ mod space;
 mod texture_cache;
 mod transform_3d;
 mod varyings;
+mod video_sharing;
 mod video_yuv;
 
 fn empty_scene(width: u32, height: u32) -> Scene {

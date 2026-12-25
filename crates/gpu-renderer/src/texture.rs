@@ -264,6 +264,20 @@ fn write_levels(queue: &wgpu::Queue, texture: &wgpu::Texture, levels: &Levels) {
     }
 }
 
+/// A video frame decoded for the render being prepared. Layers with other
+/// ids decode in sessions of their own, so even one file's frame at one time
+/// is not theirs to share.
+pub(crate) struct SharedVideoFrame {
+    pub(crate) layer: String,
+    pub(crate) path: PathBuf,
+    /// The time into the video, a looping one's wrapped, compared exactly.
+    pub(crate) time: f64,
+    pub(crate) frame: VideoFrame,
+    /// The frame uploaded without mipmaps and with them, each once a layer
+    /// draws it so.
+    pub(crate) textures: [Option<LayerTexture>; 2],
+}
+
 /// Video frames' textures, and the staging buffers their pixels are copied
 /// through, kept from render to render. A video brings new pixels every
 /// frame, and making a texture and going through `Queue::write_texture`,
@@ -285,6 +299,9 @@ pub(crate) struct VideoUploads {
     yuv: Option<VideoYuv>,
     /// The textures and staging buffers created, ever.
     pub(crate) allocations: u64,
+    /// The bytes of pixels each upload copied.
+    #[cfg(test)]
+    pub(crate) uploads: Vec<usize>,
     #[cfg(test)]
     pub(crate) profile: UploadProfile,
     #[cfg(test)]
@@ -521,6 +538,9 @@ impl VideoUploads {
         planes: &[PlaneUpload<'_>],
         after_copy: impl FnOnce(&mut wgpu::CommandEncoder),
     ) {
+        #[cfg(test)]
+        self.uploads
+            .push(planes.iter().map(|plane| plane.pixels.len()).sum());
         #[cfg(test)]
         let start = std::time::Instant::now();
         // Each level at an offset and with rows padded as a copy from a
