@@ -12,6 +12,7 @@ use celesta_renderer::TextRasterizer;
 use celesta_renderer::resample::{Coverage, box_downscale};
 use rayon::prelude::*;
 use std::collections::HashSet;
+use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -73,7 +74,7 @@ impl GpuRenderer {
     pub(crate) fn drop_recomposited(&mut self, key: &str, pixels: &Arc<Vec<u8>>) {
         if self.textures.get(key).is_some_and(|cached| {
             cached.last_used + 1 < self.texture_generation
-                && !std::ptr::eq(cached.pixels.as_ptr(), Arc::as_ptr(pixels))
+                && !std::ptr::addr_eq(cached.pixels.as_ptr(), Arc::as_ptr(pixels))
         }) {
             self.textures.remove(key);
         }
@@ -162,7 +163,7 @@ pub(crate) fn upload_texture(
 }
 
 /// `image`'s pixels, and with `mipmaps` each smaller level down to 1x1.
-type Levels = Vec<(u32, u32, Arc<Vec<u8>>)>;
+type Levels = Vec<(u32, u32, SharedPixels)>;
 
 fn mip_levels(image: &DecodedImage, mipmaps: bool) -> Levels {
     let mut levels = vec![(image.width, image.height, Arc::clone(&image.pixels))];
@@ -705,15 +706,22 @@ pub(crate) fn psd_key(
     )
 }
 
+/// Pixels in the container they were decoded into: a `Vec<u8>` or an
+/// `RgbaImage`.
+type PixelBuffer = dyn Deref<Target = [u8]> + Send + Sync;
+
+/// Pixels shared with whatever decoded them.
+type SharedPixels = Arc<PixelBuffer>;
+
 #[derive(Clone)]
 pub(crate) struct DecodedImage {
     pub(crate) width: u32,
     pub(crate) height: u32,
-    /// `Arc<Vec<u8>>` rather than `Arc<[u8]>`: the latter cannot take ownership
+    /// `SharedPixels` rather than `Arc<[u8]>`: the latter cannot take ownership
     /// of an existing `Vec` and copies it instead, which costs a full 8MB
     /// memcpy for every 1080p video frame the preview decodes — several
     /// milliseconds per frame for nothing, since the buffer is already owned.
-    pub(crate) pixels: Arc<Vec<u8>>,
+    pub(crate) pixels: SharedPixels,
     /// Normalized anchor `y` of the first text baseline; 0 for non-text images.
     pub(crate) baseline_anchor: f64,
     /// Maps a layer anchor onto the image: `origin + anchor * span`, both
@@ -739,7 +747,7 @@ impl DecodedImage {
     pub(crate) fn shared(
         width: u32,
         height: u32,
-        pixels: Arc<Vec<u8>>,
+        pixels: SharedPixels,
     ) -> Result<Self, GpuRenderError> {
         let expected = u64::from(width)
             .checked_mul(u64::from(height))
@@ -828,7 +836,7 @@ pub(crate) struct CachedTexture {
     pub(crate) reused: bool,
     /// The pixels it was made from, for `drop_recomposited`; they are not
     /// kept in memory.
-    pixels: Weak<Vec<u8>>,
+    pixels: Weak<PixelBuffer>,
 }
 
 impl CachedTexture {
