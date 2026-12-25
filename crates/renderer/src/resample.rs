@@ -84,7 +84,8 @@ pub fn average_block(
 /// Shrinks straight RGBA `pixels` (`width` x `height`, which they must
 /// match) to `to_width` x `to_height`, neither larger than its source side:
 /// each output pixel is the [`average_block`] of its [`box_span`] on both
-/// axes.
+/// axes. Halving both sides exactly by [`Coverage::Alpha`], as most mip
+/// levels do, takes a faster path to the same bytes.
 pub fn box_downscale(
     width: u32,
     height: u32,
@@ -102,6 +103,23 @@ pub fn box_downscale(
         (1..=width).contains(&to_width) && (1..=height).contains(&to_height),
         "box_downscale only shrinks"
     );
+    let halves = |from: u32, to: u32| from.is_multiple_of(2) && from / 2 == to;
+    if coverage == Coverage::Alpha && halves(width, to_width) && halves(height, to_height) {
+        halve(width, pixels)
+    } else {
+        average_spans(width, height, pixels, to_width, to_height, coverage)
+    }
+}
+
+/// [`box_downscale`] for any sizes and coverage.
+fn average_spans(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    to_width: u32,
+    to_height: u32,
+    coverage: Coverage,
+) -> Vec<u8> {
     let columns: Vec<_> = (0..to_width)
         .map(|x| box_span(x, width, to_width))
         .collect();
@@ -119,6 +137,44 @@ pub fn box_downscale(
         }
     }
     output
+}
+
+/// [`box_downscale`] of `pixels` (rows `width` pixels long) to half of both
+/// sides, which must be even, by [`Coverage::Alpha`].
+fn halve(width: u32, pixels: &[u8]) -> Vec<u8> {
+    let width = width as usize;
+    let mut output = Vec::with_capacity(pixels.len() / 4);
+    for rows in pixels.as_chunks::<4>().0.chunks_exact(width * 2) {
+        let (top, bottom) = rows.split_at(width);
+        for (top, bottom) in top.as_chunks::<2>().0.iter().zip(bottom.as_chunks::<2>().0) {
+            output.extend(average_quad([top[0], top[1], bottom[0], bottom[1]]));
+        }
+    }
+    output
+}
+
+/// [`average_block`] of four pixels by [`Coverage::Alpha`]. The weighted sums
+/// are at most `4 * 255 * 255`, so `u32` holds them.
+#[inline]
+fn average_quad(quad: [[u8; 4]; 4]) -> [u8; 4] {
+    let sum = |channel: usize| -> u32 { quad.iter().map(|pixel| u32::from(pixel[channel])).sum() };
+    let quarter = |sum: u32| ((sum + 2) / 4) as u8;
+    let alpha = sum(3);
+    match alpha {
+        0 => [0; 4],
+        // Opaque: `(255 * sum + 510) / 1020` is `(sum + 2) / 4`.
+        1020 => [quarter(sum(0)), quarter(sum(1)), quarter(sum(2)), 255],
+        _ => {
+            let color = |channel: usize| {
+                let weighted: u32 = quad
+                    .iter()
+                    .map(|pixel| u32::from(pixel[channel]) * u32::from(pixel[3]))
+                    .sum();
+                ((weighted + alpha / 2) / alpha) as u8
+            };
+            [color(0), color(1), color(2), quarter(alpha)]
+        }
+    }
 }
 
 /// Resamples straight RGBA `pixels` (`width` x `height`, which they must
@@ -345,6 +401,76 @@ mod tests {
             box_downscale(5, 3, &pixels, 2, 1, Coverage::Straight),
             [55, 0, 0, 255, 80, 0, 0, 255]
         );
+    }
+
+    /// Deterministic noise (xorshift).
+    fn noise(state: &mut u32) -> u8 {
+        *state ^= *state << 13;
+        *state ^= *state >> 17;
+        *state ^= *state << 5;
+        (*state >> 24) as u8
+    }
+
+    #[test]
+    fn halving_gives_the_bytes_of_the_general_path() {
+        let mut state = 0x9e37_79b9;
+        // How each image picks its alphas: opaque, clear, either of the two,
+        // the values next to them, and any value.
+        let alphas: [fn(u8) -> u8; 5] = [
+            |_| 255,
+            |_| 0,
+            |random| if random < 128 { 0 } else { 255 },
+            |random| [0, 1, 254, 255][usize::from(random % 4)],
+            |random| random,
+        ];
+        // Whole mip chains, so each size also reaches its odd levels, which
+        // take the general path, and those with one side down to 1.
+        let sides = [1, 2, 3, 4, 5, 6, 7, 8, 14, 17, 34, 64, 100];
+        for (width, height) in sides
+            .iter()
+            .flat_map(|&width| sides.map(|height| (width, height)))
+        {
+            for (kind, alpha) in alphas.iter().enumerate() {
+                let mut size = (width, height);
+                let mut pixels: Vec<u8> = (0..width * height)
+                    .flat_map(|_| {
+                        let color = [(); 3].map(|()| noise(&mut state));
+                        [color[0], color[1], color[2], alpha(noise(&mut state))]
+                    })
+                    .collect();
+                while size != (1, 1) {
+                    let (width, height) = size;
+                    let to = ((width / 2).max(1), (height / 2).max(1));
+                    let next = box_downscale(width, height, &pixels, to.0, to.1, Coverage::Alpha);
+                    let general =
+                        average_spans(width, height, &pixels, to.0, to.1, Coverage::Alpha);
+                    assert_eq!(next, general, "{size:?}, alphas {kind}");
+                    (size, pixels) = (to, next);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn four_pixels_average_as_a_block_at_every_sum() {
+        // A channel's result depends only on the alpha sum and the weighted
+        // color sum. Every opaque color sum, then every alpha sum with each
+        // color in one pixel, beside white in the others.
+        let spread =
+            |sum: u32| [0, 1, 2, 3].map(|index| (sum / 4 + u32::from(index < sum % 4)) as u8);
+        let check = |quad: [[u8; 4]; 4]| {
+            let block = average_block(quad.as_flattened(), 2, 0..2, 0..2, Coverage::Alpha);
+            assert_eq!(average_quad(quad), block, "{quad:?}");
+        };
+        for sum in 0..=1020 {
+            check(spread(sum).map(|value| [value, 255 - value, 0, 255]));
+            let alphas = spread(sum);
+            for color in 0..=255 {
+                let mut quad = alphas.map(|alpha| [255, 0, 255 - color, alpha]);
+                quad[0] = [color, 255 - color, color, alphas[0]];
+                check(quad);
+            }
+        }
     }
 
     #[test]
