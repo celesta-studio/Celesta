@@ -35,7 +35,7 @@ use crate::scene_deformer::check_deformer;
 use crate::scene_material::{
     MAX_MATERIAL_PARAMS, MAX_MATERIAL_TEXTURES, MAX_SHADER_BYTES, check_material,
 };
-use crate::texture::LayerTexture;
+use crate::texture::{LayerTexture, MipLevels, mips_below};
 use crate::wgsl;
 use celesta_composition::BlendSpace;
 use celesta_plugin::SceneDeformer;
@@ -48,7 +48,7 @@ use celesta_plugin::{
     Lights, Material, MaterialKind, MaterialOverrides, ModelId, Projection, SceneFrame, SceneModel,
     SceneShader, ShadowProjection, UnlitMaterial, Wrap,
 };
-use celesta_renderer::resample::Coverage;
+use celesta_renderer::resample::{Coverage, reduce_blocks};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -2808,8 +2808,8 @@ pub(crate) fn invalid_scene_frame(
 }
 
 /// Straight-alpha RGBA mip levels from the image down to 1x1, each texel
-/// the box average of the 2x2 above it. sRGB colors average in linear light;
-/// alpha, and linear data, as they are.
+/// the average of the block of the level above it covers ([`mips_below`]).
+/// sRGB colors average in linear light; alpha, and linear data, as they are.
 ///
 /// With [`Coverage::Alpha`] the alpha says how much of a texel the surface
 /// covers, as a cut-out or blended material's color does: colors are
@@ -2825,7 +2825,7 @@ fn straight_mips(
     pixels: Vec<u8>,
     color_space: ColorSpace,
     coverage: Coverage,
-) -> Vec<(u32, u32, Vec<u8>)> {
+) -> MipLevels {
     let coverage = if pixels.as_chunks::<4>().0.iter().all(|texel| texel[3] == 0) {
         Coverage::Straight
     } else {
@@ -2847,28 +2847,16 @@ fn straight_mips(
         };
         (value * 255.0).round().clamp(0.0, 255.0) as u8
     };
-    let mut levels = vec![(width, height, pixels)];
-    loop {
-        let (width, height, level) = levels.last().expect("starts with the image");
-        let (width, height) = (*width, *height);
-        if width == 1 && height == 1 {
-            if coverage == Coverage::Alpha {
-                fill_transparent(&mut levels);
-            }
-            return levels;
-        }
-        let next_width = (width / 2).max(1);
-        let next_height = (height / 2).max(1);
-        let mut next = Vec::with_capacity((next_width * next_height * 4) as usize);
-        for y in 0..next_height {
-            for x in 0..next_width {
-                let mut color = [0.0_f32; 3];
-                let mut alpha = 0.0_f32;
-                let mut weights = 0.0_f32;
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let sx = (x * 2 + dx).min(width - 1);
-                    let sy = (y * 2 + dy).min(height - 1);
-                    let texel = &level[((sy * width + sx) * 4) as usize..][..4];
+    let smaller = mips_below(width, height, &pixels, |above, from, to| {
+        let texels = above.as_chunks::<4>().0;
+        reduce_blocks(from[0], from[1], to[0], to[1], |rows, columns| {
+            let count = (rows.len() * columns.len()) as f32;
+            let mut color = [0.0_f32; 3];
+            let mut alpha = 0.0_f32;
+            let mut weights = 0.0_f32;
+            for y in rows {
+                let row = &texels[y as usize * from[0] as usize..];
+                for texel in &row[columns.start as usize..columns.end as usize] {
                     let opacity = f32::from(texel[3]);
                     let weight = match coverage {
                         Coverage::Alpha => opacity,
@@ -2880,24 +2868,29 @@ fn straight_mips(
                     alpha += opacity;
                     weights += weight;
                 }
-                // Nothing covered: `fill_transparent` gives it its color.
-                let average = |channel: usize| {
-                    if weights > 0.0 {
-                        encode(color[channel] / weights)
-                    } else {
-                        0
-                    }
-                };
-                next.extend([
-                    average(0),
-                    average(1),
-                    average(2),
-                    (alpha / 4.0).round() as u8,
-                ]);
             }
-        }
-        levels.push((next_width, next_height, next));
+            // Nothing covered: `fill_transparent` gives it its color.
+            let average = |channel: usize| {
+                if weights > 0.0 {
+                    encode(color[channel] / weights)
+                } else {
+                    0
+                }
+            };
+            [
+                average(0),
+                average(1),
+                average(2),
+                (alpha / count).round() as u8,
+            ]
+        })
+    });
+    let mut levels = vec![(width, height, pixels)];
+    levels.extend(smaller);
+    if coverage == Coverage::Alpha {
+        fill_transparent(&mut levels);
     }
+    levels
 }
 
 /// Gives each fully transparent texel of `levels`, every level's but the
@@ -5331,6 +5324,22 @@ mod tests {
             Coverage::Straight,
         );
         assert_eq!(levels[1].2, vec![128, 64, 200, 77]);
+    }
+
+    #[test]
+    fn odd_sized_mips_keep_the_last_row_and_column() {
+        // 3x3, white in the last row and column: five of the nine texels.
+        let pixels: Vec<u8> = (0..9)
+            .flat_map(|texel| {
+                let edge = texel % 3 == 2 || texel / 3 == 2;
+                let value = if edge { 255 } else { 0 };
+                [value, value, value, 255]
+            })
+            .collect();
+        for coverage in [Coverage::Straight, Coverage::Alpha] {
+            let levels = straight_mips(3, 3, pixels.clone(), ColorSpace::Linear, coverage);
+            assert_eq!(levels[1], (1, 1, vec![142, 142, 142, 255]), "{coverage:?}");
+        }
     }
 
     const GREEN: [u8; 4] = [0, 255, 0, 255];

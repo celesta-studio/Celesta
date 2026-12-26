@@ -168,14 +168,14 @@ type Levels = Vec<(u32, u32, SharedPixels)>;
 fn mip_levels(image: &DecodedImage, mipmaps: bool) -> Levels {
     let mut levels = vec![(image.width, image.height, Arc::clone(&image.pixels))];
     if mipmaps {
-        loop {
-            let (width, height, pixels) = levels.last().expect("level 0 exists");
-            if *width == 1 && *height == 1 {
-                break;
-            }
-            let next = downsample(*width, *height, pixels);
-            levels.push((next.0, next.1, Arc::new(next.2)));
-        }
+        // Weighted by alpha, so transparent texels do not darken the edges
+        // of what they surround.
+        let smaller = box_mips(image.width, image.height, &image.pixels, Coverage::Alpha);
+        levels.extend(
+            smaller
+                .into_iter()
+                .map(|(width, height, pixels)| (width, height, Arc::new(pixels) as SharedPixels)),
+        );
     }
     levels
 }
@@ -678,23 +678,37 @@ impl VideoUploads {
     }
 }
 
-/// The next mip level of straight-alpha RGBA pixels: each texel averages the
-/// 2x2 block above it (the last row or column of an odd size folds into its
-/// neighbour), weighting color by alpha so transparent texels do not darken
-/// the edges of what they surround. Sizes halve rounding down, as wgpu
-/// expects of mip levels.
-pub(crate) fn downsample(width: u32, height: u32, pixels: &[u8]) -> (u32, u32, Vec<u8>) {
-    let next_width = (width / 2).max(1);
-    let next_height = (height / 2).max(1);
-    let next = box_downscale(
-        width,
-        height,
-        pixels,
-        next_width,
-        next_height,
-        Coverage::Alpha,
-    );
-    (next_width, next_height, next)
+/// A texture's mip levels: each one's width, height, and RGBA texels.
+pub(crate) type MipLevels = Vec<(u32, u32, Vec<u8>)>;
+
+/// The mip levels below an RGBA image, down to 1x1, each made by `reduce`
+/// from the pixels and size of the one above and its own size. Sizes halve
+/// rounding down, as wgpu expects of mip levels. `reduce` averages each
+/// texel's [`box_span`](celesta_renderer::resample::box_span)s, so the last
+/// row or column of an odd size folds into its neighbour.
+pub(crate) fn mips_below(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    reduce: impl Fn(&[u8], [u32; 2], [u32; 2]) -> Vec<u8>,
+) -> MipLevels {
+    let mut levels = MipLevels::new();
+    let mut size = [width, height];
+    while size != [1, 1] {
+        let next = size.map(|side| (side / 2).max(1));
+        let above = levels.last().map_or(pixels, |(_, _, level)| level);
+        let level = reduce(above, size, next);
+        levels.push((next[0], next[1], level));
+        size = next;
+    }
+    levels
+}
+
+/// [`mips_below`] by [`box_downscale`]: averages of the bytes as they are.
+pub(crate) fn box_mips(width: u32, height: u32, pixels: &[u8], coverage: Coverage) -> MipLevels {
+    mips_below(width, height, pixels, |above, from, to| {
+        box_downscale(from[0], from[1], above, to[0], to[1], coverage)
+    })
 }
 
 /// Prefix of every cached text texture's key, so a newly loaded font can drop

@@ -10,13 +10,14 @@ use crate::prepare::sized_image;
 use crate::readback::ReadbackLayout;
 use crate::renderer::GpuRenderer;
 use crate::text::{TextLayout, text_raster_scale};
-use crate::texture::{DecodedImage, downsample};
+use crate::texture::{DecodedImage, box_mips};
 use crate::transform::{Affine, LayerState, MAX_CLIP_DEPTH, path_transform};
 use crate::types::{
     Color, GpuDriver, GpuFrame, GpuRenderOptions, GpuRenderTarget, PreviewFrame, PreviewViewport,
     ReadbackFormat, RenderQuality,
 };
 use celesta_renderer::image_source::fit_within;
+use celesta_renderer::resample::Coverage;
 use celesta_renderer::{
     Color as CpuColor, FlattenedPath, LineSegment, PathShape, PathTransform, flatten_path,
 };
@@ -6339,13 +6340,11 @@ fn rounds_text_raster_scales_up_to_eighths_of_an_octave() {
 fn mipmaps_average_color_by_coverage() {
     // An opaque white texel next to a transparent black one: the color
     // stays white rather than greying toward the transparent texel.
-    let (width, height, pixels) = downsample(2, 1, &[255, 255, 255, 255, 0, 0, 0, 0]);
-    assert_eq!((width, height), (1, 1));
-    assert_eq!(pixels, [255, 255, 255, 128]);
+    let levels = box_mips(2, 1, &[255, 255, 255, 255, 0, 0, 0, 0], Coverage::Alpha);
+    assert_eq!(levels, [(1, 1, vec![255, 255, 255, 128])]);
     // Odd sizes fold the last column into its neighbour.
-    let (width, _, pixels) = downsample(3, 1, &[30, 30, 30, 255].repeat(3));
-    assert_eq!(width, 1);
-    assert_eq!(pixels, [30, 30, 30, 255]);
+    let levels = box_mips(3, 1, &[30, 30, 30, 255].repeat(3), Coverage::Alpha);
+    assert_eq!(levels, [(1, 1, vec![30, 30, 30, 255])]);
 }
 
 #[test]
