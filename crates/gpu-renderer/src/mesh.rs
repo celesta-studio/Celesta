@@ -18,7 +18,7 @@ use crate::space::{
     default_lights, fit_shadow, lights_of, lights_to_member, lights_to_space, placement,
     shadow_source, shadow_to_space, sources,
 };
-use crate::texture::{LayerTexture, TextureData};
+use crate::texture::{LayerTexture, MipLevels, TextureData, box_mips};
 use celesta_composition::{
     BlendSpace, MAX_SPACE_MEMBERS, ResolvedAsset, SpaceCamera, SpaceLights, SpaceMember,
     SpaceMemberContent, SpaceShadows,
@@ -30,6 +30,7 @@ use celesta_plugin::{
     Notice, NoticeLevel, PluginError, SceneFrame, ShadowProjection, SpaceInputs, TextureOutside,
     TextureSource,
 };
+use celesta_renderer::resample::Coverage;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -811,8 +812,8 @@ impl Pipelines {
 
 /// A straight-alpha RGBA image premultiplied, with every mip level down to
 /// 1x1, each the box average of the one above.
-fn premultiplied_mips(width: u32, height: u32, pixels: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
-    let mut level: Vec<u8> = pixels
+fn premultiplied_mips(width: u32, height: u32, pixels: &[u8]) -> MipLevels {
+    let premultiplied: Vec<u8> = pixels
         .as_chunks::<4>()
         .0
         .iter()
@@ -822,45 +823,12 @@ fn premultiplied_mips(width: u32, height: u32, pixels: &[u8]) -> Vec<(u32, u32, 
             [scale(texel[0]), scale(texel[1]), scale(texel[2]), texel[3]]
         })
         .collect();
-    let (mut width, mut height) = (width, height);
-    let mut levels = Vec::new();
-    loop {
-        let next_width = (width / 2).max(1);
-        let next_height = (height / 2).max(1);
-        let done = width == 1 && height == 1;
-        if done {
-            levels.push((width, height, level));
-            break;
-        }
-        let mut next = vec![0_u8; (next_width * next_height * 4) as usize];
-        for y in 0..next_height {
-            for x in 0..next_width {
-                for channel in 0..4 {
-                    let mut sum = 0_u32;
-                    let mut count = 0_u32;
-                    for dy in 0..2 {
-                        for dx in 0..2 {
-                            let sx = (x * 2 + dx).min(width - 1);
-                            let sy = (y * 2 + dy).min(height - 1);
-                            sum += u32::from(level[((sy * width + sx) * 4 + channel) as usize]);
-                            count += 1;
-                        }
-                    }
-                    next[((y * next_width + x) * 4 + channel) as usize] =
-                        ((sum + count / 2) / count) as u8;
-                }
-            }
-        }
-        levels.push((width, height, level));
-        level = next;
-        width = next_width;
-        height = next_height;
-    }
+    // Premultiplied colors average as they are.
+    let smaller = box_mips(width, height, &premultiplied, Coverage::Straight);
+    let mut levels = vec![(width, height, premultiplied)];
+    levels.extend(smaller);
     levels
 }
-
-/// A texture's mip levels: each one's width, height, and RGBA texels.
-type MipLevels = Vec<(u32, u32, Vec<u8>)>;
 
 /// A straight-alpha RGBA image as a texture that reads clear outside
 /// [0, 1] under clamp-to-edge sampling: a one-texel clear ring around it,
@@ -3136,6 +3104,14 @@ mod tests {
             invalid_frame(&nested, &order(&[0, 3, 1, 2])).as_deref(),
             Some("group 0's drawn meshes are not drawn together")
         );
+    }
+
+    #[test]
+    fn odd_sized_mips_keep_the_last_column() {
+        // Of three texels only the last is not clear: half-covered white.
+        let pixels = [[0; 4], [0; 4], [255, 255, 255, 128]].concat();
+        let levels = premultiplied_mips(3, 1, &pixels);
+        assert_eq!(levels[1], (1, 1, vec![43; 4]));
     }
 
     #[test]

@@ -120,6 +120,21 @@ fn average_spans(
     to_height: u32,
     coverage: Coverage,
 ) -> Vec<u8> {
+    reduce_blocks(width, height, to_width, to_height, |rows, columns| {
+        average_block(pixels, width, rows, columns, coverage)
+    })
+}
+
+/// The RGBA pixels of a `width` x `height` image shrunk to `to_width` x
+/// `to_height`, each what `reduce` makes of the rows and columns its
+/// [`box_span`]s cover. For an average [`average_block`] does not give.
+pub fn reduce_blocks(
+    width: u32,
+    height: u32,
+    to_width: u32,
+    to_height: u32,
+    reduce: impl Fn(Range<u32>, Range<u32>) -> [u8; 4],
+) -> Vec<u8> {
     let columns: Vec<_> = (0..to_width)
         .map(|x| box_span(x, width, to_width))
         .collect();
@@ -127,13 +142,7 @@ fn average_spans(
     for y in 0..to_height {
         let rows = box_span(y, height, to_height);
         for columns in &columns {
-            output.extend(average_block(
-                pixels,
-                width,
-                rows.clone(),
-                columns.clone(),
-                coverage,
-            ));
+            output.extend(reduce(rows.clone(), columns.clone()));
         }
     }
     output
