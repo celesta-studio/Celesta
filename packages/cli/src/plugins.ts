@@ -247,10 +247,15 @@ export interface ProjectPlugins {
   paths: string[];
 }
 
+/** Whether `value` is an object, arrays included. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 /** The keys of `value`'s object `key`, or none when it is not an object. */
 function keysOf(value: unknown, key: string): string[] {
-  const inner = typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[key] : undefined;
-  return typeof inner === 'object' && inner !== null && !Array.isArray(inner) ? Object.keys(inner) : [];
+  const inner = isRecord(value) ? value[key] : undefined;
+  return isRecord(inner) && !Array.isArray(inner) ? Object.keys(inner) : [];
 }
 
 /**
@@ -272,23 +277,23 @@ export async function readProjectPlugins(directory: string): Promise<ProjectPlug
   } catch {
     return undefined;
   }
-  const plugins = typeof config === 'object' && config !== null ? (config as Record<string, unknown>).plugins : undefined;
+  const plugins = isRecord(config) ? config.plugins : undefined;
   const declared = keysOf(plugins, 'dependencies');
   let locked: ProjectPlugins['locked'];
   const local: Record<string, string> = {};
   try {
     const lock: unknown = JSON.parse(await readFile(path.join(root, PROJECT_LOCK), 'utf8'));
-    const entries = typeof lock === 'object' && lock !== null ? (lock as Record<string, unknown>).local : undefined;
+    const entries = isRecord(lock) ? lock.local : undefined;
     for (const id of keysOf(lock, 'local')) {
-      const entry = (entries as Record<string, unknown>)[id];
-      const folder = typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>).path : undefined;
+      const entry = isRecord(entries) ? entries[id] : undefined;
+      const folder = isRecord(entry) ? entry.path : undefined;
       if (typeof folder === 'string') local[id] = folder;
     }
     locked = [...keysOf(lock, 'plugins'), ...Object.keys(local)];
   } catch (error) {
     locked = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'none' : 'unreadable';
   }
-  const listed = typeof plugins === 'object' && plugins !== null ? (plugins as Record<string, unknown>).paths : undefined;
+  const listed = isRecord(plugins) ? plugins.paths : undefined;
   const paths: string[] = [];
   for (const entry of Array.isArray(listed) ? listed : []) {
     if (typeof entry !== 'string' || !isContainedPath(entry)) continue;
