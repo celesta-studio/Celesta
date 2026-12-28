@@ -41,6 +41,8 @@ mod shaping;
 mod stylesheet_font_tests;
 mod stylesheet_fonts;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;
 mod text;
 mod types;
