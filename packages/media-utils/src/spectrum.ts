@@ -339,7 +339,7 @@ export function spectrumAt(spectrum: AudioSpectrum, seconds: number): AudioSpect
   const bands = spectrum.bandEdges.length - 1;
   const hops = spectrum.rms.length;
   if (!(seconds >= 0) || seconds > spectrum.durationSeconds || hops === 0) {
-    return { bands: new Array<number>(bands).fill(0), rms: 0 };
+    return { bands: Array.from({ length: bands }, () => 0), rms: 0 };
   }
   const position = seconds / spectrum.hopSeconds;
   const hop = Math.min(Math.floor(position), hops - 1);
