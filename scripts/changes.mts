@@ -14,9 +14,12 @@
 // Locally, after committing:
 //
 //   node scripts/changes.mts --base "$(git merge-base origin/main HEAD)"
+//
+// scripts/plugins/affected.mts shares the command line (readChangeRequest).
+// CI runs this before `pnpm install`, so it imports only Node's own modules.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -57,9 +60,33 @@ export function notDocumentation(changed: string[] | null): string | null {
   return changed.find((path) => !isDocumentation(path)) ?? null;
 }
 
-function main() {
+/** Prints `message` as an error of `script`, a repository path, and exits with 1. */
+export function fail(script: string, message: string): never {
+  console.error(`${basename(script)}: ${message}`);
+  process.exit(1);
+}
+
+/** What the command line of changes.mts or affected.mts asks for. */
+export interface ChangeRequest {
+  /**
+   * The repository-relative paths changed between --base and --head, in
+   * `git diff` order, or `null` without --base.
+   */
+  changed: string[] | null;
+  /** The step output file to append to, or `null` without --github-output. */
+  output: string | null;
+}
+
+/**
+ * Reads the command line changes.mts and affected.mts share, and the changed
+ * paths it names. Exits with 2 on a usage error, and with 1 when git or
+ * $GITHUB_OUTPUT fails it.
+ *
+ * @param script The running script's repository path, for its messages.
+ */
+export function readChangeRequest(script: string): ChangeRequest {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const usage = 'usage: node scripts/changes.mts [--base <rev>] [--head <rev>] [--github-output]';
+  const usage = `usage: node ${script} [--base <rev>] [--head <rev>] [--github-output]`;
 
   let values: { base?: string; head?: string; 'github-output'?: boolean };
   try {
@@ -73,37 +100,38 @@ function main() {
       },
     }));
   } catch (error) {
-    console.error(`changes.mts: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`${basename(script)}: ${error instanceof Error ? error.message : String(error)}`);
     console.error(usage);
     process.exit(2);
   }
   if (values.head !== undefined && values.base === undefined) {
-    console.error('changes.mts: --head needs --base');
+    console.error(`${basename(script)}: --head needs --base`);
     console.error(usage);
     process.exit(2);
   }
 
-  const fail = (message: string): never => {
-    console.error(`changes.mts: ${message}`);
-    process.exit(1);
-  };
-
-  const output = process.env.GITHUB_OUTPUT;
-  if (values['github-output'] && !output) fail('GITHUB_OUTPUT is not set');
+  let output: string | null = null;
+  if (values['github-output']) {
+    output = process.env.GITHUB_OUTPUT || fail(script, 'GITHUB_OUTPUT is not set');
+  }
 
   let changed: string[] | null = null;
   if (values.base !== undefined) {
     const args = ['-C', root, 'diff', '--name-only', '--no-renames', '-z', values.base, values.head ?? 'HEAD', '--'];
     const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    if (result.error) fail(`git diff failed: ${result.error.message}`);
-    if (result.status !== 0) fail(`git diff failed: ${result.stderr.trim()}`);
+    if (result.error) fail(script, `git diff failed: ${result.error.message}`);
+    if (result.status !== 0) fail(script, `git diff failed: ${result.stderr.trim()}`);
     changed = result.stdout.split('\0').filter((path) => path !== '');
   }
-
-  const because = notDocumentation(changed);
-  console.log(JSON.stringify({ documentationOnly: because === null, because }));
-  if (values['github-output'] && output) appendFileSync(output, `docs-only=${because === null}\n`);
+  return { changed, output };
 }
 
-// Run as a script, not when the plugin scripts import isDocumentation.
+function main() {
+  const { changed, output } = readChangeRequest('scripts/changes.mts');
+  const because = notDocumentation(changed);
+  console.log(JSON.stringify({ documentationOnly: because === null, because }));
+  if (output !== null) appendFileSync(output, `docs-only=${because === null}\n`);
+}
+
+// Run as a script, not when the plugin scripts import from it.
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
