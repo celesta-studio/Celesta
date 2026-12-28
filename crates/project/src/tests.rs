@@ -665,3 +665,82 @@ fn lip_sync_cues_require_voice_and_strict_time_order() {
             && error.message.contains("strictly ascending")
     }));
 }
+
+#[test]
+fn item_errors_keep_the_order_of_the_checks() {
+    let mut json: Value =
+        serde_json::from_str(include_str!("../../../examples/voiceroid.celesta.json")).unwrap();
+    let item = &mut json["tracks"][0]["items"][0];
+    item["opacity"] = 2.into();
+    item["effects"] = serde_json::json!({
+        "blur": 65,
+        "shadow": {"color": "bad", "blur": 65, "offsetX": 0, "offsetY": 0},
+        "glow": {"color": "bad", "blur": 65},
+        "brightness": -1,
+    });
+    let content = &mut item["content"];
+    content["duckGroup"] = "".into();
+    content["audio"] = "missing".into();
+    content["volume"] = (-1).into();
+    content["expression"] = "missing".into();
+    content["lipSync"] = serde_json::json!([
+        {"time": {"value": 4, "timescale": 1}, "shape": "a"},
+        {"time": {"value": -1, "timescale": 1}, "shape": "i"},
+    ]);
+    let mut project: Project = serde_json::from_value(json).unwrap();
+    let shadow = project.tracks[0].items[0].effects.as_mut().unwrap();
+    let shadow = shadow.shadow.as_mut().unwrap();
+    shadow.offset_x = Animatable::Static(f64::NAN);
+    shadow.offset_y = Animatable::Static(f64::NAN);
+
+    let found = |project: &Project| -> Vec<String> {
+        let errors = project.validate().unwrap_err();
+        let errors = errors.as_slice().iter();
+        errors
+            .map(|error| {
+                let path = error.path.strip_prefix("tracks[0].items[0].").unwrap();
+                format!("{path}: {}", error.message)
+            })
+            .collect()
+    };
+    let before_character = [
+        "opacity: must be finite and between 0 and 1",
+        "effects.blur: must be finite and between 0 and 64",
+        "effects.shadow.color: must be a #RRGGBB or #RRGGBBAA color",
+        "effects.shadow.blur: must be finite and between 0 and 64",
+        "effects.shadow.offsetX: must be finite",
+        "effects.shadow.offsetY: must be finite",
+        "effects.glow.color: must be a #RRGGBB or #RRGGBBAA color",
+        "effects.glow.blur: must be finite and between 0 and 64",
+        "effects.brightness: must be finite and at least 0",
+        "content.duckGroup: must be a non-empty name",
+    ];
+    let after_character = [
+        "content.audio: references missing asset `missing`",
+        "content.volume: must be finite and non-negative",
+        "content.expression: character `akane` has no expression `missing`",
+        "content.lipSync: character `akane` has no lip sync mouth assets",
+        "content.lipSync[0].time: must be inside the dialogue clip",
+        "content.lipSync[1].time: must be non-negative",
+        "content.lipSync[1].time: must be in strictly ascending order",
+    ];
+    assert_eq!(
+        found(&project),
+        [&before_character[..], &after_character[..]].concat()
+    );
+
+    // A missing character ends the item's checks.
+    let TimelineContent::Dialogue { character, .. } = &mut project.tracks[0].items[0].content
+    else {
+        panic!("example must contain dialogue")
+    };
+    *character = "missing".to_owned();
+    assert_eq!(
+        found(&project),
+        [
+            &before_character[..],
+            &["content.character: references missing character `missing`"],
+        ]
+        .concat()
+    );
+}

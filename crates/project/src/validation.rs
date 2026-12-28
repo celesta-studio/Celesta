@@ -202,56 +202,7 @@ impl Validator<'_> {
             );
         }
         if let Some(effects) = &item.effects {
-            let radius = |value: &f64| value.is_finite() && (0.0..=64.0).contains(value);
-            if let Some(blur) = &effects.blur {
-                self.animatable(
-                    &format!("{path}.effects.blur"),
-                    blur,
-                    radius,
-                    "must be finite and between 0 and 64",
-                );
-            }
-            if let Some(shadow) = &effects.shadow {
-                self.animatable(
-                    &format!("{path}.effects.shadow.color"),
-                    &shadow.color,
-                    |color| Color::from_hex(color).is_some(),
-                    "must be a #RRGGBB or #RRGGBBAA color",
-                );
-                self.animatable(
-                    &format!("{path}.effects.shadow.blur"),
-                    &shadow.blur,
-                    radius,
-                    "must be finite and between 0 and 64",
-                );
-                self.animatable(
-                    &format!("{path}.effects.shadow.offsetX"),
-                    &shadow.offset_x,
-                    |value| value.is_finite(),
-                    "must be finite",
-                );
-                self.animatable(
-                    &format!("{path}.effects.shadow.offsetY"),
-                    &shadow.offset_y,
-                    |value| value.is_finite(),
-                    "must be finite",
-                );
-            }
-            if let Some(glow) = &effects.glow {
-                self.animatable(
-                    &format!("{path}.effects.glow.color"),
-                    &glow.color,
-                    |color| Color::from_hex(color).is_some(),
-                    "must be a #RRGGBB or #RRGGBBAA color",
-                );
-                self.animatable(
-                    &format!("{path}.effects.glow.blur"),
-                    &glow.blur,
-                    radius,
-                    "must be finite and between 0 and 64",
-                );
-            }
-            self.color_filters(&format!("{path}.effects"), effects);
+            self.effects(path, effects);
         }
 
         match &item.content {
@@ -320,87 +271,149 @@ impl Validator<'_> {
                     self.text_style(&format!("{path}.content.style"), style);
                 }
             }
-            TimelineContent::Dialogue {
-                character,
-                audio,
-                volume,
-                expression,
-                lip_sync,
-                duck_group,
-                ..
-            } => {
-                if let Some(Some(group)) = duck_group {
-                    self.ducking(path, Some(group), None);
-                }
-                let Some(definition) = self.project.characters.get(character) else {
-                    self.error(
-                        format!("{path}.content.character"),
-                        format!("references missing character `{character}`"),
-                    );
-                    return;
-                };
-                if let Some(audio) = audio {
-                    self.asset_ref(&format!("{path}.content.audio"), audio, AssetKind::Audio);
-                }
-                if let Some(volume) = volume {
-                    self.animatable(
-                        &format!("{path}.content.volume"),
-                        volume,
-                        |value| value.is_finite() && *value >= 0.0,
-                        "must be finite and non-negative",
-                    );
-                }
-                if let Some(expression) = expression {
-                    match &definition.portrait {
-                        Some(portrait) if portrait.expressions.contains_key(expression) => {}
-                        _ => self.error(
-                            format!("{path}.content.expression"),
-                            format!("character `{character}` has no expression `{expression}`"),
-                        ),
-                    }
-                }
-                if !lip_sync.is_empty() && audio.is_none() {
-                    self.error(format!("{path}.content.lipSync"), "requires an audio asset");
-                }
-                if !lip_sync.is_empty()
-                    && definition
-                        .portrait
-                        .as_ref()
-                        .and_then(|portrait| portrait.lip_sync.as_ref())
-                        .is_none()
-                {
-                    self.error(
-                        format!("{path}.content.lipSync"),
-                        format!("character `{character}` has no lip sync mouth assets"),
-                    );
-                }
-                let mut previous = None;
-                for (index, cue) in lip_sync.iter().enumerate() {
-                    let cue_path = format!("{path}.content.lipSync[{index}].time");
-                    self.time(&cue_path, cue.time, true);
-                    if cue
-                        .time
-                        .cmp_exact(item.range.duration)
-                        .is_ok_and(|ordering| ordering.is_gt())
-                    {
-                        self.error(cue_path.clone(), "must be inside the dialogue clip");
-                    }
-                    if let Some(previous) = previous
-                        && cue
-                            .time
-                            .cmp_exact(previous)
-                            .is_ok_and(|ordering| !ordering.is_gt())
-                    {
-                        self.error(cue_path, "must be in strictly ascending order");
-                    }
-                    previous = Some(cue.time);
-                }
-            }
+            TimelineContent::Dialogue { .. } => self.dialogue(path, item),
             TimelineContent::Component { component, .. } => {
                 if component.is_empty() {
                     self.error(format!("{path}.content.component"), "must not be empty");
                 }
             }
+        }
+    }
+
+    /// The blur, shadow, glow, and color filters of the item at `path`.
+    fn effects(&mut self, path: &str, effects: &TimelineEffects) {
+        let radius = |value: &f64| value.is_finite() && (0.0..=64.0).contains(value);
+        if let Some(blur) = &effects.blur {
+            self.animatable(
+                &format!("{path}.effects.blur"),
+                blur,
+                radius,
+                "must be finite and between 0 and 64",
+            );
+        }
+        if let Some(shadow) = &effects.shadow {
+            self.animatable(
+                &format!("{path}.effects.shadow.color"),
+                &shadow.color,
+                |color| Color::from_hex(color).is_some(),
+                "must be a #RRGGBB or #RRGGBBAA color",
+            );
+            self.animatable(
+                &format!("{path}.effects.shadow.blur"),
+                &shadow.blur,
+                radius,
+                "must be finite and between 0 and 64",
+            );
+            self.animatable(
+                &format!("{path}.effects.shadow.offsetX"),
+                &shadow.offset_x,
+                |value| value.is_finite(),
+                "must be finite",
+            );
+            self.animatable(
+                &format!("{path}.effects.shadow.offsetY"),
+                &shadow.offset_y,
+                |value| value.is_finite(),
+                "must be finite",
+            );
+        }
+        if let Some(glow) = &effects.glow {
+            self.animatable(
+                &format!("{path}.effects.glow.color"),
+                &glow.color,
+                |color| Color::from_hex(color).is_some(),
+                "must be a #RRGGBB or #RRGGBBAA color",
+            );
+            self.animatable(
+                &format!("{path}.effects.glow.blur"),
+                &glow.blur,
+                radius,
+                "must be finite and between 0 and 64",
+            );
+        }
+        self.color_filters(&format!("{path}.effects"), effects);
+    }
+
+    /// The content of the dialogue `item` at `path`. Other content has nothing
+    /// to check here.
+    fn dialogue(&mut self, path: &str, item: &TimelineItem) {
+        let TimelineContent::Dialogue {
+            character,
+            audio,
+            volume,
+            expression,
+            lip_sync,
+            duck_group,
+            ..
+        } = &item.content
+        else {
+            return;
+        };
+        if let Some(Some(group)) = duck_group {
+            self.ducking(path, Some(group), None);
+        }
+        let Some(definition) = self.project.characters.get(character) else {
+            self.error(
+                format!("{path}.content.character"),
+                format!("references missing character `{character}`"),
+            );
+            return;
+        };
+        if let Some(audio) = audio {
+            self.asset_ref(&format!("{path}.content.audio"), audio, AssetKind::Audio);
+        }
+        if let Some(volume) = volume {
+            self.animatable(
+                &format!("{path}.content.volume"),
+                volume,
+                |value| value.is_finite() && *value >= 0.0,
+                "must be finite and non-negative",
+            );
+        }
+        if let Some(expression) = expression {
+            match &definition.portrait {
+                Some(portrait) if portrait.expressions.contains_key(expression) => {}
+                _ => self.error(
+                    format!("{path}.content.expression"),
+                    format!("character `{character}` has no expression `{expression}`"),
+                ),
+            }
+        }
+        if !lip_sync.is_empty() && audio.is_none() {
+            self.error(format!("{path}.content.lipSync"), "requires an audio asset");
+        }
+        if !lip_sync.is_empty()
+            && definition
+                .portrait
+                .as_ref()
+                .and_then(|portrait| portrait.lip_sync.as_ref())
+                .is_none()
+        {
+            self.error(
+                format!("{path}.content.lipSync"),
+                format!("character `{character}` has no lip sync mouth assets"),
+            );
+        }
+        let mut previous = None;
+        for (index, cue) in lip_sync.iter().enumerate() {
+            let cue_path = format!("{path}.content.lipSync[{index}].time");
+            self.time(&cue_path, cue.time, true);
+            if cue
+                .time
+                .cmp_exact(item.range.duration)
+                .is_ok_and(|ordering| ordering.is_gt())
+            {
+                self.error(cue_path.clone(), "must be inside the dialogue clip");
+            }
+            if let Some(previous) = previous
+                && cue
+                    .time
+                    .cmp_exact(previous)
+                    .is_ok_and(|ordering| !ordering.is_gt())
+            {
+                self.error(cue_path, "must be in strictly ascending order");
+            }
+            previous = Some(cue.time);
         }
     }
 
