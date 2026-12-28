@@ -73,7 +73,7 @@ export function makePlan(code: string, stages: string, tip: TipId): Plan {
   // with the line after it.
   const filled = lines.filter((line) => line.length > 0).length;
   const step = Math.max(1, Math.min(3, Math.floor(REVEAL_BEATS / filled))) * BEAT;
-  const revealAt: number[] = new Array(lines.length);
+  const revealAt: number[] = Array.from({ length: lines.length });
   let slot = filled;
   for (let i = lines.length - 1; i >= 0; i--) {
     if (lines[i].length > 0) slot -= 1;

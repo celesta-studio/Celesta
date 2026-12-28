@@ -67,15 +67,15 @@ test('by default the loudest band level in the file reads 1, however loud the fi
   close(loudest(louder, 0.5), (peak + 80) / (peak + 100), 1e-4);
   // Below minDecibels throughout: zeros, as with a fixed ceiling.
   const faint = analyzeAudioSpectrum(sine(1000, 1, 1e-6), { bands: 16 });
-  assert.deepEqual(spectrumAt(faint, 0.5).bands, new Array(16).fill(0));
+  assert.deepEqual(spectrumAt(faint, 0.5).bands, Array.from({ length: 16 }, () => 0));
 });
 
 test('silence and times outside the file read 0', () => {
   const silence = analyzeAudioSpectrum({ sampleRate: RATE, samples: new Float32Array(RATE) });
-  assert.deepEqual(spectrumAt(silence, 0.5), { bands: new Array(32).fill(0), rms: 0 });
+  assert.deepEqual(spectrumAt(silence, 0.5), { bands: Array.from({ length: 32 }, () => 0), rms: 0 });
   const tone = analyzeAudioSpectrum(sine(440, 1));
   for (const seconds of [-0.01, 1.01, Number.NaN]) {
-    assert.deepEqual(spectrumAt(tone, seconds), { bands: new Array(32).fill(0), rms: 0 });
+    assert.deepEqual(spectrumAt(tone, seconds), { bands: Array.from({ length: 32 }, () => 0), rms: 0 });
   }
 });
 

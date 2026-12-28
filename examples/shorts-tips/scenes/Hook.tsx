@@ -13,7 +13,7 @@ export function Hook({ tip, hook, accent, stages }: { tip: TipId; hook: string; 
   return (
     <>
       <CodePanel accent={accent} />
-      <DemoPanel tip={tip} frame={frame} stageAt={new Array(stages).fill(SETTLED)} accent={accent} />
+      <DemoPanel tip={tip} frame={frame} stageAt={Array.from({ length: stages }, () => SETTLED)} accent={accent} />
       <HookRibbon text={hook} accent={accent} />
     </>
   );

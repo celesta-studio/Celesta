@@ -61,7 +61,7 @@ function clusterStarts(clusters: readonly string[]): number[] {
 
 /** The measured lines' widths, from the glyphs on each; a space hanging at a line's end does not count. */
 function lineWidths(metrics: TextMetrics): number[] {
-  const widths = new Array<number>(metrics.lines).fill(0);
+  const widths = Array.from({ length: metrics.lines }, () => 0);
   for (const glyph of metrics.glyphs) {
     if (glyph.line >= 0 && glyph.line < widths.length && !WHITESPACE.test(glyph.text)) {
       widths[glyph.line] = Math.max(widths[glyph.line], glyph.x + glyph.width);

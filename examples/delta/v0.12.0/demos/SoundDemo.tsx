@@ -14,7 +14,7 @@ const COMMAND = 'celesta export --react ./film-0.12.0.tsx delta-0.12.0.m4a';
 const SLOT = BEAT / 2;
 const SLOTS = Math.ceil(DURATION / SLOT);
 const LEVELS = (() => {
-  const levels = new Array<number>(SLOTS).fill(0);
+  const levels = Array.from({ length: SLOTS }, () => 0);
   for (const event of score.events) {
     const slot = Math.max(0, Math.min(SLOTS - 1, Math.floor(event.frame / SLOT)));
     levels[slot] += event.vel * (event.kind === 'drum' ? 1 : 0.7);
