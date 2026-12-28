@@ -40,9 +40,9 @@
     // Warnings until the code they flag is fixed, one rule at a time.
     "typescript/triple-slash-reference": "warn",
     "unicorn/no-new-array": "warn",
-    "unicorn/no-useless-spread": "warn",
+    "unicorn/no-useless-spread": "error",
     "react-hooks/exhaustive-deps": "warn",
     "vitest/no-conditional-expect": "error",
-    "vitest/require-to-throw-message": "warn"
+    "vitest/require-to-throw-message": "error"
   }
 }

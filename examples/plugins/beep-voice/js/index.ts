@@ -55,8 +55,8 @@ const TAIL = 0.15;
 const FORMAT = 1;
 /** Steps of a major pentatonic scale, in semitones: each character takes one. */
 const SCALE = [0, 2, 4, 7, 9];
-const STOPS = new Set([...'。．.!！?？…']);
-const BREAKS = new Set([...'、，,']);
+const STOPS = new Set('。．.!！?？…');
+const BREAKS = new Set('、，,');
 
 /** What `synthesize()` makes of a line: mono samples and where the mouth opens. */
 export interface Beeps {

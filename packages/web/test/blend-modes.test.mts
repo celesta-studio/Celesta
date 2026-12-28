@@ -78,13 +78,13 @@ test('blending mixes by the backdrop\'s alpha and only inside the box', () => {
   const backdrop = Uint8ClampedArray.from([200, 100, 50, 0, 0, 0, 0, 0]);
   blendPixels('difference', source, 2, backdrop, [1, 0, 2, 2]);
   // Over nothing the source keeps its color, and its alpha is untouched.
-  assert.deepEqual([...source.slice(4, 8)], [100, 200, 250, 128]);
+  assert.deepEqual(Array.from(source.slice(4, 8)), [100, 200, 250, 128]);
   const half = Uint8ClampedArray.from([100, 200, 250, 255]);
   blendPixels('difference', half, 1, Uint8ClampedArray.from([200, 100, 50, 128]), [0, 0, 1, 1]);
   // (1 - ab) * Cs + ab * |Cb - Cs| with ab = 128 / 255.
   const ab = 128 / 255;
   assert.deepEqual([...half], [100, 200, 250].map((cs, i) => Math.round((1 - ab) * cs + ab * Math.abs([200, 100, 50][i] - cs))).concat(255));
-  assert.deepEqual([...source.slice(0, 4)], [10, 20, 30, 255], 'outside the box');
+  assert.deepEqual(Array.from(source.slice(0, 4)), [10, 20, 30, 255], 'outside the box');
 });
 
 test('the covered box spans the pixels with alpha', () => {
