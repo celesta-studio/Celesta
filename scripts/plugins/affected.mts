@@ -17,64 +17,24 @@
 // Locally, after committing:
 //
 //   node scripts/plugins/affected.mts --base "$(git merge-base origin/main HEAD)"
-import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
 
+import { fail, readChangeRequest } from '../changes.mts';
 import { affectedPlugins, githubOutputs, repositoryPlugins } from './inputs.mts';
 import type { Affected } from './inputs.mts';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const root = resolve(here, '..', '..');
-const usage = 'usage: node scripts/plugins/affected.mts [--base <rev>] [--head <rev>] [--github-output]';
-
-let values: { base?: string; head?: string; 'github-output'?: boolean };
-try {
-  ({ values } = parseArgs({
-    strict: true,
-    allowPositionals: false,
-    options: {
-      base: { type: 'string' },
-      head: { type: 'string' },
-      'github-output': { type: 'boolean', default: false },
-    },
-  }));
-} catch (error) {
-  console.error(`affected.mts: ${error instanceof Error ? error.message : String(error)}`);
-  console.error(usage);
-  process.exit(2);
-}
-if (values.head !== undefined && values.base === undefined) {
-  console.error('affected.mts: --head needs --base');
-  console.error(usage);
-  process.exit(2);
-}
-
-function fail(message: string): never {
-  console.error(`affected.mts: ${message}`);
-  process.exit(1);
-}
-
-const output = process.env.GITHUB_OUTPUT;
-if (values['github-output'] && !output) fail('GITHUB_OUTPUT is not set');
-
-let changed: string[] | null = null;
-if (values.base !== undefined) {
-  const args = ['-C', root, 'diff', '--name-only', '--no-renames', '-z', values.base, values.head ?? 'HEAD', '--'];
-  const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  if (result.error) fail(`git diff failed: ${result.error.message}`);
-  if (result.status !== 0) fail(`git diff failed: ${result.stderr.trim()}`);
-  changed = result.stdout.split('\0').filter((path) => path !== '');
-}
+const script = 'scripts/plugins/affected.mts';
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const { changed, output } = readChangeRequest(script);
 
 let affected: Affected[];
 try {
   affected = affectedPlugins(repositoryPlugins(root), changed);
 } catch (error) {
-  fail(error instanceof Error ? error.message : String(error));
+  fail(script, error instanceof Error ? error.message : String(error));
 }
 
 console.log(JSON.stringify({ plugins: affected }));
-if (values['github-output'] && output) appendFileSync(output, githubOutputs(affected));
+if (output !== null) appendFileSync(output, githubOutputs(affected));
