@@ -197,10 +197,10 @@ export function pluginModulePackages(root: string): Set<string> {
     const sourcePath = join(pluginsFolder, entry.name, 'plugin.json');
     if (!existsSync(sourcePath)) continue;
     const sourceName = repositoryPath(real, sourcePath);
-    const plugin: PluginSource = readJson(sourcePath, sourceName);
+    const plugin = readJson(sourcePath, sourceName) as PluginSource;
     if (plugin.module === undefined) continue;
     const packageJson = modulePackage(real, join(pluginsFolder, entry.name, plugin.module), sourceName);
-    const { name }: { name?: unknown } = readJson(packageJson, repositoryPath(real, packageJson));
+    const { name } = readJson(packageJson, repositoryPath(real, packageJson)) as { name?: unknown };
     if (typeof name === 'string') names.add(name);
   }
   return names;
@@ -211,7 +211,7 @@ export function pluginModulePackages(root: string): Set<string> {
  *
  * @param name The file's repository path, for error messages.
  */
-function readJson(path: string, name: string): any {
+function readJson(path: string, name: string): unknown {
   const text = readFileSync(path, 'utf8');
   try {
     return JSON.parse(text);
@@ -233,7 +233,7 @@ function pluginInputs(
 ): PluginInputs {
   const sourcePath = join(source, 'plugin.json');
   const sourceName = repositoryPath(root, sourcePath);
-  const plugin: PluginSource = readJson(sourcePath, sourceName);
+  const plugin = readJson(sourcePath, sourceName) as PluginSource;
   // The build's checks, so a plugin the build would refuse (one without an
   // `id`, say) is not listed as affected.
   checkPluginSource(plugin, sourceName);
@@ -257,7 +257,7 @@ function pluginInputs(
   let jsPackage = null;
   if (hasJs) {
     const packageName = repositoryPath(root, packageJson);
-    const { name, scripts }: { name: string; scripts?: Record<string, string> } = readJson(packageJson, packageName);
+    const { name, scripts } = readJson(packageJson, packageName) as { name: string; scripts?: Record<string, string> };
     // CI runs `pnpm --filter <name> test`, which passes over a package without the script.
     if (typeof scripts?.test !== 'string') {
       throw new Error(`${packageName}: no "test" script, so \`pnpm --filter ${name} test\` would test nothing`);
@@ -393,7 +393,7 @@ export interface TurboConfig {
 function readTurboConfig(root: string): TurboConfig | null {
   if (existsSync(join(root, 'turbo.jsonc'))) throw new Error('turbo.jsonc: not read; use turbo.json');
   const path = join(root, 'turbo.json');
-  return existsSync(path) ? readJson(path, 'turbo.json') : null;
+  return existsSync(path) ? (readJson(path, 'turbo.json') as TurboConfig) : null;
 }
 
 /**
@@ -408,7 +408,7 @@ function packageTasks(root: string, { name, folder }: { name: string; folder: st
       throw new Error(`${folder}/${config}: a package configuration, whose task inputs are not read`);
     }
   }
-  const manifest: { scripts?: Record<string, string> } = readJson(join(root, folder, 'package.json'), `${folder}/package.json`);
+  const manifest = readJson(join(root, folder, 'package.json'), `${folder}/package.json`) as { scripts?: Record<string, string> };
   return { name, scripts: Object.keys(manifest.scripts ?? {}) };
 }
 
