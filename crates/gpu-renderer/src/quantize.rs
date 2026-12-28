@@ -1,4 +1,5 @@
 use crate::compositor::begin_pass;
+use crate::pipeline::create_fullscreen_pipeline;
 use crate::texture::CanvasTexture;
 use std::collections::HashMap;
 
@@ -67,31 +68,14 @@ impl Quantizer {
             _ => "fragment",
         };
         self.pipelines.entry((format, output)).or_insert_with(|| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Celesta quantize pipeline"),
-                layout: Some(&self.layout),
-                vertex: wgpu::VertexState {
-                    module: &self.shader,
-                    entry_point: Some("vertex"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.shader,
-                    entry_point: Some(entry_point),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            create_fullscreen_pipeline(
+                device,
+                "Celesta quantize pipeline",
+                &self.layout,
+                &self.shader,
+                entry_point,
+                &[Some(format.into())],
+            )
         });
     }
 

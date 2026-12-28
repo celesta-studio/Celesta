@@ -1,4 +1,5 @@
 use crate::error::GpuRenderError;
+use crate::pipeline::create_fullscreen_pipeline;
 use crate::readback::{ReadbackLayout, YuvPlane, YuvReadback};
 use crate::types::ReadbackFormat;
 
@@ -80,42 +81,15 @@ impl YuvConverter {
                 .into(),
             ),
         });
-        let target = |format| {
-            Some(wgpu::ColorTargetState {
-                format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })
-        };
         let pipeline = |label, entry_point, targets: &[Option<wgpu::ColorTargetState>]| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vertex"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(entry_point),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets,
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            create_fullscreen_pipeline(device, label, &layout, &shader, entry_point, targets)
         };
-        let chroma_target = vec![target(shape.chroma_format); shape.chroma_labels.len()];
+        let chroma_target = vec![Some(shape.chroma_format.into()); shape.chroma_labels.len()];
         Self {
             luma: pipeline(
                 "Celesta yuv420p luma",
                 shape.luma_entry,
-                &[target(shape.luma_format)],
+                &[Some(shape.luma_format.into())],
             ),
             chroma: pipeline("Celesta yuv420p chroma", shape.chroma_entry, &chroma_target),
             bind_group_layout,
