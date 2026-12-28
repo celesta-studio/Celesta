@@ -203,14 +203,7 @@ impl Exporter {
         }
         progress(ExportProgress::Output(plan));
         subtitles::check_outputs(&self.options.subtitles, self.options.overwrite)?;
-        let duration = project.effective_duration().map_err(ExportError::Time)?;
-        let full_frame_count = frame_count(duration, project.settings.frame_rate)?;
-        progress(ExportProgress::Composition(CompositionInfo {
-            width: project.settings.width,
-            height: project.settings.height,
-            frame_rate: project.settings.frame_rate,
-            frames: full_frame_count,
-        }));
+        let (duration, full_frame_count) = report_project(project, progress)?;
         if !session.encodes_video() {
             // An audio-only output: no frame is rendered, so the size does
             // not matter; the mix runs here and the muxer opens with it.
@@ -488,13 +481,7 @@ impl Exporter {
         project: &Project,
         mut progress: impl FnMut(ExportProgress),
     ) -> Result<(), ExportError> {
-        let duration = project.effective_duration().map_err(ExportError::Time)?;
-        progress(ExportProgress::Composition(CompositionInfo {
-            width: project.settings.width,
-            height: project.settings.height,
-            frame_rate: project.settings.frame_rate,
-            frames: frame_count(duration, project.settings.frame_rate)?,
-        }));
+        report_project(project, &mut progress)?;
         crate::quality::report(crate::quality::short_items(project), &mut progress);
         Ok(())
     }
@@ -511,14 +498,7 @@ impl Exporter {
             return Err(ExportError::NoOutput);
         }
         subtitles::check_outputs(&self.options.subtitles, self.options.overwrite)?;
-        let duration = project.effective_duration().map_err(ExportError::Time)?;
-        let full_frame_count = frame_count(duration, project.settings.frame_rate)?;
-        progress(ExportProgress::Composition(CompositionInfo {
-            width: project.settings.width,
-            height: project.settings.height,
-            frame_rate: project.settings.frame_rate,
-            frames: full_frame_count,
-        }));
+        let (duration, full_frame_count) = report_project(project, &mut progress)?;
         if full_frame_count == 0 {
             return Err(ExportError::EmptyTimeline);
         }
@@ -573,6 +553,24 @@ pub(crate) const SILENT_AUDIO_OUTPUT: &str =
 /// The warning for a loudness target on an output without an audio track.
 pub(crate) const NO_AUDIO_TRACK_LOUDNESS: &str =
     "the output has no audio track, so there is no loudness to bring to the target";
+
+/// Reports the project's size, rate, and length, and returns its exact
+/// duration and its frame count.
+pub(crate) fn report_project(
+    project: &Project,
+    progress: &mut impl FnMut(ExportProgress),
+) -> Result<(Time, u64), ExportError> {
+    let duration = project.effective_duration().map_err(ExportError::Time)?;
+    let frame_rate = project.settings.frame_rate;
+    let frames = frame_count(duration, frame_rate)?;
+    progress(ExportProgress::Composition(CompositionInfo {
+        width: project.settings.width,
+        height: project.settings.height,
+        frame_rate,
+        frames,
+    }));
+    Ok((duration, frames))
+}
 
 /// Stages the file a muxer writes beside `output`, with its extension.
 pub(crate) fn stage_beside(output: &Path) -> Result<StagedFile, ExportError> {
