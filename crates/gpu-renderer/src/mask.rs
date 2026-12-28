@@ -1,4 +1,5 @@
 use crate::compositor::begin_pass;
+use crate::pipeline::create_fullscreen_pipeline;
 use crate::texture::CanvasTexture;
 use celesta_composition::{GroupMask, MaskMode};
 
@@ -55,31 +56,14 @@ impl MaskPipelines {
             ),
         });
         let pipelines = ENTRY_POINTS.map(|entry_point| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Celesta mask pipeline"),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vertex"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(entry_point),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            create_fullscreen_pipeline(
+                device,
+                "Celesta mask pipeline",
+                &layout,
+                &shader,
+                entry_point,
+                &[Some(format.into())],
+            )
         });
         Self { pipelines }
     }

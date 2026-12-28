@@ -1,6 +1,7 @@
 use crate::bounds::{PixelBounds, blur_reach};
 use crate::compositor::begin_pass;
 use crate::error::GpuRenderError;
+use crate::pipeline::create_fullscreen_pipeline;
 use crate::shader::ShaderChain;
 use crate::texture::{CanvasTexture, canvas_texture};
 use celesta_composition::LayerEffects;
@@ -141,31 +142,14 @@ impl EffectProcessor {
             ),
         });
         let pipelines = ["fragment", "downsample", "upsample"].map(|entry_point| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Celesta Gaussian effect pipeline"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vertex"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(entry_point),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            create_fullscreen_pipeline(
+                device,
+                "Celesta Gaussian effect pipeline",
+                &pipeline_layout,
+                &shader,
+                entry_point,
+                &[Some(format.into())],
+            )
         });
         let params_stride = device
             .limits()
