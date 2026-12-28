@@ -1,8 +1,8 @@
 use crate::check::ReactScenes;
-use crate::control::{CompositionInfo, ExportCancellation, ExportProgress, ExportedFile};
+use crate::control::{ExportCancellation, ExportProgress, ExportedFile};
 use crate::encode::{IMAGE_STAGE, encoder_pixels, readback_for};
 use crate::error::{ExportError, FrameFailure};
-use crate::exporter::Exporter;
+use crate::exporter::{Exporter, report_project};
 use crate::media::with_builtin;
 use crate::options::OutputChoice;
 use crate::quality::SceneLint;
@@ -731,15 +731,8 @@ impl Exporter {
         cancellation: &ExportCancellation,
         mut progress: impl FnMut(ExportProgress),
     ) -> Result<(), ExportError> {
-        let duration = project.effective_duration().map_err(ExportError::Time)?;
+        let (duration, total) = report_project(project, &mut progress)?;
         let frame_rate = project.settings.frame_rate;
-        let total = frame_count(duration, frame_rate)?;
-        progress(ExportProgress::Composition(CompositionInfo {
-            width: project.settings.width,
-            height: project.settings.height,
-            frame_rate,
-            frames: total,
-        }));
         let frames = select(
             &request.frames,
             self.options.range.as_ref(),

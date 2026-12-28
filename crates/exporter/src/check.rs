@@ -13,9 +13,9 @@ use celesta_gpu_renderer::{GpuFrame, GpuRenderer};
 use celesta_project::Project;
 use celesta_react_bridge::ReactBridge;
 
-use crate::control::{CompositionInfo, ExportCancellation, ExportProgress};
+use crate::control::{ExportCancellation, ExportProgress};
 use crate::error::ExportError;
-use crate::exporter::Exporter;
+use crate::exporter::{Exporter, report_project};
 use crate::project::{ProjectLayers, project_fonts, project_frame};
 use crate::quality::{
     self, PROBE_FILLS, PixelLint, QualityCode, SceneLint, TextContrast, TextSample,
@@ -171,15 +171,8 @@ impl Exporter {
         cancellation: &ExportCancellation,
         mut progress: impl FnMut(ExportProgress),
     ) -> Result<(), ExportError> {
-        let duration = project.effective_duration().map_err(ExportError::Time)?;
+        let (duration, _) = report_project(project, &mut progress)?;
         let frame_rate = project.settings.frame_rate;
-        let total = frame_count(duration, frame_rate)?;
-        progress(ExportProgress::Composition(CompositionInfo {
-            width: project.settings.width,
-            height: project.settings.height,
-            frame_rate,
-            frames: total,
-        }));
         let run = self.check_run(
             (project.settings.width, project.settings.height),
             frame_rate,
