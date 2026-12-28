@@ -1,45 +1,9 @@
-use crate::renderer::CpuRenderer;
-use crate::types::{RenderOptions, RgbaFrame};
+use crate::test_support::{assert_close, pixel, rect, render};
+use crate::types::RenderOptions;
 use celesta_composition::{
     BlendMode, Clip, DEFAULT_MITER_LIMIT, EvaluatedTransform, GroupMask, Layer, LayerContent,
-    LayerShadow, LineCap, LineJoin, MaskMode, Paint, PathCommand, Point, Rational, Scene, Time,
+    LayerShadow, LineCap, LineJoin, MaskMode, Paint, PathCommand, Point,
 };
-
-fn scene(layers: Vec<Layer>) -> Scene {
-    Scene {
-        width: 40,
-        height: 40,
-        frame_rate: Rational::new(30, 1),
-        time: Time::ZERO,
-        fonts: Vec::new(),
-        layers,
-        shaders: Vec::new(),
-    }
-}
-
-/// A rect with its top-left corner at `(x, y)` in its parent.
-fn rect(x: f64, y: f64, width: f64, height: f64, color: &str) -> Layer {
-    Layer {
-        id: format!("rect-{x}-{y}"),
-        transform: EvaluatedTransform {
-            position: Point { x, y },
-            anchor: Point { x: 0.0, y: 0.0 },
-            ..EvaluatedTransform::default()
-        },
-        opacity: 1.0,
-        blend_mode: BlendMode::Normal,
-        effects: Default::default(),
-        content: LayerContent::Rect {
-            width,
-            height,
-            fill: Some(Paint::Solid {
-                color: color.to_owned(),
-            }),
-            stroke: None,
-            corner_radius: 0.0,
-        },
-    }
-}
 
 fn red_square() -> Layer {
     rect(0.0, 0.0, 40.0, 40.0, "#FF0000FF")
@@ -69,25 +33,11 @@ fn masked(transform: EvaluatedTransform, mask: GroupMask, layers: Vec<Layer>) ->
     }
 }
 
-fn render(layers: Vec<Layer>) -> RgbaFrame {
-    CpuRenderer::default().render(&scene(layers)).unwrap()
-}
-
-fn pixel(frame: &RgbaFrame, x: u32, y: u32) -> [u8; 4] {
-    let offset = ((y * frame.width() + x) * 4) as usize;
-    frame.pixels()[offset..offset + 4].try_into().unwrap()
-}
-
 const RED: [u8; 4] = [255, 0, 0, 255];
 
 fn background() -> [u8; 4] {
     let color = RenderOptions::default().background;
     [color.red, color.green, color.blue, color.alpha]
-}
-
-fn assert_close(actual: [u8; 4], expected: [u8; 4]) {
-    let close = actual.iter().zip(expected).all(|(a, e)| a.abs_diff(e) <= 1);
-    assert!(close, "{actual:?} is not within 1 of {expected:?}");
 }
 
 #[test]
