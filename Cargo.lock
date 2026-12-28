@@ -1201,7 +1201,6 @@ dependencies = [
  "celesta-composition",
  "celesta-editor-core",
  "celesta-editor-theme",
- "celesta-evaluator",
  "celesta-exporter",
  "celesta-gpu-renderer",
  "celesta-media",

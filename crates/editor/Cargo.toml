@@ -22,7 +22,6 @@ image = { version = "0.25.8", default-features = false }
 celesta-composition.workspace = true
 celesta-editor-core.workspace = true
 celesta-editor-theme.workspace = true
-celesta-evaluator.workspace = true
 celesta-exporter.workspace = true
 celesta-gpu-renderer = { workspace = true, features = ["clap"] }
 celesta-plugin-host.workspace = true

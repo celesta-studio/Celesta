@@ -28,13 +28,6 @@ pub enum SessionError {
     },
 }
 
-impl SessionError {
-    /// Whether the error is in how `celesta` was invoked (exit 2).
-    pub fn is_usage(&self) -> bool {
-        matches!(self, Self::Selection(_))
-    }
-}
-
 pub struct Session {
     pub registry: Registry,
     pub store: Store,

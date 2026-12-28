@@ -7,7 +7,6 @@ import type {
   LottieBezier,
   LottieEasing,
   LottieKeyframe,
-  LottieProperty,
   LottieShapeProperty,
   LottieSplitPosition,
   LottieValue,
@@ -15,11 +14,6 @@ import type {
 
 function isKeyframes<T>(k: T | LottieKeyframe<T>[]): k is LottieKeyframe<T>[] {
   return Array.isArray(k) && k.length > 0 && typeof k[0] === 'object' && k[0] !== null && 't' in k[0];
-}
-
-/** Whether `prop` changes over time. */
-export function isAnimated(prop: LottieProperty<unknown> | undefined): boolean {
-  return prop !== undefined && isKeyframes(prop.k);
 }
 
 /** `x` of the cubic Bézier with handles `(x1, _)`, `(x2, _)` from 0 to 1, at `u`. */
