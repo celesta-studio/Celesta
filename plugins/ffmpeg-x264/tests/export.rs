@@ -81,53 +81,7 @@ fn exports_frame_exact_mp4_with_silent_audio() {
     let source = directory.path().join("source.mkv");
     generate_source(&source, "testsrc2=size=64x64:rate=2:duration=1", (2, 1));
 
-    let mut project = minimal_project();
-    project.settings.width = 64;
-    project.settings.height = 64;
-    project.settings.frame_rate = Rational::new(2, 1);
-    project.settings.sample_rate = 8_000;
-    project.settings.duration = Some(Time::new(1, 1));
-    project.assets.insert(
-        "source".to_owned(),
-        Asset::Video {
-            name: Some("Source".to_owned()),
-            source: AssetSource::File {
-                path: "source.mkv".to_owned(),
-            },
-        },
-    );
-    project.tracks.push(Track {
-        id: "video".to_owned(),
-        name: "Video".to_owned(),
-        kind: TrackKind::Video,
-        enabled: None,
-        locked: None,
-        muted: None,
-        solo: None,
-        items: vec![TimelineItem {
-            id: "video-clip".to_owned(),
-            name: Some("Video".to_owned()),
-            range: TimeRange {
-                start: Time::ZERO,
-                duration: Time::new(1, 1),
-            },
-            content: TimelineContent::Video {
-                asset: "source".to_owned(),
-                source_range: None,
-                playback_rate: None,
-                volume: None,
-                muted: None,
-                duck_group: None,
-                duck: None,
-            },
-            enabled: None,
-            transform: None,
-            opacity: None,
-            blend_mode: None,
-            effects: None,
-        }],
-    });
-
+    let project = one_clip_project();
     let exporter = exporter(ExportOptions {
         overwrite: false,
         range: None,
@@ -321,52 +275,7 @@ fn converting_colors_on_the_gpu_matches_the_encoder_conversion() {
     let source = directory.path().join("source.mkv");
     generate_source(&source, "testsrc2=size=64x64:rate=2:duration=1", (2, 1));
 
-    let mut project = minimal_project();
-    project.settings.width = 64;
-    project.settings.height = 64;
-    project.settings.frame_rate = Rational::new(2, 1);
-    project.settings.sample_rate = 8_000;
-    project.settings.duration = Some(Time::new(1, 1));
-    project.assets.insert(
-        "source".to_owned(),
-        Asset::Video {
-            name: None,
-            source: AssetSource::File {
-                path: "source.mkv".to_owned(),
-            },
-        },
-    );
-    project.tracks.push(Track {
-        id: "video".to_owned(),
-        name: "Video".to_owned(),
-        kind: TrackKind::Video,
-        enabled: None,
-        locked: None,
-        muted: None,
-        solo: None,
-        items: vec![TimelineItem {
-            id: "video-clip".to_owned(),
-            name: None,
-            range: TimeRange {
-                start: Time::ZERO,
-                duration: Time::new(1, 1),
-            },
-            content: TimelineContent::Video {
-                asset: "source".to_owned(),
-                source_range: None,
-                playback_rate: None,
-                volume: None,
-                muted: None,
-                duck_group: None,
-                duck: None,
-            },
-            enabled: None,
-            transform: None,
-            opacity: None,
-            blend_mode: None,
-            effects: None,
-        }],
-    });
+    let project = one_clip_project();
 
     // Lossless encodes, so any difference comes from the conversion itself.
     let export = |bit_depth: &str, name: &str| {
@@ -460,8 +369,8 @@ fn converting_colors_on_the_gpu_matches_the_encoder_conversion() {
 }
 
 /// A 64x64, 2 fps, one-second project whose only item is the video clip
-/// `source.mkv` in `dir`.
-fn one_clip_project(_dir: &Path) -> Project {
+/// `source.mkv`, relative to the project's directory.
+fn one_clip_project() -> Project {
     let mut project = minimal_project();
     project.settings.width = 64;
     project.settings.height = 64;
@@ -720,7 +629,7 @@ fn mp4_colors_hold_bt709_code_values() {
             &format!("color=c=#{hex}:size=64x64:rate=2:duration=0.5,format=rgba"),
             (2, 1),
         );
-        let project = one_clip_project(directory.path());
+        let project = one_clip_project();
         for (bit_depth, pix_fmt, yuv, expected) in [
             (
                 "8",
