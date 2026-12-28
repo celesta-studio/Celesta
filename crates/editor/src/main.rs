@@ -74,6 +74,8 @@ mod source;
 #[cfg(test)]
 mod style_guard;
 #[cfg(test)]
+mod target_fixtures;
+#[cfg(test)]
 mod tests;
 mod timing;
 mod toast;

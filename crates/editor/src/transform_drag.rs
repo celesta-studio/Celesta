@@ -1386,14 +1386,15 @@ mod tests {
     }
     use crate::canvas_geometry::{box_frame, with_anchor_box};
     use crate::edit_history::{EditHistory, HistoryEntry, write_all_recorded};
-    use crate::element_edit::{Target, commit_files, resolve_targets};
+    use crate::element_edit::{commit_files, resolve_targets};
+    use crate::target_fixtures::{literal, missing, targets};
     use crate::transform_handles::{SizeField, SizeProps};
     use celesta_composition::EvaluatedTransform;
     use celesta_react_bridge::{
         ElementKind, LayerSource, PrimitivePropertyField, PrimitivePropertyGroup,
         PrimitivePropertyRow, PrimitivePropertyTable, PrimitiveSize, ReceivedValue,
     };
-    use celesta_source_edit::{EditValue, ElementRef, LiteralForm, LockReason, Span};
+    use celesta_source_edit::{EditValue, ElementRef, LockReason, Span};
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -1411,50 +1412,6 @@ mod tests {
             ..EvaluatedTransform::default()
         };
         box_frame(transform, IDENTITY, 100.0, 50.0)
-    }
-
-    fn literal(value: f64) -> EditTarget {
-        EditTarget::Literal {
-            span: Span { start: 0, end: 1 },
-            value: EditValue::Number(value),
-            form: LiteralForm::Number,
-        }
-    }
-
-    /// Targets with `rows` (name, target), written on one element.
-    fn targets(rows: Vec<(&str, EditTarget)>) -> ElementTargets {
-        let file = PathBuf::from("/project/scene.tsx");
-        ElementTargets {
-            file: file.clone(),
-            files: vec![file.clone()],
-            element: ElementRef {
-                start: 0,
-                end_of_attributes: 0,
-                children: None,
-            },
-            targets: rows
-                .into_iter()
-                .map(|(name, target)| {
-                    (
-                        PropKey::Prop(name.to_owned()),
-                        Target {
-                            file: file.clone(),
-                            path: name.to_owned(),
-                            target,
-                            call_site: None,
-                            inputs: Vec::new(),
-                        },
-                    )
-                })
-                .collect(),
-            table: None,
-            component: None,
-            enclosing: None,
-            defaults: Vec::new(),
-            lift_lock: None,
-            outside: Vec::new(),
-            one: None,
-        }
     }
 
     fn with_x(x: EditTarget) -> ElementTargets {
@@ -1568,13 +1525,6 @@ mod tests {
             }],
         });
         targets
-    }
-
-    fn missing() -> EditTarget {
-        EditTarget::Missing {
-            insert_at: 0,
-            default: None,
-        }
     }
 
     fn size_field(name: &str, min: Option<f64>) -> SizeField {
