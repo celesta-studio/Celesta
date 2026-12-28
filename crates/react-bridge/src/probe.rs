@@ -1,6 +1,7 @@
 use celesta_composition::{Rational, Time};
-use celesta_media::{AudioStream, DynamicRange, MediaProbe, VideoColor, VideoStream};
-use celesta_renderer::image_source::AnimationInfo;
+use celesta_media::{AudioStream, DynamicRange, MediaBackend, MediaProbe, VideoColor, VideoStream};
+use celesta_remote::local_asset_path;
+use celesta_renderer::image_source::{AnimationInfo, probe_animation};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -77,6 +78,38 @@ pub(crate) struct AudioProbePayload<'a> {
     pub(crate) channels: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) duration_seconds: Option<f64>,
+}
+
+pub(crate) fn probe_media_response<'a>(
+    media: &'a mut MediaBackend,
+    path: &str,
+) -> MediaProbeResponse<'a> {
+    match probe_media(media, path) {
+        Ok(media) => MediaProbeResponse {
+            media: Some(media),
+            error: None,
+        },
+        Err(error) => MediaProbeResponse {
+            media: None,
+            error: Some(format!("could not probe {path}: {error}")),
+        },
+    }
+}
+
+fn probe_media<'a>(
+    media: &'a mut MediaBackend,
+    path: &str,
+) -> Result<MediaProbePayload<'a>, String> {
+    let local = local_asset_path(path).map_err(|error| error.to_string())?;
+    // `<Image>` plays an animated image itself; FFmpeg reads some of them as
+    // one frame, or not at all.
+    if let Ok(Some(animation)) = probe_animation(&local) {
+        return Ok(animation_probe_payload(&animation));
+    }
+    media
+        .probe(local)
+        .map(media_probe_payload)
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn media_probe_payload(probe: &MediaProbe) -> MediaProbePayload<'_> {
@@ -160,6 +193,21 @@ mod tests {
             duration: None,
             color,
         }
+    }
+
+    #[test]
+    fn reports_a_file_it_cannot_probe() {
+        let mut media = MediaBackend::with_registry(std::sync::Arc::new(
+            celesta_media::MediaRegistry::new(vec![celesta_codec_test::registered()]),
+        ));
+        let response = probe_media_response(&mut media, "missing.wav");
+        assert!(response.media.is_none());
+        assert!(
+            response
+                .error
+                .unwrap()
+                .starts_with("could not probe missing.wav: ")
+        );
     }
 
     #[test]

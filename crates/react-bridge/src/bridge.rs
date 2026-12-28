@@ -5,7 +5,7 @@ use crate::error::ReactBridgeError;
 use crate::measure::measure_text_response;
 use crate::nondeterminism::NondeterministicCalls;
 use crate::occurrences::OccurrenceIndex;
-use crate::probe::{MediaProbeResponse, animation_probe_payload, media_probe_payload};
+use crate::probe::probe_media_response;
 use crate::properties::PropertyInputs;
 use crate::protocol::{
     Answer, ComponentRequest, ProjectPayload, PropertyInputsMessage, ReadyMessage, Request,
@@ -20,9 +20,7 @@ use crate::types::{
 };
 use celesta_composition::{AudioGraph, Scene, Time};
 use celesta_media::MediaBackend;
-use celesta_remote::local_asset_path;
 use celesta_renderer::TextRasterizer;
-use celesta_renderer::image_source::probe_animation;
 use serde::Serialize;
 use std::io::{self, BufReader, Read, Write};
 use std::path::Path;
@@ -227,33 +225,7 @@ impl ReactBridge {
                         });
                     }
                     ReadyMessage::ProbeMedia { probe_media } => {
-                        let path = probe_media.path;
-                        let local = local_asset_path(&path).map_err(|error| error.to_string());
-                        // `<Image>` plays an animated image itself; FFmpeg reads
-                        // some of them as one frame, or not at all.
-                        let animation = local
-                            .as_ref()
-                            .ok()
-                            .and_then(|local| probe_animation(local).ok().flatten());
-                        let probed = match &animation {
-                            Some(animation) => Ok(animation_probe_payload(animation)),
-                            None => local.and_then(|local| {
-                                media
-                                    .probe(local)
-                                    .map(media_probe_payload)
-                                    .map_err(|error| error.to_string())
-                            }),
-                        };
-                        let response = match probed {
-                            Ok(media) => MediaProbeResponse {
-                                media: Some(media),
-                                error: None,
-                            },
-                            Err(error) => MediaProbeResponse {
-                                media: None,
-                                error: Some(format!("could not probe {path}: {error}")),
-                            },
-                        };
+                        let response = probe_media_response(&mut media, &probe_media.path);
                         write_line(&mut stdin, &response)?;
                     }
                     ReadyMessage::MeasureText { measure_text } => {
